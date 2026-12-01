@@ -243,7 +243,7 @@ Two things worth knowing before re-recording. Capture runs on a real interface (
 
 - `.github/workflows/ci.yml` runs on every push/PR: build, `gofmt` check, `go vet`, `golangci-lint`, race-enabled tests, coverage gates (`scripts/coverage-gate.sh`: 90% aggregate, 85% per `internal/` package, 75% for the root package), `govulncheck`, and a fuzz smoke pass on Linux; race-enabled tests on macOS; tests on Windows (without real capture, since CI runners can't have Npcap); and the release's static-libpcap Linux build, so a break there shows up before a tag does.
 - `.github/workflows/release.yml` runs on any `vX.Y.Z` tag push: builds native binaries for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, and windows/amd64, and publishes them as a GitHub Release with a `SHA256SUMS` file.
-- `.github/dependabot.yml` opens weekly update PRs for Go modules and the Actions the workflows use.
+- Renovate (`renovate.json`, extending the shared policy) opens update PRs for Go modules and the Actions the workflows use, a week after a release, and merges minor and patch ones once CI passes.
 
 ## License
 
