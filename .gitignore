@@ -4,3 +4,6 @@ coverage.out
 /tcpview-demo
 *.cast
 coverage.html
+
+# Worktrees of this repository (git worktree add .worktrees/<name>).
+.worktrees/
