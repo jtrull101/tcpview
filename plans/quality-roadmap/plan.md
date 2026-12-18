@@ -4,7 +4,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 
 - [ ] Verify private exports, installer failure on missing checksums and payload retention controls.
 - [x] Scope rewind to the current capture process and verify overlapping sessions and keyboard exit.
-- [ ] Protect concurrent active files during retention and verify indexed historical reads.
+- [ ] Verify indexed historical reads and cross-platform retention under live load.
 - [x] Separate steady-state ingestion from rendering and disk writes. Count rejected evictions and failed writes.
 - [ ] Measure kernel drops and remote capture gaps independently of archive losses.
 - [ ] Verify bounded remote discovery, reconnect recovery and visible gaps against real SSH and tcpdump.

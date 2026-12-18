@@ -12,6 +12,19 @@
     "notes": "Keyboard exit drains queued frames and shares the initial read with the UI."
   },
   {
+    "id": "capture-lifecycle",
+    "title": "Protect pending opens and active capture history",
+    "status": "done",
+    "plan": "plans/capture-lifecycle/plan.md",
+    "tests": [
+      "internal/ui/pipeline_test.go",
+      "internal/store/archive_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Linux checks and 52 mutations passed. Windows and macOS store tests cross-compiled."
+  },
+  {
     "id": "capture-pipeline",
     "title": "Separate live ingestion and archive writing, report capture health",
     "status": "done",
@@ -72,6 +85,6 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Concurrent synthetic sessions passed. Directory retention is shared. No previous-session picker."
+    "notes": "Shared cap protects active segments. Rewind uses session-specific byte boundaries."
   }
 ]

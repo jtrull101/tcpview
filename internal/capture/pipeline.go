@@ -109,7 +109,6 @@ func (s Progress) Loss() error {
 // Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.
 func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]store.Packet, error) {
 	p.commit.Lock()
-	defer p.commit.Unlock()
 	p.mu.Lock()
 	recent := p.ring.Range(from, to)
 	for _, frame := range p.pending {
@@ -118,6 +117,8 @@ func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]st
 		}
 	}
 	p.mu.Unlock()
-	archived, err := reader.Range(from, to)
+	read := reader.Snapshot()
+	p.commit.Unlock()
+	archived, err := read(from, to)
 	return append(archived, recent...), err
 }

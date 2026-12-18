@@ -41,6 +41,7 @@ type SourceOpener func(ifaceName string) (capture.Source, error)
 
 // Model is tcpview's root Bubble Tea model.
 type Model struct {
+	opens      *openGroup
 	firstFrame tea.Cmd
 	state      viewState
 	ifaces     []capture.Interface
@@ -149,6 +150,7 @@ func newTable() table.Model {
 // user selects one, via open.
 func NewModel(ifaces []capture.Interface, open SourceOpener) Model {
 	return Model{
+		opens:     newOpenGroup(),
 		state:     viewPickInterface,
 		ifaces:    ifaces,
 		open:      open,
@@ -163,6 +165,7 @@ func NewModel(ifaces []capture.Interface, open SourceOpener) Model {
 // no local interface list to choose from (and so no tab switching).
 func NewModelWithSource(label string, source capture.Source) Model {
 	return Model{
+		opens:      newOpenGroup(),
 		state:      viewLiveTail,
 		label:      label,
 		source:     source,
@@ -282,12 +285,14 @@ type packetMsg store.Packet
 type packetsClosedMsg struct{}
 type sourceErrMsg struct{ err error }
 type sourceOpenedMsg struct {
+	prior  error
 	source capture.Source
 	gen    int
 }
 type openErrMsg struct {
-	err error
-	gen int
+	prior error
+	err   error
+	gen   int
 }
 
 // archiveWindowMsg carries the archive's contents for the rewind window
@@ -372,13 +377,61 @@ func waitForSourceErr(source capture.Source) tea.Cmd {
 	}
 }
 
-func openSource(open SourceOpener, iface string, gen int) tea.Cmd {
+// openGroup owns successful results until Update accepts them or the UI quits.
+type openGroup struct {
+	mu      sync.Mutex
+	pending map[int]capture.Source
+}
+
+// newOpenGroup gives each model its own pending handles.
+func newOpenGroup() *openGroup { return &openGroup{pending: make(map[int]capture.Source)} }
+
+// stop retires pending opens without holding the lock across blocking closes.
+func (g *openGroup) stop() error {
+	g.mu.Lock()
+	pending := g.pending
+	g.pending = nil
+	g.mu.Unlock()
+	var err error
+	for _, src := range pending {
+		err = errors.Join(err, src.Close())
+	}
+	return err
+}
+
+// claim transfers ownership to the UI unless shutdown already took it.
+func (g *openGroup) claim(gen int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.pending, gen)
+	return g.pending != nil
+}
+
+// openSource checks for shutdown on both sides of the blocking open.
+func (g *openGroup) openSource(open SourceOpener, iface string, gen int, finish func() error) tea.Cmd {
 	return func() tea.Msg {
+		var prior error
+		if finish != nil {
+			prior = finish()
+		}
+		g.mu.Lock()
+		stopped := g.pending == nil
+		g.mu.Unlock()
+		if stopped {
+			return nil
+		}
 		src, err := open(iface)
 		if err != nil {
-			return openErrMsg{err: err, gen: gen}
+			return openErrMsg{err: err, gen: gen, prior: prior}
 		}
-		return sourceOpenedMsg{source: src, gen: gen}
+		g.mu.Lock()
+		if g.pending == nil {
+			g.mu.Unlock()
+			return closeSource(src)()
+		}
+		g.pending[gen] = src
+		g.mu.Unlock()
+		return sourceOpenedMsg{source: src, gen: gen, prior: prior}
 	}
 }
 
@@ -453,14 +506,7 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 	m.rewindMoved()
 	m.dirty = false
 	m.openGen++
-	gen := m.openGen
-	open := openSource(m.open, name, gen)
-	return func() tea.Msg {
-		if err := finish(); err != nil {
-			return openErrMsg{err: err, gen: gen}
-		}
-		return open()
-	}
+	return m.opens.openSource(m.open, name, m.openGen, finish)
 }
 
 // startPipeline binds the current source's ring and optional archive.
@@ -519,6 +565,7 @@ func (m Model) ShutdownError() error {
 
 // quit detaches the source before flushing so outstanding reads cannot refill the ring.
 func (m Model) quit() (tea.Model, tea.Cmd) {
+	m.shutdownErr = errors.Join(m.shutdownErr, m.opens.stop())
 	m.err = m.drain()
 	m.shutdownErr = errors.Join(m.shutdownErr, m.err)
 	if m.archive != nil {
@@ -549,9 +596,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.Update(msg.msg)
 
 	case sourceOpenedMsg:
+		if !m.opens.claim(msg.gen) {
+			return m, nil
+		}
 		if msg.gen != m.openGen {
 			return m, closeSource(msg.source) // superseded by a later switch
 		}
+		m.shutdownErr = errors.Join(m.shutdownErr, msg.prior)
 		m.finishSwitch = nil
 		m.source = msg.source
 		m.firstFrame = sync.OnceValue(waitForPacket(msg.source))
@@ -571,6 +622,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen != m.openGen {
 			return m, nil
 		}
+		m.shutdownErr = errors.Join(m.shutdownErr, msg.prior)
 		m.finishSwitch = nil
 		m.err = msg.err
 		m.status = ""
@@ -714,7 +766,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			name := m.ifaces[m.cursor].Name
 			m.label = m.ifaceLabel(m.ifaces[m.cursor].DisplayName())
 			m.openGen++
-			return m, openSource(m.open, name, m.openGen)
+			return m, m.opens.openSource(m.open, name, m.openGen, nil)
 		}
 		return m, nil
 	}
@@ -983,6 +1035,9 @@ func (m Model) viewLiveTail() string {
 	b.WriteString("\n\n")
 	if reason := m.exportBlockReason(); reason != "" {
 		fmt.Fprintln(&b, reason)
+	}
+	if m.shutdownErr != nil {
+		fmt.Fprintf(&b, "prior capture: %v\n", m.shutdownErr)
 	}
 	b.WriteString(m.timeline.view())
 	b.WriteString(m.filterBar.view())

@@ -199,7 +199,7 @@ With archiving enabled, **pending** includes the in-flight write and up to 1,024
 
 ### Rewind archive flags
 
-Each run has a unique capture ID. Rewind covers interfaces visited in the current run only. Previous sessions share the disk cap and remain eligible for eviction. Use separate archive directories for concurrent captures that need independent retention.
+Each run has a unique capture ID. Rewind covers interfaces visited in the current run only. The disk cap is shared. Retention skips open segments, so simultaneous captures can temporarily exceed the cap until segments close and another write triggers cleanup. Use separate archive directories for concurrent captures that need independent retention.
 
 With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets, including raw frames hidden by display filters. A failed shutdown write returns a nonzero exit status. Use `-no-archive` to keep capture history in memory only.
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -150,6 +151,9 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	if err != nil {
 		return fmt.Errorf("store: rotate archive: %w", err)
 	}
+	if err := pinSegment(f); err != nil {
+		return errors.Join(err, f.Close())
+	}
 	a.cur = f
 	a.curBuf = bufio.NewWriter(f)
 	a.curOpenedAt = time.Now()
@@ -185,7 +189,11 @@ func (a *Archive) enforceTotalCapLocked() error {
 		if f.path == curPath {
 			continue
 		}
-		if err := os.Remove(f.path); err != nil && !os.IsNotExist(err) {
+		err := evictSegment(f.path)
+		if errors.Is(err, segmentBusy) {
+			continue
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("store: evict archive file %s: %w", f.path, err)
 		}
 		total -= f.size
@@ -200,7 +208,14 @@ type archiveFileInfo struct {
 }
 
 func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
-	return listArchiveFiles(a.opts.Dir)
+	files, err := listArchiveFiles(a.opts.Dir)
+	// Windows directory metadata can lag writes until the file handle closes.
+	for i, f := range files {
+		if a.cur != nil && f.path == a.cur.Name() {
+			files[i].size = max(f.size, a.curBytes)
+		}
+	}
+	return files, err
 }
 
 func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
@@ -217,9 +232,9 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), archivePrefix) || !strings.HasSuffix(e.Name(), archiveSuffix) {
 			continue
 		}
-		info, err := e.Info()
+		info, err := os.Lstat(filepath.Join(dir, e.Name()))
 		if err != nil {
-			continue // file vanished between ReadDir and Info - fine to skip
+			continue // file vanished between ReadDir and Lstat - fine to skip
 		}
 		out = append(out, archiveFileInfo{path: filepath.Join(dir, e.Name()), name: e.Name(), size: info.Size()})
 	}
@@ -300,14 +315,25 @@ func (e *CorruptLinesError) Error() string {
 // decode, together with a *CorruptLinesError. Any other error means the
 // query itself failed and the packets are nil.
 func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
-	files, err := listArchiveFiles(r.dir)
-	if err != nil {
-		return nil, err
-	}
+	return r.Snapshot()(from, to)
+}
 
+// Snapshot captures file lengths before releasing the writer. Decoding happens later.
+func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) {
+	files, err := listArchiveFiles(r.dir)
 	files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
-		return !strings.HasSuffix(f.name, r.session.suffix+archiveSuffix)
+		return !strings.HasSuffix(strings.TrimSuffix(f.name, archiveSuffix), r.session.suffix)
 	})
+	return func(from, to time.Time) ([]Packet, error) {
+		if err != nil {
+			return nil, err
+		}
+		return readWindow(files, from, to)
+	}
+}
+
+// readWindow decodes only the byte ranges committed at the snapshot boundary.
+func readWindow(files []archiveFileInfo, from, to time.Time) ([]Packet, error) {
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
@@ -315,12 +341,13 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 		if ok && start.After(to) {
 			break
 		}
-		if i+1 < len(files) {
+		// The next file only bounds this segment within the same session.
+		if i+1 < len(files) && segmentSession(f.name) == segmentSession(files[i+1].name) {
 			if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.Before(from) {
 				continue
 			}
 		}
-		pkts, skipped, err := readArchiveFile(f.path)
+		pkts, skipped, err := readSegment(f.path, f.size)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue // evicted by the writer between listing and reading
@@ -341,6 +368,13 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 	return out, nil
 }
 
+// segmentSession extracts the optional capture identifier from a segment name.
+func segmentSession(name string) string {
+	_, id, _ := strings.Cut(strings.TrimPrefix(name, archivePrefix), "-")
+	return id
+}
+
+// parseArchiveFileStart handles legacy and session-qualified segment timestamps.
 func parseArchiveFileStart(name string) (time.Time, bool) {
 	trimmed := strings.TrimSuffix(strings.TrimPrefix(name, archivePrefix), archiveSuffix)
 	stamp, _, _ := strings.Cut(trimmed, "-")
@@ -351,16 +385,16 @@ func parseArchiveFileStart(name string) (time.Time, bool) {
 	return t, true
 }
 
-// readArchiveFile decodes every line of the archive file at path,
+// readSegment decodes every line of the archive file at path,
 // skipping (and counting) lines that aren't a valid Packet.
-func readArchiveFile(path string) (pkts []Packet, skipped int, err error) {
+func readSegment(path string, size int64) (pkts []Packet, skipped int, err error) {
 	f, err := os.Open(path) //nolint:gosec // G304: path comes from listing the archive directory, not from user input
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }() // read-only handle; a close error here is inconsequential
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, size))
 	scanner.Buffer(make([]byte, 64*1024), 16<<20) // allow for large payload packets
 	for scanner.Scan() {
 		line := scanner.Bytes()

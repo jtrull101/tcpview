@@ -1,0 +1,11 @@
+# Capture lifecycle
+
+Keep capture handles owned through asynchronous switches and preserve write diagnostics through exit.
+
+- [x] Reproduce quit before, during and after open and a failed drain during a switch.
+- [x] Close abandoned handles and separate drain errors from open errors.
+- [x] Reproduce cross-session segment eviction and incorrect time pruning.
+- [x] Verify concurrent session isolation and deferred reads bounded to snapshot lengths.
+- [x] Verify unit, integration, success, error, stress, injected faults, load and mutation coverage.
+
+Open question is how best to present partial history in a past-session picker.

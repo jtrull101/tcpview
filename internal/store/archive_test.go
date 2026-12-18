@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -841,3 +842,122 @@ func TestSessionRetention(t *testing.T) {
 		}
 	}
 }
+
+// TestActiveSessionRetention verifies a competing writer cannot unlink another session's open file.
+func TestActiveSessionRetention(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	first := NewArchiveSession()
+	open := func(session ArchiveSession) *Archive {
+		a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1 << 20, MaxTotalBytes: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := a.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return a
+	}
+	a, b := open(first), open(NewArchiveSession())
+	for i, w := range []*Archive{a, b, a} {
+		if err := w.Write(archivePacket(start.Add(time.Duration(i)*time.Second), "active")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := first.Reader(dir).Range(start, start.Add(time.Minute))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("active session returned %d of 2: %v", len(got), err)
+	}
+}
+
+// TestDirectoryRangeOverlappingSessions covers a second session starting inside a longer segment.
+func TestDirectoryRangeOverlappingSessions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	for _, offsets := range [][]int{{0, 100}, {10}} {
+		a, err := NewArchive(ArchiveOptions{Dir: dir, Session: NewArchiveSession()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, offset := range offsets {
+			if err := a.Write(archivePacket(start.Add(time.Duration(offset)*time.Second), "frame")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := NewArchiveReader(dir).Range(start.Add(90*time.Second), start.Add(100*time.Second))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("overlap returned %d of 1: %v", len(got), err)
+	}
+}
+
+// TestLaggingDirectorySize simulates Windows returning stale size metadata for the open segment.
+func TestLaggingDirectorySize(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	start := time.Unix(1700000000, 0)
+	writeArchiveFile(t, dir, start, "x")
+	if err := a.Write(archivePacket(start.Add(time.Second), "current")); err != nil {
+		t.Fatal(err)
+	}
+	const logicalSize = 4096
+	a.curBytes = logicalSize
+	total, err := a.TotalBytes()
+	if err != nil || total != logicalSize+int64(len("x\n")) {
+		t.Fatalf("logical total %d: %v", total, err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	total, err = a.TotalBytes()
+	if err != nil || total >= logicalSize {
+		t.Fatalf("closed size %d: %v", total, err)
+	}
+}
+
+// TestArchiveReadBoundary checks a deferred historical read does not absorb later appends.
+func TestArchiveReadBoundary(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	base := time.Unix(1700000000, 0)
+	if err := a.Write(archivePacket(base, "before")); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewArchiveReader(dir)
+	read := reader.Snapshot()
+	if err := a.Write(archivePacket(base.Add(time.Second), "after")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := read(base, base.Add(time.Minute))
+	if err != nil || len(got) != 1 || got[0].Summary != "before" {
+		t.Fatalf("historical read crossed snapshot boundary: %d frames, %v", len(got), err)
+	}
+}
+
+// readArchiveFile reads a whole fixture without an earlier directory snapshot.
+func readArchiveFile(path string) ([]Packet, int, error) { return readSegment(path, math.MaxInt64) }

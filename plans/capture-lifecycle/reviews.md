@@ -1,0 +1,11 @@
+# Draft PR 27 review log
+
+Base cc189b0b7124ed53b8055388efe2774b124ff432. The first head was 4eb7f1376bc2995a4defa2a1458bf6920f47fd35.
+
+| Pass | Scope | Evidence and result |
+| --- | --- | --- |
+| 1 | Source ownership and shutdown | Findings. Quit leaked pending opens in all three interleavings. A failed drain prevented switching. Window held the commit lock through decoding. The lifecycle tests reproduce the two exit issues and the archive boundary test verifies fixed-length reads. |
+| 2 | Archive retention | Findings. With two active writers the first reader returned zero of two frames. The directory reader also missed a frame when a second session started inside the first. |
+| 3 | Installer compatibility | Clean after verification. The tag workflow predates checksums, but the GitHub release API confirms v0.1.0 publishes SHA256SUMS. Keep the documented pin. |
+
+The corrective revision resets the streak. No merge requested.

@@ -145,3 +145,66 @@ func TestInitialCaptureTickOwnership(t *testing.T) {
 		})
 	}
 }
+
+// TestQuitPendingSwitch verifies ownership before, during and after the asynchronous open.
+func TestQuitPendingSwitch(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"before", "during", "after"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			m, _ := liveOn(t, 2)
+			started, release := make(chan struct{}), make(chan struct{})
+			src := newFakeSource()
+			m.open = func(string) (capture.Source, error) { close(started); <-release; return src, nil }
+			m, open := update(t, m, keyMsg("tab"))
+			switch phase {
+			case "before":
+				m, _ = update(t, m, keyMsg("q"))
+				close(release)
+				if open() != nil {
+					t.Error("opened after exit")
+				}
+				select {
+				case <-started:
+					t.Error("opener ran after exit")
+				default:
+				}
+				return
+			case "during":
+				done := make(chan struct{})
+				go func() { defer close(done); open() }()
+				<-started
+				m, _ = update(t, m, keyMsg("ctrl+c"))
+				close(release)
+				<-done
+			case "after":
+				close(release)
+				msg := open()
+				m, _ = update(t, m, keyMsg("q"))
+				m, _ = update(t, m, msg)
+			}
+			if !src.closed || m.source != nil {
+				t.Fatal("abandoned capture still open")
+			}
+		})
+	}
+}
+
+// TestSwitchDrainFailure keeps the next source usable and reports prior retention loss at exit.
+func TestSwitchDrainFailure(t *testing.T) {
+	t.Parallel()
+	m, r := liveOn(t, 2)
+	loss := errors.New("archive queue overflow")
+	m.finishSwitch = func() error { return loss }
+	m = press(t, m, "tab")
+	if len(r.names) != 2 || m.source == nil {
+		t.Error("failed drain prevented new capture")
+	}
+	if !strings.Contains(m.View(), loss.Error()) {
+		t.Error("missing loss warning")
+	}
+	m, _ = update(t, m, keyMsg("q"))
+	if !errors.Is(m.ShutdownError(), loss) {
+		t.Fatal("lost shutdown failure")
+	}
+}

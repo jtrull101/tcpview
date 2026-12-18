@@ -6,4 +6,4 @@ Keep each process's rewind independent even when host, interface and timestamps 
 - [x] Add a unique archive suffix and scope the reader before time pruning.
 - [x] Verify concurrent writes and subsequent readback, overlapping timestamps, legacy files, unrelated corruption, rotation and cap accounting.
 
-A historical session picker and active-writer protection under cross-process retention pressure remain open.
+Active segments are protected by the capture lifecycle change. A historical session picker remains open.
