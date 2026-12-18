@@ -72,20 +72,20 @@ sha256() {
 	fi
 }
 
-# Releases publish SHA256SUMS alongside the binaries; refuse to install
-# anything that doesn't match it. Releases older than that file just
-# get a warning.
-if curl -fsSL "https://github.com/${REPO}/releases/download/${VERSION}/SHA256SUMS" -o "${TMPDIR}/SHA256SUMS" 2>/dev/null; then
-	WANT="$(grep " ${ASSET}\$" "${TMPDIR}/SHA256SUMS" | cut -d' ' -f1)"
-	GOT="$(sha256 "${TMPDIR}/${ASSET}")"
-	if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
-		echo "tcpview: checksum mismatch for ${ASSET} (expected ${WANT:-nothing listed}, got ${GOT}) - not installing" >&2
-		exit 1
-	fi
-	echo "tcpview: checksum verified"
-else
-	echo "tcpview: warning - ${VERSION} publishes no SHA256SUMS, skipping checksum verification" >&2
+# Even a partial download can contain a matching line. Require curl to finish.
+if ! curl -fsSL "https://github.com/${REPO}/releases/download/${VERSION}/SHA256SUMS" -o "${TMPDIR}/SHA256SUMS"; then
+	echo "tcpview: cannot download SHA256SUMS for ${VERSION} - not installing" >&2
+	exit 1
 fi
+
+# Compare literal names. Release tags and extensions contain dots.
+WANT="$(awk -v asset="$ASSET" 'NF == 2 && $2 == asset { print $1 }' "${TMPDIR}/SHA256SUMS")"
+GOT="$(sha256 "${TMPDIR}/${ASSET}")"
+if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
+	echo "tcpview: expected one matching checksum for ${ASSET} - not installing" >&2
+	exit 1
+fi
+echo "tcpview: checksum verified"
 
 tar -xzf "${TMPDIR}/${ASSET}" -C "$TMPDIR"
 
