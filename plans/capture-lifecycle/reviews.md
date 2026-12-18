@@ -36,3 +36,20 @@ The picker correction resets the count.
 | 10 | Rewind export | Clean. The guard blocks pending, corrupt and failed reads before file creation. |
 
 The segment identity correction resets the count.
+
+## Head 02512c5459c214eefc35755e53fe9bedb0b0fd73
+
+All ten delegated static reviews are against base cc189b0b7124ed53b8055388efe2774b124ff432. Local regression checks corroborate the findings. Hosted checks are independent.
+
+| Pass | Scope | Evidence | Result |
+| --- | --- | --- | --- |
+| 1 | Unix lock ownership | TestSegmentPinRace exercises missing and replaced entries after lock acquisition. | Clean |
+| 2 | CI security | Go 1.27.5 across jobs and release, lint 2.15.0, enforced scanners. | Clean |
+| 3 | Pending open ownership | TestQuitPendingSwitch covers all three shutdown interleavings. | Clean |
+| 4 | Session isolation | Filtering precedes time pruning, which compares segment IDs. | Clean |
+| 5 | Installer failure | Five invalid manifest cases preserve the original binary. | Clean |
+| 6 | First packet and quit | Memoized first read and single consumer pass handoff and repeated exit tests. | Clean |
+| 7 | Rewind consistency | TestArchiveReadBoundary checks byte limits while the writer resumes. | Clean |
+| 8 | Export creation | Exclusive creation, mode 0600 and close errors checked. Windows ACLs unverified. | Clean |
+| 9 | Retention | TestLaggingDirectorySize checks open and closed file totals. Busy segments do not reduce totals. | Clean |
+| 10 | Superseded drain | TestRepeatedPickerSubmit verifies prior loss reaches exit. | Clean |

@@ -45,16 +45,23 @@ func TestHelperProcess(t *testing.T) {
 	mode, args := args[1], args[2:]
 
 	switch mode {
-	case "cat": // cat FILE: stream a file to stdout, like tcpdump -w -
+	case "cat", "stream": // cat FILE: stream a file to stdout, like tcpdump -w -
 		f, err := os.Open(args[0])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		_, _ = io.Copy(os.Stdout, f)
+		if mode == "stream" {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+		}
 		os.Exit(0)
 	case "fail": // exit 1 without output
 		os.Exit(1)
+	case "blocked-list":
+		fmt.Fprintln(os.Stdout, "1.partial")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	case "hang": // never exit on its own, like a stalled SSH session
 		time.Sleep(time.Hour)
 		os.Exit(0)

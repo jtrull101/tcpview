@@ -100,8 +100,8 @@ func run(args []string, stderr *os.File) int {
 		explicit,
 		cfg,
 	)
-	if !ac.disabled && ac.capGiB <= 0 {
-		fmt.Fprintln(stderr, "tcpview: archive cap (-archive-cap-gib, or archive_cap_gib in the config file) must be positive, or use -no-archive to disable it")
+	if !ac.disabled && !ac.validCap() {
+		fmt.Fprintln(stderr, "tcpview: archive cap (-archive-cap-gib, or archive_cap_gib in the config file) must be at least 1 byte and less than 8 EiB, or use -no-archive to disable it")
 		return 2
 	}
 
@@ -117,6 +117,15 @@ type archiveConfig struct {
 	disabled bool
 	dir      string
 	capGiB   float64
+}
+
+const bytesPerGiB = 1 << 30
+
+// validCap rejects nonfinite values and caps that truncate to zero or overflow signed byte counts.
+func (ac archiveConfig) validCap() bool {
+	const byteLimit = 1 << 63
+	bytes := ac.capGiB * bytesPerGiB
+	return bytes >= 1 && bytes < byteLimit
 }
 
 func defaultArchiveDir() string {
@@ -137,7 +146,7 @@ func setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error
 	a, err := newArchiveFn(store.ArchiveOptions{
 		Session:       session,
 		Dir:           ac.dir,
-		MaxTotalBytes: int64(ac.capGiB * (1 << 30)),
+		MaxTotalBytes: int64(ac.capGiB * bytesPerGiB),
 	})
 	if err != nil {
 		return nil, nil, err

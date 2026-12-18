@@ -961,3 +961,73 @@ func TestArchiveReadBoundary(t *testing.T) {
 
 // readArchiveFile reads a whole fixture without an earlier directory snapshot.
 func readArchiveFile(path string) ([]Packet, int, error) { return readSegment(path, math.MaxInt64) }
+
+// TestArchiveBatch verifies that rotation and invalid records cannot hide adjacent valid frames.
+func TestArchiveBatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		segment int64
+	}{
+		{"one segment", 1 << 20}, {"rotate every packet", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileBytes: tc.segment})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			start := time.Unix(1700000000, 0)
+			bad := archivePacket(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), "bad")
+			packets := []Packet{archivePacket(start, "first"), bad, bad, archivePacket(start.Add(time.Second), "last")}
+			if failed, err := a.WriteBatch(packets); failed != 2 || err == nil {
+				t.Fatalf("failed=%d err=%v", failed, err)
+			}
+			got, err := NewArchiveReader(dir).Range(start, start.Add(time.Second))
+			if err != nil || len(got) != 2 || got[0].Summary != "first" || got[1].Summary != "last" {
+				t.Fatalf("records %v err %v", got, err)
+			}
+		})
+	}
+}
+
+// TestBatchStorageFaults checks that a flush, rotation or directory failure prevents acknowledgment.
+func TestBatchStorageFaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		inject func(*testing.T, *Archive)
+	}{
+		{"flush", func(t *testing.T, a *Archive) {
+			if err := a.cur.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"rotation close", func(t *testing.T, a *Archive) {
+			a.curBytes = a.opts.MaxFileBytes
+			if err := a.cur.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"directory scan", func(t *testing.T, a *Archive) { a.opts.Dir = a.cur.Name() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			p := archivePacket(time.Unix(1700000000, 0), "frame")
+			if err := a.Write(p); err != nil {
+				t.Fatal(err)
+			}
+			tc.inject(t, a)
+			if n, err := a.WriteBatch([]Packet{p}); n != 1 || err == nil {
+				t.Fatalf("failed %d err %v", n, err)
+			}
+		})
+	}
+}

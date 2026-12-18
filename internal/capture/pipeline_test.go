@@ -31,23 +31,36 @@ func TestPipelineBackpressure(t *testing.T) {
 			fault := errors.New("disk full")
 			var written []int
 			ring := store.NewRing(1, 0)
-			p := NewPipeline(ring, func(frame store.Packet) error {
-				if frame.Length == 0 {
-					close(entered)
-					<-release
-					if tc.fail {
-						return fault
+			p := NewPipeline(ring, func(batch []store.Packet) (uint64, error) {
+				for _, frame := range batch {
+					if frame.Length == 0 {
+						close(entered)
+						<-release
+						if tc.fail {
+							return 1, fault
+						}
 					}
+					written = append(written, frame.Length)
 				}
-				written = append(written, frame.Length)
-				return nil
+				return 0, nil
 			})
+			if cap(p.queue) != 50_000 {
+				t.Fatalf("archive queue capacity %d", cap(p.queue))
+			}
 			frames := make(chan store.Packet)
 			done := make(chan struct{})
 			go func() { defer close(done); p.Run(frames) }()
 			frames <- pipelineFrame(0)
 			frames <- pipelineFrame(1)
-			<-entered
+			const startBudget = 2 * time.Second
+			select {
+			case <-entered:
+			case <-time.After(startBudget):
+				close(frames)
+				close(release)
+				<-done
+				t.Fatal("first eviction never reached archive writer")
+			}
 			const accepted = ArchiveQueueCapacity + 1
 			total := accepted + tc.overflow + 1
 			for i := 2; i < total; i++ {
@@ -93,14 +106,14 @@ func TestPipelineWindow(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	p := NewPipeline(store.NewRing(1, 0), a.Write)
+	p := NewPipeline(store.NewRing(1, 0), a.WriteBatch)
 	for i := range 6 {
 		p.accept(pipelineFrame(i))
 	}
 	if p.Progress().Pending != 5 {
 		t.Fatal("pending count")
 	}
-	p.persist(<-p.queue)
+	p.persist([]store.Packet{<-p.queue})
 	for _, tc := range []struct {
 		lo, hi int
 		want   []int
@@ -182,7 +195,7 @@ func BenchmarkPipelineArchive(b *testing.B) {
 			frames <- frame
 		}
 		close(frames)
-		pipeline := NewPipeline(ring, a.Write)
+		pipeline := NewPipeline(ring, a.WriteBatch)
 		pipeline.Run(frames)
 		stats := pipeline.Progress()
 		if stats.Received != ArchiveQueueCapacity || stats.Loss() != nil || stats.Pending != 0 {
@@ -190,4 +203,45 @@ func BenchmarkPipelineArchive(b *testing.B) {
 		}
 	}
 	b.ReportMetric(float64(b.N)*ArchiveQueueCapacity/b.Elapsed().Seconds(), "frames/s")
+}
+
+// TestCumulativeBatchFailures counts all lost records across multiple partial commits.
+func TestCumulativeBatchFailures(t *testing.T) {
+	t.Parallel()
+	fault := errors.New("write failed")
+	p := NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) { return uint64(len(batch)) - 1, fault })
+	for i := range 8 {
+		p.accept(pipelineFrame(i))
+	}
+	for _, size := range []int{3, 4} {
+		if len(p.queue) < size {
+			t.Fatalf("insufficient queued evictions: %d", len(p.queue))
+		}
+		batch := make([]store.Packet, size)
+		for i := range batch {
+			batch[i] = <-p.queue
+		}
+		p.persist(batch)
+	}
+	if stats := p.Progress(); stats.Failed != 5 || stats.Pending != 0 || !errors.Is(stats.LastError, fault) {
+		t.Fatalf("partial commits: %+v", stats)
+	}
+}
+
+// TestPendingPayloadBudget verifies the inclusive byte limit and recovery after a drain.
+func TestPendingPayloadBudget(t *testing.T) {
+	t.Parallel()
+	const budget = 64 << 20
+	p := NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) { return 0, nil })
+	for _, size := range []int{budget - 1, 1, 1, 1} {
+		p.accept(store.Packet{Raw: make([]byte, size)})
+	}
+	if stats := p.Progress(); stats.Pending != 2 || stats.Dropped != 1 || p.pendingBytes != budget {
+		t.Fatalf("byte boundary: %+v", stats)
+	}
+	p.persist([]store.Packet{<-p.queue, <-p.queue})
+	p.accept(store.Packet{})
+	if stats := p.Progress(); stats.Pending != 1 || stats.Dropped != 1 || p.pendingBytes != 1 {
+		t.Fatalf("after drain: %+v", stats)
+	}
 }

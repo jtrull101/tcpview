@@ -231,3 +231,72 @@ func TestRepeatedPickerSubmit(t *testing.T) {
 		t.Fatalf("late command reopened capture: %T", msg)
 	}
 }
+
+// reportingSource models a local source that can temporarily lose access to statistics.
+type reportingSource struct {
+	*fakeSource
+	available bool
+}
+
+// CaptureDrops returns synthetic source loss independently of the archive.
+func (s *reportingSource) CaptureDrops() (int, int, bool) { return 7, 3, s.available }
+
+// TestCaptureDropDisplay distinguishes unavailable statistics from reported kernel loss.
+func TestCaptureDropDisplay(t *testing.T) {
+	t.Parallel()
+	src := &reportingSource{fakeSource: newFakeSource()}
+	m := NewModelWithSource("eth0", src)
+	for _, available := range []bool{false, true, false, true} {
+		src.available = available
+		m, _ = update(t, m, tickMsg(time.Now()))
+		want := "source drops unavailable"
+		if available {
+			want = "kernel drops 7 | interface drops 3"
+		}
+		if !strings.Contains(m.View(), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	remote := NewModelWithSource("host (eth0)", newFakeSource())
+	remote, _ = update(t, remote, tickMsg(time.Now()))
+	if !strings.Contains(remote.View(), "source drops unavailable") {
+		t.Error("unsupported source must distinguish missing stats from zero")
+	}
+}
+
+// remoteStreamSource exposes session transitions without generating source errors.
+type remoteStreamSource struct {
+	*fakeSource
+	streaming bool
+	gaps      uint64
+}
+
+// StreamStatus returns the current synthetic stream state.
+func (s *remoteStreamSource) StreamStatus() (bool, uint64) { return s.streaming, s.gaps }
+
+// TestRemoteStreamStatus keeps gaps visible after recovery, including a clean EOF.
+func TestRemoteStreamStatus(t *testing.T) {
+	t.Parallel()
+	src := &remoteStreamSource{fakeSource: newFakeSource()}
+	m := NewModelWithSource("host (eth0)", src)
+	if !strings.Contains(m.View(), "connecting | stream gaps 0") {
+		t.Error("missing connection state before first tick")
+	}
+	for _, tc := range []struct {
+		active bool
+		gaps   uint64
+		want   string
+	}{
+		{false, 0, "connecting | stream gaps 0"},
+		{true, 0, "capturing | stream gaps 0"},
+		{false, 1, "reconnecting | stream gaps 1"},
+		{true, 1, "capturing | stream gaps 1"},
+		{false, 2, "reconnecting | stream gaps 2"},
+	} {
+		src.streaming, src.gaps = tc.active, tc.gaps
+		m, _ = update(t, m, tickMsg(time.Now()))
+		if !strings.Contains(m.View(), tc.want) || !strings.Contains(m.View(), "source drops unavailable") {
+			t.Errorf("missing %q or unavailable drops", tc.want)
+		}
+	}
+}

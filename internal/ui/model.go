@@ -41,11 +41,13 @@ type SourceOpener func(ifaceName string) (capture.Source, error)
 
 // Model is tcpview's root Bubble Tea model.
 type Model struct {
-	opens      *openGroup
-	firstFrame tea.Cmd
-	state      viewState
-	ifaces     []capture.Interface
-	cursor     int
+	dropStatus   string
+	streamStatus string
+	opens        *openGroup
+	firstFrame   tea.Cmd
+	state        viewState
+	ifaces       []capture.Interface
+	cursor       int
 
 	label                  string // interface name, or a remote host label
 	host                   string // remote host being captured on, "" for local capture
@@ -164,7 +166,7 @@ func NewModel(ifaces []capture.Interface, open SourceOpener) Model {
 // already-open source immediately - used for remote capture, where there's
 // no local interface list to choose from (and so no tab switching).
 func NewModelWithSource(label string, source capture.Source) Model {
-	return Model{
+	m := Model{
 		opens:      newOpenGroup(),
 		state:      viewLiveTail,
 		label:      label,
@@ -175,6 +177,8 @@ func NewModelWithSource(label string, source capture.Source) Model {
 		table:      newTable(),
 		filterBar:  newFilterBarState(),
 	}
+	m.refreshProgress()
+	return m
 }
 
 // SetRemoteHost marks the model as capturing on host over SSH: interface
@@ -500,6 +504,8 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 	m.pipeline = nil
 	m.progress = capture.Progress{}
 	m.received, m.sourceErrors = 0, 0
+	m.dropStatus = ""
+	m.streamStatus = ""
 	m.stopped = false
 	m.ring = store.NewRing(ringCapacity, 0)
 	m.timeline.jumpToLive()
@@ -511,9 +517,9 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 
 // startPipeline binds the current source's ring and optional archive.
 func (m *Model) startPipeline() {
-	var write func(store.Packet) error
+	var write func([]store.Packet) (uint64, error)
 	if m.archive != nil {
-		write = m.archive.Write
+		write = m.archive.WriteBatch
 	}
 	m.pipeline = capture.NewPipeline(m.ring, write)
 }
@@ -605,6 +611,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shutdownErr = errors.Join(m.shutdownErr, msg.prior)
 		m.finishSwitch = nil
 		m.source = msg.source
+		m.refreshProgress()
 		m.firstFrame = sync.OnceValue(waitForPacket(msg.source))
 		m.state = viewLiveTail
 		m.status = ""
@@ -700,6 +707,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // refreshProgress samples ingestion counters at render cadence, independently of disk.
 func (m *Model) refreshProgress() {
+	m.dropStatus = "source drops unavailable"
+	if reporter, ok := m.source.(capture.StreamReporter); ok {
+		streaming, gaps := reporter.StreamStatus()
+		state := "connecting"
+		if streaming {
+			state = "capturing"
+		} else if gaps != 0 {
+			state = "reconnecting"
+		}
+		m.streamStatus = fmt.Sprintf("%s | stream gaps %d", state, gaps)
+	}
+	if reporter, ok := m.source.(capture.DropReporter); ok {
+		if kernel, device, available := reporter.CaptureDrops(); available {
+			m.dropStatus = fmt.Sprintf("kernel drops %d | interface drops %d", kernel, device)
+		}
+	}
 	if m.pipeline == nil {
 		return
 	}
@@ -1021,8 +1044,11 @@ func (m Model) viewLiveTail() string {
 	if m.canSwitchInterface() {
 		current = fmt.Sprintf("%s [%d/%d, i to choose, tab to cycle]", m.label, m.cursor+1, len(m.ifaces))
 	}
-	fmt.Fprintf(&b, "tcpview - %s: %s  (%d packets shown)\n\n", modeLabel, current, len(m.table.Rows()))
+	fmt.Fprintf(&b, "tcpview - %s: %s  (%d packets shown)\n", modeLabel, current, len(m.table.Rows()))
 	state := "capturing"
+	if m.streamStatus != "" {
+		state = m.streamStatus
+	}
 	if m.stopped {
 		state = "stopped"
 	}
@@ -1030,7 +1056,7 @@ func (m Model) viewLiveTail() string {
 	if m.archive != nil {
 		fmt.Fprintf(&b, " | archive pending %d dropped %d failed %d", m.progress.Pending, m.progress.Dropped, m.progress.Failed)
 	}
-	b.WriteByte('\n')
+	fmt.Fprintf(&b, "\n%s\n", m.dropStatus)
 	b.WriteString(m.table.View())
 	b.WriteString("\n\n")
 	if reason := m.exportBlockReason(); reason != "" {

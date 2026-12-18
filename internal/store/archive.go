@@ -2,6 +2,7 @@ package store
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -92,6 +93,8 @@ type Archive struct {
 	curBuf      *bufio.Writer
 	curOpenedAt time.Time
 	curBytes    int64
+	line        bytes.Buffer
+	encoder     *json.Encoder
 }
 
 // NewArchive prepares (and creates, if needed) the archive directory. No
@@ -104,46 +107,74 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	if err := os.MkdirAll(opts.Dir, 0o750); err != nil {
 		return nil, fmt.Errorf("store: create archive dir: %w", err)
 	}
-	return &Archive{opts: opts}, nil
+	a := &Archive{opts: opts}
+	a.encoder = json.NewEncoder(&a.line)
+	return a, nil
 }
 
 // Write appends p to the current archive file, rotating first if needed
 // (first write ever, current file too old, or too large), then enforces
 // the total-size cap across the whole archive directory.
 func (a *Archive) Write(p Packet) error {
+	_, err := a.WriteBatch([]Packet{p})
+	return err
+}
+
+// WriteBatch flushes the segment and enforces directory retention before acknowledging the batch.
+// It returns the number of failed records and the last error, including a failed retention check.
+func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	var failed uint64
+	var last error
+	for _, p := range packets {
+		if err := a.appendLocked(p); err != nil {
+			failed++
+			last = err
+		}
+	}
+	if a.cur != nil {
+		if err := a.curBuf.Flush(); err != nil {
+			return uint64(len(packets)), errors.Join(last, fmt.Errorf("store: flush archive: %w", err))
+		}
+	}
+	if err := a.enforceTotalCapLocked(); err != nil {
+		return uint64(len(packets)), errors.Join(last, err)
+	}
+	return failed, last
+}
 
+// appendLocked buffers one JSON line under the archive writer lock.
+func (a *Archive) appendLocked(p Packet) error {
 	if a.cur == nil || time.Since(a.curOpenedAt) >= a.opts.MaxFileAge || a.curBytes >= a.opts.MaxFileBytes {
 		if err := a.rotateLocked(p.Time); err != nil {
 			return err
 		}
 	}
 
-	data, err := json.Marshal(p)
-	if err != nil {
+	a.line.Reset()
+	if err := a.encoder.Encode(&p); err != nil {
 		return fmt.Errorf("store: marshal archived packet: %w", err)
 	}
-	n, err := a.curBuf.Write(data)
-	if err == nil {
-		err = a.curBuf.WriteByte('\n')
-	}
+	n, err := a.curBuf.Write(a.line.Bytes())
 	if err != nil {
 		return fmt.Errorf("store: write archive: %w", err)
 	}
-	a.curBytes += int64(n) + 1
-
-	if err := a.curBuf.Flush(); err != nil {
-		return fmt.Errorf("store: flush archive: %w", err)
-	}
-
-	return a.enforceTotalCapLocked()
+	a.curBytes += int64(n)
+	return nil
 }
 
+// rotateLocked commits the previous segment before opening the next one.
 func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.cur != nil {
-		_ = a.curBuf.Flush()
-		_ = a.cur.Close()
+		if err := a.curBuf.Flush(); err != nil {
+			return err
+		}
+		err := a.cur.Close()
+		a.cur = nil
+		if err != nil {
+			return err
+		}
 	}
 
 	name := archivePrefix + startTime.UTC().Format(archiveTimeLayout) + a.opts.Session.suffix + archiveSuffix
@@ -155,7 +186,8 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 		return errors.Join(err, f.Close())
 	}
 	a.cur = f
-	a.curBuf = bufio.NewWriter(f)
+	const bufferSize = 128 << 10
+	a.curBuf = bufio.NewWriterSize(f, bufferSize)
 	a.curOpenedAt = time.Now()
 	a.curBytes = 0
 	return nil

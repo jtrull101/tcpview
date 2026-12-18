@@ -122,3 +122,33 @@ mutation: ## Require full mutant coverage and efficacy on changes since MUTATION
 .PHONY: benchmark
 benchmark: ## Measure synthetic acceptance latency and drained archive throughput
 	go test -v -count=1 ./internal/capture -run '^TestPipelineLoad$$' -bench '^BenchmarkPipeline' -benchmem
+
+.PHONY: test-discovery
+test-discovery: ## Test discovery against installed tcpdump and a stalled loopback SSH handshake
+	go test -race -count=1 -tags=integration ./internal/remote -run '^(TestLocalTcpdumpDiscovery|TestSSHDiscoveryDeadline)$$'
+
+.PHONY: test-ssh-replay
+test-ssh-replay: ## Replay a fixture through private OpenSSH sessions and tcpdump on Unix
+	TMPDIR="$(CURDIR)/internal" go test -race -count=1 -tags=integration ./internal/remote -run '^TestAuthenticatedReplay$$'
+
+.PHONY: performance
+performance: ## Measure UI, heap and archive under steady and burst load on the workspace filesystem
+	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestArchivePerformance$$'
+
+.PHONY: profile-performance
+profile-performance: ## Profile TCP decoding and the archive at the target input rate
+	@dir=$$(mktemp -d) || exit 1; \
+    TMPDIR="$(CURDIR)/internal" go test -v -tags=performance -cpuprofile="$$dir/cpu" -o "$$dir/ui.test" ./internal/ui -run '^TestTargetRate$$'; result=$$?; \
+    go tool pprof -top -cum -nodecount=30 "$$dir/ui.test" "$$dir/cpu" && exit "$$result"
+
+.PHONY: performance-rate
+performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloads per second on the workspace filesystem
+	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestTargetRate$$'
+
+.PHONY: performance-stall
+performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
+	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'
+
+.PHONY: test-loopback
+test-loopback: ## Verify real libpcap counters with synthetic traffic in a private Linux network namespace
+	go test -v -count=1 -race -tags=loopback -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/capture -run '^TestIsolatedLoopback$$'

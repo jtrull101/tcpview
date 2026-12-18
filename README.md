@@ -162,7 +162,7 @@ tcpview
 ./tcpview -remote user@host -remote-iface eth0 # start straight on eth0
 ```
 
-Without `-remote-iface`, tcpview runs `tcpdump -D` on the remote host over SSH and shows the same interface picker as local capture, listing the *remote* host's interfaces. Either way, `i` (pick from the list) and `tab` / `shift+tab` (step to the neighbour) then switch the remote capture between those interfaces live. If listing fails (e.g. an old or restricted `tcpdump`), `-remote-iface` still works, just without switching; the live view says why.
+Without `-remote-iface`, tcpview runs `tcpdump -D` on the remote host over SSH and shows the same interface picker as local capture, listing the *remote* host's interfaces. If discovery stalls, tcpview stops the SSH client after 30 seconds and discards partial output. Live captures have no such deadline. For listings over 1 MiB, the picker keeps only complete entries within that limit. Either way, `i` (pick from the list) and `tab` / `shift+tab` (step to the neighbour) then switch the remote capture between those interfaces live. If listing fails (e.g. an old or restricted `tcpdump`), `-remote-iface` still works, just without switching; the live view says why.
 
 Every remote interface (and every switch) is its own `ssh` session, so key-based auth is strongly recommended over password prompts. An SSH `ControlMaster`/`ControlPersist` config for the host makes switching near-instant by reusing one connection.
 
@@ -193,9 +193,11 @@ The capture never includes its own SSH connection: tcpview asks the remote `tcpd
 
 ### Capture health
 
-After the first frame, a background consumer updates the live ring while a separate worker archives evictions. The status line counts decoded packets received from the selected source and errors delivered by that source. These counters reset on interface switch. They cannot measure kernel drops or traffic lost on a remote host.
+After the first frame, a background consumer updates the live ring while a separate worker archives evictions. The status line counts decoded packets received from the selected source and errors delivered by that source. These counters reset on interface switch. For local interfaces, tcpview also shows the kernel and interface drop counts reported by libpcap. The packet reader refreshes those values after a read or timeout when the UI requests a sample. Their meaning and availability depend on the capture driver. Remote capture and failed samples show **source drops unavailable**. A zero from the driver cannot establish lossless capture.
 
-With archiving enabled, **pending** includes the in-flight write and up to 1,024 queued frames. **Dropped** counts evictions rejected when that queue fills. **Failed** counts write errors. Either count means rewind may have gaps. Live capture continues. Switching or quitting waits for queued writes and reports losses.
+For SSH capture, **connecting** means tcpview is waiting for its first pcap header. **Reconnecting** means a previously established stream ended. Each interruption adds one **stream gap**, including clean EOF. Failed retries leave the count unchanged. The count remains visible after capture resumes. It cannot tell you how many packets were missed.
+
+With archiving enabled, **pending** includes an in-flight batch of up to 128 frames and up to 50,000 queued frames. Together these are limited to 64 MiB of raw frame buffer capacity, excluding metadata and the live ring. **Dropped** counts evictions rejected at either limit. **Failed** counts frames affected by write errors. A failed batch flush or retention check marks the entire batch as uncertain. Either count means rewind may have gaps. Live capture continues. Switching or quitting waits for queued writes and reports losses.
 
 ### Rewind archive flags
 
@@ -205,7 +207,7 @@ With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets, in
 
 ```
 -archive-dir string        directory for the on-disk rewind archive (default: a per-user cache dir)
--archive-cap-gib float     max total disk space, in GiB, the archive may use (default 1)
+-archive-cap-gib float     archive limit in GiB, at least 1 byte and below 8 EiB (default 1)
 -no-archive                disable the on-disk archive entirely (rewind then limited to what's still in memory)
 ```
 
@@ -227,7 +229,13 @@ Precedence: an explicitly-passed CLI flag always wins over the config file, whic
 
 ## Development
 
-Run `make benchmark` for synthetic ring acceptance latency and archive throughput with 1 KiB frames in batches of 1,024. The archive measurement includes draining the writer. Both measurements exclude live capture, decoding, SSH and terminal rendering.
+Run `make benchmark` for synthetic ring acceptance latency and archive throughput with 1 KiB frames in batches of 50,000. The archive measurement includes draining the writer. Both measurements exclude live capture, decoding, SSH and terminal rendering.
+
+Use `make performance-rate` to run a million synthetic Ethernet frames through TCP decoding, the live ring and the rotating archive. Each TCP payload is 1 KiB. The source offers 105,000 frames/s to leave headroom for a 100,000 frames/s target including drain. The test checks for zero queue drops and write errors, and p95 below 100 ms from scheduled key input through model rendering. This excludes terminal painting and NIC capture.
+
+Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.
+
+On Linux, `make test-loopback` verifies kernel drop reporting in a disposable user and network namespace. It requires `unshare`, `ip`, and support for unprivileged user namespaces. Only the private loopback interface receives test traffic.
 
 See `CLAUDE.md` for the testing policy (every package needs positive/negative/load/stress/chaos tests, >90% aggregate coverage, plus a per-package floor) and architecture notes (why the archive isn't literal pcap format, why remote capture shells out to the remote's own `tcpdump` instead of needing an agent, etc).
 
