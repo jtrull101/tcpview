@@ -369,12 +369,12 @@ func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) 
 		if err != nil {
 			return nil, err
 		}
-		return readWindow(files, from, to)
+		return r.readWindow(files, from, to)
 	}
 }
 
 // readWindow decodes only the byte ranges committed at the snapshot boundary.
-func readWindow(files []archiveFileInfo, from, to time.Time) ([]Packet, error) {
+func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) ([]Packet, error) {
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
@@ -390,8 +390,9 @@ func readWindow(files []archiveFileInfo, from, to time.Time) ([]Packet, error) {
 		}
 		pkts, skipped, err := readSegment(f.path, f.size)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue // evicted by the writer between listing and reading
+			// Directory scans are best effort. A session snapshot backs an export and must flag gaps.
+			if r.session.suffix == "" && errors.Is(err, fs.ErrNotExist) {
+				continue
 			}
 			return nil, err
 		}

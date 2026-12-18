@@ -1043,3 +1043,34 @@ func TestArchiveDirectoryType(t *testing.T) {
 		t.Fatalf("expected invalid archive directory, got %v", err)
 	}
 }
+
+// TestSessionSnapshotEviction forces retention between file selection and decoding.
+func TestSessionSnapshotEviction(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	session := NewArchiveSession()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1, MaxTotalBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	start := time.Unix(1700000000, 0)
+	end := start.Add(time.Second)
+	if err := a.Write(archivePacket(start, "old")); err != nil {
+		t.Fatal(err)
+	}
+	read := session.Reader(dir).Snapshot()
+	all := NewArchiveReader(dir).Snapshot()
+	if err := a.Write(archivePacket(end, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := read(start, end); !errors.Is(err, os.ErrNotExist) || records != nil {
+		t.Errorf("session returned %v, %v after eviction", records, err)
+	}
+	if records, err := all(start, end); err != nil || len(records) != 0 {
+		t.Errorf("directory snapshot returned %v, %v", records, err)
+	}
+	if records, err := session.Reader(dir).Range(start, end); err != nil || len(records) != 1 || records[0].Summary != "new" {
+		t.Errorf("fresh read returned %v, %v", records, err)
+	}
+}

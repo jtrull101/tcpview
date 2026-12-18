@@ -53,3 +53,7 @@ All ten delegated static reviews are against base cc189b0b7124ed53b8055388efe277
 | 8 | Export creation | Exclusive creation, mode 0600 and close errors checked. Windows ACLs unverified. | Clean |
 | 9 | Retention | TestLaggingDirectorySize checks open and closed file totals. Busy segments do not reduce totals. | Clean |
 | 10 | Superseded drain | TestRepeatedPickerSubmit verifies prior loss reaches exit. | Clean |
+
+## 092bffa8ae3fea8938e462d281a05f7c0d18d12a against cc189b0
+
+Passes 1–2 verified directory type handling and active segment pinning. Pass 3 reproduced silent session history loss after snapshot eviction. TestSessionSnapshotEviction now checks both readers and recovery. Passes 4–10 checked batch failure counts, discovery deadlines, libpcap lifetime, reconnect transitions, installer checksums, export permissions and cap validation. The snapshot change requires a new review sequence.
