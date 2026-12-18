@@ -180,5 +180,18 @@
       "make mutation"
     ],
     "notes": "Local follow-up to PR 27. Offline libpcap and synthetic counters tested. Live NIC unverified. Remote loss unavailable."
+  },
+  {
+    "id": "windows-archive-scan",
+    "title": "Distinguish invalid archive directories and Windows SSH lookup errors",
+    "status": "done",
+    "plan": "plans/windows-archive-scan/plan.md",
+    "tests": [
+      "internal/store/archive_test.go",
+      "internal/remote/interfaces_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local checks and mutation passed. Hosted platform results are tracked on PR 27."
   }
 ]

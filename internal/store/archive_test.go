@@ -1031,3 +1031,15 @@ func TestBatchStorageFaults(t *testing.T) {
 		})
 	}
 }
+
+// TestArchiveDirectoryType distinguishes a regular file from missing or empty history.
+func TestArchiveDirectoryType(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "regular-file")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listArchiveFiles(path); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("expected invalid archive directory, got %v", err)
+	}
+}

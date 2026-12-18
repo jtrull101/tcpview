@@ -250,8 +250,10 @@ func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
 	return files, err
 }
 
+// listArchiveFiles accepts absent history but rejects a file in place of a directory.
 func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
-	entries, err := os.ReadDir(dir)
+	// Windows can report an empty enumeration when asked to list a regular file.
+	info, err := os.Stat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -259,6 +261,13 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
 
+	if !info.IsDir() {
+		return nil, &os.PathError{Op: "list archive directory", Path: dir, Err: os.ErrInvalid}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("store: list archive dir: %w", err)
+	}
 	out := make([]archiveFileInfo, 0, len(entries))
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), archivePrefix) || !strings.HasSuffix(e.Name(), archiveSuffix) {

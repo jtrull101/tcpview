@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -291,7 +292,12 @@ func TestDiscoveryDeadline(t *testing.T) {
 func TestDiscoveryStartFailure(t *testing.T) {
 	t.Parallel()
 	cmd := exec.Command(filepath.Join(t.TempDir(), "absent-ssh"))
-	if err := runDiscovery(cmd, discoveryTimeout); !errors.Is(err, os.ErrNotExist) {
+	want := os.ErrNotExist
+	// Windows resolves executable extensions before the process can start.
+	if runtime.GOOS == "windows" {
+		want = exec.ErrNotFound
+	}
+	if err := runDiscovery(cmd, discoveryTimeout); !errors.Is(err, want) {
 		t.Fatalf("missing SSH client returned %v", err)
 	}
 	if cmd.WaitDelay != pipeDrainTimeout {
