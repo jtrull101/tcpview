@@ -108,3 +108,17 @@ clean: ## Remove build/test/coverage artifacts
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+GREMLINS_VERSION := v0.9.2
+MUTATION_BASE ?= origin/main
+
+.PHONY: mutation
+mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
+	go test -race . -run "^TestInstallerMutations$$"
+	GOTOOLCHAIN=go1.27.4 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
+		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
+		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
+
+.PHONY: benchmark
+benchmark: ## Measure synthetic acceptance latency and drained archive throughput
+	go test -v -count=1 ./internal/capture -run '^TestPipelineLoad$$' -bench '^BenchmarkPipeline' -benchmem

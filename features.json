@@ -1,0 +1,77 @@
+[
+  {
+    "id": "archive-shutdown",
+    "title": "Retain buffered packets on keyboard exit",
+    "status": "done",
+    "plan": "plans/archive-shutdown/plan.md",
+    "tests": [
+      "internal/ui/rewind_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keyboard exit drains queued frames and shares the initial read with the UI."
+  },
+  {
+    "id": "capture-pipeline",
+    "title": "Separate live ingestion and archive writing, report capture health",
+    "status": "done",
+    "plan": "plans/capture-pipeline/plan.md",
+    "tests": [
+      "internal/capture/pipeline_test.go",
+      "internal/ui/pipeline_test.go",
+      "make benchmark",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local race, overflow, fault, benchmark and mutation checks passed. Kernel drops and real link throughput remain unmeasured."
+  },
+  {
+    "id": "export-integrity",
+    "title": "Protect packet exports and gate incomplete rewind reads",
+    "status": "done",
+    "plan": "plans/export-integrity/plan.md",
+    "tests": [
+      "internal/export/pcapng_test.go",
+      "internal/ui/rewind_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Linux checks passed, 6 of 6 changed-code mutants killed. Hosted CI and Windows ACLs unverified."
+  },
+  {
+    "id": "installer-verification",
+    "title": "Require an exact release checksum before installing",
+    "status": "done",
+    "plan": "plans/installer-verification/plan.md",
+    "tests": [
+      "installer_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Seven synthetic release cases and four shell mutations passed on Linux. Releases without SHA256SUMS are rejected."
+  },
+  {
+    "id": "quality-roadmap",
+    "title": "Verify capture reliability and improve diagnostic workflows",
+    "status": "planned",
+    "plan": "plans/quality-roadmap/plan.md",
+    "tests": [
+      "make check",
+      "make mutation",
+      "End-to-end capture and recovery benchmarks"
+    ],
+    "notes": "Split each milestone into independently tested changes before implementation."
+  },
+  {
+    "id": "session-isolation",
+    "title": "Scope archive rewind to the current capture session",
+    "status": "done",
+    "plan": "plans/session-isolation/plan.md",
+    "tests": [
+      "main_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Concurrent synthetic sessions passed. Directory retention is shared. No previous-session picker."
+  }
+]

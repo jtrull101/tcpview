@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -22,8 +23,10 @@ import (
 // testable without a TTY (tea.NewProgram.Run needs a real terminal and
 // would hang or misbehave under `go test`).
 var runTeaProgram = func(m tea.Model) error {
-	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
-	return err
+	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	// Startup failures can return a nil model.
+	model, _ := final.(ui.Model)
+	return errors.Join(err, model.ShutdownError())
 }
 
 // checkCapturePrivilegesFn is a seam over checkCapturePrivileges (see
@@ -130,14 +133,16 @@ func setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error
 	if ac.disabled {
 		return nil, nil, nil
 	}
+	session := store.NewArchiveSession()
 	a, err := newArchiveFn(store.ArchiveOptions{
+		Session:       session,
 		Dir:           ac.dir,
 		MaxTotalBytes: int64(ac.capGiB * (1 << 30)),
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return a, store.NewArchiveReader(ac.dir), nil
+	return a, session.Reader(ac.dir), nil
 }
 
 // runRemote captures on opts.Host; opts.Iface, if set, is the interface

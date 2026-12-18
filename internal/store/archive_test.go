@@ -799,3 +799,45 @@ func TestArchiveReader_Chaos_FileEvictedMidQuery(t *testing.T) {
 		t.Errorf("Range failed while a file was evicted: %v", err)
 	}
 }
+
+// TestSessionRetention keeps unrelated corruption outside rewind while counting it toward the directory cap.
+func TestSessionRetention(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	session := NewArchiveSession()
+	const capBytes = 4096
+	writeArchiveFile(t, dir, start, "broken legacy entry")
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1, MaxTotalBytes: capBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for i := range 50 {
+		at := start.Add(time.Duration(i+1) * time.Second)
+		if err := a.Write(archivePacket(at, "current")); err != nil {
+			t.Fatal(err)
+		}
+		got, err := session.Reader(dir).Range(start, at)
+		if err != nil || len(got) == 0 || !got[len(got)-1].Time.Equal(at) {
+			t.Fatalf("step %d read %d frames: %v", i, len(got), err)
+		}
+		size, err := a.TotalBytes()
+		if err != nil || size > capBytes {
+			t.Fatalf("size %d: %v", size, err)
+		}
+	}
+	files, err := listArchiveFiles(dir)
+	if err != nil || len(files) >= 50 {
+		t.Fatalf("retained %d files: %v", len(files), err)
+	}
+	for _, f := range files {
+		if _, ok := parseArchiveFileStart(f.name); !ok {
+			t.Fatalf("unparseable segment %s", f.name)
+		}
+	}
+}

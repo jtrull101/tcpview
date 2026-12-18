@@ -1,0 +1,193 @@
+package capture
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+// pipelineFrame supplies unique, ordered timestamps without depending on the wall clock.
+func pipelineFrame(index int) store.Packet {
+	return store.Packet{Time: time.Unix(int64(index), 0), Length: index, Iface: "eth0"}
+}
+
+// TestPipelineBackpressure holds the first write until every overflow frame has reached the ring.
+func TestPipelineBackpressure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		overflow int
+		fail     bool
+	}{
+		{"full queue", 0, false}, {"overflow", 17, false}, {"failed first write", 0, true}, {"failure and overflow", 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			entered, release := make(chan struct{}), make(chan struct{})
+			fault := errors.New("disk full")
+			var written []int
+			ring := store.NewRing(1, 0)
+			p := NewPipeline(ring, func(frame store.Packet) error {
+				if frame.Length == 0 {
+					close(entered)
+					<-release
+					if tc.fail {
+						return fault
+					}
+				}
+				written = append(written, frame.Length)
+				return nil
+			})
+			frames := make(chan store.Packet)
+			done := make(chan struct{})
+			go func() { defer close(done); p.Run(frames) }()
+			frames <- pipelineFrame(0)
+			frames <- pipelineFrame(1)
+			<-entered
+			const accepted = ArchiveQueueCapacity + 1
+			total := accepted + tc.overflow + 1
+			for i := 2; i < total; i++ {
+				frames <- pipelineFrame(i)
+			}
+			close(frames)
+			<-p.inputDone
+			close(release)
+			<-done
+			stats := p.Progress()
+			failed := 0
+			if tc.fail {
+				failed = 1
+			}
+			if stats.Received != uint64(total) || stats.Dropped != uint64(tc.overflow) || stats.Failed != uint64(failed) || stats.Pending != 0 || errors.Is(stats.LastError, fault) != tc.fail {
+				t.Fatalf("progress %+v", stats)
+			}
+			if (stats.Loss() != nil) != (tc.fail || tc.overflow > 0) {
+				t.Fatalf("loss %v", stats.Loss())
+			}
+			if len(written) != accepted-failed || ring.Snapshot()[0].Length != total-1 {
+				t.Fatalf("written %d ring %v", len(written), ring.Snapshot())
+			}
+			for i, n := range written {
+				if n != i+failed {
+					t.Fatalf("frame %d out of order: %d", i, n)
+				}
+			}
+		})
+	}
+}
+
+// TestPipelineWindow checks inclusion at both edges across pending, stored and resident frames.
+func TestPipelineWindow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	p := NewPipeline(store.NewRing(1, 0), a.Write)
+	for i := range 6 {
+		p.accept(pipelineFrame(i))
+	}
+	if p.Progress().Pending != 5 {
+		t.Fatal("pending count")
+	}
+	p.persist(<-p.queue)
+	for _, tc := range []struct {
+		lo, hi int
+		want   []int
+	}{
+		{0, 5, []int{0, 1, 2, 3, 4, 5}}, {2, 3, []int{2, 3}}, {3, 3, []int{3}}, {7, 8, nil},
+	} {
+		t.Run(fmt.Sprintf("%d through %d", tc.lo, tc.hi), func(t *testing.T) {
+			t.Parallel()
+			frames, err := p.Window(store.NewArchiveReader(dir), pipelineFrame(tc.lo).Time, pipelineFrame(tc.hi).Time)
+			var got []int
+			for _, frame := range frames {
+				got = append(got, frame.Length)
+			}
+			slices.Sort(got)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("frames %v: %v", got, err)
+			}
+		})
+	}
+}
+
+// TestPipelineLoad enforces local synthetic acceptance budgets without involving disk or a terminal.
+func TestPipelineLoad(t *testing.T) {
+	t.Parallel()
+	const count = 100000
+	const budget = 5 * time.Second
+	const latencyBudget = time.Millisecond
+	p := NewPipeline(store.NewRing(1000, 0), nil)
+	times := make([]time.Duration, count)
+	start := time.Now()
+	for i := range count {
+		frame := pipelineFrame(i)
+		before := time.Now()
+		p.accept(frame)
+		times[i] = time.Since(before)
+	}
+	elapsed := time.Since(start)
+	slices.Sort(times)
+	p95 := times[count*95/100]
+	t.Logf("%.0f frames/s, p95 %v", count/elapsed.Seconds(), p95)
+	if elapsed > budget || p95 > latencyBudget || p.Progress().Received != count || p.Progress().Loss() != nil || p.ring.Len() != 1000 {
+		t.Fatalf("elapsed %v p95 %v stats %+v", elapsed, p95, p.Progress())
+	}
+}
+
+// BenchmarkPipelineAccept measures the live ring hot path with archival disabled.
+func BenchmarkPipelineAccept(b *testing.B) {
+	p := NewPipeline(store.NewRing(1000, 0), nil)
+	frame := pipelineFrame(1)
+	b.ReportAllocs()
+	for b.Loop() {
+		p.accept(frame)
+	}
+}
+
+// BenchmarkPipelineArchive measures completed 1 KiB frame writes, including queue drain and retention.
+func BenchmarkPipelineArchive(b *testing.B) {
+	const payloadSize = 1024
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: b.TempDir(), Session: store.NewArchiveSession()})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			b.Error(err)
+		}
+	})
+	frame := pipelineFrame(1)
+	frame.Raw = make([]byte, payloadSize)
+	frame.Length = payloadSize
+	ring := store.NewRing(1, 0)
+	ring.Add(frame)
+	b.ReportAllocs()
+	b.SetBytes(ArchiveQueueCapacity * payloadSize)
+	for b.Loop() {
+		frames := make(chan store.Packet, ArchiveQueueCapacity)
+		for range ArchiveQueueCapacity {
+			frame.Time = frame.Time.Add(time.Microsecond)
+			frames <- frame
+		}
+		close(frames)
+		pipeline := NewPipeline(ring, a.Write)
+		pipeline.Run(frames)
+		stats := pipeline.Progress()
+		if stats.Received != ArchiveQueueCapacity || stats.Loss() != nil || stats.Pending != 0 {
+			b.Fatalf("unexpected loss %+v", stats)
+		}
+	}
+	b.ReportMetric(float64(b.N)*ArchiveQueueCapacity/b.Elapsed().Seconds(), "frames/s")
+}

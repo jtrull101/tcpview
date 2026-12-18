@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/table"
@@ -40,17 +41,24 @@ type SourceOpener func(ifaceName string) (capture.Source, error)
 
 // Model is tcpview's root Bubble Tea model.
 type Model struct {
-	state  viewState
-	ifaces []capture.Interface
-	cursor int
+	firstFrame tea.Cmd
+	state      viewState
+	ifaces     []capture.Interface
+	cursor     int
 
-	label  string // interface name, or a remote host label
-	host   string // remote host being captured on, "" for local capture
-	open   SourceOpener
-	source capture.Source
-	ring   *store.Ring
-	table  table.Model
-	dirty  bool // true when the ring or the active filter changed since the last table rebuild
+	label                  string // interface name, or a remote host label
+	host                   string // remote host being captured on, "" for local capture
+	open                   SourceOpener
+	source                 capture.Source
+	ring                   *store.Ring
+	pipeline               *capture.Pipeline
+	progress               capture.Progress
+	received, sourceErrors uint64
+	stopped                bool
+	finishSwitch           func() error
+	snapshot               bool
+	table                  table.Model
+	dirty                  bool // true when the ring or the active filter changed since the last table rebuild
 
 	// openGen counts interface opens requested via the picker or tab
 	// switching. Each openSource result carries the gen it was requested
@@ -96,9 +104,11 @@ type Model struct {
 	// reading the archive can take a while, and the view redraws every
 	// renderInterval. rewindArchiveAt is the timeline.at it was loaded
 	// for; any other value means "not loaded (yet)".
-	rewindArchive   []store.Packet
-	rewindArchiveAt time.Time
+	rewindArchive    []store.Packet
+	rewindArchiveAt  time.Time
+	rewindReadFailed bool
 
+	shutdownErr   error
 	err           error
 	width, height int
 }
@@ -153,13 +163,14 @@ func NewModel(ifaces []capture.Interface, open SourceOpener) Model {
 // no local interface list to choose from (and so no tab switching).
 func NewModelWithSource(label string, source capture.Source) Model {
 	return Model{
-		state:     viewLiveTail,
-		label:     label,
-		source:    source,
-		ticking:   source != nil, // Init starts the tick chain
-		ring:      store.NewRing(ringCapacity, 0),
-		table:     newTable(),
-		filterBar: newFilterBarState(),
+		state:      viewLiveTail,
+		label:      label,
+		source:     source,
+		firstFrame: sync.OnceValue(waitForPacket(source)),
+		ticking:    source != nil, // Init starts the tick chain
+		ring:       store.NewRing(ringCapacity, 0),
+		table:      newTable(),
+		filterBar:  newFilterBarState(),
 	}
 }
 
@@ -223,9 +234,26 @@ func (m *Model) SetExportDir(dir string) {
 	m.exportDir = dir
 }
 
+// exportBlockReason reports whether the displayed window still lacks archive data.
+func (m Model) exportBlockReason() string {
+	if !m.timeline.active || m.archiveReader == nil {
+		return ""
+	}
+	if !m.rewindArchiveAt.Equal(m.timeline.at) {
+		return "loading history, export unavailable"
+	}
+	if m.rewindReadFailed {
+		return "incomplete history, export unavailable"
+	}
+	return ""
+}
+
 // exportCurrentView writes whatever's currently displayed (post-filter,
 // live or rewound) to a new pcap file, named uniquely by the current time.
 func (m *Model) exportCurrentView() {
+	if m.exportBlockReason() != "" {
+		return
+	}
 	name := fmt.Sprintf("tcpview-export-%d.pcapng", time.Now().UnixNano())
 	path := filepath.Join(m.exportDir, name)
 	res, err := export.WritePcapNG(path, m.displayed)
@@ -242,7 +270,7 @@ func (m *Model) exportCurrentView() {
 
 func (m Model) Init() tea.Cmd {
 	if m.state == viewLiveTail && m.source != nil {
-		return tea.Batch(waitForPacket(m.source), waitForSourceErr(m.source), tickCmd())
+		return tea.Batch(m.firstFrame, waitForSourceErr(m.source), tickCmd())
 	}
 	return nil
 }
@@ -265,13 +293,20 @@ type openErrMsg struct {
 // archiveWindowMsg carries the archive's contents for the rewind window
 // around at, read in the background by loadArchiveWindow.
 type archiveWindowMsg struct {
-	at   time.Time
-	pkts []store.Packet
-	err  error
+	snapshot bool
+	at       time.Time
+	pkts     []store.Packet
+	err      error
 }
 
-func loadArchiveWindow(r *store.ArchiveReader, at, from, to time.Time) tea.Cmd {
+// loadArchiveWindow includes packets waiting for disk when ingestion is running.
+func loadArchiveWindow(r *store.ArchiveReader, pipeline *capture.Pipeline, at, from, to time.Time) tea.Cmd {
 	return func() tea.Msg {
+		if pipeline != nil {
+			pkts, err := pipeline.Window(r, from, to)
+			sort.SliceStable(pkts, func(i, j int) bool { return pkts[i].Time.Before(pkts[j].Time) })
+			return archiveWindowMsg{at: at, pkts: pkts, err: err, snapshot: true}
+		}
 		pkts, err := r.Range(from, to)
 		return archiveWindowMsg{at: at, pkts: pkts, err: err}
 	}
@@ -289,7 +324,7 @@ func (m *Model) rewindMoved() tea.Cmd {
 		return nil
 	}
 	from, to := m.timeline.window()
-	return loadArchiveWindow(m.archiveReader, m.timeline.at, from, to)
+	return loadArchiveWindow(m.archiveReader, m.pipeline, m.timeline.at, from, to)
 }
 
 // fromSourceMsg tags a message read off one specific source's channels.
@@ -405,38 +440,94 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 	m.err = nil
 	m.status = fmt.Sprintf("opening %s...", m.label)
 
-	var cmds []tea.Cmd
-	if m.source != nil {
-		cmds = append(cmds, closeSource(m.source))
-		m.source = nil
-	}
-	m.resetRing()
+	old := *m
+	m.finishSwitch = sync.OnceValue(func() error { return old.drain() })
+	finish := m.finishSwitch
+	m.source = nil
+	m.pipeline = nil
+	m.progress = capture.Progress{}
+	m.received, m.sourceErrors = 0, 0
+	m.stopped = false
+	m.ring = store.NewRing(ringCapacity, 0)
 	m.timeline.jumpToLive()
 	m.rewindMoved()
 	m.dirty = false
-
 	m.openGen++
-	cmds = append(cmds, openSource(m.open, name, m.openGen))
-	return tea.Batch(cmds...)
+	gen := m.openGen
+	open := openSource(m.open, name, gen)
+	return func() tea.Msg {
+		if err := finish(); err != nil {
+			return openErrMsg{err: err, gen: gen}
+		}
+		return open()
+	}
+}
+
+// startPipeline binds the current source's ring and optional archive.
+func (m *Model) startPipeline() {
+	var write func(store.Packet) error
+	if m.archive != nil {
+		write = m.archive.Write
+	}
+	m.pipeline = capture.NewPipeline(m.ring, write)
+}
+
+// drain waits for earlier switches and all buffered packets before retiring the ring.
+func (m *Model) drain() error {
+	var err error
+	if m.finishSwitch != nil {
+		err = m.finishSwitch()
+	}
+	if m.source != nil {
+		err = errors.Join(err, m.source.Close())
+		if m.pipeline == nil {
+			// Bubble Tea may already have read the first frame but not delivered it.
+			first := m.firstFrame().(fromSourceMsg)
+			if frame, ok := first.msg.(packetMsg); ok {
+				m.ring.Add(store.Packet(frame))
+			}
+			m.startPipeline()
+		}
+		m.pipeline.Run(m.source.Packets())
+		err = errors.Join(err, m.pipeline.Progress().Loss())
+		m.source = nil
+	}
+	return errors.Join(err, m.resetRing())
 }
 
 // resetRing replaces the in-memory ring with an empty one, first writing
 // everything it held to the archive (when enabled) exactly as if it had
 // been evicted normally.
-func (m *Model) resetRing() {
+func (m *Model) resetRing() error {
 	old := m.ring.Snapshot()
 	m.ring = store.NewRing(ringCapacity, 0)
 	if m.archive == nil {
-		return
+		return nil
 	}
-	for _, p := range old {
+	for i, p := range old {
 		if err := m.archive.Write(p); err != nil {
-			m.err = err
-			return
+			return fmt.Errorf("archive saved %d of %d buffered packets: %w", i, len(old), err)
 		}
 	}
+	return nil
 }
 
+// ShutdownError reports terminal failures separately from transient UI warnings.
+func (m Model) ShutdownError() error {
+	return m.shutdownErr
+}
+
+// quit detaches the source before flushing so outstanding reads cannot refill the ring.
+func (m Model) quit() (tea.Model, tea.Cmd) {
+	m.err = m.drain()
+	m.shutdownErr = errors.Join(m.shutdownErr, m.err)
+	if m.archive != nil {
+		m.shutdownErr = errors.Join(m.shutdownErr, m.archive.Close())
+	}
+	return m, tea.Quit
+}
+
+// Update processes one UI event and schedules any resulting commands.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -461,13 +552,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen != m.openGen {
 			return m, closeSource(msg.source) // superseded by a later switch
 		}
+		m.finishSwitch = nil
 		m.source = msg.source
+		m.firstFrame = sync.OnceValue(waitForPacket(msg.source))
 		m.state = viewLiveTail
 		m.status = ""
 		// A successful open supersedes whatever the last failed one left
 		// behind, which would otherwise sit in the live view forever.
 		m.err = nil
-		cmds := []tea.Cmd{waitForPacket(m.source), waitForSourceErr(m.source)}
+		cmds := []tea.Cmd{m.firstFrame, waitForSourceErr(m.source)}
 		if !m.ticking {
 			m.ticking = true
 			cmds = append(cmds, tickCmd())
@@ -478,6 +571,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen != m.openGen {
 			return m, nil
 		}
+		m.finishSwitch = nil
 		m.err = msg.err
 		m.status = ""
 		return m, nil
@@ -486,6 +580,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.timeline.active || !msg.at.Equal(m.timeline.at) {
 			return m, nil // scrubbed elsewhere (or back to live) since this load started
 		}
+		m.snapshot = msg.snapshot
+		m.rewindReadFailed = msg.err != nil
 		var corrupt *store.CorruptLinesError
 		switch {
 		case errors.As(msg.err, &corrupt):
@@ -498,6 +594,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case packetMsg:
+		m.received++
 		evicted := m.ring.Add(store.Packet(msg))
 		if m.archive != nil {
 			for _, e := range evicted {
@@ -511,12 +608,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.source == nil {
 			return m, nil
 		}
-		return m, waitForPacket(m.source)
+		if m.pipeline == nil {
+			m.startPipeline()
+		}
+		pipeline, source := m.pipeline, m.source
+		return m, func() tea.Msg {
+			pipeline.Run(source.Packets())
+			return fromSourceMsg{source: source, msg: packetsClosedMsg{}}
+		}
 
 	case packetsClosedMsg:
+		m.stopped = true
+		m.refreshProgress()
 		return m, nil
 
 	case sourceErrMsg:
+		m.sourceErrors++
 		m.err = msg.err
 		if m.source == nil {
 			return m, nil
@@ -524,6 +631,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, waitForSourceErr(m.source)
 
 	case tickMsg:
+		m.refreshProgress()
 		if m.dirty {
 			m.refreshRows()
 			m.dirty = false
@@ -538,14 +646,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// refreshProgress samples ingestion counters at render cadence, independently of disk.
+func (m *Model) refreshProgress() {
+	if m.pipeline == nil {
+		return
+	}
+	stats := m.pipeline.Progress()
+	if stats.Received != m.progress.Received {
+		m.dirty = true
+	}
+	m.progress = stats
+}
+
+// handleKey routes keys according to the active view.
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// ctrl+c always quits, even mid-filter-edit; plain "q" only quits
 	// outside filter-editing, since "q" needs to be typeable there.
 	if msg.String() == "ctrl+c" {
-		if m.source != nil {
-			_ = m.source.Close()
-		}
-		return m, tea.Quit
+		return m.quit()
 	}
 
 	if m.state == viewDetail || m.state == viewHelp {
@@ -558,7 +676,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.state == viewPickInterface {
 		switch msg.String() {
 		case "q":
-			return m, tea.Quit
+			return m.quit()
 		case "up", "k":
 			if m.cursor > 0 {
 				m.cursor--
@@ -607,10 +725,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "q":
-		if m.source != nil {
-			_ = m.source.Close()
-		}
-		return m, tea.Quit
+		return m.quit()
 	case "/":
 		m.filterBar.startEditing()
 		return m, m.filterBar.input.Focus()
@@ -704,7 +819,7 @@ func (m *Model) refreshRows() {
 // ring evict it would make those packets vanish: no longer in the ring,
 // and newer than the archive snapshot the cache was loaded from.
 func (m *Model) keepEvictedInRewindWindow(evicted []store.Packet) {
-	if !m.timeline.active || !m.rewindArchiveAt.Equal(m.timeline.at) {
+	if m.snapshot || !m.timeline.active || !m.rewindArchiveAt.Equal(m.timeline.at) {
 		return
 	}
 	from, to := m.timeline.window()
@@ -724,6 +839,9 @@ func (m Model) packetsForDisplay() []store.Packet {
 		return m.ring.Snapshot()
 	}
 
+	if m.snapshot && m.rewindArchiveAt.Equal(m.timeline.at) {
+		return m.rewindArchive
+	}
 	from, to := m.timeline.window()
 	pkts := m.ring.Range(from, to)
 	if len(m.rewindArchive) > 0 && m.rewindArchiveAt.Equal(m.timeline.at) {
@@ -852,8 +970,20 @@ func (m Model) viewLiveTail() string {
 		current = fmt.Sprintf("%s [%d/%d, i to choose, tab to cycle]", m.label, m.cursor+1, len(m.ifaces))
 	}
 	fmt.Fprintf(&b, "tcpview - %s: %s  (%d packets shown)\n\n", modeLabel, current, len(m.table.Rows()))
+	state := "capturing"
+	if m.stopped {
+		state = "stopped"
+	}
+	fmt.Fprintf(&b, "%s | received %d | source errors %d", state, m.received+m.progress.Received, m.sourceErrors)
+	if m.archive != nil {
+		fmt.Fprintf(&b, " | archive pending %d dropped %d failed %d", m.progress.Pending, m.progress.Dropped, m.progress.Failed)
+	}
+	b.WriteByte('\n')
 	b.WriteString(m.table.View())
 	b.WriteString("\n\n")
+	if reason := m.exportBlockReason(); reason != "" {
+		fmt.Fprintln(&b, reason)
+	}
 	b.WriteString(m.timeline.view())
 	b.WriteString(m.filterBar.view())
 	if m.status != "" {

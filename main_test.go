@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -470,5 +471,59 @@ func TestRun_VersionFlagPrintsAndExitsWithoutTea(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "tcpview") {
 		t.Fatalf("output = %q, want it to mention tcpview", out)
+	}
+}
+
+// TestArchiveSessionIsolation checks coincident sessions cannot read or append each other's frames.
+func TestArchiveSessionIsolation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const sessions = 3
+	var archives [sessions]*store.Archive
+	var readers [sessions]*store.ArchiveReader
+	withStubs(t, nil, nil, func(_ *tea.Model) {
+		newArchiveFn = store.NewArchive
+		for i := range sessions {
+			a, r, err := setupArchive(archiveConfig{dir: dir, capGiB: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			archives[i], readers[i] = a, r
+			t.Cleanup(func() {
+				if err := a.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	})
+	base := time.Unix(1700000000, 0)
+	const count = 32
+	var group sync.WaitGroup
+	for i, a := range archives {
+		group.Go(func() {
+			for j := range count {
+				p := store.Packet{Time: base.Add(time.Duration(j) * time.Millisecond), Iface: "eth0", Length: i + 1}
+				if err := a.Write(p); err != nil {
+					t.Errorf("session %d: %v", i, err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != sessions {
+		t.Errorf("got %d files for %d sessions: %v", len(entries), sessions, err)
+	}
+	for i, r := range readers {
+		got, err := r.Range(base, base.Add(time.Minute))
+		if err != nil || len(got) != count {
+			t.Fatalf("session %d read %d of %d frames: %v", i, len(got), count, err)
+		}
+		for _, p := range got {
+			if p.Length != i+1 {
+				t.Fatal("unrelated session exposed")
+			}
+		}
 	}
 }

@@ -2,21 +2,38 @@ package store
 
 import (
 	"bufio"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
+// ArchiveSession scopes filenames and rewind to one capture invocation.
+// The zero value retains the directory-wide reader for existing offline archives.
+type ArchiveSession struct{ suffix string }
+
+// NewArchiveSession generates an opaque ID without recording SSH usernames or hostnames.
+func NewArchiveSession() ArchiveSession {
+	return ArchiveSession{suffix: "-" + rand.Text()}
+}
+
+// Reader limits history to files belonging to this session before time-based pruning.
+func (s ArchiveSession) Reader(dir string) *ArchiveReader {
+	return &ArchiveReader{dir: dir, session: s}
+}
+
 // ArchiveOptions configures a rotating, size-capped on-disk archive.
 type ArchiveOptions struct {
-	Dir string // directory archive files live in; created if missing
+	Session ArchiveSession
+	Dir     string // directory archive files live in; created if missing
 
 	MaxFileAge    time.Duration // rotate once the current file is older than this; 0 => default
 	MaxFileBytes  int64         // rotate once the current file exceeds this size; 0 => default
@@ -128,7 +145,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 		_ = a.cur.Close()
 	}
 
-	name := archivePrefix + startTime.UTC().Format(archiveTimeLayout) + archiveSuffix
+	name := archivePrefix + startTime.UTC().Format(archiveTimeLayout) + a.opts.Session.suffix + archiveSuffix
 	f, err := os.OpenFile(filepath.Join(a.opts.Dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // G304: the directory is the user's configured archive dir and name is generated here
 	if err != nil {
 		return fmt.Errorf("store: rotate archive: %w", err)
@@ -249,9 +266,11 @@ func (a *Archive) Close() error {
 // ArchiveReader reads archived packets back in chronological order, for
 // rewind queries once data has aged out of the in-memory Ring.
 type ArchiveReader struct {
-	dir string
+	session ArchiveSession
+	dir     string
 }
 
+// NewArchiveReader reads all sessions for directory-wide offline inspection.
 func NewArchiveReader(dir string) *ArchiveReader {
 	return &ArchiveReader{dir: dir}
 }
@@ -286,6 +305,9 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 		return nil, err
 	}
 
+	files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
+		return !strings.HasSuffix(f.name, r.session.suffix+archiveSuffix)
+	})
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
@@ -321,7 +343,8 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 
 func parseArchiveFileStart(name string) (time.Time, bool) {
 	trimmed := strings.TrimSuffix(strings.TrimPrefix(name, archivePrefix), archiveSuffix)
-	t, err := time.ParseInLocation(archiveTimeLayout, trimmed, time.UTC)
+	stamp, _, _ := strings.Cut(trimmed, "-")
+	t, err := time.ParseInLocation(archiveTimeLayout, stamp, time.UTC)
 	if err != nil {
 		return time.Time{}, false
 	}
