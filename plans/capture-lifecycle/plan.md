@@ -9,3 +9,5 @@ Keep capture handles owned through asynchronous switches and preserve write diag
 - [x] Verify unit, integration, success, error, stress, injected faults, load and mutation coverage.
 
 Open question is how best to present partial history in a past-session picker.
+
+- [x] Verify repeated picker submissions await the same pending drain even when results arrive in reverse order.

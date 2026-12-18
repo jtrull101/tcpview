@@ -208,3 +208,26 @@ func TestSwitchDrainFailure(t *testing.T) {
 		t.Fatal("lost shutdown failure")
 	}
 }
+
+// TestRepeatedPickerSubmit ensures a newer result cannot overtake a deferred drain.
+func TestRepeatedPickerSubmit(t *testing.T) {
+	t.Parallel()
+	m, r := pickOn(t, 3)
+	old := r.last()
+	loss := errors.New("prior archive failure")
+	m.finishSwitch = func() error { return loss }
+	m = press(t, m, "down")
+	m, first := update(t, m, keyMsg("enter"))
+	m, second := update(t, m, keyMsg("enter"))
+	m, _ = update(t, m, second())
+	if !old.closed {
+		t.Error("new capture opened before the previous drain")
+	}
+	m, _ = update(t, m, keyMsg("q"))
+	if !errors.Is(m.ShutdownError(), loss) {
+		t.Error("lost previous drain error")
+	}
+	if msg := first(); msg != nil {
+		t.Fatalf("late command reopened capture: %T", msg)
+	}
+}

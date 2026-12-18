@@ -9,3 +9,13 @@ Base cc189b0b7124ed53b8055388efe2774b124ff432. The first head was 4eb7f1376bc299
 | 3 | Installer compatibility | Clean after verification. The tag workflow predates checksums, but the GitHub release API confirms v0.1.0 publishes SHA256SUMS. Keep the documented pin. |
 
 The corrective revision resets the streak. No merge requested.
+
+## Head 290a24d79ada45b93637859f8ae975fa96a481c5
+
+| Pass | Scope | Evidence and result |
+| --- | --- | --- |
+| 1 | Pending interface ownership | Finding. Delivering a second picker submission before the first let the new source bypass drain. Reproduced in TestRepeatedPickerSubmit. |
+| 2 | Session selection | Clean. The reader filters the capture suffix before pruning and checks adjacent session IDs. |
+| 3 | CI configuration | Clean. Four CI jobs and the release job use 1.27.4. Full checkout history supplies the base for both mutation thresholds. |
+
+The picker correction resets the count.

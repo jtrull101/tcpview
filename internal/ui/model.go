@@ -766,7 +766,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			name := m.ifaces[m.cursor].Name
 			m.label = m.ifaceLabel(m.ifaces[m.cursor].DisplayName())
 			m.openGen++
-			return m, m.opens.openSource(m.open, name, m.openGen, nil)
+			return m, m.opens.openSource(m.open, name, m.openGen, m.finishSwitch)
 		}
 		return m, nil
 	}
