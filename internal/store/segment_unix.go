@@ -11,7 +11,19 @@ import (
 
 // pinSegment keeps other writers from evicting an open segment. Close releases the lock.
 func pinSegment(file *os.File) error {
-	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	// A competing evictor can win between open and flock. Never write to a detached inode.
+	held, statErr := file.Stat()
+	named, pathErr := os.Lstat(file.Name())
+	if err := errors.Join(statErr, pathErr); err != nil {
+		return err
+	}
+	if !os.SameFile(held, named) {
+		return &os.PathError{Op: "pin", Path: file.Name(), Err: os.ErrNotExist}
+	}
+	return nil
 }
 
 // evictSegment holds the same lock while unlinking, so a live writer keeps its directory entry.

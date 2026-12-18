@@ -11,3 +11,4 @@ Keep capture handles owned through asynchronous switches and preserve write diag
 Open question is how best to present partial history in a past-session picker.
 
 - [x] Verify repeated picker submissions await the same pending drain even when results arrive in reverse order.
+- [x] Reject a segment unlinked or replaced before the writer acquired its lock.

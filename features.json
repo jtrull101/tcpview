@@ -22,7 +22,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux checks and 52 mutations passed. Windows and macOS store tests cross-compiled."
+    "notes": "Go 1.27.5 local checks passed, 54 changed-code mutants killed. Active writer locks verified on Linux."
   },
   {
     "id": "capture-pipeline",
