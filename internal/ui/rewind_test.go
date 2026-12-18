@@ -712,3 +712,205 @@ func TestModel_ExportWarnsWhenMixingLinkTypes(t *testing.T) {
 		t.Fatalf("export dir = %v, want one .pcapng file", entries)
 	}
 }
+
+// TestRewindExportAvailability blocks premature exports and verifies recovery after navigation.
+func TestRewindExportAvailability(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		failure error
+		notice  string
+	}{
+		{"pending", nil, "loading history"},
+		{"unreadable", errors.New("read failure"), "incomplete history"},
+		{"corrupt", &store.CorruptLinesError{Lines: 1}, "incomplete history"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			m.SetExportDir(t.TempDir())
+			m, load := update(t, m, keyMsg("left"))
+			if tc.failure != nil {
+				m, _ = update(t, m, archiveWindowMsg{at: m.timeline.at, err: tc.failure})
+			}
+			m, _ = update(t, m, keyMsg("e"))
+			files, err := os.ReadDir(m.exportDir)
+			if err != nil || len(files) != 0 {
+				t.Errorf("unsafe export %v, err %v", files, err)
+			}
+			if !strings.Contains(m.View(), tc.notice) {
+				t.Errorf("missing %q", tc.notice)
+			}
+			if tc.failure != nil {
+				m, load = update(t, m, keyMsg("left"))
+			}
+			m, _ = update(t, m, load())
+			m, _ = update(t, m, keyMsg("e"))
+			if !strings.Contains(m.status, "exported 0 packet") || strings.Contains(m.View(), tc.notice) {
+				t.Fatalf("export did not recover: %s", m.View())
+			}
+		})
+	}
+}
+
+// TestExportAvailableWithoutHistoryRead checks live and memory-only views independently.
+func TestExportAvailableWithoutHistoryRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		rewind bool
+	}{
+		{"live with archive", false}, {"rewind without archive", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", newFakeSource())
+			if tc.rewind {
+				m, _ = update(t, m, keyMsg("left"))
+			} else {
+				m.archiveReader = store.NewArchiveReader(t.TempDir())
+			}
+			if reason := m.exportBlockReason(); reason != "" {
+				t.Fatal(reason)
+			}
+		})
+	}
+}
+
+// TestRewindExportBurst verifies repeated requests cannot export before the matching read.
+func TestRewindExportBurst(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	m.SetExportDir(t.TempDir())
+	m, stale := update(t, m, keyMsg("left"))
+	m, load := update(t, m, keyMsg("left"))
+	p := samplePacket(1)
+	p.Time = m.timeline.at
+	p.Raw = []byte("archived frame")
+	if err := m.archive.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = update(t, m, stale())
+	for range ringCapacity {
+		m, _ = update(t, m, keyMsg("e"))
+	}
+	m, _ = update(t, m, load())
+	m, _ = update(t, m, keyMsg("e"))
+	files, err := os.ReadDir(m.exportDir)
+	if err != nil || len(files) != 1 || !strings.Contains(m.status, "exported 1 packet") {
+		t.Fatalf("files %d, err %v, status %q", len(files), err, m.status)
+	}
+}
+
+// TestQuitArchive verifies one copy of every accepted packet across all keyboard exits.
+func TestQuitArchive(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		keys  []string
+		count int
+	}{
+		{"short live capture", []string{"q"}, 3},
+		{"filter editor interrupt", []string{"/", "ctrl+c"}, 1},
+		{"picker quit", []string{"i", "q"}, 2},
+		{"ring overflow and repeated quit", []string{"q", "q"}, ringCapacity + 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			source := m.source.(*fakeSource)
+			m.SetInterfaces([]capture.Interface{{Name: "eth0"}, {Name: "lo"}}, func(string) (capture.Source, error) { return newFakeSource(), nil }, "eth0")
+			base := time.Unix(1700000000, 0)
+			for i := range tc.count {
+				p := samplePacket(i)
+				p.Time = base.Add(time.Duration(i) * time.Millisecond)
+				p.Raw = []byte(p.Time.String())
+				m, _ = update(t, m, packetMsg(p))
+			}
+			var cmd tea.Cmd
+			for _, key := range tc.keys {
+				m, cmd = update(t, m, keyMsg(key))
+			}
+			if cmd == nil {
+				t.Fatal("no quit command")
+			}
+			if _, ok := cmd().(tea.QuitMsg); !ok {
+				t.Fatal("expected quit")
+			}
+			if !source.closed {
+				t.Error("source still open")
+			}
+			got, err := m.archiveReader.Range(base, base.Add(time.Hour))
+			if err != nil || len(got) != tc.count {
+				t.Fatalf("got %d packets, want %d: %v", len(got), tc.count, err)
+			}
+			for i, p := range got {
+				want := base.Add(time.Duration(i) * time.Millisecond)
+				if !p.Time.Equal(want) || string(p.Raw) != want.String() {
+					t.Fatalf("packet %d differs: %v", i, p)
+				}
+			}
+		})
+	}
+}
+
+// TestQuitArchiveFailure simulates a vanished destination while recent packets remain buffered.
+func TestQuitArchiveFailure(t *testing.T) {
+	t.Parallel()
+	m, dir := newArchivedModel(t)
+	m, _ = update(t, m, packetMsg(samplePacket(1)))
+	if err := os.Rename(dir, dir+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Rename(dir+"-offline", dir); err != nil {
+			t.Error(err)
+		}
+	}()
+	m, _ = update(t, m, keyMsg("q"))
+	if !errors.Is(m.err, os.ErrNotExist) || !errors.Is(m.ShutdownError(), os.ErrNotExist) {
+		t.Fatalf("missing archive failure: %v", m.err)
+	}
+}
+
+// TestQuitArchiveLoad verifies sustained eviction followed by a bounded full-ring flush.
+func TestQuitArchiveLoad(t *testing.T) {
+	t.Parallel()
+	const frames = 5 * ringCapacity
+	const budget = 10 * time.Second
+	m, _ := newArchivedModel(t)
+	base := time.Unix(1700000000, 0)
+	start := time.Now()
+	for i := range frames {
+		p := samplePacket(i)
+		p.Time = base.Add(time.Duration(i) * time.Millisecond)
+		p.Raw = []byte("synthetic frame")
+		m, _ = update(t, m, packetMsg(p))
+		if m.err != nil {
+			t.Fatal(m.err)
+		}
+	}
+	m, _ = update(t, m, keyMsg("ctrl+c"))
+	if err := m.ShutdownError(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > budget {
+		t.Fatalf("%d frames took %v, budget %v", frames, elapsed, budget)
+	}
+	got, err := m.archiveReader.Range(base, base.Add(time.Hour))
+	if err != nil || len(got) != frames {
+		t.Fatalf("saved %d of %d frames: %v", len(got), frames, err)
+	}
+}
+
+// TestQuitIgnoresLatePackets verifies detached source messages cannot repopulate a flushed ring.
+func TestQuitIgnoresLatePackets(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	source := m.source
+	m, _ = update(t, m, keyMsg("q"))
+	m, cmd := update(t, m, fromSourceMsg{source: source, msg: packetMsg(samplePacket(1))})
+	if m.ring.Len() != 0 || cmd != nil {
+		t.Fatal("processed a late packet after quit")
+	}
+}

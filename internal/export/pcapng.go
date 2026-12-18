@@ -7,8 +7,10 @@
 package export
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
@@ -44,7 +46,8 @@ type Result struct {
 	LinkTypes int // distinct link types among them
 }
 
-// WritePcapNG writes pkts to a new pcapng file at path, in order, skipping
+// WritePcapNG refuses to overwrite existing captures and requests owner-only access.
+// It writes pkts to a new pcapng file at path, in order, skipping
 // any packet with no raw frame bytes (store.Packet.Raw) since those can't
 // be reconstructed into a valid frame.
 //
@@ -77,7 +80,15 @@ func WritePcapNG(path string, pkts []store.Packet) (res Result, err error) {
 		keys = []ifaceKey{{name: "tcpview", linkType: fallbackLinkType}}
 	}
 
-	f, err := os.Create(path) //nolint:gosec // G304: the user chooses where to export; writing there is the point
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return Result{}, fmt.Errorf("export: open destination: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, dir.Close())
+	}()
+	const privateCapture = 0o600
+	f, err := dir.OpenFile(filepath.Base(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, privateCapture)
 	if err != nil {
 		return Result{}, fmt.Errorf("export: create %s: %w", path, err)
 	}

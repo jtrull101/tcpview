@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -470,5 +471,131 @@ func TestRun_VersionFlagPrintsAndExitsWithoutTea(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "tcpview") {
 		t.Fatalf("output = %q, want it to mention tcpview", out)
+	}
+}
+
+// TestArchiveSessionIsolation checks coincident sessions cannot read or append each other's frames.
+func TestArchiveSessionIsolation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const sessions = 3
+	var archives [sessions]*store.Archive
+	var readers [sessions]*store.ArchiveReader
+	withStubs(t, nil, nil, func(_ *tea.Model) {
+		newArchiveFn = store.NewArchive
+		for i := range sessions {
+			a, r, err := setupArchive(archiveConfig{dir: dir, capGiB: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			archives[i], readers[i] = a, r
+			t.Cleanup(func() {
+				if err := a.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	})
+	base := time.Unix(1700000000, 0)
+	const count = 32
+	var group sync.WaitGroup
+	for i, a := range archives {
+		group.Go(func() {
+			for j := range count {
+				p := store.Packet{Time: base.Add(time.Duration(j) * time.Millisecond), Iface: "eth0", Length: i + 1}
+				if err := a.Write(p); err != nil {
+					t.Errorf("session %d: %v", i, err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != sessions {
+		t.Errorf("got %d files for %d sessions: %v", len(entries), sessions, err)
+	}
+	for i, r := range readers {
+		got, err := r.Range(base, base.Add(time.Minute))
+		if err != nil || len(got) != count {
+			t.Fatalf("session %d read %d of %d frames: %v", i, len(got), count, err)
+		}
+		for _, p := range got {
+			if p.Length != i+1 {
+				t.Fatal("unrelated session exposed")
+			}
+		}
+	}
+}
+
+// TestArchiveCapRange checks representable byte limits after config and flag resolution.
+func TestArchiveCapRange(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		config string
+		flags  []string
+		code   int
+	}{
+		{"NaN fails", "{}", []string{"-archive-cap-gib", "NaN"}, 2},
+		{"infinity fails", "{}", []string{"-archive-cap-gib", "+Inf"}, 2},
+		{"sub-byte fails", "{}", []string{"-archive-cap-gib", "1e-12"}, 2},
+		{"one byte succeeds", "{}", []string{"-archive-cap-gib", "9.31322574615478515625e-10"}, 0},
+		{"signed overflow fails", "{}", []string{"-archive-cap-gib", "8589934592"}, 2},
+		{"zero config fails", `{"archive_cap_gib":0}`, nil, 2},
+		{"negative config fails", `{"archive_cap_gib":-1}`, nil, 2},
+		{"explicit flag wins", `{"archive_cap_gib":-1}`, []string{"-archive-cap-gib", "0.25"}, 0},
+		{"disabled ignores cap", `{"archive_cap_gib":0}`, []string{"-no-archive"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			withStubs(t, nil, nil, func(captured *tea.Model) {
+				code := run(append([]string{"-config", path}, tc.flags...), devNull(t))
+				if code != tc.code || (*captured != nil) != (tc.code == 0) {
+					t.Fatalf("exit %d, capture opened %t, want exit %d", code, *captured != nil, tc.code)
+				}
+			})
+		})
+	}
+}
+
+// TestArchiveCapBytes verifies that the resolved size reaches the filesystem writer in bytes.
+func TestArchiveCapBytes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		gib   float64
+		bytes int64
+	}{
+		{"one byte", 1.0 / (1 << 30), 1},
+		{"quarter GiB", 0.25, 268435456},
+		{"largest float below 8 EiB", 8589934591.999999, 9223372036854774784},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ac := archiveConfig{dir: t.TempDir(), capGiB: tc.gib}
+			if !ac.validCap() {
+				t.Fatal("valid cap rejected")
+			}
+			withStubs(t, nil, nil, func(_ *tea.Model) {
+				newArchiveFn = func(opts store.ArchiveOptions) (*store.Archive, error) {
+					if opts.MaxTotalBytes != tc.bytes {
+						t.Errorf("got %d bytes, want %d", opts.MaxTotalBytes, tc.bytes)
+					}
+					return store.NewArchive(opts)
+				}
+				a, _, err := setupArchive(ac)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := a.Close(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
 	}
 }

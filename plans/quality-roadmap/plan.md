@@ -1,0 +1,22 @@
+# Quality roadmap
+
+Goal is reproducible evidence for each scorecard rating. Establish reliability before adding analysis features.
+
+- [x] Verify private exports and installer failure on missing checksums.
+- [ ] Decide the raw frame retention default and verify payload controls.
+- [x] Scope rewind to the current capture process and verify overlapping sessions and keyboard exit.
+- [ ] Verify indexed historical reads and cross-platform retention under live load.
+- [x] Separate steady-state ingestion from rendering and disk writes. Count rejected evictions and failed writes.
+- [x] Display local libpcap kernel and interface drops separately from archive losses.
+- [x] Verify Linux kernel drop reporting on isolated loopback.
+- [ ] Verify physical NIC counters and remote capture gaps.
+- [x] Bound remote discovery output and time. Verify a stalled OpenSSH handshake and local tcpdump discovery.
+- [x] Verify authenticated SSH reconnects with tcpdump fixture replay and display stream gaps.
+- [ ] Measure live remote capture during real network interruptions.
+- [x] Measure sustained throughput, burst losses, memory, disk usage and p95 interaction latency on documented hardware.
+- [ ] Verify offline import, capture and display filters, time navigation and export against reference captures.
+- [ ] Validate bidirectional flows, dashboards, TCP and DNS diagnostics with complete and partial traces.
+- [ ] Evaluate process attribution, multi-source and headless workflows on each supported platform.
+- [ ] Audit package boundaries, mutation coverage, platform CI, release provenance and user documentation.
+
+Open questions include supported capture rates, reference hardware and retention defaults. Record measured limits before assigning scores.

@@ -28,7 +28,7 @@ func TestLoadConfig_ParsesAllFields(t *testing.T) {
 	if cfg.ArchiveDir != "/tmp/foo" {
 		t.Fatalf("ArchiveDir = %q, want /tmp/foo", cfg.ArchiveDir)
 	}
-	if cfg.ArchiveCapGiB != 2.5 {
+	if cfg.ArchiveCapGiB == nil || *cfg.ArchiveCapGiB != 2.5 {
 		t.Fatalf("ArchiveCapGiB = %v, want 2.5", cfg.ArchiveCapGiB)
 	}
 	if cfg.NoArchive == nil || !*cfg.NoArchive {
@@ -39,7 +39,7 @@ func TestLoadConfig_ParsesAllFields(t *testing.T) {
 func TestMergeArchiveConfig_ConfigFileFillsUnsetFlags(t *testing.T) {
 	t.Parallel()
 	defaults := archiveConfig{dir: "default-dir", capGiB: 1.0, disabled: false}
-	cfg := Config{ArchiveDir: "config-dir", ArchiveCapGiB: 5.0, NoArchive: boolPtr(true)}
+	cfg := Config{ArchiveDir: "config-dir", ArchiveCapGiB: new(5.0), NoArchive: boolPtr(true)}
 
 	got := mergeArchiveConfig(defaults, map[string]bool{}, cfg)
 	want := archiveConfig{dir: "config-dir", capGiB: 5.0, disabled: true}
@@ -51,7 +51,7 @@ func TestMergeArchiveConfig_ConfigFileFillsUnsetFlags(t *testing.T) {
 func TestMergeArchiveConfig_ExplicitFlagsOverrideConfigFile(t *testing.T) {
 	t.Parallel()
 	defaults := archiveConfig{dir: "flag-dir", capGiB: 3.0, disabled: true}
-	cfg := Config{ArchiveDir: "config-dir", ArchiveCapGiB: 5.0, NoArchive: boolPtr(false)}
+	cfg := Config{ArchiveDir: "config-dir", ArchiveCapGiB: new(5.0), NoArchive: boolPtr(false)}
 	explicit := map[string]bool{"archive-dir": true, "archive-cap-gib": true, "no-archive": true}
 
 	got := mergeArchiveConfig(defaults, explicit, cfg)
@@ -141,7 +141,7 @@ func TestLoadConfig_Load_ManyParsesFast(t *testing.T) {
 func TestMergeArchiveConfig_Stress_ExhaustiveExplicitCombinations(t *testing.T) {
 	t.Parallel()
 	defaults := archiveConfig{dir: "flag", capGiB: 1.0, disabled: false}
-	cfg := Config{ArchiveDir: "cfg", ArchiveCapGiB: 9.0, NoArchive: boolPtr(true)}
+	cfg := Config{ArchiveDir: "cfg", ArchiveCapGiB: new(9.0), NoArchive: boolPtr(true)}
 
 	flags := []string{"archive-dir", "archive-cap-gib", "no-archive"}
 	for mask := 0; mask < 1<<len(flags); mask++ {
@@ -157,7 +157,7 @@ func TestMergeArchiveConfig_Stress_ExhaustiveExplicitCombinations(t *testing.T) 
 		if explicit["archive-dir"] {
 			wantDir = defaults.dir
 		}
-		wantCap := cfg.ArchiveCapGiB
+		wantCap := *cfg.ArchiveCapGiB
 		if explicit["archive-cap-gib"] {
 			wantCap = defaults.capGiB
 		}
@@ -198,7 +198,7 @@ func TestLoadConfig_Chaos_RandomBytesNeverPanic(t *testing.T) {
 func TestMergeArchiveConfig_Chaos_NilNoArchivePointerNeverPanics(t *testing.T) {
 	t.Parallel()
 	defaults := archiveConfig{dir: "d", capGiB: 1.0}
-	cfg := Config{ArchiveDir: "c", ArchiveCapGiB: 2.0, NoArchive: nil}
+	cfg := Config{ArchiveDir: "c", ArchiveCapGiB: new(2.0), NoArchive: nil}
 	func() {
 		defer func() {
 			if rec := recover(); rec != nil {
