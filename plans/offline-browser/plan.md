@@ -33,3 +33,13 @@ Seek uses a forward/backward choice because no other direction is valid. Pages a
 Integration and positive coverage use real terminal frames. Negative coverage includes empty selections. Existing browser unit, stress, chaos and load suites cover indexing and file failures. No production mutation applies to this integration test.
 
 On Linux the compiled CLI rendered five of ten TCP frames and two of four UDP frames in each PCAPNG byte order. Navigation, packet detail, dashboard, zero matches, keyboard exit and unchanged input bytes passed. The temporary directories contained only the original captures. The harness passed five repetitions under the race detector, tagged lint and make check. Hosted execution is pending.
+
+## Untimed navigation
+
+- [x] Reproduce incorrect dates and time jumps in mixed PCAPNG selections.
+- [x] Mark missing times in table and detail. Seek between timed matches, using the nearest timestamp in the requested direction when starting without a time.
+- [x] Verify filtered and all-untimed boundaries, repeated seeks, race checks, mutation and standard gates.
+
+Unit and integration use the actual seek routine with a real PCAPNG file. Positive cases include the exact ten-second boundary. Negative cases include leading and trailing untimed frames and no valid time. Stress and load exercise repeated cross-page scans. Existing interruption coverage verifies stale source reads fail.
+
+Before the fix, the table showed midnight, detail showed year 1 and backward navigation stopped on missing timestamps. The race-enabled mixed file and filtered selection tests passed, including 100 round trips across 4,095 untimed matches under ten seconds. A reverse-direction mutation required a new interior boundary case. The seven targeted overlays all failed as expected. Gremlins generated no mutants for this diff. The compiled terminal workflow and make check passed at 96.3% aggregate coverage. The default Linux loopback run reached 102,464 frames/s including shutdown with worst p95 under 17 ms.

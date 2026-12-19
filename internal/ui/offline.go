@@ -56,23 +56,33 @@ func (m *Model) loadPage() {
 	m.table.SetCursor(o.position - start)
 }
 
-// seek finds the next matching timestamp in file order even when clocks move backward.
+// seek skips untimed matches and falls back to the last timed match in file order.
+// Starting without a timestamp moves to the nearest timed match in that direction.
 func (o offlineBrowser) seek(forward bool) int {
 	step := -1
 	if forward {
 		step = 1
 	}
 	at := o.file.Metadata(o.matches[o.position]).Time
+	lastTimed := o.position
 	i := o.position
 	for {
 		next := i + step
 		if next < 0 || next >= len(o.matches) {
-			return i
+			return lastTimed
 		}
 		i = next
-		delta := o.file.Metadata(o.matches[i]).Time.Sub(at)
+		candidate := o.file.Metadata(o.matches[i]).Time
+		if candidate.IsZero() {
+			continue
+		}
+		if at.IsZero() {
+			return i
+		}
+		lastTimed = i
+		delta := candidate.Sub(at)
 		if !forward {
-			delta = at.Sub(o.file.Metadata(o.matches[i]).Time)
+			delta = at.Sub(candidate)
 		}
 		if delta >= rewindStep {
 			return i

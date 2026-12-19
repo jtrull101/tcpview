@@ -190,6 +190,10 @@ test-export: ## Check PCAPNG output and read-only round trips with the race dete
 test-flow: ## Exercise offline conversations and interface boundaries under the race detector
 	go test -race -count=1 ./internal/ui -run 'Flow'
 
+.PHONY: test-offline
+test-offline: ## Verify offline navigation, filtering and rendering under the race detector
+	go test -race -count=1 ./internal/ui -run 'Offline'
+
 .PHONY: test-offline-terminal
 test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
 	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }

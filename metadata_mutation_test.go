@@ -14,11 +14,20 @@ import (
 // TestMetadataMutations exercises privacy-sensitive assignments and rewind ordering that Gremlins does not mutate.
 func TestMetadataMutations(t *testing.T) {
 	t.Parallel()
+	const browser = "internal/ui/offline.go"
+	const navigation = "TestOfflineUntimed"
 	const offline = "internal/capture/offline.go"
 	const archive = "internal/store/archive.go"
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"missing time shown as midnight", "internal/ui/detail.go", "if at.IsZero()", "if !at.IsZero()", navigation, "row "},
+		{"untimed table row", "internal/ui/model.go", `packetTime(p.Time, "15:04:05.000")`, `p.Time.Format("15:04:05.000")`, navigation, "row "},
+		{"untimed detail", "internal/ui/detail.go", `packetTime(p.Time, "2006-01-02 15:04:05.000000")`, `p.Time.Format("2006-01-02 15:04:05.000000")`, navigation, "row "},
+		{"seek through missing times", browser, "if candidate.IsZero()", "if !candidate.IsZero()", navigation, "moved to"},
+		{"missing seek anchor", browser, "if at.IsZero()", "if !at.IsZero()", navigation, "moved to"},
+		{"lost seek fallback", browser, "lastTimed = i", "", navigation, "moved to"},
+		{"reverse seek direction", browser, "at.Sub(candidate)", "candidate.Sub(at)", navigation, "moved to"},
 		{"lost file interface", offline, "packet.InterfaceOffset = interfaceOffset", "", "TestOfflineSections", "interface offset"},
 		{"stale section interfaces", offline, "b.interfaces = b.interfaces[:0]", "", "TestOfflineSections", "interface offset"},
 		{"wrong interface description", offline, "blocks.interfaces[ci.InterfaceIndex]", "blocks.interfaces[0]", "TestOfflineSections", "interface offset"},

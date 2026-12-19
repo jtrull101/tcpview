@@ -166,3 +166,22 @@ func TestRenderDetail_Chaos_ExtremeValuesNeverPanic(t *testing.T) {
 		}()
 	}
 }
+
+// TestPacketTime keeps actual midnight distinct from a missing capture timestamp.
+func TestPacketTime(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want string
+	}{
+		{"absent", time.Time{}, "untimed"}, {"epoch midnight", time.Unix(0, 0).UTC(), "00:00:00.000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := packetTime(tc.at, "15:04:05.000"); got != tc.want {
+				t.Fatalf("time %q want %q", got, tc.want)
+			}
+		})
+	}
+}

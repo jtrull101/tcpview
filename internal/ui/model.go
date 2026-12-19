@@ -905,7 +905,7 @@ func (m *Model) setRows(pkts []store.Packet) {
 			continue
 		}
 		rows = append(rows, table.Row{
-			p.Time.Format("15:04:05.000"),
+			packetTime(p.Time, "15:04:05.000"),
 			string(p.Proto),
 			endpoint(p.SrcIP, p.SrcPort),
 			endpoint(p.DstIP, p.DstPort),

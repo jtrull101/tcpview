@@ -119,3 +119,106 @@ func TestOfflineNavigation(t *testing.T) {
 		t.Fatal(m.View())
 	}
 }
+
+// TestOfflineUntimed distinguishes missing timestamps from midnight and skips them in both directions.
+func TestOfflineUntimed(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	times := []time.Time{{}, base, {}, base.Add(5 * time.Second), {}, base.Add(rewindStep), {}, base.Add(15 * time.Second), {}}
+	path := filepath.Join(t.TempDir(), "mixed.pcapng")
+	packets := make([]store.Packet, len(times))
+	for i, at := range times {
+		packets[i] = store.Packet{Time: at, Iface: "test", Raw: []byte{1, 2, 3, 4}}
+	}
+	if _, err := export.WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		from int
+		key  string
+		want int
+	}{
+		{"exact forward", 1, "right", 5}, {"exact backward", 5, "left", 1},
+		{"first timed ahead", 2, "right", 3}, {"first timed behind", 4, "left", 3},
+		{"trailing untimed", 7, "right", 7}, {"leading untimed", 1, "left", 1},
+		{"short forward", 5, "right", 7}, {"short backward", 3, "left", 1},
+		{"reverse interior boundary", 7, "left", 3}, {"detail", 0, "enter", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := capture.OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			m := NewOfflineModel("mixed", file)
+			for range tc.from {
+				flowPress(&m, "j")
+			}
+			flowPress(&m, tc.key)
+			if m.offline.position != tc.want || m.table.Cursor() != tc.want {
+				t.Errorf("%s from %d moved to %d want %d", tc.key, tc.from, m.offline.position, tc.want)
+			}
+			if tc.key == "enter" {
+				if row := m.table.Rows()[0][0]; row != "untimed" || !strings.Contains(m.View(), "Time:     untimed") {
+					t.Fatalf("row %q detail %s", row, m.View())
+				}
+				if m.table.Rows()[1][0] != file.Metadata(1).Time.Format("15:04:05.000") {
+					t.Fatal("midnight lost")
+				}
+			}
+		})
+	}
+}
+
+// TestOfflineUntimedLoad crosses many pages without treating an excluded time as a seek target.
+func TestOfflineUntimedLoad(t *testing.T) {
+	t.Parallel()
+	const (
+		count  = 4096
+		cycles = 100
+		budget = 10 * time.Second
+	)
+	packets := make([]store.Packet, count)
+	for i := range packets {
+		packets[i] = store.Packet{Iface: "untimed", Raw: []byte{1}}
+	}
+	packets[count/2].Iface = "clock"
+	packets[count/2].Time = time.Unix(1, 0)
+	path := filepath.Join(t.TempDir(), "mixed.pcapng")
+	if _, err := export.WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := NewOfflineModel("mixed", file)
+	flowPress(&m, "right")
+	if m.offline.position != count/2 {
+		t.Fatal(m.offline.position)
+	}
+	flowPress(&m, "/")
+	m.filterBar.input.SetValue("iface=untimed")
+	flowPress(&m, "enter")
+	if len(m.offline.matches) != count-1 {
+		t.Fatal("clock was not excluded")
+	}
+	start := time.Now()
+	for range cycles {
+		flowPress(&m, "right")
+		if m.offline.position != 0 {
+			t.Fatal("forward seek moved without timestamps")
+		}
+		flowPress(&m, "end", "left")
+		if m.offline.position != count-2 {
+			t.Fatal("reverse seek moved without timestamps")
+		}
+		flowPress(&m, "home")
+	}
+	if time.Since(start) > budget {
+		t.Fatal("untimed navigation exceeded load budget")
+	}
+}

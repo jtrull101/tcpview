@@ -199,6 +199,7 @@
       "internal/capture/offline_reference_unix_test.go",
       "internal/export/pcapng_test.go",
       "internal/ui/offline_test.go",
+      "make test-offline",
       "make test-offline-terminal",
       "make check",
       "make mutation"
