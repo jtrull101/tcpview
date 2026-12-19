@@ -136,7 +136,9 @@ jobs:
           brew install libpcap
           prefix=$(brew --prefix libpcap)
           echo "CGO_CFLAGS=-I$prefix/include" >> "$GITHUB_ENV"
-          echo "CGO_LDFLAGS=-L$prefix/lib" >> "$GITHUB_ENV"
+          # gopacket also calls Apple's pcap_set_want_pktap, absent from upstream libpcap.
+          sdk=$(xcrun --show-sdk-path)
+          echo "CGO_LDFLAGS=-L$prefix/lib -lpcap $sdk/usr/lib/libpcap.tbd" >> "$GITHUB_ENV"
 
       - name: Test (race)
         run: go test ./... -race

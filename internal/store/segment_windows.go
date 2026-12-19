@@ -4,19 +4,38 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
-// pinSegment needs no extra lock because Go opens files without FILE_SHARE_DELETE.
-func pinSegment(*os.File) error { return nil }
+// pinSegment reserves a byte beyond the data range. Rooted Windows handles
+// permit deletion, so writers and evictors need an explicit shared protocol.
+func pinSegment(file *os.File) error {
+	const lockOffsetHigh = 1 << 30
+	pos := windows.Overlapped{OffsetHigh: lockOffsetHigh}
+	return windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &pos)
+}
 
-// evictSegment relies on Windows refusing to remove a writer's open file.
-func evictSegment(path string) error { return os.Remove(path) }
+// evictSegment holds the writer lock through deletion and respects legacy handles.
+func evictSegment(path string) (err error) {
+	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	if err := pinSegment(file); err != nil {
+		return err
+	}
+	if err := os.Remove(path); errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return segmentBusy
+	} else {
+		return err
+	}
+}
 
-// segmentBusy is the Win32 ERROR_SHARING_VIOLATION result.
-const segmentBusy = syscall.Errno(32)
+const segmentBusy = windows.ERROR_LOCK_VIOLATION
 
-// closeSegment restores delete sharing by closing the writer handle.
+// closeSegment releases the byte lock with the handle.
 func closeSegment(file *os.File) error { return file.Close() }
 
 // snapshotMetadata captures file IDs and active lengths from handles because Windows

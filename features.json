@@ -51,7 +51,7 @@
       "make mutation",
       "make check"
     ],
-    "notes": "Await native CI for ee8060e."
+    "notes": "Verify Windows retention, macOS libpcap and timestamp mutation in CI."
   },
   {
     "id": "capture-lifecycle",

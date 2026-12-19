@@ -1213,3 +1213,29 @@ func TestSessionSnapshotReplacement(t *testing.T) {
 		})
 	}
 }
+
+// TestArchiveNonAdvancingRotation preserves overlapping records after a clock rollback.
+func TestArchiveNonAdvancingRotation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		delta time.Duration
+	}{{"same", 0}, {"rollback", -time.Second}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			base := time.Unix(1700000000, 0).UTC()
+			at := base.Add(time.Minute)
+			for i, start := range []time.Time{base, base.Add(tc.delta)} {
+				name := archivePrefix + start.Format(archiveTimeLayout) + rotationSeparator + []string{"00000000000000000001", "00000000000000000002"}[i] + archiveSuffix
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(packetLine(t, at, "overlap")+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := NewArchiveReader(dir).Range(at, at)
+			if err != nil || len(got) != 2 {
+				t.Fatalf("expected two overlapping records, got %d: %v", len(got), err)
+			}
+		})
+	}
+}
