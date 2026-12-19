@@ -90,6 +90,7 @@ type Model struct {
 	pickerReturn bool
 	pickerSaved  int
 
+	offline   offlineBrowser
 	filterBar filterBarState
 	timeline  timelineState
 
@@ -268,7 +269,13 @@ func (m *Model) exportCurrentView() {
 	}
 	name := fmt.Sprintf("tcpview-export-%d.pcapng", time.Now().UnixNano())
 	path := filepath.Join(m.exportDir, name)
-	res, err := export.WritePcapNG(path, m.displayed)
+	var res export.Result
+	var err error
+	if m.offline.file != nil {
+		res, err = export.WriteSelection(path, m.offline.file, m.offline.matches)
+	} else {
+		res, err = export.WritePcapNG(path, m.displayed)
+	}
 	if err != nil {
 		m.err = err
 		return
@@ -809,6 +816,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.filterBar.startEditing()
 		return m, m.filterBar.input.Focus()
+	case "?":
+		m.state = viewHelp
+		return m, nil
+	case "e":
+		m.exportCurrentView()
+		return m, nil
+	}
+	if m.offline.file != nil {
+		return m.handleOfflineKey(msg.String()), nil
+	}
+	switch msg.String() {
 	case "left":
 		m.timeline.stepBack(time.Now())
 		return m, m.rewindMoved()
@@ -831,12 +849,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "i":
 		m.openPicker()
 		return m, nil
-	case "?":
-		m.state = viewHelp
-		return m, nil
-	case "e":
-		m.exportCurrentView()
-		return m, nil
+
 	}
 
 	var cmd tea.Cmd
@@ -867,7 +880,21 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) refreshRows() {
-	pkts := m.packetsForDisplay()
+	if m.offline.file != nil {
+		m.indexMatches()
+		return
+	}
+	m.setRows(m.packetsForDisplay())
+	if !m.timeline.active {
+		// Live tail always pins to the newest row; a rewound view is a
+		// fixed historical window that doesn't grow, so leave the user's
+		// scroll position alone instead of yanking it to the bottom.
+		m.table.GotoBottom()
+	}
+}
+
+// setRows formats the visible packet window for the table.
+func (m *Model) setRows(pkts []store.Packet) {
 	rows := make([]table.Row, 0, len(pkts))
 	displayed := make([]store.Packet, 0, len(pkts))
 	for _, p := range pkts {
@@ -885,12 +912,7 @@ func (m *Model) refreshRows() {
 	}
 	m.table.SetRows(rows)
 	m.displayed = displayed
-	if !m.timeline.active {
-		// Live tail always pins to the newest row; a rewound view is a
-		// fixed historical window that doesn't grow, so leave the user's
-		// scroll position alone instead of yanking it to the bottom.
-		m.table.GotoBottom()
-	}
+
 }
 
 // keepEvictedInRewindWindow adds packets the ring just evicted into the
@@ -955,8 +977,14 @@ func (m Model) View() string {
 	case viewDetail:
 		return m.viewDetail()
 	case viewHelp:
+		if m.offline.file != nil {
+			return offlineHelp
+		}
 		return helpText
 	default:
+		if m.offline.file != nil {
+			return m.viewOffline()
+		}
 		return m.viewLiveTail()
 	}
 }

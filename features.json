@@ -104,6 +104,22 @@
     "notes": "Raw history remains the default. Enable archive_metadata_only for future writes without raw bytes or summaries."
   },
   {
+    "id": "offline-browser",
+    "title": "Browse capture files without copying packets to disk",
+    "status": "done",
+    "plan": "plans/offline-browser/plan.md",
+    "tests": [
+      "main_test.go",
+      "internal/capture/offline_test.go",
+      "internal/capture/offline_reference_unix_test.go",
+      "internal/export/pcapng_test.go",
+      "internal/ui/offline_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Linux libpcap comparisons, make check and all 122 changed-code mutants passed."
+  },
+  {
     "id": "performance-evidence",
     "title": "Measure capture and interaction under archive load",
     "status": "done",

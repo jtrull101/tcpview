@@ -61,11 +61,28 @@ type Result struct {
 // Wireshark reads, but libpcap-based tools such as tcpdump refuse it;
 // Result.LinkTypes lets the caller say so.
 func WritePcapNG(path string, pkts []store.Packet) (res Result, err error) {
+	return writeFrames(path, len(pkts), func(i int) (store.Packet, bool) { return pkts[i], len(pkts[i].Raw) != 0 }, func(i int) (store.Packet, error) { return pkts[i], nil })
+}
+
+// IndexedFrames provides cheap metadata and lazy reads for complete capture files.
+type IndexedFrames interface {
+	Metadata(int) store.Packet
+	Packet(int) (store.Packet, error)
+}
+
+// WriteSelection streams matched frames in file order without holding the payloads in memory.
+func WriteSelection(path string, file IndexedFrames, matches []int) (Result, error) {
+	return writeFrames(path, len(matches), func(i int) (store.Packet, bool) { return file.Metadata(matches[i]), true }, func(i int) (store.Packet, error) { return file.Packet(matches[i]) })
+}
+
+// writeFrames collects interface descriptions before streaming one packet at a time.
+func writeFrames(path string, count int, metadata func(int) (store.Packet, bool), load func(int) (store.Packet, error)) (res Result, err error) {
 	var keys []ifaceKey
 	index := map[ifaceKey]int{}
 	linkTypes := map[layers.LinkType]bool{}
-	for _, p := range pkts {
-		if len(p.Raw) == 0 {
+	for i := range count {
+		p, ok := metadata(i)
+		if !ok {
 			continue
 		}
 		k := keyOf(p)
@@ -93,10 +110,20 @@ func WritePcapNG(path string, pkts []store.Packet) (res Result, err error) {
 		return Result{}, fmt.Errorf("export: create %s: %w", path, err)
 	}
 	defer func() {
+		if err != nil {
+			// Never remove a replacement if the destination changed during export.
+			original, statErr := f.Stat()
+			current, pathErr := dir.Lstat(filepath.Base(path))
+			err = errors.Join(err, statErr, pathErr, f.Close())
+			if os.SameFile(original, current) {
+				err = errors.Join(err, dir.Remove(filepath.Base(path)))
+			}
+			return
+		}
 		// A Close failure can mean buffered data never actually made it to
 		// disk - surface that as the function's error if nothing else
 		// already failed, rather than silently reporting success.
-		if closeErr := f.Close(); closeErr != nil && err == nil {
+		if closeErr := f.Close(); closeErr != nil {
 			err = fmt.Errorf("export: close %s: %w", path, closeErr)
 		}
 	}()
@@ -113,7 +140,11 @@ func WritePcapNG(path string, pkts []store.Packet) (res Result, err error) {
 		}
 	}
 
-	for _, p := range pkts {
+	for i := range count {
+		p, err := load(i)
+		if err != nil {
+			return res, fmt.Errorf("export: read frame %d: %w", i, err)
+		}
 		if len(p.Raw) == 0 {
 			continue
 		}

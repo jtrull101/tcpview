@@ -445,3 +445,49 @@ func TestExportLoad(t *testing.T) {
 		t.Fatalf("%d frames took %v, budget %v", views*frames, elapsed, budget)
 	}
 }
+
+// selectionFixture models a read error occurring after the first exported frame.
+type selectionFixture struct {
+	packets []store.Packet
+	failure error
+}
+
+// Metadata provides interface information independently of frame reads.
+func (f selectionFixture) Metadata(i int) store.Packet { return f.packets[i] }
+
+// Packet injects an interruption on the second source frame.
+func (f selectionFixture) Packet(i int) (store.Packet, error) {
+	if i == 1 && f.failure != nil {
+		return store.Packet{}, f.failure
+	}
+	return f.packets[i], nil
+}
+
+// TestWriteSelection checks selected order, interface fidelity and cleanup on interruption.
+func TestWriteSelection(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "selection")
+	at := time.Unix(1, 0)
+	source := selectionFixture{packets: []store.Packet{
+		withLinkType(exportPacket(at, "a"), "a", layers.LinkTypeEthernet),
+		withLinkType(exportPacket(at, "b"), "b", layers.LinkTypeLinuxSLL),
+		exportPacket(at, "c"),
+	}}
+	interrupted := selectionFixture{packets: source.packets, failure: os.ErrClosed}
+	result, err := WriteSelection(path, interrupted, []int{2, 1})
+	if !errors.Is(err, os.ErrClosed) || result.Packets != 1 {
+		t.Fatalf("partial %v %v", result, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial destination: %v", err)
+	}
+	result, err = WriteSelection(path, source, []int{1, 0})
+	if err != nil || result.Packets != 2 || result.LinkTypes != 2 {
+		t.Fatalf("selection %v %v", result, err)
+	}
+	frames := readBackFrames(t, path)
+	if len(frames) != 2 || string(frames[0].data) != "b" || string(frames[1].data) != "a" {
+		t.Fatal(frames)
+	}
+}

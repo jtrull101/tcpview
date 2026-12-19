@@ -155,6 +155,14 @@ sudo setcap cap_net_raw,cap_net_admin=eip "$(command -v tcpview)"
 tcpview
 ```
 
+### Browse a saved capture
+
+Run `tcpview -read trace.pcapng` or `tcpview -read trace.pcap` as a normal user. File mode skips live capture, configuration and archiving. It scans the entire file before opening the table. Memory grows with packet count because decoded fields and offsets stay in memory. Frame bytes remain in the original file. Keep it unchanged while browsing.
+
+Use ↑/↓ to move, Page Up/Down to jump 256 matches, Home/End for the first or last match, and ←/→ to seek ten seconds in file order. Press `/` to filter the entire file, Enter to inspect a frame, or `e` to write every match to a new PCAPNG file in the current directory. Quit with `q`.
+
+Use an uncompressed regular file. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. File mode rejects remote flags.
+
 ### Remote capture
 
 ```sh

@@ -1,0 +1,284 @@
+package capture
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+)
+
+// TestOfflineClassic checks nanosecond timestamps, truncated wire lengths, and independent frame reads.
+func TestOfflineClassic(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	writer := pcapgo.NewWriterNanos(&buf)
+	if err := writer.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(1700000000, 123)
+	for _, size := range []int{1, 8193, 7} {
+		if err := writer.WritePacket(gopacket.CaptureInfo{Timestamp: at, CaptureLength: size, Length: size + 10}, bytes.Repeat([]byte{42}, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "test")
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Len() != 3 {
+		t.Fatal(file.Len())
+	}
+	for i, size := range []int{1, 8193, 7} {
+		p, err := file.Packet(i)
+		if err != nil || p.Length != size+10 || !p.Time.Equal(at) || p.Iface != "pcap" || !p.HasLinkType || p.LinkType != 1 || !bytes.Equal(p.Raw, bytes.Repeat([]byte{42}, size)) || file.Metadata(i).Raw != nil {
+			t.Fatalf("packet %d: %v", i, err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Packet(0); !errors.Is(err, os.ErrClosed) {
+		t.Fatal("read closed input")
+	}
+}
+
+// TestOfflineInvalid rejects corrupt files before exposing any partial index.
+func TestOfflineInvalid(t *testing.T) {
+	t.Parallel()
+	header := func(size uint32) []byte {
+		b := make([]byte, 12)
+		binary.LittleEndian.PutUint32(b, sectionType)
+		binary.LittleEndian.PutUint32(b[4:], size)
+		binary.LittleEndian.PutUint32(b[8:], byteOrderMagic)
+		return b
+	}
+	for name, data := range map[string][]byte{"empty": {}, "gzip": {31, 139, 0, 0}, "gzip prefix": {31, 0, 0, 0}, "bad magic": make([]byte, 24), "unaligned": header(29), "short": header(8), "large": header(maxRecordSize + 4), "truncated": header(28), "trailer": append(header(28), make([]byte, 16)...)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "bad")
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if f, err := OpenOffline(path); err == nil {
+				f.Close()
+				t.Fatal("accepted invalid capture")
+			} else if (name == "short" || name == "large" || name == "unaligned") && !strings.Contains(err.Error(), "invalid pcapng block size") {
+				t.Fatalf("expected rejection before allocation: %v", err)
+			} else if !strings.Contains(err.Error(), "index record 1:") || strings.Contains(err.Error(), "decompress") != (name == "gzip") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestOfflineSections exercises mixed endianness, timestamp-less frames and interface resets.
+func TestOfflineSections(t *testing.T) {
+	t.Parallel()
+	var data []byte
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.BigEndian, binary.LittleEndian} {
+		block := func(kind uint32, fields ...uint32) {
+			size := uint32(len(fields))*4 + 12
+			data = order.AppendUint32(data, kind)
+			data = order.AppendUint32(data, size)
+			for _, field := range fields {
+				data = order.AppendUint32(data, field)
+			}
+			data = order.AppendUint32(data, size)
+		}
+		block(sectionType, byteOrderMagic, 65536, 0xffffffff, 0xffffffff)
+		if order == binary.LittleEndian {
+			order.PutUint32(data[len(data)-16:], 1)
+		}
+		iface := uint32(1)
+		if order == binary.BigEndian {
+			iface = 65536
+		}
+		block(1, iface, 65535)
+		block(1, iface*113, 65535)
+		block(12345)
+		block(simpleBlock, 4, 0xabababab)
+		block(enhancedBlock, 1, 0, 1, 4, 4, 0xcdcdcdcd)
+	}
+	path := filepath.Join(t.TempDir(), "mixed")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if file.Len() != 4 {
+		t.Fatal(file.Len())
+	}
+	for i := range file.Len() {
+		p, err := file.Packet(i)
+		if err != nil || p.Iface != []string{"interface-0", "interface-1"}[i%2] || p.LinkType != []uint16{1, 113}[i%2] || p.Time.IsZero() != (i%2 == 0) || !bytes.Equal(p.Raw, bytes.Repeat([]byte{[]byte{0xab, 0xcd}[i%2]}, 4)) {
+			t.Fatalf("frame %d %+v %v", i, p, err)
+		}
+	}
+	if err := os.Chtimes(path, time.Unix(100, 0), time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Packet(0); err == nil {
+		t.Fatal("stale metadata")
+	}
+	if printable(27) != '?' || printable('a') != 'a' {
+		t.Fatal("unsafe interface name")
+	}
+}
+
+// TestOfflineRecordLimits distinguishes valid truncation from invalid frame sizes.
+func TestOfflineRecordLimits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		size, wire int
+		valid      bool
+	}{{0, 1, false}, {2, 1, false}, {1, 1, true}, {maxRecordSize, maxRecordSize, true}, {maxRecordSize + 1, maxRecordSize + 1, false}} {
+		var file Offline
+		err := file.add(make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, layers.LinkTypeEthernet, "test", 0)
+		if (err == nil) != tc.valid {
+			t.Errorf("size %d wire %d: %v", tc.size, tc.wire, err)
+		}
+	}
+}
+
+// TestOfflineLoad checks sustained random reads without retaining earlier frames.
+func TestOfflineLoad(t *testing.T) {
+	t.Parallel()
+	const frames = 10000
+	var buf bytes.Buffer
+	w, err := pcapgo.NewNgWriter(&buf, layers.LinkTypeEthernet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 1024)
+	for i := range frames {
+		binary.BigEndian.PutUint64(data, uint64(i))
+		if err := w.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(int64(i), 0), Length: 1024, CaptureLength: 1024}, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "load")
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	file, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for i := range frames {
+		p, err := file.Packet(frames - i - 1)
+		if err != nil || binary.BigEndian.Uint64(p.Raw) != uint64(frames-i-1) {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatal(elapsed)
+	}
+}
+
+// TestOfflineBlockBounds checks exact block boundaries before handing bytes to the decoder.
+func TestOfflineBlockBounds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                 string
+		kind, size, captured uint32
+		valid                bool
+	}{
+		{"short header", 0, 8, 0, false}, {"minimum header", 0, 12, 0, true}, {"maximum block", 0, maxRecordSize, 0, true},
+		{"short section", sectionType, 24, 0, false}, {"section", sectionType, 28, 0, true},
+		{"short interface", 1, 16, 0, false}, {"interface", 1, 20, 0, true},
+		{"short simple", simpleBlock, 12, 0, false}, {"simple", simpleBlock, 16, maxRecordSize, true}, {"oversize simple", simpleBlock, 16, maxRecordSize + 1, false},
+		{"short enhanced", enhancedBlock, 28, 0, false}, {"empty enhanced", enhancedBlock, 32, 0, true}, {"past trailer", enhancedBlock, 36, 5, false}, {"exact legacy", legacyBlock, 36, 4, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := make([]byte, tc.size)
+			order := binary.LittleEndian
+			order.PutUint32(data, tc.kind)
+			order.PutUint32(data[4:], tc.size)
+			if tc.kind == simpleBlock {
+				order.PutUint32(data[8:], tc.captured)
+			}
+			if tc.kind == enhancedBlock || tc.kind == legacyBlock {
+				order.PutUint32(data[20:], tc.captured)
+			}
+			order.PutUint32(data[len(data)-4:], tc.size)
+			blocks := ngBlocks{input: bufio.NewReader(bytes.NewReader(data)), order: order}
+			_, err := blocks.Read(make([]byte, 1))
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid %t: %v", tc.valid, err)
+			}
+		})
+	}
+}
+
+// TestOfflineStaleIndex isolates changes in size from changes in timestamps.
+func TestOfflineStaleIndex(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "input")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := Offline{file: f, initial: info}
+	if _, err := f.WriteString("changed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if file.verify() == nil {
+		t.Fatal("size change missed")
+	}
+	blocks := ngBlocks{input: bufio.NewReader(strings.NewReader("partial"))}
+	if _, err := blocks.Read(make([]byte, 1)); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal(err)
+	}
+}
+
+// TestOfflineFrameOffset rejects decoder lengths that would put trailer bytes into a frame.
+func TestOfflineFrameOffset(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind         uint32
+		size, prefix int
+	}{{simpleBlock, 20, 12}, {enhancedBlock, 36, 28}, {legacyBlock, 36, 28}} {
+		b := ngBlocks{block: make([]byte, tc.size), offset: 100, order: binary.LittleEndian}
+		b.order.PutUint32(b.block, tc.kind)
+		if got, err := b.frameOffset(4); err != nil || got != int64(100+tc.prefix) {
+			t.Fatalf("kind %d got %d: %v", tc.kind, got, err)
+		}
+		if _, err := b.frameOffset(5); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("kind %d overrun: %v", tc.kind, err)
+		}
+	}
+}

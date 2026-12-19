@@ -14,6 +14,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Verify authenticated SSH reconnects with tcpdump fixture replay and display stream gaps.
 - [ ] Measure live remote capture during real network interruptions.
 - [x] Measure sustained throughput, burst losses, memory, disk usage and p95 interaction latency on documented hardware.
+- [x] Compare offline TCP and UDP display filters and exported frames with libpcap BPF on Linux.
 - [ ] Verify offline import, capture and display filters, time navigation and export against reference captures.
 - [ ] Validate bidirectional flows, dashboards, TCP and DNS diagnostics with complete and partial traces.
 - [ ] Evaluate process attribution, multi-source and headless workflows on each supported platform.

@@ -1,0 +1,270 @@
+package capture
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+// Offline indexes decoded fields in file order. Raw frames stay in the original file.
+type Offline struct {
+	file    *os.File
+	initial os.FileInfo
+	records []record
+}
+
+// record locates a single captured frame without retaining the decoder's reusable buffer.
+type record struct {
+	packet store.Packet
+	offset int64
+	size   int
+}
+
+const maxRecordSize = 16 << 20
+
+// OpenOffline indexes an uncompressed regular capture and retains a read-only descriptor until Close.
+func OpenOffline(path string) (*Offline, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("capture: expected a regular file")
+	}
+	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return nil, err
+	}
+	o := &Offline{file: f, initial: info}
+	if err := o.scan(); err != nil {
+		return nil, errors.Join(fmt.Errorf("capture: index record %d: %w", len(o.records)+1, err), f.Close())
+	}
+	return o, nil
+}
+
+// Close releases the original file without writing an archive.
+func (o *Offline) Close() error { return o.file.Close() }
+
+// Len reports the number of indexed records, including frames beyond the live ring.
+func (o *Offline) Len() int { return len(o.records) }
+
+// Metadata returns decoded fields without frame bytes for an index in [0, Len).
+func (o *Offline) Metadata(i int) store.Packet { return o.records[i].packet }
+
+// Packet reads the original bytes for an indexed frame, rejecting stale offsets after file changes.
+func (o *Offline) Packet(i int) (store.Packet, error) {
+	if err := o.verify(); err != nil {
+		return store.Packet{}, err
+	}
+	r := o.records[i]
+	p := r.packet
+	p.Raw = make([]byte, r.size)
+	_, err := o.file.ReadAt(p.Raw, r.offset)
+	return p, err
+}
+
+// verify detects replacement during open and writes or truncation to the open file.
+func (o *Offline) verify() error {
+	info, err := o.file.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(o.initial, info) || o.initial.Size() != info.Size() || !o.initial.ModTime().Equal(info.ModTime()) {
+		return errors.New("capture changed while browsing, reopen the file")
+	}
+	return nil
+}
+
+// scan uses the magic number rather than a filename extension to choose the decoder.
+func (o *Offline) scan() error {
+	input := bufio.NewReader(o.file)
+	magic, err := input.Peek(4)
+	if err != nil {
+		return io.ErrUnexpectedEOF
+	}
+	if binary.LittleEndian.Uint32(magic) == sectionType {
+		return o.scanNG(input)
+	}
+	if magic[0] == 0x1f && magic[1] == 0x8b {
+		return errors.New("decompress the capture before browsing")
+	}
+	reader, err := pcapgo.NewReader(input)
+	if err != nil {
+		return err
+	}
+	reader.SetSnaplen(min(reader.Snaplen(), maxRecordSize))
+	const globalHeader, packetHeader = 24, 16
+	offset := int64(globalHeader)
+	for offset < o.initial.Size() {
+		data, ci, err := reader.ZeroCopyReadPacketData()
+		if err != nil {
+			return err
+		}
+		offset += packetHeader
+		if err := o.add(data, ci, reader.LinkType(), "pcap", offset); err != nil {
+			return err
+		}
+		offset += int64(len(data))
+	}
+	return o.verify()
+}
+
+// add copies decoded metadata only. A timestamp-less simple packet must not inherit the wall clock.
+func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, link layers.LinkType, name string, offset int64) error {
+	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
+		return errors.New("invalid captured frame length")
+	}
+	raw := gopacket.NewPacket(data, link, gopacket.NoCopy)
+	raw.Metadata().CaptureInfo = ci
+	packet, err := Decode(raw, name)
+	if err != nil {
+		return err
+	}
+	packet.Time = ci.Timestamp
+	packet.Raw = nil
+	packet.Summary = ""
+	packet.LinkType, packet.HasLinkType = uint16(link), true
+	o.records = append(o.records, record{packet: packet, offset: offset, size: len(data)})
+	return nil
+}
+
+const (
+	sectionType    = 0x0a0d0d0a
+	byteOrderMagic = 0x1a2b3c4d
+	simpleBlock    = 3
+	enhancedBlock  = 6
+	legacyBlock    = 2
+	blockHeader    = 12
+	packetPrefix   = 28
+	trailerSize    = 4
+)
+
+// ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
+type ngBlocks struct {
+	input     *bufio.Reader
+	order     binary.ByteOrder
+	block     []byte
+	remaining bytes.Reader
+	offset    int64
+}
+
+// Read bounds each allocation and validates both block lengths before decoding options or data.
+func (b *ngBlocks) Read(dst []byte) (int, error) {
+	if b.remaining.Len() == 0 {
+		header, err := b.input.Peek(blockHeader)
+		if err != nil {
+			if len(header) != 0 {
+				return 0, io.ErrUnexpectedEOF
+			}
+			return 0, err
+		}
+		if binary.LittleEndian.Uint32(header) == sectionType {
+			b.order = binary.LittleEndian
+			if binary.BigEndian.Uint32(header[8:]) == byteOrderMagic {
+				b.order = binary.BigEndian
+			}
+		}
+		size := b.order.Uint32(header[4:])
+		if size < blockHeader || size > maxRecordSize || size%4 != 0 {
+			return 0, errors.New("invalid pcapng block size")
+		}
+		b.offset += int64(len(b.block))
+		b.block = append(b.block[:0], make([]byte, size)...)
+		if _, err := io.ReadFull(b.input, b.block); err != nil {
+			return 0, err
+		}
+		if b.order.Uint32(b.block[len(b.block)-trailerSize:]) != size {
+			return 0, errors.New("pcapng block lengths disagree")
+		}
+		switch b.order.Uint32(b.block) {
+		case sectionType:
+			if size < packetPrefix {
+				return 0, io.ErrUnexpectedEOF
+			}
+		case 1:
+			if size < 20 {
+				return 0, io.ErrUnexpectedEOF
+			}
+		case simpleBlock:
+			if size < blockHeader+trailerSize || b.order.Uint32(b.block[8:]) > maxRecordSize {
+				return 0, errors.New("invalid simple packet")
+			}
+		case enhancedBlock, legacyBlock:
+			if size < packetPrefix+trailerSize || b.order.Uint32(b.block[20:]) > size-packetPrefix-trailerSize {
+				return 0, io.ErrUnexpectedEOF
+			}
+		}
+		b.remaining.Reset(b.block)
+	}
+	return b.remaining.Read(dst)
+}
+
+// scanNG retains the interface and link type for each packet, including multi-section captures.
+func (o *Offline) scanNG(input *bufio.Reader) error {
+	blocks := &ngBlocks{input: input}
+	reader, err := pcapgo.NewNgReader(blocks, pcapgo.NgReaderOptions{WantMixedLinkType: true})
+	if err != nil {
+		return err
+	}
+	for {
+		data, ci, err := reader.ZeroCopyReadPacketData()
+		if err == io.EOF {
+			return o.verify()
+		}
+		if err != nil {
+			return err
+		}
+		iface, err := reader.Interface(ci.InterfaceIndex)
+		if err != nil {
+			return err
+		}
+		name := strings.Map(printable, iface.Name)
+		if name == "" {
+			name = fmt.Sprintf("interface-%d", ci.InterfaceIndex)
+		}
+		offset, err := blocks.frameOffset(len(data))
+		if err != nil {
+			return err
+		}
+		if err := o.add(data, ci, iface.LinkType, name, offset); err != nil {
+			return err
+		}
+	}
+}
+
+// printable keeps untrusted capture labels from emitting terminal control sequences.
+func printable(r rune) rune {
+	if unicode.IsPrint(r) {
+		return r
+	}
+	return '?'
+}
+
+// frameOffset checks that the decoded payload fits the current block before saving a file offset.
+func (b *ngBlocks) frameOffset(captured int) (int64, error) {
+	prefix := packetPrefix
+	switch b.order.Uint32(b.block) {
+	case simpleBlock:
+		prefix = blockHeader
+	case enhancedBlock, legacyBlock:
+	default:
+		return 0, errors.New("unexpected pcapng packet block")
+	}
+	if prefix+captured > len(b.block)-trailerSize {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return b.offset + int64(prefix), nil
+}

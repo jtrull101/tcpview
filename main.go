@@ -70,6 +70,7 @@ func main() {
 func run(args []string, stderr *os.File) int {
 	fs := flag.NewFlagSet("tcpview", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	readPath := fs.String("read", "", "browse an uncompressed PCAP or PCAPNG file read-only")
 	remoteHost := fs.String("remote", "", "capture on a remote host over SSH, e.g. user@host")
 	remoteTcpdump := fs.String("remote-tcpdump", "tcpdump", `remote tcpdump command (with -remote), e.g. "sudo -n tcpdump" when the SSH user isn't root`)
 	remoteIface := fs.String("remote-iface", "", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
@@ -87,14 +88,21 @@ func run(args []string, stderr *os.File) int {
 		return 0
 	}
 
+	explicit := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+
+	if explicit["read"] {
+		if *readPath == "" || explicit["remote"] || explicit["remote-iface"] || explicit["remote-tcpdump"] {
+			fmt.Fprintln(stderr, "tcpview: -read requires a file and cannot be combined with remote capture flags")
+			return 2
+		}
+		return runOffline(*readPath, stderr)
+	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "tcpview: %v\n", err)
 		return 1
 	}
-
-	explicit := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
 	ac := mergeArchiveConfig(
 		archiveConfig{metadataOnly: *metadataOnly, disabled: *noArchive, dir: *archiveDir, capGiB: *archiveCapGiB},
@@ -243,6 +251,20 @@ func runLocal(ac archiveConfig, stderr *os.File) int {
 	}
 
 	if err := runTeaProgram(m); err != nil {
+		fmt.Fprintf(stderr, "tcpview: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// runOffline keeps the input open only for the lifetime of the browser.
+func runOffline(path string, stderr *os.File) int {
+	file, err := capture.OpenOffline(path)
+	if err == nil {
+		model := ui.NewOfflineModel(fmt.Sprintf("%q", filepath.Base(path)), file)
+		err = errors.Join(runTeaProgram(model), file.Close())
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "tcpview: %v\n", err)
 		return 1
 	}

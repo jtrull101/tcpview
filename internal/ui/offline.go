@@ -1,0 +1,138 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+const offlinePageSize = 256
+const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last • ←/→ seek 10s\n/ filter • enter detail • e export all matches • ? help • q quit"
+
+// offlineBrowser tracks the current position among matching file offsets.
+type offlineBrowser struct {
+	file     *capture.Offline
+	matches  []int
+	position int
+}
+
+// NewOfflineModel borrows the caller's indexed file without starting capture or timers.
+func NewOfflineModel(label string, file *capture.Offline) Model {
+	m := NewModelWithSource(label, nil)
+	m.offline.file = file
+	m.indexMatches()
+	return m
+}
+
+// indexMatches applies the active filter to every record, including those outside the page.
+func (m *Model) indexMatches() {
+	o := &m.offline
+	o.matches = nil
+	for i := range o.file.Len() {
+		if m.filterBar.active.Matches(o.file.Metadata(i)) {
+			o.matches = append(o.matches, i)
+		}
+	}
+	o.position = 0
+	m.loadPage()
+}
+
+// loadPage limits table rendering to a fixed number of records.
+func (m *Model) loadPage() {
+	o := m.offline
+	start := o.position / offlinePageSize * offlinePageSize
+	end := min(start+offlinePageSize, len(o.matches))
+	indices := o.matches[start:end]
+	page := make([]store.Packet, len(indices))
+	for i, index := range indices {
+		page[i] = o.file.Metadata(index)
+	}
+	m.setRows(page)
+	m.table.SetCursor(o.position - start)
+}
+
+// seek finds the next matching timestamp in file order even when clocks move backward.
+func (o offlineBrowser) seek(forward bool) int {
+	step := -1
+	if forward {
+		step = 1
+	}
+	at := o.file.Metadata(o.matches[o.position]).Time
+	i := o.position
+	for {
+		next := i + step
+		if next < 0 || next >= len(o.matches) {
+			return i
+		}
+		i = next
+		delta := o.file.Metadata(o.matches[i]).Time.Sub(at)
+		if !forward {
+			delta = at.Sub(o.file.Metadata(o.matches[i]).Time)
+		}
+		if delta >= rewindStep {
+			return i
+		}
+	}
+}
+
+// handleOfflineKey navigates the filtered file independently of the live ring.
+func (m Model) handleOfflineKey(key string) Model {
+	o := &m.offline
+	if len(o.matches) == 0 {
+		return m
+	}
+	last := len(o.matches) - 1
+	pos := o.position
+	switch key {
+	case "enter":
+		p, err := o.file.Packet(o.matches[pos])
+		m.err = err
+		if err == nil {
+			m.selected = p
+			m.state = viewDetail
+		}
+		return m
+	case "up", "k":
+		pos--
+	case "down", "j":
+		pos++
+	case "pgup":
+		pos -= offlinePageSize
+	case "pgdown":
+		pos += offlinePageSize
+	case "home", "g":
+		pos = 0
+	case "end", "G":
+		pos = last
+	case "left":
+		pos = o.seek(false)
+	case "right":
+		pos = o.seek(true)
+	default:
+		return m
+	}
+	pos = max(0, min(pos, last))
+	changed := pos/offlinePageSize != o.position/offlinePageSize
+	o.position = pos
+	if changed {
+		m.loadPage()
+	} else {
+		m.table.SetCursor(pos % offlinePageSize)
+	}
+	return m
+}
+
+// viewOffline distinguishes filtered position from the total file size.
+func (m Model) viewOffline() string {
+	o := m.offline
+	var b strings.Builder
+	fmt.Fprintf(&b, "tcpview offline %s • %d of %d matches • %d total\n", m.label, min(o.position+1, len(o.matches)), len(o.matches), o.file.Len())
+	b.WriteString(m.table.View())
+	fmt.Fprintf(&b, "\n%s\n%s%s", offlineHelp, m.filterBar.view(), m.status)
+	if m.err != nil {
+		fmt.Fprintf(&b, "\n%v", m.err)
+	}
+	return b.String()
+}

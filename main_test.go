@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/remote"
 	"github.com/jtrull101/tcpview/internal/store"
 )
@@ -648,5 +649,39 @@ func TestArchiveRetentionModes(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestOfflineCLI checks that file mode needs no capture privileges, config, or archive.
+func TestOfflineCLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "capture.pcapng")
+	if _, err := export.WritePcapNG(path, []store.Packet{{Time: time.Unix(1700000000, 0), Raw: []byte("frame")}}); err != nil {
+		t.Fatal(err)
+	}
+	withStubs(t, nil, fmt.Errorf("no privileges"), func(captured *tea.Model) {
+		newArchiveFn = func(store.ArchiveOptions) (*store.Archive, error) { t.Fatal("opened archive"); return nil, nil }
+		if code := run([]string{"-read", path, "-config", path}, devNull(t)); code != 0 || *captured == nil {
+			t.Fatalf("offline mode exit %d", code)
+		}
+		if view := (*captured).View(); !strings.Contains(view, "offline") || !strings.Contains(view, "1 of 1") {
+			t.Fatal(view)
+		}
+		for _, tc := range []struct {
+			args []string
+			want int
+		}{
+			{[]string{"-read", dir}, 1}, {[]string{"-read", path, "-remote", "host"}, 2}, {[]string{"-read", ""}, 2},
+			{[]string{"-read", path, "-remote-iface", "eth0"}, 2}, {[]string{"-read", path, "-remote-tcpdump", "tcpdump"}, 2},
+		} {
+			if code := run(tc.args, devNull(t)); code != tc.want {
+				t.Errorf("args %v got %d want %d", tc.args, code, tc.want)
+			}
+		}
+	})
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected files: %v %v", entries, err)
 	}
 }
