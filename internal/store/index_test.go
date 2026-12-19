@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -328,7 +329,8 @@ func TestHistoricalLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	got, err := NewArchiveReader(dir).Range(base, frames[0].Time)
+	reader := NewArchiveReader(dir)
+	got, err := reader.Range(base, frames[0].Time)
 	if err != nil || len(got) != count {
 		t.Fatalf("historical load %d: %v", len(got), err)
 	}
@@ -337,7 +339,169 @@ func TestHistoricalLoad(t *testing.T) {
 			t.Fatalf("wrong frame %d", i)
 		}
 	}
+	cold := time.Since(start)
+	const queries = 64
+	results := make(chan error, queries)
+	for i := range queries {
+		at := frames[i*(count/queries)].Time
+		go func() {
+			got, err := reader.Range(at, at)
+			if err == nil && (len(got) != 1 || !got[0].Time.Equal(at)) {
+				err = errors.New("wrong historical window")
+			}
+			results <- err
+		}()
+	}
+	for range queries {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	t.Logf("cold scan %v, %d concurrent windows %v", cold, queries, time.Since(start)-cold)
 	if elapsed := time.Since(start); elapsed > deadline {
 		t.Fatalf("historical read took %s", elapsed)
+	}
+}
+
+// TestRebuiltGroups compares reconstructed offsets with the original writer across both formats.
+func TestRebuiltGroups(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			writer, err := NewArchive(ArchiveOptions{Session: session, Dir: dir, Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := time.Unix(1700000000, 0).UTC()
+			frames := make([]Packet, recordsPerGroup*3)
+			for i := range frames {
+				frames[i] = archivePacket(base.Add(time.Duration(i)*time.Millisecond), "test")
+			}
+			if failed, err := writer.WriteBatch(frames); failed != 0 || err != nil {
+				t.Fatalf("write %d: %v", failed, err)
+			}
+			path := writer.cur.Name()
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reader := NewArchiveReader(dir)
+			at := frames[recordsPerGroup].Time
+			for range 2 {
+				got, err := reader.Range(at, at)
+				if err != nil || len(got) != 1 || !got[0].Time.Equal(at) {
+					t.Fatalf("window got %d: %v", len(got), err)
+				}
+			}
+			groups := reader.history[path].bounds()
+			want := session.index.files[path]
+			if len(groups) != 3 {
+				t.Fatalf("got %d groups", len(groups))
+			}
+			for i, g := range groups {
+				w := want[i]
+				if g.start != w.start || g.end != w.end || g.count != w.count || !g.first.Equal(w.first) || !g.last.Equal(w.last) {
+					t.Fatalf("group %d got %+v want %+v", i, g, w)
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := reader.Range(at, at); err != nil || len(got) != 0 || len(reader.history) != 0 {
+				t.Fatalf("retained expired segment: %v", err)
+			}
+		})
+	}
+}
+
+// TestHistoryGeneration checks a deferred query cannot publish another generation's bounds.
+func TestHistoryGeneration(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Unix(1700000000, 0).UTC()
+	later := at.Add(time.Hour)
+	path := filepath.Join(dir, archivePrefix+at.Format(archiveTimeLayout)+NewArchiveSession().suffix+archiveSuffix)
+	write := func(when, mtime time.Time) {
+		data := []byte(packetLine(t, when, "packet") + "\r\n")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(at, at)
+	r := NewArchiveReader(dir)
+	read := r.Snapshot()
+	check := func(want time.Time) {
+		got, err := read(want, want)
+		if err != nil || len(got) != 1 || !got[0].Time.Equal(want) {
+			t.Fatalf("expected %v got %d: %v", want, len(got), err)
+		}
+	}
+	check(at)
+	original := r.history[path]
+	write(later, later)
+	check(later)
+	write(at, at)
+	check(at)
+	write(later, later)
+	read = r.Snapshot()
+	check(later)
+	if r.history[path] == original {
+		t.Fatal("retained rewritten bounds")
+	}
+	replacement := filepath.Join(dir, "replacement")
+	if err := os.Rename(path, replacement); err != nil {
+		t.Fatal(err)
+	}
+	write(at, later)
+	check(at)
+	previous := r.history[path]
+	read = r.Snapshot()
+	check(at)
+	if r.history[path] == previous {
+		t.Fatal("retained replaced file")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := read(at, at); err != nil || len(got) != 0 {
+		t.Fatalf("eviction: %d %v", len(got), err)
+	}
+}
+
+// TestHistoryPartialScan keeps damage visible on repeated queries outside the valid records.
+func TestHistoryPartialScan(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	base := time.Unix(1700000000, 0).UTC()
+	path := filepath.Join(dir, archivePrefix+base.Format(archiveTimeLayout)+NewArchiveSession().suffix+archiveSuffix)
+	line := packetLine(t, base, "packet")
+	if err := os.WriteFile(path, []byte(line+"\r\ndamaged\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewArchiveReader(dir)
+	for _, at := range []time.Time{base, base.Add(time.Second)} {
+		_, err := reader.Range(at, at)
+		var damaged *CorruptLinesError
+		if !errors.As(err, &damaged) || damaged.Lines != 1 {
+			t.Fatalf("lost corruption warning: %v", err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(line), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reader.Range(base, base); err != nil || len(got) != 1 {
+		t.Fatalf("repair got %d: %v", len(got), err)
+	}
+	bounds := reader.history[path].bounds()
+	if len(bounds) != 1 || bounds[0].end != int64(len(line)) {
+		t.Fatalf("unterminated final line: %v", bounds)
 	}
 }

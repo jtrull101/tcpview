@@ -268,10 +268,12 @@ func (a *Archive) enforceTotalCapLocked() error {
 }
 
 type archiveFileInfo struct {
-	groups []recordGroup
-	path   string
-	name   string
-	size   int64
+	info    os.FileInfo
+	history *historicalFile
+	groups  []recordGroup
+	path    string
+	name    string
+	size    int64
 }
 
 func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
@@ -312,7 +314,7 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 		if err != nil {
 			continue // file vanished between ReadDir and Lstat - fine to skip
 		}
-		out = append(out, archiveFileInfo{path: filepath.Join(dir, e.Name()), name: e.Name(), size: info.Size()})
+		out = append(out, archiveFileInfo{path: filepath.Join(dir, e.Name()), name: e.Name(), size: info.Size(), info: info})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, nil
@@ -357,8 +359,10 @@ func (a *Archive) Close() error {
 // ArchiveReader reads archived packets back in chronological order, for
 // rewind queries once data has aged out of the in-memory Ring.
 type ArchiveReader struct {
-	session ArchiveSession
-	dir     string
+	historyMu sync.Mutex
+	history   map[string]*historicalFile
+	session   ArchiveSession
+	dir       string
 }
 
 // NewArchiveReader reads all sessions for directory-wide offline inspection.
@@ -398,6 +402,8 @@ func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) 
 	})
 	if r.session.index != nil {
 		r.session.index.snapshot(files)
+	} else {
+		r.attachHistory(files)
 	}
 	return func(from, to time.Time) ([]Packet, error) {
 		if err != nil {
@@ -425,11 +431,7 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 				}
 			}
 		}
-		start, end, found := f.span(from, to)
-		if !found {
-			continue
-		}
-		pkts, skipped, err := readSection(f.path, start, end-start)
+		pkts, skipped, err := f.readRange(from, to)
 		var damaged *CorruptLinesError
 		if err != nil && !errors.As(err, &damaged) {
 			// Directory scans are best effort. A session snapshot backs an export and must flag gaps.
@@ -471,10 +473,12 @@ func parseArchiveFileStart(name string) (time.Time, bool) {
 
 // readSegment decodes each record of the archive file at path,
 // counting invalid records and stopping at an uncertain binary boundary.
-func readSegment(path string, size int64) ([]Packet, int, error) { return readSection(path, 0, size) }
+func readSegment(path string, size int64) ([]Packet, int, error) {
+	return readSection(path, 0, size, nil)
+}
 
 // readSection decodes complete records between the frozen snapshot boundaries.
-func readSection(path string, start, size int64) (pkts []Packet, skipped int, err error) {
+func readSection(path string, start, size int64, idx *sessionIndex) (pkts []Packet, skipped int, err error) {
 	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
@@ -482,7 +486,7 @@ func readSection(path string, start, size int64) (pkts []Packet, skipped int, er
 	defer func() { _ = f.Close() }() // read-only handle; a close error here is inconsequential
 
 	input := &io.LimitedReader{R: io.NewSectionReader(f, start, size), N: size}
-	pkts, skipped, err = decodeSection(path, input)
+	pkts, skipped, err = decodeSection(path, input, idx)
 	if input.N != 0 && err == nil {
 		return nil, 0, io.ErrUnexpectedEOF
 	}
@@ -490,11 +494,18 @@ func readSection(path string, start, size int64) (pkts []Packet, skipped int, er
 }
 
 // decodeSection dispatches one bounded byte range to its on-disk decoder.
-func decodeSection(path string, input io.Reader) (pkts []Packet, skipped int, err error) {
+func decodeSection(path string, input io.Reader, idx *sessionIndex) (pkts []Packet, skipped int, err error) {
 	if strings.HasSuffix(path, binarySuffix) {
-		return readBinary(input)
+		return decodeBinarySection(input, path, idx)
 	}
 	scanner := bufio.NewScanner(input)
+	var start, end int64
+	// Count actual delimiters, including CRLF and a missing final newline.
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, token, err := bufio.ScanLines(data, atEOF)
+		start, end = end, end+int64(advance)
+		return advance, token, err
+	})
 	scanner.Buffer(make([]byte, 64*1024), 16<<20) // allow for large payload packets
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -506,6 +517,7 @@ func decodeSection(path string, input io.Reader) (pkts []Packet, skipped int, er
 			skipped++
 			continue
 		}
+		idx.add(path, p.Time, start, end)
 		pkts = append(pkts, p)
 	}
 	if err := scanner.Err(); err != nil {

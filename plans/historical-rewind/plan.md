@@ -6,7 +6,7 @@ Recover session-qualified packets across clock jumps after losing the live index
 - [x] Check mixed directories where a legacy file sorts before an overlapping session.
 - [x] Validate query boundaries, interruptions, rotation, load, mutation and standard checks.
 
-Use actual record times for session files. Legacy writers do not supply an identifier. Keep their tested query cost contract. Historical indexing and cross-platform retention remain separate roadmap checks.
+Use actual record times for session files. Legacy writers do not supply an identifier. Keep their tested query cost contract. [Historical indexing](../historical-index/plan.md) and cross-platform retention have separate checks.
 
 A segment named for second 10 also contained records at seconds 0 and 40. The next segment started at second 20. The directory reader returned no records for either exact query after restart in JSONL and binary. It now scans session-qualified files without an index and continues past future legacy filenames. The UI still scopes rewind to the active session.
 

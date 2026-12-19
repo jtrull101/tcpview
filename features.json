@@ -81,6 +81,18 @@
     "notes": "Linux checks passed, 6 of 6 changed-code mutants killed. Hosted CI and Windows ACLs unverified."
   },
   {
+    "id": "historical-index",
+    "title": "Rebuild historical record groups on first read",
+    "status": "done",
+    "plan": "plans/historical-index/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Reuse time and byte bounds for unchanged session files."
+  },
+  {
     "id": "historical-rewind",
     "title": "Recover session packets after clock jumps and restart",
     "status": "done",

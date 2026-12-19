@@ -128,6 +128,12 @@ func decodeBinary(data []byte) (Packet, error) {
 
 // readBinary reads only complete frames within a fixed snapshot.
 func readBinary(input io.Reader) ([]Packet, int, error) {
+	return decodeBinarySection(input, "", nil)
+}
+
+// decodeBinarySection tracks complete frame boundaries during historical scans.
+func decodeBinarySection(input io.Reader, path string, idx *sessionIndex) ([]Packet, int, error) {
+	var start int64
 	r := bufio.NewReaderSize(input, 128<<10)
 	var frames []Packet
 	var header [binaryHeaderSize]byte
@@ -166,6 +172,9 @@ func readBinary(input io.Reader) ([]Packet, int, error) {
 			skipped++
 			continue
 		}
+		end := start + binaryHeaderSize + int64(size)
+		idx.add(path, frame.Time, start, end)
+		start = end
 		frames = append(frames, frame)
 	}
 }
