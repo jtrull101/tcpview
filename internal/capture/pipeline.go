@@ -11,8 +11,8 @@ import (
 // ArchiveQueueCapacity provides up to 500 ms of buffering at 100,000 frames/s.
 const ArchiveQueueCapacity = 50_000
 
-// maxBatch bounds the additional slots owned by the single archive writer.
-const maxBatch = 128
+// ArchiveBatchSize bounds the additional slots owned by the single archive writer.
+const ArchiveBatchSize = 128
 
 // pendingPayloadLimit includes in-flight batches as well as queued frame buffers.
 const pendingPayloadLimit = 64 << 20
@@ -46,7 +46,7 @@ func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *
 	if write == nil {
 		capacity = 0
 	} else {
-		pending = make([]store.Packet, ArchiveQueueCapacity+maxBatch)
+		pending = make([]store.Packet, ArchiveQueueCapacity+ArchiveBatchSize)
 	}
 	return &Pipeline{inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
 }
@@ -57,11 +57,11 @@ func (p *Pipeline) Run(packets <-chan store.Packet) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			batch := make([]store.Packet, maxBatch)
+			batch := make([]store.Packet, ArchiveBatchSize)
 			for frame := range p.queue {
 				batch[0] = *frame
 				// Drain only frames already queued. A quiet stream never waits for a full batch.
-				n := 1 + min(len(p.queue), maxBatch-1)
+				n := 1 + min(len(p.queue), ArchiveBatchSize-1)
 				tail := batch[1:n]
 				for i := range tail {
 					tail[i] = *<-p.queue

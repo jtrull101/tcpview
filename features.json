@@ -35,6 +35,7 @@
     "plan": "plans/archive-shutdown/plan.md",
     "tests": [
       "internal/ui/rewind_test.go",
+      "make test-shutdown",
       "make check",
       "make mutation"
     ],

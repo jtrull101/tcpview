@@ -1079,3 +1079,44 @@ func TestBinaryRewindRecovery(t *testing.T) {
 	}.Build()
 	run(t)
 }
+
+// TestQuitPartialBatch verifies invalid records do not discard the remainder of the final ring.
+func TestQuitPartialBatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, tc.binary)
+			base := time.Unix(1700000000, 0)
+			const damaged = ringCapacity / 2
+			for i := range ringCapacity {
+				frame := samplePacket(i)
+				frame.Time = base.Add(time.Duration(i) * time.Millisecond)
+				if i == damaged {
+					frame.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+				}
+				m.ring.Add(frame)
+			}
+			m, _ = update(t, m, keyMsg("q"))
+			got, err := m.archiveReader.Range(base, base.Add(time.Second))
+			if err != nil || len(got) != ringCapacity-1 {
+				t.Fatalf("retained %d valid frames, read error %v, shutdown %v", len(got), err, m.ShutdownError())
+			}
+			for i, p := range got {
+				index := i
+				if i >= damaged {
+					index++
+				}
+				if !p.Time.Equal(base.Add(time.Duration(index) * time.Millisecond)) {
+					t.Fatalf("incorrect order at %d", i)
+				}
+			}
+			if err := m.ShutdownError(); err == nil || !strings.Contains(err.Error(), "1 of 1000 buffered packets failed") {
+				t.Fatalf("missing failure count: %v", err)
+			}
+		})
+	}
+}

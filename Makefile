@@ -120,6 +120,10 @@ mutation: ## Require full mutant coverage and efficacy on changes since MUTATION
 		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
 		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
 
+.PHONY: test-shutdown
+test-shutdown: ## Verify final archive flush, partial failures and packet ordering
+	go test -race -count=1 ./internal/ui -run 'Quit|Shutdown|ResetRing'
+
 .PHONY: test-pipeline
 test-pipeline: ## Exercise archive backpressure, rewind ordering and memory bounds
 	go test -race -count=1 ./internal/capture -run 'Pipeline|Pending|CumulativeBatch'

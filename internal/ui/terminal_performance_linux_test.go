@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,16 +90,19 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 			}
 		}
 	}
-	if err := <-decoded; err != nil {
-		t.Fatal(err)
-	}
+	// A failed history check still needs keyboard shutdown so the pipeline
+	// cannot write into the temporary directory during teardown.
+	verificationErr := <-decoded
+	delivered := time.Since(start)
 	if _, err := controller.WriteString("q"); err != nil {
-		t.Fatal(err)
+		t.Fatal(errors.Join(verificationErr, err))
 	}
 	result := <-done
 	elapsed := time.Since(start)
+	t.Logf("input and interactions %s, shutdown %s", delivered, elapsed-delivered)
+	failure := errors.Join(verificationErr, result.err)
 	if result.model.pipeline == nil {
-		t.Fatalf("missing capture pipeline: %v", result.err)
+		t.Fatalf("missing capture pipeline: %v", failure)
 	}
 	stats := result.model.pipeline.Progress()
 	received := stats.Received + result.model.received
@@ -106,8 +110,8 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	slices.Sort(live[:])
 	const rank = (pairs*95 - 1) / 100
 	t.Logf("%d frames, %.0f frames/s including shutdown, %d transitions per view, p95 %s %v live %v, dropped %d failed %d pending %d", received, float64(received)/elapsed.Seconds(), pairs, name, opened[rank], live[rank], stats.Dropped, stats.Failed, stats.Pending)
-	if result.err != nil {
-		t.Fatal(result.err)
+	if failure != nil {
+		t.Fatal(failure)
 	}
 	if received != uint64(workloadFrames) || stats.Loss() != nil || stats.Pending != 0 || result.model.sourceErrors != 0 || elapsed > captureDuration || opened[rank] >= renderInterval || live[rank] >= renderInterval {
 		t.Fatalf("terminal target missed in %v: %+v", elapsed, stats)

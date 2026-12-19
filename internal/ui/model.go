@@ -562,19 +562,23 @@ func (m *Model) drain() error {
 	return errors.Join(err, m.resetRing())
 }
 
-// resetRing replaces the in-memory ring with an empty one, first writing
-// everything it held to the archive (when enabled) exactly as if it had
-// been evicted normally.
+// resetRing drains the detached ring in bounded batches and reports partial
+// failures after attempting all records, including those after a failed write.
 func (m *Model) resetRing() error {
 	old := m.ring.Snapshot()
 	m.ring = store.NewRing(ringCapacity, 0)
 	if m.archive == nil {
 		return nil
 	}
-	for i, p := range old {
-		if err := m.archive.Write(p); err != nil {
-			return fmt.Errorf("archive saved %d of %d buffered packets: %w", i, len(old), err)
-		}
+	var failed uint64
+	var failure error
+	for batch := range slices.Chunk(old, capture.ArchiveBatchSize) {
+		count, err := m.archive.WriteBatch(batch)
+		failed += count
+		failure = errors.Join(failure, err)
+	}
+	if failure != nil {
+		return fmt.Errorf("archive: %d of %d buffered packets failed: %w", failed, len(old), failure)
 	}
 	return nil
 }

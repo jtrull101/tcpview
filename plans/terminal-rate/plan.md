@@ -84,3 +84,9 @@ At 6f64917 the growing pending slice reached 60,994 slots at queue capacity in a
 | Archive frames/s | 238216 | 261352 |
 
 Three JSONL inspection trials sustained 92,511, 89,912 and 102,366 frames/s including shutdown. All received one million frames. The first took 10.81 seconds despite no losses and the second dropped 34,551 archive evictions. Worst inspection p95 stayed below 17 ms. Binary inspection and history sustained 102,702 and 102,722 frames/s with zero drops. The portable binary retention test reached 104,451 frames/s. Allocation improvements alone did not fix storage pressure. Load coverage remains incomplete.
+
+### Final ring batching and failure diagnostics
+
+The next three default JSONL trials processed input and interactions in 9.55, 9.54 and 9.54 seconds. Including shutdown they achieved 104,076, 104,131 and 85,926 frames/s. The third dropped 34,600 archive evictions. The slowest p95 stayed below 17 ms. Binary inspection achieved 104,126 frames/s and portable retention achieved 104,979 frames/s.
+
+One historical query found zero copies at query 3 pass 0. Exiting the test before keyboard shutdown also raced temporary directory removal. The harness now waits for drain and joins verification and shutdown errors. An injected failed lookup verified the failure and final counters remained visible and no capture directory survived teardown. A real history run achieved 103,837 frames/s with no drops. The earlier missed record remains unresolved because its drain counters were unavailable. Keep the failure in the load assessment.
