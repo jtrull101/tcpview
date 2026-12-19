@@ -413,10 +413,11 @@
       "make performance-detail",
       "make performance-detail-binary",
       "make performance-sustained",
+      "internal/ui/retained_test.go",
       "make check",
       "make mutation"
     ],
-    "notes": "IPv4 encoder benchmarks reached zero allocations. Sustained binary passed this run. JSONL still lost archive records."
+    "notes": "Readback verifies every retained UDP payload after live trials. Sustained history and JSONL loss remain open."
   },
   {
     "id": "windows-archive-scan",

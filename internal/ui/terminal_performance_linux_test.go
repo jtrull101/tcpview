@@ -47,7 +47,7 @@ func TestTerminalTargetRate(t *testing.T) {
 }
 
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
-func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, offer func(time.Time, *store.Archive) <-chan error) {
+func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, offer func(time.Time, *store.Archive) <-chan error) (*store.ArchiveReader, time.Time) {
 	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
@@ -119,33 +119,43 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	if received != uint64(workloadFrames) || stats.Loss() != nil || stats.Pending != 0 || result.model.sourceErrors != 0 || elapsed > captureDuration || opened[rank] >= renderInterval || live[rank] >= renderInterval {
 		t.Fatalf("terminal target missed in %v: %+v", elapsed, stats)
 	}
-	if !opts.Binary {
-		checkDefaultArchive(t, writer, dir)
-	}
+	checkTerminalArchive(t, writer, opts)
+	return store.NewArchiveReader(dir), start
 }
 
-// checkDefaultArchive ensures the default trial rotated JSONL files under the documented cap.
-func checkDefaultArchive(t *testing.T, writer *store.Archive, dir string) {
+// checkTerminalArchive checks rotation and disk usage independently of the writer's counters.
+func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.ArchiveOptions) {
 	t.Helper()
 	const (
 		defaultCap     = 1 << 30
 		defaultSegment = 32 << 20
 	)
-	segments, err := os.ReadDir(dir)
+	limit, segmentSize := opts.MaxTotalBytes, opts.MaxFileBytes
+	if limit == 0 {
+		limit = defaultCap
+	}
+	if segmentSize == 0 {
+		segmentSize = defaultSegment
+	}
+	extension := ".jsonl"
+	if opts.Binary {
+		extension = ".tv1"
+	}
+	segments, err := os.ReadDir(opts.Dir)
 	if err != nil || len(segments) < 2 {
-		t.Fatalf("expected rotated JSONL files, got %d: %v", len(segments), err)
+		t.Fatalf("expected rotated archive files, got %d: %v", len(segments), err)
 	}
 	var diskBytes int64
 	for _, segment := range segments {
 		info, err := segment.Info()
-		if err != nil || !info.Mode().IsRegular() || filepath.Ext(segment.Name()) != ".jsonl" {
+		if err != nil || !info.Mode().IsRegular() || filepath.Ext(segment.Name()) != extension {
 			t.Fatalf("unexpected archive entry %q: %v", segment.Name(), err)
 		}
 		diskBytes += info.Size()
 	}
 	size, err := writer.TotalBytes()
-	if err != nil || size != diskBytes || size > defaultCap || size < defaultCap-defaultSegment {
-		t.Fatalf("default archive reports %d bytes, disk has %d: %v", size, diskBytes, err)
+	if err != nil || size != diskBytes || size > limit || size < limit-segmentSize {
+		t.Fatalf("archive reports %d bytes, disk has %d: %v", size, diskBytes, err)
 	}
-	t.Logf("retained %d bytes in %d JSONL segments", size, len(segments))
+	t.Logf("retained %d bytes in %d %s segments", size, len(segments), extension)
 }

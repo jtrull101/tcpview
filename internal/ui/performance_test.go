@@ -23,7 +23,6 @@ import (
 const (
 	sampleCount   = 2048
 	batchFrames   = 512
-	frameBytes    = 1024
 	targetRate    = 100000
 	drainDeadline = 5 * time.Second
 	archiveBudget = 32 << 20

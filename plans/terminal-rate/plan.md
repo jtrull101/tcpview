@@ -163,3 +163,13 @@ The isolated 1 KiB IPv4 encoder benchmark went from one allocation and 192 bytes
 JSONL byte comparisons, encoder recovery after invalid timestamps, binary IPv4, IPv6, scoped and mapped address checks, metadata rotation, pipeline stress, storage faults and stall tests passed. One Gremlins mutation and four targeted assignment mutations were killed. Make check passed at 96.3% aggregate coverage.
 
 Six-million-frame runs reached 104,714 frames/s for binary history and 104,884 for binary inspection, both lossless. JSONL reached 104,164 input frames/s but dropped 591,873 archive records. All p95 values were under 18 ms. Keep load acceptance open.
+
+### Verify persisted loopback payloads
+
+- [x] Inject a one-byte payload change after sequence validation and confirm the original benchmark misses it.
+- [x] Reopen the session after shutdown in bounded timestamp windows, verifying UDP payloads and a contiguous retained suffix through the last datagram.
+- [ ] Verify normal retention, empty or damaged archives, gaps, duplicates, truncated frames, missing tail, injection, timing boundaries, sustained load and standard gates.
+
+The original binary inspection trial accepted an altered first payload byte on the final datagram at 104,119 frames/s with zero reported loss. The same injection now fails at sequence 999,999. The reader uses a fresh directory snapshot after measured shutdown and checks a contiguous suffix in 100 ms windows. It checks the full 1 KiB fixture payload, excluding link and transport headers. Disk size and rotation checks cover both formats.
+
+One-million-frame JSONL detail, binary detail and history trials verified 610,900, 863,240 and 107,615 retained datagrams. The six-million-frame binary detail trial passed at 104,893 frames/s with worst p95 16.43 ms and verified 857,824 retained datagrams. Sustained history lost 97,993 records and JSONL lost 629,803. Both failed before readback. Unit boundaries, equal timestamps, damaged data, missing or duplicate frames, injected corruption and recovery, tagged lint, three targeted mutations and make check passed (96.3%). Gremlins generated no production mutants for these test changes.

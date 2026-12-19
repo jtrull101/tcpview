@@ -15,6 +15,7 @@ import (
 func TestMetadataMutations(t *testing.T) {
 	t.Parallel()
 	const ring = "internal/store/ring.go"
+	const retained = "internal/ui/retained_test.go"
 	const browser = "internal/ui/offline.go"
 	const navigation = "TestOfflineUntimed"
 	const offline = "internal/capture/offline.go"
@@ -22,6 +23,9 @@ func TestMetadataMutations(t *testing.T) {
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"accept altered payload", retained, "!bytes.Equal(payload, expected[:])", "!bytes.Equal(payload[1:], expected[1:])", "TestRetainedUDP", "want"},
+		{"lose terminal frame", retained, "if next != total", "if next > total", "TestRetainedUDP", "want"},
+		{"ignore archive corruption", retained, "return count, err", "return count, nil", "TestRetainedUDPRecovery", "expected one corrupt line"},
 		{"stale encoder input", archive, "a.jsonInput = p", "", "TestArchiveEncoder", "JSONL bytes changed"},
 		{"retained encoder input", archive, "a.jsonInput = Packet{}", "", "TestArchiveEncoder", "retained packet"},
 		{"wrong binary destination", "internal/store/binary.go", "p.DstIP.AppendBinary", "p.SrcIP.AppendBinary", "TestArchiveEncoderAddresses", "address round trip"},

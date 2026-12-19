@@ -101,7 +101,7 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 		opts.MaxFileBytes, opts.MaxTotalBytes = segmentLimit, historyLimit
 		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
 	}
-	measureTerminal(t, source, overlay, opts, func(start time.Time, writer *store.Archive) <-chan error {
+	reader, started := measureTerminal(t, source, overlay, opts, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
 		sent := make(chan error, 1)
 		var checked chan error
@@ -126,6 +126,11 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 	if !available || kernel != 0 || device != 0 {
 		t.Fatal("live loss counters unavailable or nonzero")
 	}
+	count, err := verifyRetainedUDP(reader, started, started.Add(captureDuration), uint64(workloadFrames))
+	if err != nil || count <= ringCapacity || count >= workloadFrames {
+		t.Fatalf("retained %d datagrams: %v", count, err)
+	}
+	t.Logf("reopened sequences %d through %d", workloadFrames-count, workloadFrames-1)
 }
 
 // sendLoopback places each sequence number at the tail of the payload for link-independent validation.

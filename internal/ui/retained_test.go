@@ -1,0 +1,162 @@
+package ui
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+const frameBytes = 1024
+const retainedWindow = 100 * time.Millisecond
+
+// verifyRetainedUDP checks a contiguous suffix of the fixture in small inclusive time windows.
+func verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total uint64) (int, error) {
+	read := reader.Snapshot()
+	var expected [frameBytes]byte
+	var next uint64
+	count := 0
+	for from := start; !from.After(end); {
+		to := from.Add(retainedWindow - time.Nanosecond)
+		if to.After(end) {
+			to = end
+		}
+		frames, err := read(from, to)
+		if err != nil {
+			return count, err
+		}
+		for _, frame := range frames {
+			if frame.Proto != store.ProtoUDP || len(frame.Raw) < frameBytes {
+				return count, fmt.Errorf("invalid retained datagram at %d", count)
+			}
+			payload := frame.Raw[len(frame.Raw)-frameBytes:]
+			if count == 0 {
+				next = binary.BigEndian.Uint64(payload[frameBytes-8:])
+			}
+			binary.BigEndian.PutUint64(expected[frameBytes-8:], next)
+			if next >= total || !bytes.Equal(payload, expected[:]) {
+				return count, fmt.Errorf("unexpected retained payload at sequence %d", next)
+			}
+			next++
+			count++
+		}
+		from = to.Add(time.Nanosecond)
+	}
+	if next != total {
+		return count, fmt.Errorf("retained sequence ends before %d", total)
+	}
+	return count, nil
+}
+
+// TestRetainedUDP exercises actual segment reads across adjacent windows and equal timestamps.
+func TestRetainedUDP(t *testing.T) {
+	t.Parallel()
+	const total = 5
+	for _, tc := range []struct {
+		name   string
+		ids    []uint64
+		damage func([]byte) []byte
+		want   string
+	}{
+		{"expired prefix", []uint64{2, 3, 4}, nil, ""},
+		{"empty", nil, nil, "ends before"},
+		{"gap", []uint64{1, 3, 4}, nil, "unexpected retained"},
+		{"duplicate", []uint64{3, 3, 4}, nil, "unexpected retained"},
+		{"missing tail", []uint64{2, 3}, nil, "ends before"},
+		{"out of range", []uint64{5}, nil, "unexpected retained"},
+		{"corrupt body", []uint64{4}, func(raw []byte) []byte { raw[0]++; return raw }, "unexpected retained"},
+		{"short", []uint64{4}, func(raw []byte) []byte { return raw[1:] }, "invalid retained"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: store.NewArchiveSession()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Unix(42, 0)
+			end := start.Add(retainedWindow)
+			for i, id := range tc.ids {
+				raw := make([]byte, frameBytes)
+				binary.BigEndian.PutUint64(raw[frameBytes-8:], id)
+				if tc.damage != nil {
+					raw = tc.damage(raw)
+				}
+				at := end
+				if i == 0 {
+					at = end.Add(-time.Nanosecond)
+				}
+				if err := writer.Write(store.Packet{Time: at, Proto: store.ProtoUDP, Raw: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := verifyRetainedUDP(store.NewArchiveReader(dir), start, end, total)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("want %q got %v", tc.want, err)
+				}
+			} else if err != nil || got != len(tc.ids) {
+				t.Fatalf("read %d: %v", got, err)
+			}
+		})
+	}
+}
+
+// TestRetainedUDPRecovery rejects an unreadable segment even if its remaining frames form a valid suffix.
+func TestRetainedUDPRecovery(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Unix(42, 0)
+	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: store.NewArchiveSession()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Write(store.Packet{Time: at, Proto: store.ProtoUDP, Raw: make([]byte, frameBytes)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected one segment: %v", err)
+	}
+	path := filepath.Join(dir, files[0].Name())
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := func(content []byte) func() {
+		return func() {
+			if err := os.WriteFile(path, content, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	reader := store.NewArchiveReader(dir)
+	run := chaos.Builder{Name: "corrupt line before intact suffix", Faults: []chaos.Fault{{
+		Inject: replace(append([]byte("{\n"), data...)), Remediate: replace(data),
+	}}, During: []func(*testing.T){func(t *testing.T) {
+		_, err := verifyRetainedUDP(reader, at, at, 1)
+		var damaged *store.CorruptLinesError
+		if !errors.As(err, &damaged) || damaged.Lines != 1 {
+			t.Fatalf("expected one corrupt line: %v", err)
+		}
+	}}, After: []func(*testing.T){func(t *testing.T) {
+		if count, err := verifyRetainedUDP(reader, at, at, 1); err != nil || count != 1 {
+			t.Fatalf("recovered %d frames: %v", count, err)
+		}
+	}}}.Build()
+	run(t)
+}
