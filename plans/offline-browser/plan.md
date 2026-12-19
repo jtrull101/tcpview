@@ -83,3 +83,13 @@ Use generated two-frame captures and the chaos builder. Preserve the first frame
 Before the fix both formats returned 64 edited bytes with stale metadata and completed the export. The index now stores a 32-byte SHA-256 digest per captured frame. Each raw read verifies the returned buffer. Short reads return no partial bytes. This covers requested payloads only. Header-only changes with restored timestamps still require reopening the file.
 
 The race-enabled offline target now runs capture and UI cases. Short reads, both format faults, partial output cleanup, same-session recovery, 10,000-frame load, section stress and the compiled PTY cases passed. Gremlins killed both selected mutants. Make check passed with 96.4% aggregate coverage.
+
+### Packet option boundaries
+
+- [x] Test enhanced and legacy packets with options extending into the trailing block length.
+- [x] Reject damaged option boundaries before publishing the index. Keep valid padded options and cross-section byte orders readable.
+- [x] Verify format boundaries, partial index rejection, export, source recovery, stress, load, mutation and make check.
+
+Use both byte orders and a valid preceding section. Unit coverage checks option length and alignment. Integration exercises open and export. Existing offline stress and chaos checks cover damaged final sections and restored inputs.
+
+Four malformed legacy cases in both byte orders produced an index before validation. The reader now bounds each packet option against the space after the aligned payload and before the trailing length. The tests cover both packet types, padded and exact-fit values, overlong options and nonempty terminators. All valid selections reopened with the original frame bytes. Race-enabled offline tests, the compiled PTY, 10,000-frame load, 10,000-section stress and recovery, all 18 selected mutations and make check passed (96.5% aggregate).

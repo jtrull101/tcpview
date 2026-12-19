@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,4 +155,86 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 		}
 	}}, After: []func(*testing.T){openAll}}.Build()
 	run(t)
+}
+
+// TestOfflinePacketOptions keeps a final packet option from consuming the block trailer.
+func TestOfflinePacketOptions(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, kind := range []uint32{enhancedBlock, legacyBlock} {
+			for _, tc := range []struct {
+				name   string
+				length uint16
+				valid  bool
+			}{
+				{"one byte padded", 1, true}, {"exact fit", 4, true},
+				{"past boundary", 5, false}, {"includes trailer", 8, false},
+			} {
+				t.Run(fmt.Sprintf("%v/block-%d/%s", order, kind, tc.name), func(t *testing.T) {
+					t.Parallel()
+					const comment, packetSize, optionSize = 1, 36, 8
+					tail := limitSection(order, kind, 4, false)
+					packet := tail[len(tail)-packetSize:]
+					order.PutUint32(packet[4:], packetSize+optionSize)
+					tail = order.AppendUint16(tail[:len(tail)-trailerSize], comment)
+					tail = order.AppendUint16(tail, tc.length)
+					tail = append(tail, 'a', 0, 0, 0)
+					tail = order.AppendUint32(tail, packetSize+optionSize)
+					path := filepath.Join(t.TempDir(), "options.pcapng")
+					prefix := limitSection(binary.LittleEndian, enhancedBlock, 4, false)
+					if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
+						t.Fatal(err)
+					}
+					file, err := OpenOffline(path)
+					if file != nil {
+						defer file.Close()
+					}
+					if !tc.valid {
+						if err == nil || file != nil {
+							t.Fatal("published index with option extending into trailer")
+						}
+						return
+					}
+					if err != nil || file.Len() != 2 {
+						t.Fatalf("missing valid packet: %v", err)
+					}
+					checkOfflineExport(t, file, []int{0, 1})
+				})
+			}
+		}
+	}
+}
+
+// TestOfflineOptionAlignment checks consecutive options following an unaligned frame.
+func TestOfflineOptionAlignment(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		endLength uint16
+		valid     bool
+	}{
+		{"zero length terminator", 0, true},
+		{"nonempty terminator", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			order := binary.LittleEndian
+			const captured = 1
+			block := make([]byte, packetPrefix)
+			order.PutUint32(block[capturedOffset:], captured)
+			block = append(block, 1, 0, 0, 0)
+			block = append(block, 1, 0, 2, 0, 'o', 'k', 0, 0)
+			block = order.AppendUint16(block, 0)
+			block = order.AppendUint16(block, tc.endLength)
+			block = order.AppendUint32(block, uint32(len(block)+trailerSize))
+			b := ngBlocks{block: block, order: order}
+			err := b.validatePacketOptions()
+			if (err == nil) != tc.valid || err != nil && !strings.Contains(err.Error(), "invalid pcapng option terminator") {
+				t.Fatalf("valid %t: %v", tc.valid, err)
+			}
+		})
+	}
 }

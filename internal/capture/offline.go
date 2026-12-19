@@ -174,6 +174,7 @@ const (
 	legacyBlock    = 2
 	blockHeader    = 12
 	packetPrefix   = 28
+	capturedOffset = 20
 	trailerSize    = 4
 )
 
@@ -233,13 +234,45 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 				return 0, errors.New("invalid simple packet")
 			}
 		case enhancedBlock, legacyBlock:
-			if size < packetPrefix+trailerSize || b.order.Uint32(b.block[20:]) > size-packetPrefix-trailerSize {
+			if size < packetPrefix+trailerSize || b.order.Uint32(b.block[capturedOffset:]) > size-packetPrefix-trailerSize {
 				return 0, io.ErrUnexpectedEOF
+			}
+			if err := b.validatePacketOptions(); err != nil {
+				return 0, err
 			}
 		}
 		b.remaining.Reset(b.block)
 	}
 	return b.remaining.Read(dst)
+}
+
+// paddedSize rounds a bounded packet or option length up to a PCAPNG word.
+func paddedSize(size int) int {
+	const mask = 3
+	return (size + mask) &^ mask
+}
+
+// validatePacketOptions checks word-aligned packet options before pcapgo skips legacy options.
+func (b *ngBlocks) validatePacketOptions() error {
+	const word = 4
+	const lengthOffset = 2
+	const endOfOptions = 0
+	// Read has already bounded the captured length and checked block alignment.
+	captured := int(b.order.Uint32(b.block[capturedOffset:]))
+	start := packetPrefix + paddedSize(captured)
+	options := b.block[start : len(b.block)-trailerSize]
+	for len(options) != 0 {
+		length := int(b.order.Uint16(options[lengthOffset:]))
+		if b.order.Uint16(options) == endOfOptions && length != 0 {
+			return errors.New("invalid pcapng option terminator")
+		}
+		options = options[word:]
+		if length > len(options) {
+			return errors.New("pcapng packet option exceeds block")
+		}
+		options = options[paddedSize(length):]
+	}
+	return nil
 }
 
 // scanNG retains the interface and link type for each packet, including multi-section captures.

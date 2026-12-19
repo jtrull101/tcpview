@@ -206,7 +206,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux PTY detects transient writes. Inspection and export reject edited payloads even with restored size and timestamp."
+    "notes": "Transient write and edited payload checks passed. Legacy and enhanced packet options stay within the block trailer boundary."
   },
   {
     "id": "offline-dashboard",
