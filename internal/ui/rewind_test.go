@@ -914,3 +914,69 @@ func TestQuitIgnoresLatePackets(t *testing.T) {
 		t.Fatal("processed a late packet after quit")
 	}
 }
+
+// TestMetadataOnlyExport prevents silent partial files when a rewind mixes live and redacted frames.
+func TestMetadataOnlyExport(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	m.SetExportDir(t.TempDir())
+	m, load := update(t, m, keyMsg("left"))
+	m, _ = update(t, m, load())
+	live := samplePacket(1)
+	live.Raw = []byte("frame")
+	m.displayed = []store.Packet{live, {MetadataOnly: true}}
+	m.exportCurrentView()
+	entries, err := os.ReadDir(m.exportDir)
+	if err != nil || len(entries) != 0 || !strings.Contains(m.View(), "metadata-only") {
+		t.Fatalf("mixed history export created %d files, err %v, reason %q", len(entries), err, m.exportBlockReason())
+	}
+	m.displayed = []store.Packet{live}
+	m.exportCurrentView()
+	if !strings.Contains(m.status, "exported 1 packet") {
+		t.Fatalf("export after filtering: %s, %v", m.status, m.err)
+	}
+}
+
+// TestMetadataShutdown checks both queued evictions and the final ring flush after an archive fault.
+func TestMetadataShutdown(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir, MetadataOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	reader := store.NewArchiveReader(dir)
+	source := newFakeSource()
+	const count = ringCapacity + 128
+	source.packets = make(chan store.Packet, count)
+	m := NewModelWithSource("eth0", source)
+	m.EnableArchive(a, reader)
+	start := time.Unix(1700000000, 0)
+	invalid := samplePacket(0)
+	invalid.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	invalid.Raw = []byte("secret")
+	if err := a.Write(invalid); err == nil {
+		t.Fatal("expected invalid timestamp to fail")
+	}
+	for i := range count {
+		p := samplePacket(i)
+		p.Time = start.Add(time.Duration(i) * time.Microsecond)
+		p.Raw = []byte("secret")
+		p.Summary = "sensitive text"
+		source.packets <- p
+	}
+	m, _ = update(t, m, keyMsg("q"))
+	if err := m.ShutdownError(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := reader.Range(start, start.Add(time.Second))
+	if err != nil || len(got) != count {
+		t.Fatalf("recovered %d packets, err %v", len(got), err)
+	}
+	for i, p := range got {
+		if !p.MetadataOnly || len(p.Raw) != 0 || p.Summary != "" {
+			t.Fatalf("record %d retained payload", i)
+		}
+	}
+}

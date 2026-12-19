@@ -88,6 +88,22 @@
     "notes": "Private network namespace and synthetic UDP only."
   },
   {
+    "id": "metadata-archive",
+    "title": "Allow metadata-only disk history",
+    "status": "done",
+    "plan": "plans/metadata-archive/plan.md",
+    "tests": [
+      "main_test.go",
+      "internal/store/archive_test.go",
+      "internal/ui/rewind_test.go",
+      "make check",
+      "make mutation",
+      "metadata_mutation_test.go",
+      "make performance-rate"
+    ],
+    "notes": "Raw history remains the default. Enable archive_metadata_only for future writes without raw bytes or summaries."
+  },
+  {
     "id": "performance-evidence",
     "title": "Measure capture and interaction under archive load",
     "status": "done",

@@ -599,3 +599,54 @@ func TestArchiveCapBytes(t *testing.T) {
 		})
 	}
 }
+
+// TestArchiveRetentionModes verifies that the resolved CLI and config settings reach actual disk writes.
+func TestArchiveRetentionModes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, config  string
+		flags         []string
+		raw, disabled bool
+	}{
+		{"default", "{}", nil, true, false},
+		{"config", `{"archive_metadata_only":true}`, nil, false, false},
+		{"remote flag", `{"archive_metadata_only":false}`, []string{"-remote", "test", "-archive-metadata-only"}, false, false},
+		{"explicit false", `{"archive_metadata_only":true}`, []string{"-archive-metadata-only=false"}, true, false},
+		{"disabled", `{"archive_metadata_only":true}`, []string{"-no-archive"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			withStubs(t, nil, nil, func(_ *tea.Model) {
+				opened := false
+				newArchiveFn = func(opts store.ArchiveOptions) (*store.Archive, error) {
+					opened = true
+					a, err := store.NewArchive(opts)
+					if err != nil {
+						return nil, err
+					}
+					p := store.Packet{Time: time.Unix(1700000000, 0), Raw: []byte("sensitive"), Summary: "sensitive", Length: 9}
+					if err := a.Write(p); err != nil {
+						t.Fatal(err)
+					}
+					got, err := opts.Session.Reader(dir).Range(p.Time, p.Time)
+					if err != nil || len(got) != 1 {
+						t.Fatalf("read %d frames: %v", len(got), err)
+					}
+					if (len(got[0].Raw) > 0) != tc.raw || (got[0].Summary == p.Summary) != tc.raw || got[0].Length != p.Length {
+						t.Errorf("unexpected retention for %s", tc.name)
+					}
+					return a, nil
+				}
+				code := run(append([]string{"-config", path, "-archive-dir", dir}, tc.flags...), devNull(t))
+				if code != 0 || opened == tc.disabled {
+					t.Errorf("exit %d archive opened %t", code, opened)
+				}
+			})
+		})
+	}
+}

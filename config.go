@@ -12,9 +12,10 @@ import (
 // optional, and only ever supplies a default: an explicit CLI flag always
 // wins over whatever's in the config file (see mergeArchiveConfig).
 type Config struct {
-	ArchiveDir    string   `json:"archive_dir,omitempty"`
-	ArchiveCapGiB *float64 `json:"archive_cap_gib,omitempty"`
-	NoArchive     *bool    `json:"no_archive,omitempty"`
+	ArchiveDir          string   `json:"archive_dir,omitempty"`
+	ArchiveCapGiB       *float64 `json:"archive_cap_gib,omitempty"`
+	ArchiveMetadataOnly bool     `json:"archive_metadata_only,omitempty"`
+	NoArchive           *bool    `json:"no_archive,omitempty"`
 }
 
 func defaultConfigPath() string {
@@ -76,6 +77,9 @@ func mergeArchiveConfig(flagDefaults archiveConfig, explicitFlags map[string]boo
 	}
 	if !explicitFlags["archive-cap-gib"] && cfg.ArchiveCapGiB != nil {
 		ac.capGiB = *cfg.ArchiveCapGiB
+	}
+	if !explicitFlags["archive-metadata-only"] {
+		ac.metadataOnly = cfg.ArchiveMetadataOnly
 	}
 	if !explicitFlags["no-archive"] && cfg.NoArchive != nil {
 		ac.disabled = *cfg.NoArchive

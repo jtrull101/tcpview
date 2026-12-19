@@ -203,11 +203,14 @@ With archiving enabled, **pending** includes an in-flight batch of up to 128 fra
 
 Each run has a unique capture ID. Rewind covers interfaces visited in the current run only. The disk cap is shared. Retention skips open segments, so simultaneous captures can temporarily exceed the cap until segments close and another write triggers cleanup. Use separate archive directories for concurrent captures that need independent retention.
 
-With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets, including raw frames hidden by display filters. A failed shutdown write returns a nonzero exit status. Use `-no-archive` to keep capture history in memory only.
+By default tcpview saves raw frames, including traffic hidden by display filters. Use `-archive-metadata-only` to omit raw bytes and free-form summaries from new archive records. Timestamps, addresses, ports, protocol, length and interface remain on disk. Existing archives are unchanged. Live packets can still be inspected and explicitly exported. Rewind export is blocked if any visible row is metadata-only.
+
+With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets using the selected retention mode. A failed shutdown write returns a nonzero exit status. Use `-no-archive` to keep capture history in memory only.
 
 ```
 -archive-dir string        directory for the on-disk rewind archive (default: a per-user cache dir)
 -archive-cap-gib float     archive limit in GiB, at least 1 byte and below 8 EiB (default 1)
+-archive-metadata-only     omit raw frames and summaries from disk history
 -no-archive                disable the on-disk archive entirely (rewind then limited to what's still in memory)
 ```
 
@@ -221,6 +224,7 @@ Flags above can also live in an optional JSON config file, checked by default at
 {
   "archive_dir": "/var/lib/tcpview/archive",
   "archive_cap_gib": 2.0,
+  "archive_metadata_only": false,
   "no_archive": false
 }
 ```

@@ -3,7 +3,7 @@
 Goal is reproducible evidence for each scorecard rating. Establish reliability before adding analysis features.
 
 - [x] Verify private exports and installer failure on missing checksums.
-- [ ] Decide the raw frame retention default and verify payload controls.
+- [x] Preserve the raw archive default and verify opt-in metadata-only history.
 - [x] Scope rewind to the current capture process and verify overlapping sessions and keyboard exit.
 - [ ] Verify indexed historical reads and cross-platform retention under live load.
 - [x] Separate steady-state ingestion from rendering and disk writes. Count rejected evictions and failed writes.

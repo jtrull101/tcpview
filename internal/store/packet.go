@@ -51,6 +51,8 @@ type Packet struct {
 	// correctly, since one capture session can span several link types.
 	LinkType    uint16 `json:",omitempty"`
 	HasLinkType bool   `json:",omitempty"`
+	// MetadataOnly identifies history intentionally saved without frame bytes.
+	MetadataOnly bool `json:",omitempty"`
 }
 
 // Valid reports whether p looks like a populated Packet rather than a zero

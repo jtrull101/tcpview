@@ -114,6 +114,7 @@ MUTATION_BASE ?= origin/main
 
 .PHONY: mutation
 mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
+	go test -race -tags=mutation . -run "^TestMetadataMutations$$"
 	go test -race . -run "^TestInstallerMutations$$"
 	GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
 		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \

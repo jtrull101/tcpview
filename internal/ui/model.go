@@ -241,7 +241,7 @@ func (m *Model) SetExportDir(dir string) {
 	m.exportDir = dir
 }
 
-// exportBlockReason reports whether the displayed window still lacks archive data.
+// exportBlockReason explains why the current view cannot be exported in full.
 func (m Model) exportBlockReason() string {
 	if !m.timeline.active || m.archiveReader == nil {
 		return ""
@@ -251,6 +251,11 @@ func (m Model) exportBlockReason() string {
 	}
 	if m.rewindReadFailed {
 		return "incomplete history, export unavailable"
+	}
+	for _, packet := range m.displayed {
+		if packet.MetadataOnly {
+			return "metadata-only history, export unavailable"
+		}
 	}
 	return ""
 }

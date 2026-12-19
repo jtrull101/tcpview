@@ -34,8 +34,9 @@ func (s ArchiveSession) Reader(dir string) *ArchiveReader {
 
 // ArchiveOptions configures a rotating, size-capped on-disk archive.
 type ArchiveOptions struct {
-	Session ArchiveSession
-	Dir     string // directory archive files live in; created if missing
+	MetadataOnly bool // Omit raw frames and free-form summaries before encoding.
+	Session      ArchiveSession
+	Dir          string // directory archive files live in; created if missing
 
 	MaxFileAge    time.Duration // rotate once the current file is older than this; 0 => default
 	MaxFileBytes  int64         // rotate once the current file exceeds this size; 0 => default
@@ -152,6 +153,12 @@ func (a *Archive) appendLocked(p Packet) error {
 		}
 	}
 
+	// Redact a value copy so the live ring and explicit exports retain their frames.
+	if a.opts.MetadataOnly {
+		p.Raw = nil
+		p.Summary = ""
+		p.MetadataOnly = true
+	}
 	a.line.Reset()
 	if err := a.encoder.Encode(&p); err != nil {
 		return fmt.Errorf("store: marshal archived packet: %w", err)

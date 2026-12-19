@@ -1,0 +1,63 @@
+//go:build mutation
+
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestMetadataMutations exercises privacy-sensitive assignments that Gremlins does not mutate.
+func TestMetadataMutations(t *testing.T) {
+	t.Parallel()
+	const archive = "internal/store/archive.go"
+	const storageTest = "TestMetadataArchiveRotation"
+	const cliTest = "TestArchiveRetentionModes"
+	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"raw bytes", archive, "p.Raw = nil", "", storageTest, "archive contains sensitive data"},
+		{"free text", archive, `p.Summary = ""`, "", storageTest, "archive contains sensitive data"},
+		{"missing marker", archive, "p.MetadataOnly = true", "", storageTest, "redaction or ownership failed"},
+		{"reversed precedence", "config.go", `!explicitFlags["archive-metadata-only"]`, `explicitFlags["archive-metadata-only"]`, cliTest, "unexpected retention"},
+		{"lost option", "main.go", "ac.metadataOnly,", "false,", cliTest, "unexpected retention"},
+		{"partial export", "internal/ui/model.go", "if packet.MetadataOnly", "if packet.MetadataOnly && packet.Raw != nil", "TestMetadataOnlyExport", "mixed history export"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path, err := filepath.Abs(tc.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(string(data), tc.before) != 1 {
+				t.Fatalf("expected one mutation site in %s", tc.file)
+			}
+			dir := t.TempDir()
+			replacement := filepath.Join(dir, "mutant.go")
+			if err := os.WriteFile(replacement, []byte(strings.Replace(string(data), tc.before, tc.after, 1)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Go overlays require the absolute source path as a dynamic JSON key.
+			overlay, err := json.Marshal(struct{ Replace map[string]string }{map[string]string{path: replacement}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(dir, "overlay.json")
+			if err := os.WriteFile(config, overlay, 0600); err != nil {
+				t.Fatal(err)
+			}
+			pkg := "./" + filepath.ToSlash(filepath.Dir(tc.file))
+			cmd := exec.Command("go", "test", "-overlay", config, "-run", "^"+tc.test+"$", pkg)
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), "--- FAIL: "+tc.test) || !strings.Contains(string(output), tc.want) {
+				t.Fatalf("mutation did not trigger expected assertion: %v %s", err, output)
+			}
+		})
+	}
+}

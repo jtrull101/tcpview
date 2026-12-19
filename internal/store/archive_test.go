@@ -1074,3 +1074,51 @@ func TestSessionSnapshotEviction(t *testing.T) {
 		t.Errorf("fresh read returned %v, %v", records, err)
 	}
 }
+
+// TestMetadataArchiveRotation checks disk bytes, round trips, and ownership across rotated batches.
+func TestMetadataArchiveRotation(t *testing.T) {
+	t.Parallel()
+	const count = 10000
+	const segmentBytes = 64 << 10
+	const deadline = 15 * time.Second
+	const private = "private fixture content"
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, MetadataOnly: true, MaxFileBytes: segmentBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	start := time.Unix(1700000000, 0)
+	packets := make([]Packet, count)
+	for i := range packets {
+		packets[i] = archivePacket(start.Add(time.Duration(i)*time.Microsecond), private)
+	}
+	packets[0].Raw = make([]byte, 1<<20)
+	before := time.Now()
+	if failed, err := a.WriteBatch(packets); err != nil || failed != 0 {
+		t.Fatalf("%d failed: %v", failed, err)
+	}
+	if time.Since(before) > deadline {
+		t.Fatal("metadata batch exceeded deadline")
+	}
+	files, err := listArchiveFiles(dir)
+	if err != nil || len(files) < 2 {
+		t.Fatalf("expected rotation, got %d files: %v", len(files), err)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file.path)
+		if err != nil || strings.Contains(string(data), private) || strings.Contains(string(data), `"Raw":"`) {
+			t.Fatalf("archive contains sensitive data or is unreadable: %v", err)
+		}
+	}
+	got, err := NewArchiveReader(dir).Range(start, start.Add(time.Second))
+	if err != nil || len(got) != count {
+		t.Fatalf("got %d packets: %v", len(got), err)
+	}
+	for i, p := range got {
+		original := packets[i]
+		if !p.MetadataOnly || p.Raw != nil || p.Summary != "" || p.Length != original.Length || p.SrcIP != original.SrcIP || !p.Time.Equal(original.Time) || original.MetadataOnly || len(original.Raw) == 0 || original.Summary != private {
+			t.Fatalf("redaction or ownership failed at %d", i)
+		}
+	}
+}
