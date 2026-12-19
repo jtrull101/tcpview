@@ -146,6 +146,10 @@ profile-performance: ## Profile TCP decoding and the archive at the target input
 performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloads per second on the workspace filesystem
 	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestTargetRate$$'
 
+.PHONY: performance-binary
+performance-binary: ## Verify the same sustained rate and UI latency with opt-in binary archives
+	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestBinaryTargetRate$$'
+
 .PHONY: performance-stall
 performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
 	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'

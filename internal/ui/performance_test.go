@@ -155,6 +155,18 @@ func payloadFrame(t *testing.T) []byte {
 // TestTargetRate schedules input independently of storage, with a separate UI event every render interval.
 func TestTargetRate(t *testing.T) {
 	t.Parallel()
+	measureTargetRate(t, false)
+}
+
+// TestBinaryTargetRate applies the unchanged throughput and UI budgets to binary archives.
+func TestBinaryTargetRate(t *testing.T) {
+	t.Parallel()
+	measureTargetRate(t, true)
+}
+
+// measureTargetRate includes decoding, archive drain and scheduled UI events.
+func measureTargetRate(t *testing.T, binary bool) {
+	t.Helper()
 	// Offer 5% above the required rate to include scheduling and final drain in the budget.
 	const offeredRate = 105000
 	const duration = 10 * time.Second
@@ -163,7 +175,7 @@ func TestTargetRate(t *testing.T) {
 	const cadence = group * time.Second / offeredRate
 	const refreshes = int(time.Duration(count/group) * cadence / renderInterval)
 	raw := payloadFrame(t)
-	m, dir := newArchivedModel(t)
+	m, dir := archivedModelWithFormat(t, binary)
 	archive := m.archive
 	var slowest time.Duration
 	var committed int

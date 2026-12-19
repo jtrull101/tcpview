@@ -7,8 +7,8 @@ At c7ab50d on ext4 the million-frame workload received every input, dropped 35,2
 - [x] Compare a temporary 100,000-frame, 128 MiB raw buffer candidate with the default. Measure both loss and drain time.
 - [x] Preserve capture order when archived, pending and live frames share a timestamp. Reproduce before fixing and check the same window after drain.
 - [x] Check interleaved timestamps within one archive segment and equal timestamps in the UI fallback merge.
-- [ ] Decide memory policy before changing defaults. A larger queue cannot make an undersized disk faster.
-- [ ] Verify queue ordering and limits, writer faults, integration, sustained rate, mutation and standard gates.
+- [x] Retain the approved defaults. Use the opt-in writer to reduce bytes written.
+- [x] Verify queue ordering and limits, writer faults, integration, sustained rate, mutation and standard gates.
 
 ## Temporary Go overlay results
 
@@ -86,3 +86,32 @@ The corrupt-tail UI test also searched only for JSONL. Pointing the isolated tes
 | Mutation | Blocked for the temporary overlay. The production mutation target compares tracked changes and does not exercise the isolated codec. |
 
 A production switch requires a decision on external JSONL consumers. An old binary cannot read or account for new segments when enforcing retention. Keep the current format until the migration policy is decided.
+
+## Opt-in binary writer
+
+The default writer remains JSONL to preserve external consumers. An explicit flag or config option enables binary segments. Both formats share the retention cap and session filtering. No migration, automatic conversion or memory increase.
+
+- [x] Reproduce unavailable binary mode via CLI and storage tests.
+- [x] Integrate bounded, checksummed records and mixed-format reading.
+- [x] Exercise unit, integration, positive, negative, stress, corruption recovery, sustained load and mutation gates against the integrated path.
+
+| Integrated coverage | Result |
+| --- | --- |
+| Unit | Passed for flag packing, malformed fields, empty input and maximum body size |
+| Integration | Passed for local and remote CLI configuration, mixed segments, session filtering, retention and export |
+| Positive | Passed for full packets, link type preservation, IPv6 zones and metadata-only retention |
+| Negative | Passed for invalid timestamps, truncated fields, checksum mismatch and oversized records |
+| Stress | Passed at 16 MiB and on the first byte over the limit, including private rotating files under a 4 KiB cap |
+| Chaos | Passed with a damaged tail during rewind. Valid frames stayed visible, export was blocked, and repair restored export |
+| Mutation | Passed with 41/41 generated mutants since 6e9b76a and targeted CLI precedence, missing option and missing payload mutations |
+
+The first mutation run found an equivalent assignment when setting the initial bit in a zero byte. Direct assignment was approved. The other two survivors were caught by checking combined link and metadata flags and the exact error for an incomplete field length. The threshold remained 100%. The integrated checkout passed make check with 95.7% aggregate coverage.
+
+| Integrated load | Frames/s including drain | UI p95 (ms) | Dropped | Slowest batch (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Binary 1 | 103828 | 4.29 | 0 | 144 |
+| Binary 2 | 103471 | 4.84 | 0 | 28 |
+| Binary 3 | 103581 | 4.92 | 0 | 164 |
+| Default JSONL | 103479 | 4.86 | 0 | 83 |
+
+All four runs passed with one million synthetic TCP frames carrying 1 KiB each on the workspace filesystem. The deterministic stall tests also passed, including exact loss accounting beyond capacity. Default JSONL remains sensitive to storage latency as earlier trials demonstrate. The opt-in format addresses throughput without changing the approved memory budget. These measurements exclude live NIC input and terminal paint.

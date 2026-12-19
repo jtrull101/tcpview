@@ -18,6 +18,9 @@ func TestMetadataMutations(t *testing.T) {
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"binary precedence", "config.go", `!explicitFlags["archive-binary"]`, `explicitFlags["archive-binary"]`, cliTest, "unexpected binary archive"},
+		{"lost binary option", "main.go", "ac.binary,", "false,", cliTest, "unexpected binary archive"},
+		{"missing binary payload", "internal/store/binary.go", "out = append(out, p.Raw...)", "", "TestBinaryArchive", "round trip failed"},
 		{"unstable archive sort", archive, "sort.SliceStable(out,", "sort.Slice(out,", "TestArchivedTimestampTies", "got frame"},
 		{"reversed archive and ring", "internal/ui/model.go", "slices.Concat(m.rewindArchive, pkts)", "slices.Concat(pkts, m.rewindArchive)", "TestRewindTimestampTies", "got frame"},
 		{"reversed pending and live frames", "internal/capture/pipeline.go", "append(append(archived, queued...), live...)", "append(append(archived, live...), queued...)", "TestPipelineWindowTies", "got frame"},

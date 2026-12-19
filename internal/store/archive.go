@@ -34,6 +34,7 @@ func (s ArchiveSession) Reader(dir string) *ArchiveReader {
 
 // ArchiveOptions configures a rotating, size-capped on-disk archive.
 type ArchiveOptions struct {
+	Binary       bool // Write versioned binary segments. Readers always accept JSONL too.
 	MetadataOnly bool // Omit raw frames and free-form summaries before encoding.
 	Session      ArchiveSession
 	Dir          string // directory archive files live in; created if missing
@@ -77,7 +78,7 @@ const (
 )
 
 // Archive is a rotating, total-size-capped on-disk store for packets
-// evicted from a Ring. Each archive file is a newline-delimited JSON
+// evicted from a Ring. Each archive file is a JSONL or binary
 // stream of Packet values, named by the timestamp of its first packet so
 // files sort chronologically by filename alone. Safe for concurrent use.
 //
@@ -94,6 +95,7 @@ type Archive struct {
 	curBuf      *bufio.Writer
 	curOpenedAt time.Time
 	curBytes    int64
+	scratch     []byte
 	line        bytes.Buffer
 	encoder     *json.Encoder
 }
@@ -145,7 +147,7 @@ func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 	return failed, last
 }
 
-// appendLocked buffers one JSON line under the archive writer lock.
+// appendLocked buffers one record under the archive writer lock.
 func (a *Archive) appendLocked(p Packet) error {
 	if a.cur == nil || time.Since(a.curOpenedAt) >= a.opts.MaxFileAge || a.curBytes >= a.opts.MaxFileBytes {
 		if err := a.rotateLocked(p.Time); err != nil {
@@ -159,16 +161,30 @@ func (a *Archive) appendLocked(p Packet) error {
 		p.Summary = ""
 		p.MetadataOnly = true
 	}
-	a.line.Reset()
-	if err := a.encoder.Encode(&p); err != nil {
+	data, err := a.encode(p)
+	if err != nil {
 		return fmt.Errorf("store: marshal archived packet: %w", err)
 	}
-	n, err := a.curBuf.Write(a.line.Bytes())
+	n, err := a.curBuf.Write(data)
 	if err != nil {
 		return fmt.Errorf("store: write archive: %w", err)
 	}
 	a.curBytes += int64(n)
 	return nil
+}
+
+// encode returns storage owned by the writer until the next record.
+func (a *Archive) encode(p Packet) ([]byte, error) {
+	if a.opts.Binary {
+		record, err := encodeBinary(a.scratch, p)
+		a.scratch = record
+		return record, err
+	}
+	a.line.Reset()
+	if err := a.encoder.Encode(&p); err != nil {
+		return nil, err
+	}
+	return a.line.Bytes(), nil
 }
 
 // rotateLocked commits the previous segment before opening the next one.
@@ -184,7 +200,11 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 		}
 	}
 
-	name := archivePrefix + startTime.UTC().Format(archiveTimeLayout) + a.opts.Session.suffix + archiveSuffix
+	suffix := archiveSuffix
+	if a.opts.Binary {
+		suffix = binarySuffix
+	}
+	name := archivePrefix + startTime.UTC().Format(archiveTimeLayout) + a.opts.Session.suffix + suffix
 	f, err := os.OpenFile(filepath.Join(a.opts.Dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // G304: the directory is the user's configured archive dir and name is generated here
 	if err != nil {
 		return fmt.Errorf("store: rotate archive: %w", err)
@@ -277,7 +297,7 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 	}
 	out := make([]archiveFileInfo, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), archivePrefix) || !strings.HasSuffix(e.Name(), archiveSuffix) {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), archivePrefix) || (!strings.HasSuffix(e.Name(), archiveSuffix) && !strings.HasSuffix(e.Name(), binarySuffix)) {
 			continue
 		}
 		info, err := os.Lstat(filepath.Join(dir, e.Name()))
@@ -370,7 +390,7 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) {
 	files, err := listArchiveFiles(r.dir)
 	files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
-		return !strings.HasSuffix(strings.TrimSuffix(f.name, archiveSuffix), r.session.suffix)
+		return !strings.HasSuffix(segmentStem(f.name), r.session.suffix)
 	})
 	return func(from, to time.Time) ([]Packet, error) {
 		if err != nil {
@@ -396,7 +416,8 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 			}
 		}
 		pkts, skipped, err := readSegment(f.path, f.size)
-		if err != nil {
+		var damaged *CorruptLinesError
+		if err != nil && !errors.As(err, &damaged) {
 			// Directory scans are best effort. A session snapshot backs an export and must flag gaps.
 			if r.session.suffix == "" && errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -419,13 +440,13 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 
 // segmentSession extracts the optional capture identifier from a segment name.
 func segmentSession(name string) string {
-	_, id, _ := strings.Cut(strings.TrimPrefix(name, archivePrefix), "-")
+	_, id, _ := strings.Cut(segmentStem(strings.TrimPrefix(name, archivePrefix)), "-")
 	return id
 }
 
 // parseArchiveFileStart handles legacy and session-qualified segment timestamps.
 func parseArchiveFileStart(name string) (time.Time, bool) {
-	trimmed := strings.TrimSuffix(strings.TrimPrefix(name, archivePrefix), archiveSuffix)
+	trimmed := segmentStem(strings.TrimPrefix(name, archivePrefix))
 	stamp, _, _ := strings.Cut(trimmed, "-")
 	t, err := time.ParseInLocation(archiveTimeLayout, stamp, time.UTC)
 	if err != nil {
@@ -434,8 +455,8 @@ func parseArchiveFileStart(name string) (time.Time, bool) {
 	return t, true
 }
 
-// readSegment decodes every line of the archive file at path,
-// skipping (and counting) lines that aren't a valid Packet.
+// readSegment decodes each record of the archive file at path,
+// counting invalid records and stopping at an uncertain binary boundary.
 func readSegment(path string, size int64) (pkts []Packet, skipped int, err error) {
 	f, err := os.Open(path) //nolint:gosec // G304: path comes from listing the archive directory, not from user input
 	if err != nil {
@@ -443,7 +464,11 @@ func readSegment(path string, size int64) (pkts []Packet, skipped int, err error
 	}
 	defer func() { _ = f.Close() }() // read-only handle; a close error here is inconsequential
 
-	scanner := bufio.NewScanner(io.LimitReader(f, size))
+	input := io.LimitReader(f, size)
+	if strings.HasSuffix(path, binarySuffix) {
+		return readBinary(input)
+	}
+	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64*1024), 16<<20) // allow for large payload packets
 	for scanner.Scan() {
 		line := scanner.Bytes()

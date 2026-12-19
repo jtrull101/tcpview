@@ -608,12 +608,16 @@ func TestArchiveRetentionModes(t *testing.T) {
 		name, config  string
 		flags         []string
 		raw, disabled bool
+		binary        bool
 	}{
-		{"default", "{}", nil, true, false},
-		{"config", `{"archive_metadata_only":true}`, nil, false, false},
-		{"remote flag", `{"archive_metadata_only":false}`, []string{"-remote", "test", "-archive-metadata-only"}, false, false},
-		{"explicit false", `{"archive_metadata_only":true}`, []string{"-archive-metadata-only=false"}, true, false},
-		{"disabled", `{"archive_metadata_only":true}`, []string{"-no-archive"}, false, true},
+		{"default", "{}", nil, true, false, false},
+		{"config", `{"archive_metadata_only":true}`, nil, false, false, false},
+		{"remote flag", `{"archive_metadata_only":false}`, []string{"-remote", "test", "-archive-metadata-only"}, false, false, false},
+		{"explicit false", `{"archive_metadata_only":true}`, []string{"-archive-metadata-only=false"}, true, false, false},
+		{"disabled", `{"archive_metadata_only":true}`, []string{"-no-archive"}, false, true, false},
+		{"binary config", `{"archive_binary":true}`, nil, true, false, true},
+		{"binary remote", "{}", []string{"-remote", "test", "-archive-binary", "-archive-metadata-only"}, false, false, true},
+		{"binary disabled", `{"archive_binary":true}`, []string{"-archive-binary=false"}, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -633,6 +637,10 @@ func TestArchiveRetentionModes(t *testing.T) {
 					p := store.Packet{Time: time.Unix(1700000000, 0), Raw: []byte("sensitive"), Summary: "sensitive", Length: 9}
 					if err := a.Write(p); err != nil {
 						t.Fatal(err)
+					}
+					matches, err := filepath.Glob(filepath.Join(dir, "*.tv1"))
+					if err != nil || (len(matches) == 1) != tc.binary {
+						t.Errorf("unexpected binary archive %v: %v", matches, err)
 					}
 					got, err := opts.Session.Reader(dir).Range(p.Time, p.Time)
 					if err != nil || len(got) != 1 {

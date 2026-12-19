@@ -2,16 +2,18 @@
   {
     "id": "archive-burst-budget",
     "title": "Measure clustered archive stalls under sustained capture",
-    "status": "blocked",
+    "status": "done",
     "plan": "plans/archive-burst-budget/plan.md",
     "tests": [
       "internal/capture/pipeline_test.go::TestPipelineWindowTies",
       "make check",
       "make mutation",
       "make performance-stall",
-      "make performance-rate"
+      "make performance-rate",
+      "make performance-binary",
+      "internal/store/binary_test.go"
     ],
-    "notes": "Binary overlay passed three trials. Awaiting format decision. Production JSONL missed two of three trials."
+    "notes": "Opt-in binary archive passed three million-frame runs. JSONL remains the default and is sensitive to disk stalls."
   },
   {
     "id": "archive-cap-validation",

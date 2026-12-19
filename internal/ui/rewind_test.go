@@ -12,14 +12,21 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 func newArchivedModel(t *testing.T) (Model, string) {
 	t.Helper()
+	return archivedModelWithFormat(t, false)
+}
+
+// archivedModelWithFormat exercises the same capture path with either on-disk encoding.
+func archivedModelWithFormat(t *testing.T, binary bool) (Model, string) {
+	t.Helper()
 	fs := newFakeSource()
 	m := NewModelWithSource("eth0", fs)
 	dir := t.TempDir()
-	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir})
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Binary: binary})
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
@@ -999,4 +1006,76 @@ func TestRewindTimestampTies(t *testing.T) {
 			t.Fatalf("position %d got frame %d", i, p.Length)
 		}
 	}
+}
+
+// TestBinaryRewindRecovery blocks incomplete exports and restores them after the segment is repaired.
+func TestBinaryRewindRecovery(t *testing.T) {
+	t.Parallel()
+	m, dir := archivedModelWithFormat(t, true)
+	at := time.Unix(1700000000, 0).UTC()
+	frame := samplePacket(1)
+	frame.Time = at
+	frame.Raw = []byte("first")
+	if err := m.archive.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	frame.Raw = []byte("second")
+	if err := m.archive.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || filepath.Ext(entries[0].Name()) != ".tv1" {
+		t.Fatalf("segments %v: %v", entries, err)
+	}
+	path := filepath.Join(dir, entries[0].Name())
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.timeline = timelineState{active: true, at: at}
+	output := t.TempDir()
+	m.SetExportDir(output)
+	load := func(t *testing.T) Model {
+		t.Helper()
+		view := loadRewindWindow(t, m)
+		view, _ = update(t, view, keyMsg("e"))
+		return view
+	}
+	run := chaos.Builder{
+		Name: "damaged binary tail",
+		Faults: []chaos.Fault{{
+			Inject: func() {
+				if err := os.Truncate(path, int64(len(data)-1)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			Remediate: func() {
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			view := load(t)
+			if len(view.displayed) != 1 || string(view.displayed[0].Raw) != "first" || !strings.Contains(view.View(), "corrupt archive") || view.exportBlockReason() == "" {
+				t.Fatal(view.View())
+			}
+			if files, err := os.ReadDir(output); err != nil || len(files) != 0 {
+				t.Fatalf("unexpected export %v: %v", files, err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			view := load(t)
+			if len(view.displayed) != 2 || string(view.displayed[1].Raw) != "second" || view.exportBlockReason() != "" || view.err != nil {
+				t.Fatal(view.View())
+			}
+			if files, err := os.ReadDir(output); err != nil || len(files) != 1 {
+				t.Fatalf("expected export %v: %v", files, err)
+			}
+		}},
+	}.Build()
+	run(t)
 }

@@ -29,7 +29,7 @@ const (
 //
 // Raw holds the original link-layer frame bytes, when the capture source
 // provided them (both capture.Decode and remote's SSH source populate it).
-// The JSON-lines archive retains these bytes for inspection and pcapng
+// Both archive formats retain these bytes for inspection and pcapng
 // export. Packets without raw bytes still support display and filtering.
 type Packet struct {
 	Time    time.Time

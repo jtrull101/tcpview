@@ -213,11 +213,16 @@ Each run has a unique capture ID. Rewind covers interfaces visited in the curren
 
 By default tcpview saves raw frames, including traffic hidden by display filters. Use `-archive-metadata-only` to omit raw bytes and free-form summaries from new archive records. Timestamps, addresses, ports, protocol, length and interface remain on disk. Existing archives are unchanged. Live packets can still be inspected and explicitly exported. Rewind export is blocked if any visible row is metadata-only.
 
+For high-volume capture, use `tcpview -archive-binary` to write compact `.tv1` segments. JSONL remains the default. Both formats support metadata-only retention and share the directory size cap. The reader accepts both formats without converting existing files. Earlier releases and tools that read only JSONL cannot see binary segments or account for their size. Use a separate directory if you also run an older version.
+
+[Binary records](docs/adr/0001-opt-in-binary-archive.md) include a version marker, length and CRC32C checksum. A damaged record triggers a rewind warning and blocks export of the incomplete window. The checksum detects accidental damage. It provides no encryption or authentication.
+
 With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets using the selected retention mode. A failed shutdown write returns a nonzero exit status. Use `-no-archive` to keep capture history in memory only.
 
 ```
 -archive-dir string        directory for the on-disk rewind archive (default: a per-user cache dir)
 -archive-cap-gib float     archive limit in GiB, at least 1 byte and below 8 EiB (default 1)
+-archive-binary            write versioned binary segments (default false)
 -archive-metadata-only     omit raw frames and summaries from disk history
 -no-archive                disable the on-disk archive entirely (rewind then limited to what's still in memory)
 ```
@@ -232,6 +237,7 @@ Flags above can also live in an optional JSON config file, checked by default at
 {
   "archive_dir": "/var/lib/tcpview/archive",
   "archive_cap_gib": 2.0,
+  "archive_binary": false,
   "archive_metadata_only": false,
   "no_archive": false
 }
@@ -243,7 +249,7 @@ Precedence: an explicitly-passed CLI flag always wins over the config file, whic
 
 Run `make benchmark` for synthetic ring acceptance latency and archive throughput with 1 KiB frames in batches of 50,000. The archive measurement includes draining the writer. Both measurements exclude live capture, decoding, SSH and terminal rendering.
 
-Use `make performance-rate` to run a million synthetic Ethernet frames through TCP decoding, the live ring and the rotating archive. Each TCP payload is 1 KiB. The source offers 105,000 frames/s to leave headroom for a 100,000 frames/s target including drain. The test checks for zero queue drops and write errors, and p95 below 100 ms from scheduled key input through model rendering. This excludes terminal painting and NIC capture.
+Use `make performance-rate` to run a million synthetic Ethernet frames through TCP decoding, the live ring and the rotating archive. Each TCP payload is 1 KiB. The source offers 105,000 frames/s to leave headroom for a 100,000 frames/s target including drain. The test checks for zero queue drops and write errors, and p95 below 100 ms from scheduled key input through model rendering. This excludes terminal painting and NIC capture. Run `make performance-binary` to check the same workload and thresholds with binary segments.
 
 Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.
 

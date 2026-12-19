@@ -76,9 +76,10 @@ func run(args []string, stderr *os.File) int {
 	remoteIface := fs.String("remote-iface", "", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
 	archiveDir := fs.String("archive-dir", defaultArchiveDir(), "directory for the on-disk rewind archive")
 	archiveCapGiB := fs.Float64("archive-cap-gib", 1.0, "max total disk space (GiB) the rewind archive may use")
+	binaryArchive := fs.Bool("archive-binary", false, "write compact binary rewind segments instead of JSONL")
 	metadataOnly := fs.Bool("archive-metadata-only", false, "omit frame bytes and free-form summaries from disk history")
 	noArchive := fs.Bool("no-archive", false, "disable the on-disk rewind archive (rewind is then limited to what's still in memory)")
-	configPath := fs.String("config", defaultConfigPath(), "path to an optional JSON config file (archive_dir, archive_cap_gib, archive_metadata_only, no_archive) - explicit flags always override it")
+	configPath := fs.String("config", defaultConfigPath(), "path to an optional JSON config file (archive_dir, archive_cap_gib, archive_binary, archive_metadata_only, no_archive) - explicit flags always override it")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -105,7 +106,7 @@ func run(args []string, stderr *os.File) int {
 	}
 
 	ac := mergeArchiveConfig(
-		archiveConfig{metadataOnly: *metadataOnly, disabled: *noArchive, dir: *archiveDir, capGiB: *archiveCapGiB},
+		archiveConfig{binary: *binaryArchive, metadataOnly: *metadataOnly, disabled: *noArchive, dir: *archiveDir, capGiB: *archiveCapGiB},
 		explicit,
 		cfg,
 	)
@@ -123,6 +124,7 @@ func run(args []string, stderr *os.File) int {
 // archiveConfig bundles the CLI-configurable rewind-archive settings so
 // runLocal/runRemote share one setup path.
 type archiveConfig struct {
+	binary       bool
 	metadataOnly bool
 	disabled     bool
 	dir          string
@@ -154,6 +156,7 @@ func setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error
 	}
 	session := store.NewArchiveSession()
 	a, err := newArchiveFn(store.ArchiveOptions{
+		Binary:        ac.binary,
 		MetadataOnly:  ac.metadataOnly,
 		Session:       session,
 		Dir:           ac.dir,

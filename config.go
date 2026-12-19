@@ -14,6 +14,7 @@ import (
 type Config struct {
 	ArchiveDir          string   `json:"archive_dir,omitempty"`
 	ArchiveCapGiB       *float64 `json:"archive_cap_gib,omitempty"`
+	ArchiveBinary       bool     `json:"archive_binary,omitempty"`
 	ArchiveMetadataOnly bool     `json:"archive_metadata_only,omitempty"`
 	NoArchive           *bool    `json:"no_archive,omitempty"`
 }
@@ -77,6 +78,9 @@ func mergeArchiveConfig(flagDefaults archiveConfig, explicitFlags map[string]boo
 	}
 	if !explicitFlags["archive-cap-gib"] && cfg.ArchiveCapGiB != nil {
 		ac.capGiB = *cfg.ArchiveCapGiB
+	}
+	if !explicitFlags["archive-binary"] {
+		ac.binary = cfg.ArchiveBinary
 	}
 	if !explicitFlags["archive-metadata-only"] {
 		ac.metadataOnly = cfg.ArchiveMetadataOnly

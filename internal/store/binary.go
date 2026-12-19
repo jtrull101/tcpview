@@ -1,0 +1,171 @@
+package store
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"hash/crc32"
+	"io"
+	"strings"
+)
+
+const binarySuffix = ".tv1"
+const maxBinarySize = 16 << 20
+const binarySignature = "TCPVIEW\x01"
+const binaryHeaderSize = 16
+const (
+	linkKnown byte = 1 << iota
+	metadataRecord
+)
+const (
+	checksumOffset = 4
+	versionOffset  = 8
+)
+
+var checksumTable = crc32.MakeTable(crc32.Castagnoli)
+
+// segmentStem strips the format extension from a segment name.
+func segmentStem(name string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(name, binarySuffix), archiveSuffix)
+}
+
+// field writes one bounded variable-length byte field.
+func field(out, data []byte) []byte {
+	return append(binary.AppendUvarint(out, uint64(len(data))), data...)
+}
+
+// encodeBinary serializes a frame with a bounded length and CRC32C.
+func encodeBinary(dst []byte, p Packet) ([]byte, error) {
+	out := dst[:0]
+	out = append(out, make([]byte, binaryHeaderSize)...)
+	ts, err := p.Time.MarshalText()
+	if err != nil {
+		return nil, err
+	}
+	src, err := p.SrcIP.MarshalBinary()
+	if err != nil {
+		return nil, err
+	}
+	dest, err := p.DstIP.MarshalBinary()
+	if err != nil {
+		return nil, err
+	}
+	for _, value := range [][]byte{ts, src, dest, []byte(p.Iface), []byte(p.Proto), []byte(p.Summary)} {
+		out = field(out, value)
+	}
+	out = binary.LittleEndian.AppendUint16(out, p.SrcPort)
+	out = binary.LittleEndian.AppendUint16(out, p.DstPort)
+	out = binary.LittleEndian.AppendUint16(out, p.LinkType)
+	out = binary.AppendVarint(out, int64(p.Length))
+	var flags byte
+	if p.HasLinkType {
+		flags = linkKnown
+	}
+	if p.MetadataOnly {
+		flags |= metadataRecord
+	}
+	out = append(out, flags)
+	out = append(out, p.Raw...)
+	body := out[binaryHeaderSize:]
+	size := len(body)
+	if size > maxBinarySize {
+		return nil, errors.New("oversized frame")
+	}
+	binary.LittleEndian.PutUint32(out, uint32(size))
+	copy(out[versionOffset:], binarySignature)
+	binary.LittleEndian.PutUint32(out[checksumOffset:], crc32.Checksum(body, checksumTable))
+	return out, nil
+}
+
+// decodeBinary reconstructs a single fully checked frame.
+func decodeBinary(data []byte) (Packet, error) {
+	var p Packet
+	var values [6][]byte
+	for i := range values {
+		size, n := binary.Uvarint(data)
+		if n <= 0 {
+			return Packet{}, errors.New("invalid field length")
+		}
+		data = data[n:]
+		if size > uint64(len(data)) {
+			return Packet{}, io.ErrUnexpectedEOF
+		}
+		values[i] = data[:size]
+		data = data[size:]
+	}
+	if err := p.Time.UnmarshalText(values[0]); err != nil {
+		return Packet{}, err
+	}
+	if err := p.SrcIP.UnmarshalBinary(values[1]); err != nil {
+		return Packet{}, err
+	}
+	if err := p.DstIP.UnmarshalBinary(values[2]); err != nil {
+		return Packet{}, err
+	}
+	p.Iface, p.Proto, p.Summary = string(values[3]), Proto(values[4]), string(values[5])
+	remaining := bytes.NewBuffer(data)
+	var ports [3]uint16
+	if err := binary.Read(remaining, binary.LittleEndian, &ports); err != nil {
+		return Packet{}, err
+	}
+	p.SrcPort, p.DstPort, p.LinkType = ports[0], ports[1], ports[2]
+	length, err := binary.ReadVarint(remaining)
+	if err != nil {
+		return Packet{}, err
+	}
+	p.Length = int(length)
+	flags, err := remaining.ReadByte()
+	if err != nil {
+		return Packet{}, err
+	}
+	p.HasLinkType, p.MetadataOnly = flags&linkKnown != 0, flags&metadataRecord != 0
+	if remaining.Len() != 0 {
+		p.Raw = remaining.Bytes()
+	}
+	return p, nil
+}
+
+// readBinary reads only complete frames within a fixed snapshot.
+func readBinary(input io.Reader) ([]Packet, int, error) {
+	r := bufio.NewReaderSize(input, 128<<10)
+	var frames []Packet
+	var header [binaryHeaderSize]byte
+	skipped := 0
+	corrupt := func() ([]Packet, int, error) { return frames, skipped + 1, &CorruptLinesError{Lines: skipped + 1} }
+	for {
+		if _, err := io.ReadFull(r, header[:]); err == io.EOF {
+			if skipped != 0 {
+				return frames, skipped, &CorruptLinesError{Lines: skipped}
+			}
+			return frames, 0, nil
+		} else if errors.Is(err, io.ErrUnexpectedEOF) {
+			return corrupt()
+		} else if err != nil {
+			return nil, 0, err
+		}
+		if string(header[versionOffset:]) != binarySignature {
+			return corrupt()
+		}
+		size := binary.LittleEndian.Uint32(header[:])
+		if size > maxBinarySize {
+			return corrupt()
+		}
+		body := make([]byte, size)
+		if _, err := io.ReadFull(r, body); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return corrupt()
+		} else if err != nil {
+			return nil, 0, err
+		}
+		if crc32.Checksum(body, checksumTable) != binary.LittleEndian.Uint32(header[checksumOffset:]) {
+			skipped++
+			continue
+		}
+		frame, err := decodeBinary(body)
+		if err != nil {
+			skipped++
+			continue
+		}
+		frames = append(frames, frame)
+	}
+}
