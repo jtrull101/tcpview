@@ -249,6 +249,18 @@
     "notes": "No connection or timeout inference from partial traces."
   },
   {
+    "id": "package-boundaries",
+    "title": "Enforce the production Go dependency graph",
+    "status": "done",
+    "plan": "plans/package-boundaries/plan.md",
+    "tests": [
+      "architecture_test.go",
+      "make architecture",
+      "make check"
+    ],
+    "notes": "Check layer imports with the existing pinned golangci-lint."
+  },
+  {
     "id": "performance-evidence",
     "title": "Measure capture and interaction under archive load",
     "status": "done",

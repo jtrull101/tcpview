@@ -89,7 +89,7 @@ security: ## Scan dependencies for known vulnerabilities (govulncheck) and the t
 	go run github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) dir . --no-banner --redact
 
 .PHONY: check
-check: fmt-check vet lint security test-race cover-check ## Run everything CI runs (fmt, vet, lint+gosec, security scans, race tests, coverage gate)
+check: fmt-check vet lint architecture security test-race cover-check ## Run everything CI runs (fmt, vet, lint+gosec, security scans, race tests, coverage gate)
 
 .PHONY: record-demos
 record-demos: ## Re-record the README demo GIFs (needs tmux, asciinema, agg, and a capability-granted ./tcpview-demo)
@@ -172,3 +172,7 @@ test-loopback: ## Verify real libpcap counters with synthetic traffic in a priva
 performance-history: ## Verify live loopback throughput and PTY latency during historical queries and eviction
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }
 	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
+
+.PHONY: architecture
+architecture: ## Exercise dependency gates against valid and invalid Go modules
+	go test -count=1 -tags=architecture . -run '^Test(DependencyPolicy|PackagePlacement)$$'

@@ -134,7 +134,8 @@ make cover-check   # same, but fails if aggregate coverage drops below 90% or an
 make fuzz          # short fuzz smoke pass across every Fuzz target (FUZZTIME=10s by default)
 make fmt           # gofmt -w .
 make lint          # golangci-lint run ./...
-make check         # everything CI runs: fmt-check, vet, lint, race tests, coverage gate
+make architecture  # verify package placement and dependency rules
+make check         # format, vet, lint, architecture, security, race tests and coverage
 make clean         # remove build/coverage artifacts
 make help          # list all targets
 ```
@@ -283,8 +284,10 @@ On Linux, `make test-loopback` verifies kernel drop reporting in a disposable us
 See `CLAUDE.md` for the testing policy (every package needs positive/negative/load/stress/chaos tests, >90% aggregate coverage, plus a per-package floor) and architecture notes (why the archive isn't literal pcap format, why remote capture shells out to the remote's own `tcpdump` instead of needing an agent, etc).
 
 ```sh
-make check   # fmt-check, vet, golangci-lint, race-enabled tests, coverage gates - most of what CI runs
+make check   # format, vet, lint, architecture, security, race tests and coverage
 ```
+
+Use golangci-lint 2.15.0 to match CI. The depguard rules in `.golangci.yml` restrict production imports by package. Storage and test support use the standard library. Filtering depends on storage. Capture and export can also use packet libraries. Remote capture uses the capture layer, and UI code uses the capture, export, filter and storage packages. The CLI wires them together. `make architecture` checks package names and placement across build tags and runs the linter against allowed and forbidden dependencies in temporary modules.
 
 Every parser-like function (filter expressions, packet decoding, archive file parsing, remote `tcpdump -D` output, the `/proc/self/status` capability parser) also has a native Go fuzz test (`make fuzz` for a quick local smoke pass); CI runs a short fuzz pass on every push, and the project has been fuzzed for 5M+ executions locally with zero crashes found.
 

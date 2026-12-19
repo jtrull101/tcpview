@@ -59,8 +59,8 @@ jobs:
           MUTATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: make mutation
 
-      - name: Test (race + coverage)
-        run: go test ./... -race -covermode=atomic -coverprofile=coverage.out
+      - name: Repository checks including architecture, race and coverage
+        run: make check
 
       - name: Coverage gate (aggregate >= 90%, per-package floors)
         run: |
