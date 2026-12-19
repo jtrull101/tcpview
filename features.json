@@ -393,7 +393,7 @@
       "make test-ssh-replay",
       "make check"
     ],
-    "notes": "Capture only synthetic traffic in a private Linux network namespace."
+    "notes": "Verify TCP half-close and silent SSH response loss with synthetic traffic only."
   },
   {
     "id": "terminal-rate",

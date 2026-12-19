@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,8 +100,24 @@ func TestPrivateDump(t *testing.T) {
 	}
 }
 
+// sshResponses drops replies after injection while leaving the authenticated TCP stream open.
+type sshResponses struct {
+	socket    *net.TCPConn
+	blocked   atomic.Bool
+	discarded atomic.Int64
+}
+
+// Write relays the SSH server output until the fault starts.
+func (r *sshResponses) Write(data []byte) (int, error) {
+	if r.blocked.Load() {
+		r.discarded.Add(int64(len(data)))
+		return len(data), nil
+	}
+	return r.socket.Write(data)
+}
+
 // acceptSSH serves one authenticated inetd connection and retains the TCP socket for fault injection.
-func acceptSSH(t *testing.T, listener *net.TCPListener, pair testSSH) *net.TCPConn {
+func acceptSSH(t *testing.T, listener *net.TCPListener, pair testSSH, silent bool) *sshResponses {
 	t.Helper()
 	conn, err := listener.AcceptTCP()
 	if err != nil {
@@ -116,6 +133,10 @@ func acceptSSH(t *testing.T, listener *net.TCPListener, pair testSSH) *net.TCPCo
 	t.Cleanup(cancel)
 	server := exec.CommandContext(ctx, pair.server, "-i", "-e", "-f", pair.config)
 	server.Stdin, server.Stdout, server.Stderr = fd, fd, os.Stderr
+	responses := &sshResponses{socket: conn}
+	if silent {
+		server.Stdout = responses
+	}
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +149,7 @@ func acceptSSH(t *testing.T, listener *net.TCPListener, pair testSSH) *net.TCPCo
 			}
 		}
 	})
-	return conn
+	return responses
 }
 
 // verifyBurst requires ordered packets from the current session and the exact accumulated gap count.
@@ -154,6 +175,20 @@ func verifyBurst(t *testing.T, ctx context.Context, s *SSH, gaps uint64) {
 // TestLiveSSHInterruption interrupts a real TCP session while tcpdump captures synthetic datagrams.
 func TestLiveSSHInterruption(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		silent bool
+	}{{"TCP half-close", false}, {"silent replies", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runSSHInterruption(t, tc.silent)
+		})
+	}
+}
+
+// runSSHInterruption verifies the outage signal and a fresh burst on the same capture source.
+func runSSHInterruption(t *testing.T, silent bool) {
+	t.Helper()
 	binaryPath, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -178,8 +213,12 @@ func TestLiveSSHInterruption(t *testing.T) {
 	defer input.Close()
 	defer hold.Close()
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	if silent {
+		pair.args = append(pair.args, "-o", "ServerAliveInterval=1", "-o", "ServerAliveCountMax=2")
+	}
 	factory := func() *exec.Cmd {
 		client := exec.CommandContext(ctx, "ssh", append(pair.args, "-o", "HostKeyAlias=replay", "-p", port, "127.0.0.1", "tcpdump")...)
+		client.Env = append(os.Environ(), "LC_ALL=C")
 		client.Stdin = input
 		return client
 	}
@@ -188,23 +227,33 @@ func TestLiveSSHInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	first := acceptSSH(t, listener, pair)
+	first := acceptSSH(t, listener, pair, silent)
 	verifyBurst(t, ctx, s, 0)
 	var interrupted time.Time
-	run := chaos.Builder{Name: "interrupt established TCP socket", Faults: []chaos.Fault{{
+	run := chaos.Builder{Name: "interrupt authenticated SSH capture", Faults: []chaos.Fault{{
 		Inject: func() {
 			interrupted = time.Now()
-			if err := first.CloseWrite(); err != nil {
+			if silent {
+				first.blocked.Store(true)
+				return
+			}
+			if err := first.socket.CloseWrite(); err != nil {
 				t.Fatal(err)
 			}
 		},
-		Remediate: func() { acceptSSH(t, listener, pair) },
+		Remediate: func() {
+			first.blocked.Store(false)
+			acceptSSH(t, listener, pair, false)
+		},
 	}},
 		During: []func(*testing.T){func(t *testing.T) {
 			select {
 			case err := <-s.Errors():
 				if err == nil {
 					t.Fatal("missing transport error")
+				}
+				if silent && (first.discarded.Load() == 0 || !strings.Contains(err.Error(), "not responding")) {
+					t.Fatalf("expected keepalive timeout after discarded responses, got %d bytes and %v", first.discarded.Load(), err)
 				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())

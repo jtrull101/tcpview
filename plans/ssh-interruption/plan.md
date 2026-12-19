@@ -11,3 +11,15 @@ Use existing unit tests for stream state. Integration and positive tests use rea
 Three Linux race-enabled trials verified a live 2,048-frame UDP burst on each side of a TCP half-close. Each payload held 256 bytes with a sequence number. OpenSSH authenticated both sessions with ephemeral keys and strict host key verification. The shared fault builder checked a disconnected state and exactly one gap before accepting the next session. Intentional shutdown did not increment the counter.
 
 Elapsed times from socket interruption through the last recovered frame were 1.166, 1.161 and 1.163 seconds with a one-millisecond initial test backoff. These measurements include local process launch, authentication, tcpdump startup and burst delivery. They do not establish WAN performance, packet loss during the outage or recovery from silent network partitions.
+
+## Silent server response loss
+
+- [x] Keep the TCP connection open and discard server responses after an authenticated burst. Verify discarded bytes and a client keepalive timeout before remediation.
+- [x] Verify another ordered burst after reconnection and retain the TCP half-close case.
+- [x] Run the Linux race suite, tagged lint and make check.
+
+Exercise the shared chaos builder, real OpenSSH and tcpdump with per-test client keepalives. Existing unit, negative, stress and load gates apply to both sessions. No production mutation applies to this test. This models asymmetric response loss on one machine. Independent hosts remain outstanding.
+
+The server output adapter discarded actual SSH replies until the OpenSSH client reported a timeout. Only the silent-loss test sets ServerAliveInterval=1 and ServerAliveCountMax=2. tcpview inherits the user's SSH settings. The initial attempt to run sshd inside a remapped user namespace failed its root ownership check. Keep sshd on localhost and isolate tcpdump and generated traffic in their own network namespace.
+
+Three race-enabled trials recovered all 2,048 frames in the next burst after 3.44, 3.82 and 3.82 seconds of response loss and reconnection. The half-close cases recovered within 1.19 seconds. Both scenarios recorded one gap and no extra gap on shutdown. Authenticated replay, tagged lint and make check passed with 96.1% aggregate coverage.

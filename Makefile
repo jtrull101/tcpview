@@ -196,6 +196,6 @@ architecture: ## Exercise dependency gates against valid and invalid Go modules
 	go test -count=1 -tags=architecture . -run '^Test(DependencyPolicy|PackagePlacement)$$'
 
 .PHONY: test-ssh-live
-test-ssh-live: ## Cut an authenticated local SSH socket carrying isolated Linux loopback traffic
+test-ssh-live: ## Verify TCP interruption and silent reply loss during isolated Linux capture
 	@test "$$(go env GOOS)" = linux || { echo "test-ssh-live requires Linux" >&2; exit 1; }
 	TMPDIR="$(CURDIR)/internal" go test -v -race -count=1 -tags=integration ./internal/remote -run '^TestLiveSSHInterruption$$'
