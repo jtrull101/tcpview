@@ -297,3 +297,41 @@ func TestRing_Chaos_ConcurrentReadersAndWriters(t *testing.T) {
 		t.Fatalf("Len() = %d exceeds cap %d after concurrent chaos", r.Len(), cap)
 	}
 }
+
+// TestRingAppendEvictions checks caller storage and order across capacity and age limits.
+func TestRingAppendEvictions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want string
+	}{
+		{"capacity reuses slot", 0, "pa"},
+		{"age overflow preserves prefix", time.Second, "pab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := time.Unix(0, 0)
+			r := NewRing(2, tc.age)
+			buf := [2]Packet{pkt(base, "p")}
+			dst := buf[:1]
+			for _, label := range []string{"a", "b"} {
+				dst = r.AppendEvictions(pkt(base, label), dst)
+				if len(dst) != 1 || &dst[0] != &buf[0] {
+					t.Fatal("insertion without eviction changed destination")
+				}
+			}
+			got := r.AppendEvictions(pkt(base.Add(2*time.Second), "c"), dst)
+			if len(got) <= len(buf) && &got[0] != &buf[0] {
+				t.Fatal("capacity eviction allocated new storage")
+			}
+			var labels string
+			for _, frame := range got {
+				labels += frame.Summary
+			}
+			if labels != tc.want {
+				t.Fatalf("got %q want %q", labels, tc.want)
+			}
+		})
+	}
+}

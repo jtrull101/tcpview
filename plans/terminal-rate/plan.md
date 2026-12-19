@@ -90,3 +90,15 @@ Three JSONL inspection trials sustained 92,511, 89,912 and 102,366 frames/s incl
 The next three default JSONL trials processed input and interactions in 9.55, 9.54 and 9.54 seconds. Including shutdown they achieved 104,076, 104,131 and 85,926 frames/s. The third dropped 34,600 archive evictions. The slowest p95 stayed below 17 ms. Binary inspection achieved 104,126 frames/s and portable retention achieved 104,979 frames/s.
 
 One historical query found zero copies at query 3 pass 0. Exiting the test before keyboard shutdown also raced temporary directory removal. The harness now waits for drain and joins verification and shutdown errors. An injected failed lookup verified the failure and final counters remained visible and no capture directory survived teardown. A real history run achieved 103,837 frames/s with no drops. The earlier missed record remains unresolved because its drain counters were unavailable. Keep the failure in the load assessment.
+
+### Reuse eviction storage
+
+- [x] Profile append, flush and retention under live inspection.
+- [x] Reuse one caller-owned packet slot for the usual capacity eviction. Preserve ordered growth for age pruning.
+- [ ] Verify unit, positive and negative cases for reuse, prefix preservation and overflow. Exercise pipeline integration, queue stress, stalled storage chaos, sustained inspection load and changed-line mutation.
+
+A temporary Go overlay timed writer stages without recording packet contents. JSONL inspection reached 104,151, 104,056 and 102,523 frames/s, and binary inspection reached 104,091. The historical read run reached 97,514 frames/s with 32,027 drops and one missing sample. Several retention checks took over 100 ms, peaking at 252 ms. The timing includes file enumeration, index pruning and deletion. It does not isolate any one operation.
+
+After reusing the eviction slot, BenchmarkPipelineBacklog measured zero allocations per 128 frames. Pipeline race and stalled-writer tests passed. Uninstrumented history passed at 102,568 frames/s with no loss. JSONL inspection reached 100,368 frames/s and 16.36 ms p95 but dropped 15,106 archive records. Keep load coverage open.
+
+Four Go overlay mutants were killed (phantom Add eviction, missing age eviction, discarded caller storage, spurious pipeline eviction). Gremlins generated no mutants for these changed assignments. The 100% thresholds remain unchanged.

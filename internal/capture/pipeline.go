@@ -89,7 +89,9 @@ func (p *Pipeline) accept(frame store.Packet) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.progress.Received++
-	evicted := p.ring.Add(frame)
+	// Capacity eviction needs one slot. Age pruning may grow the slice.
+	var scratch [1]store.Packet
+	evicted := p.ring.AppendEvictions(frame, scratch[:0])
 	if p.write == nil {
 		return
 	}

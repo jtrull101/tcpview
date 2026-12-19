@@ -42,13 +42,17 @@ func NewRing(maxLen int, maxAge time.Duration) *Ring {
 // maxAge is exceeded, and returns whatever was evicted (oldest first, may be
 // empty, may be more than one when maxAge prunes a backlog).
 func (r *Ring) Add(p Packet) []Packet {
+	return r.AppendEvictions(p, nil)
+}
+
+// AppendEvictions inserts p and appends evictions to dst oldest first.
+// The ring never retains dst. Age pruning can exceed its capacity.
+func (r *Ring) AppendEvictions(p Packet, dst []Packet) []Packet {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	var evicted []Packet
-
 	if r.count == r.cap {
-		evicted = append(evicted, r.evictOldestLocked())
+		dst = append(dst, r.evictOldestLocked())
 	}
 
 	idx := (r.start + r.count) % r.cap
@@ -58,11 +62,11 @@ func (r *Ring) Add(p Packet) []Packet {
 	if r.maxAge > 0 {
 		cutoff := p.Time.Add(-r.maxAge)
 		for r.count > 0 && r.buf[r.start].Time.Before(cutoff) {
-			evicted = append(evicted, r.evictOldestLocked())
+			dst = append(dst, r.evictOldestLocked())
 		}
 	}
 
-	return evicted
+	return dst
 }
 
 // evictOldestLocked removes and returns the oldest packet. Caller must hold r.mu.

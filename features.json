@@ -414,7 +414,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Inspection fits the terminal. Investigate one JSONL trial with 34,620 archive drops."
+    "notes": "Backlog benchmark reached zero allocations. Retention stalls and intermittent archive drops still block load acceptance."
   },
   {
     "id": "windows-archive-scan",

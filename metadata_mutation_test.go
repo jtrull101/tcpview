@@ -14,6 +14,7 @@ import (
 // TestMetadataMutations exercises privacy-sensitive assignments and rewind ordering that Gremlins does not mutate.
 func TestMetadataMutations(t *testing.T) {
 	t.Parallel()
+	const ring = "internal/store/ring.go"
 	const browser = "internal/ui/offline.go"
 	const navigation = "TestOfflineUntimed"
 	const offline = "internal/capture/offline.go"
@@ -21,6 +22,10 @@ func TestMetadataMutations(t *testing.T) {
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"phantom legacy eviction", ring, "r.AppendEvictions(p, nil)", "r.AppendEvictions(p, []Packet{{}})", "TestRing_AddAndSnapshot_Order", "unexpected eviction"},
+		{"lost age eviction", ring, "\t\t\tdst = append(dst, r.evictOldestLocked())", "\t\t\tr.evictOldestLocked()", "TestRingAppendEvictions", "want"},
+		{"discard eviction buffer", ring, "if r.count == r.cap {", "if r.count == r.cap { dst = dst[:len(dst):len(dst)]", "TestRingAppendEvictions", "capacity eviction allocated"},
+		{"spurious eviction", "internal/capture/pipeline.go", "scratch[:0]", "scratch[:1]", "TestPendingWrap", "window"},
 		{"missing time shown as midnight", "internal/ui/detail.go", "if at.IsZero()", "if !at.IsZero()", navigation, "row "},
 		{"untimed table row", "internal/ui/model.go", `packetTime(p.Time, "15:04:05.000")`, `p.Time.Format("15:04:05.000")`, navigation, "row "},
 		{"untimed detail", "internal/ui/detail.go", `packetTime(p.Time, "2006-01-02 15:04:05.000000")`, `p.Time.Format("2006-01-02 15:04:05.000000")`, navigation, "row "},
