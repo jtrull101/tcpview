@@ -40,6 +40,9 @@ linters:
             - "github.com/gopacket/gopacket$"
             - "github.com/gopacket/gopacket/layers$"
             - "github.com/gopacket/gopacket/pcapgo$"
+            # Exclusive publication uses the OS adapters enforced by TestPackagePlacement.
+            - "golang.org/x/sys/unix$"
+            - "golang.org/x/sys/windows$"
         remote:
           list-mode: strict
           files: ["**/internal/remote/*.go", "!$test"]

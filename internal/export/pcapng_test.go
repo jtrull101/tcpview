@@ -658,3 +658,151 @@ func TestExportUntimedMismatch(t *testing.T) {
 		})
 	}
 }
+
+// TestExportPublication installs a competing destination during the last frame read.
+func TestExportPublication(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		failure error
+		want    error
+	}{{"complete", nil, os.ErrExist}, {"interrupted", os.ErrClosed, os.ErrClosed}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "capture")
+			p := exportPacket(time.Unix(1, 0), "frame")
+			const other = "competing capture"
+			_, err := writeFrames(path, 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("partial export visible: %v", err)
+				}
+				if err := os.WriteFile(path, []byte(other), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return p, tc.failure
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("publication error %v, want %v", err, tc.want)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != other {
+				t.Fatalf("competing capture changed: %q %v", got, err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatalf("staging leak: %v %v", entries, err)
+			}
+		})
+	}
+}
+
+// TestExportFallback checks that only unsupported operations trigger linking.
+func TestExportFallback(t *testing.T) {
+	t.Parallel()
+	const stage, target = "stage", "target"
+	for _, tc := range []struct {
+		name      string
+		renameErr error
+		collision bool
+		want      error
+	}{
+		{"unsupported", errors.ErrUnsupported, false, nil},
+		{"link collision", errors.ErrUnsupported, true, os.ErrExist},
+		{"permission denied", os.ErrPermission, false, os.ErrPermission},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := root.WriteFile(stage, []byte(stage), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.collision {
+				if err := root.WriteFile(target, []byte(target), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = publishCapture(root, stage, target, func(*os.Root, string, string) error { return tc.renameErr })
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if _, err := root.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staging file remains: %v", err)
+			}
+			data, err := root.ReadFile(target)
+			switch {
+			case tc.collision:
+				if err != nil || string(data) != target {
+					t.Fatalf("overwrote destination: %q %v", data, err)
+				}
+			case tc.want != nil:
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unexpected publication: %v", err)
+				}
+			default:
+				if err != nil || string(data) != stage {
+					t.Fatalf("missing link: %q %v", data, err)
+				}
+			}
+		})
+	}
+}
+
+// TestExportContention requires a single complete capture from simultaneous publishers.
+func TestExportContention(t *testing.T) {
+	t.Parallel()
+	const writers = 32
+	dir := t.TempDir()
+	path := filepath.Join(dir, "capture")
+	ready := make(chan struct{}, writers)
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	for range writers {
+		go func() {
+			ready <- struct{}{}
+			<-start
+			_, err := WritePcapNG(path, []store.Packet{exportPacket(time.Unix(1, 0), "winner")})
+			results <- err
+		}()
+	}
+	for range writers {
+		<-ready
+	}
+	close(start)
+	wins := 0
+	for range writers {
+		if err := <-results; err == nil {
+			wins++
+		} else if !errors.Is(err, os.ErrExist) {
+			t.Error(err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("got %d successful publishers", wins)
+	}
+	if frames := readBackFrames(t, path); len(frames) != 1 || string(frames[0].data) != "winner" {
+		t.Fatal(frames)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("staging leak: %v %v", entries, err)
+	}
+}
+
+// TestExportPanic requires cleanup without publication when a frame provider panics.
+func TestExportPanic(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := exportPacket(time.Unix(1, 0), "frame")
+	defer func() {
+		if got := recover(); got != os.ErrClosed {
+			t.Fatalf("unexpected panic: %v", got)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("panic left output: %v %v", entries, err)
+		}
+	}()
+	_, err := writeFrames(filepath.Join(dir, "capture"), 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) { panic(os.ErrClosed) })
+	t.Fatalf("missing panic: %v", err)
+}

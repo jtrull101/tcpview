@@ -7,6 +7,7 @@
 package export
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -105,26 +106,21 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		err = errors.Join(err, dir.Close())
 	}()
 	const privateCapture = 0o600
-	f, err := dir.OpenFile(filepath.Base(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, privateCapture)
+	stage := ".tcpview-" + rand.Text() + ".tmp"
+	f, err := dir.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, privateCapture)
 	if err != nil {
-		return Result{}, fmt.Errorf("export: create %s: %w", path, err)
+		return Result{}, fmt.Errorf("export: stage %s: %w", path, err)
 	}
+	// A panicking frame provider also runs deferred cleanup with a nil error.
+	flushed := false
 	defer func() {
-		if err != nil {
-			// Never remove a replacement if the destination changed during export.
-			original, statErr := f.Stat()
-			current, pathErr := dir.Lstat(filepath.Base(path))
-			err = errors.Join(err, statErr, pathErr, f.Close())
-			if os.SameFile(original, current) {
-				err = errors.Join(err, dir.Remove(filepath.Base(path)))
-			}
+		err = errors.Join(err, f.Close())
+		if !flushed || err != nil {
+			err = errors.Join(err, dir.Remove(stage))
 			return
 		}
-		// A Close failure can mean buffered data never actually made it to
-		// disk - surface that as the function's error if nothing else
-		// already failed, rather than silently reporting success.
-		if closeErr := f.Close(); closeErr != nil {
-			err = fmt.Errorf("export: close %s: %w", path, closeErr)
+		if publishErr := publishCapture(dir, stage, filepath.Base(path), renameExclusive); publishErr != nil {
+			err = fmt.Errorf("export: publish %s: %w", path, publishErr)
 		}
 	}()
 
@@ -151,7 +147,21 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 	if err := stream.writer.Flush(); err != nil {
 		return res, fmt.Errorf("export: flush %s: %w", path, err)
 	}
+	flushed = true
 	return res, nil
+}
+
+// publishCapture consumes the staging name. Only an unsupported rename permits
+// a hard-link attempt. Neither operation replaces an existing destination.
+func publishCapture(dir *os.Root, stage, target string, rename func(*os.Root, string, string) error) error {
+	err := rename(dir, stage, target)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errors.ErrUnsupported) {
+		err = dir.Link(stage, target)
+	}
+	return errors.Join(err, dir.Remove(stage))
 }
 
 func ngInterface(k ifaceKey) pcapgo.NgInterface {

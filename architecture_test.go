@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,9 +32,24 @@ func TestPackagePlacement(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), name, data, parser.PackageClauseOnly)
+		file, err := parser.ParseFile(token.NewFileSet(), name, data, parser.ImportsOnly)
 		if err != nil {
 			return err
+		}
+		if dir == "internal/export" && !strings.HasSuffix(name, "_test.go") {
+			for _, spec := range file.Imports {
+				dep, err := strconv.Unquote(spec.Path.Value)
+				if err != nil {
+					return err
+				}
+				if strings.HasPrefix(dep, "golang.org/x/sys/") {
+					switch path.Base(name) {
+					case "publish_linux.go", "publish_darwin.go", "publish_unix.go", "publish_windows.go":
+					default:
+						t.Errorf("%s uses %s outside a publication adapter", name, dep)
+					}
+				}
+			}
 		}
 		if file.Name.Name != path.Base(dir) {
 			t.Errorf("%s declares package %s", name, file.Name.Name)

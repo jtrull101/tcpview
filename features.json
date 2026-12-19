@@ -44,7 +44,7 @@
   {
     "id": "archive-snapshot-identity",
     "title": "Reject substituted session segments",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/archive-snapshot-identity/plan.md",
     "tests": [
       "internal/store/archive_test.go::TestSessionSnapshotReplacement",
@@ -83,7 +83,7 @@
   {
     "id": "export-integrity",
     "title": "Protect packet exports and gate incomplete rewind reads",
-    "status": "done",
+    "status": "blocked",
     "plan": "plans/export-integrity/plan.md",
     "tests": [
       "internal/export/pcapng_test.go",
@@ -92,7 +92,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux checks passed, 6 of 6 changed-code mutants killed. Hosted CI and Windows ACLs unverified."
+    "notes": "Linux checks passed. Await push approval for native Windows and macOS CI."
   },
   {
     "id": "headless-summary",

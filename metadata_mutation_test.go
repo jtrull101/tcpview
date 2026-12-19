@@ -52,6 +52,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"lost file interface", offline, "packet.InterfaceOffset = interfaceOffset", "", "TestOfflineSections", "interface offset"},
 		{"stale section interfaces", offline, "b.interfaces = b.interfaces[:0]", "", "TestOfflineSections", "interface offset"},
 		{"wrong interface description", offline, "blocks.interfaces[ci.InterfaceIndex]", "blocks.interfaces[0]", "TestOfflineSections", "interface offset"},
+		{"publish unflushed capture", "internal/export/pcapng.go", "flushed := false", "flushed := true", "TestExportPanic", "panic left output"},
+		{"remove competing capture", "internal/export/pcapng.go", "errors.Join(err, dir.Remove(stage))\n}", "errors.Join(err, dir.Remove(target))\n}", "TestExportPublication", "competing capture changed"},
 		{"merged export interfaces", "internal/export/pcapng.go", "interfaceOffset: p.InterfaceOffset,", "", "TestExportInterfaceIdentity", "merged distinct interface descriptions"},
 		{"merged flow interfaces", "internal/ui/flow.go", "interfaceOffset: p.InterfaceOffset,", "", "TestFlowInterfaceIdentity", "reopened=false selected"},
 		{"partial terminal output", "internal/ui/terminal_test.go", "terminalFrameEnd.Match(span) && matched", "matched", "TestTerminalMarker", "want EOF"},
