@@ -468,13 +468,16 @@ func (a *Archive) HistoricalReader() *ArchiveReader {
 	return &ArchiveReader{dir: a.opts.Dir, writer: a}
 }
 
-// listCommitted releases the writer before indexing or decoding any packets.
+// listCommitted selects the session before opening handles for snapshot metadata.
 func (r *ArchiveReader) listCommitted() ([]archiveFileInfo, error) {
 	if r.writer == nil {
 		files, err := listArchiveFiles(r.dir)
 		if err != nil {
 			return nil, err
 		}
+		files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
+			return !strings.HasSuffix(segmentStem(f.name), r.session.suffix)
+		})
 		return snapshotMetadata(files)
 	}
 	r.writer.mu.Lock()
@@ -514,9 +517,6 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 // Snapshot captures file lengths before releasing the writer. Decoding happens later.
 func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) {
 	files, err := r.listCommitted()
-	files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
-		return !strings.HasSuffix(segmentStem(f.name), r.session.suffix)
-	})
 	if r.session.index != nil {
 		r.session.index.snapshot(files)
 	} else {

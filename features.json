@@ -51,7 +51,7 @@
       "make mutation",
       "make check"
     ],
-    "notes": "Verify Windows retention, macOS libpcap and timestamp mutation in CI."
+    "notes": "CI passed at 645c219. Verify early session selection on Windows."
   },
   {
     "id": "capture-lifecycle",

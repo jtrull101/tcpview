@@ -809,6 +809,9 @@ func TestSessionRetention(t *testing.T) {
 	session := NewArchiveSession()
 	const capBytes = 4096
 	writeArchiveFile(t, dir, start, "broken legacy entry")
+	if files, err := session.Reader(dir).listCommitted(); err != nil || len(files) != 0 {
+		t.Fatalf("unrelated segment selected for session metadata: %d %v", len(files), err)
+	}
 	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1, MaxTotalBytes: capBytes})
 	if err != nil {
 		t.Fatal(err)
