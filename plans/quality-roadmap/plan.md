@@ -23,6 +23,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Compare offline TCP and UDP display filters and exported frames with libpcap BPF on Linux.
 - [x] Verify offline import, capture and display filters, time navigation and export against reference captures.
 - [x] Follow filtered TCP and UDP endpoint pairs offline with directional wire totals and scoped export.
+- [x] Summarize protocol mix, wire and captured lengths, truncation and timestamps for offline selections.
 - [ ] Validate bidirectional flows, dashboards, TCP and DNS diagnostics with complete and partial traces.
 - [ ] Evaluate process attribution, multi-source and headless workflows on each supported platform.
 - [ ] Audit package boundaries, mutation coverage, platform CI, release provenance and user documentation.

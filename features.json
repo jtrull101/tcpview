@@ -187,6 +187,18 @@
     "notes": "Linux libpcap comparisons, make check and all 122 changed-code mutants passed."
   },
   {
+    "id": "offline-dashboard",
+    "title": "Summarize offline protocol and capture quality across the current selection",
+    "status": "done",
+    "plan": "plans/offline-dashboard/plan.md",
+    "tests": [
+      "internal/ui/dashboard_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Metadata-only totals for filtered and flow selections."
+  },
+  {
     "id": "offline-flow",
     "title": "Follow filtered TCP and UDP conversations in saved captures",
     "status": "done",

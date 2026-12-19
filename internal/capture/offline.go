@@ -64,6 +64,9 @@ func (o *Offline) Len() int { return len(o.records) }
 // Metadata returns decoded fields without frame bytes for an index in [0, Len).
 func (o *Offline) Metadata(i int) store.Packet { return o.records[i].packet }
 
+// CapturedLength returns the stored frame size without reading its payload.
+func (o *Offline) CapturedLength(i int) int { return o.records[i].size }
+
 // Packet reads the original bytes for an indexed frame, rejecting stale offsets after file changes.
 func (o *Offline) Packet(i int) (store.Packet, error) {
 	if err := o.verify(); err != nil {

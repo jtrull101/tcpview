@@ -31,6 +31,7 @@ const (
 	viewLiveTail
 	viewDetail
 	viewHelp
+	viewDashboard
 )
 
 const ringCapacity = 1000
@@ -76,8 +77,8 @@ type Model struct {
 
 	// displayed mirrors table's rows 1:1 - the table only stores string
 	// cells, so this is how a table cursor position maps back to a full
-	// Packet (with Raw bytes) for the detail view or export. viewDetail and
-	// viewHelp are only ever entered from viewLiveTail, so leaving either
+	// Packet (with Raw bytes) for the detail view or export. Read-only overlays
+	// are only entered from viewLiveTail, so closing one
 	// always returns there - no separate "previous state" needs tracking.
 	displayed []store.Packet
 	selected  store.Packet
@@ -755,8 +756,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.quit()
 	}
 
-	if m.state == viewDetail || m.state == viewHelp {
-		// Both are read-only overlays entered from viewLiveTail - any key
+	if m.state == viewDetail || m.state == viewHelp || m.state == viewDashboard {
+		// These are read-only overlays entered from viewLiveTail - any key
 		// closes them back to it, matching "press any key to continue".
 		m.state = viewLiveTail
 		return m, nil
@@ -978,6 +979,8 @@ func (m Model) View() string {
 		return m.viewPicker()
 	case viewDetail:
 		return m.viewDetail()
+	case viewDashboard:
+		return m.offline.dashboard
 	case viewHelp:
 		if m.offline.file != nil {
 			return offlineHelp

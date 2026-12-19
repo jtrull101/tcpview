@@ -163,6 +163,8 @@ Use ↑/↓ to move, Page Up/Down to jump 256 matches, Home/End for the first or
 
 Press `f` on a TCP or UDP packet to follow the same pair of IP addresses and ports in either direction on that interface label. The view shows frame counts and original wire bytes relative to the selected direction. The current filter still applies, including to exports. Reused endpoint pairs are grouped together. Press `f` again to restore the previous row, or apply a filter to leave the flow.
 
+Press `d` to summarize all current matches by protocol, including original wire bytes, captured bytes and truncated frames. The time span uses the earliest and latest recorded timestamps. The dashboard uses the index built when the file opened. Press any key to return.
+
 Use an uncompressed regular file. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. File mode rejects remote flags.
 
 ### Remote capture

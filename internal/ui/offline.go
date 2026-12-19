@@ -9,14 +9,15 @@ import (
 )
 
 const offlinePageSize = 256
-const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last • ←/→ seek 10s\n/ filter • f toggle flow • enter detail • e export all matches • ? help • q quit"
+const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last • ←/→ seek 10s\n/ filter • f toggle flow • d dashboard • enter detail • e export all matches • ? help • q quit"
 
 // offlineBrowser tracks the current position among matching file offsets.
 type offlineBrowser struct {
-	flow     *offlineFlow
-	file     *capture.Offline
-	matches  []int
-	position int
+	dashboard string
+	flow      *offlineFlow
+	file      *capture.Offline
+	matches   []int
+	position  int
 }
 
 // NewOfflineModel borrows the caller's indexed file without starting capture or timers.
@@ -82,6 +83,11 @@ func (o offlineBrowser) seek(forward bool) int {
 // handleOfflineKey navigates the filtered file independently of the live ring.
 func (m Model) handleOfflineKey(key string) Model {
 	o := &m.offline
+	if key == "d" {
+		o.dashboard = o.summarize()
+		m.state = viewDashboard
+		return m
+	}
 	if len(o.matches) == 0 {
 		return m
 	}
