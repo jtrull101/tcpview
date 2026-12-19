@@ -23,3 +23,11 @@ Exercise the shared chaos builder, real OpenSSH and tcpdump with per-test client
 The server output adapter discarded actual SSH replies until the OpenSSH client reported a timeout. Only the silent-loss test sets ServerAliveInterval=1 and ServerAliveCountMax=2. tcpview inherits the user's SSH settings. The initial attempt to run sshd inside a remapped user namespace failed its root ownership check. Keep sshd on localhost and isolate tcpdump and generated traffic in their own network namespace.
 
 Three race-enabled trials recovered all 2,048 frames in the next burst after 3.44, 3.82 and 3.82 seconds of response loss and reconnection. The half-close cases recovered within 1.19 seconds. Both scenarios recorded one gap and no extra gap on shutdown. Authenticated replay, tagged lint and make check passed with 96.1% aggregate coverage.
+
+### Two private Linux endpoints
+
+- [ ] Connect two disposable network namespaces by veth, using a private TCP listener and the existing authenticated server.
+- [ ] Disable the server side after the first ordered burst, require a keepalive timeout and one gap, restore it, then verify a second burst.
+- [ ] Run negative controls, tagged lint, replay, race tests and make check.
+
+Use a dedicated user namespace, synthetic traffic and isolated test addresses. Never reconfigure an existing host interface. The shared chaos scenario verifies loss detection, recovery and shutdown. Existing unit tests cover stream status. Integration, stress and load cover numbered bursts under the existing deadline. Inject a missing outage as a test mutation. This remains one physical host.

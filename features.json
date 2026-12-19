@@ -404,7 +404,7 @@
   {
     "id": "ssh-interruption",
     "title": "Verify live SSH capture through a real loopback TCP interruption",
-    "status": "done",
+    "status": "in_progress",
     "plan": "plans/ssh-interruption/plan.md",
     "tests": [
       "make test-ssh-live",
@@ -416,7 +416,7 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "make performance-terminal",
