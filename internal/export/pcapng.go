@@ -7,8 +7,11 @@
 package export
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -29,6 +32,7 @@ const fallbackLinkType = layers.LinkTypeEthernet
 // one, so packets get an IDB per distinct (interface, link type) pair.
 type ifaceKey struct {
 	interfaceOffset int64
+	snapLength      uint32
 	name            string
 	linkType        layers.LinkType
 }
@@ -38,7 +42,7 @@ func keyOf(p store.Packet) ifaceKey {
 	if p.HasLinkType {
 		lt = layers.LinkType(p.LinkType)
 	}
-	return ifaceKey{interfaceOffset: p.InterfaceOffset, name: p.Iface, linkType: lt}
+	return ifaceKey{interfaceOffset: p.InterfaceOffset, snapLength: p.SnapLength, name: p.Iface, linkType: lt}
 }
 
 // Result describes what WritePcapNG wrote.
@@ -78,8 +82,9 @@ func WriteSelection(path string, file IndexedFrames, matches []int) (Result, err
 
 // writeFrames collects interface descriptions before streaming one packet at a time.
 func writeFrames(path string, count int, metadata func(int) (store.Packet, bool), load func(int) (store.Packet, error)) (res Result, err error) {
-	var keys []ifaceKey
-	index := map[ifaceKey]int{}
+	// Simple Packet Blocks always refer to interface zero. Reserve it even
+	// when a timed packet from another interface is selected first.
+	first := map[int64]ifaceKey{}
 	linkTypes := map[layers.LinkType]bool{}
 	for i := range count {
 		p, ok := metadata(i)
@@ -88,16 +93,10 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		}
 		k := keyOf(p)
 		linkTypes[k.linkType] = true
-		if _, seen := index[k]; !seen {
-			index[k] = len(keys)
-			keys = append(keys, k)
+		if _, seen := first[p.SectionOffset]; !seen || p.Time.IsZero() {
+			first[p.SectionOffset] = k
 		}
 	}
-	if len(keys) == 0 {
-		// A file needs at least one interface block to be valid.
-		keys = []ifaceKey{{name: "tcpview", linkType: fallbackLinkType}}
-	}
-
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return Result{}, fmt.Errorf("export: open destination: %w", err)
@@ -129,18 +128,7 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		}
 	}()
 
-	opts := pcapgo.DefaultNgWriterOptions
-	opts.SectionInfo.Application = "tcpview"
-	w, err := pcapgo.NewNgWriterInterface(f, ngInterface(keys[0]), opts)
-	if err != nil {
-		return Result{}, fmt.Errorf("export: write header: %w", err)
-	}
-	for _, k := range keys[1:] {
-		if _, err := w.AddInterface(ngInterface(k)); err != nil {
-			return Result{}, fmt.Errorf("export: write interface %s: %w", k.name, err)
-		}
-	}
-
+	stream := sectionWriter{output: f}
 	for i := range count {
 		p, err := load(i)
 		if err != nil {
@@ -149,23 +137,18 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		if len(p.Raw) == 0 {
 			continue
 		}
-		length := p.Length
-		if length < len(p.Raw) {
-			length = len(p.Raw)
-		}
-		ci := gopacket.CaptureInfo{
-			Timestamp:      p.Time,
-			CaptureLength:  len(p.Raw),
-			Length:         length,
-			InterfaceIndex: index[keyOf(p)],
-		}
-		if err := w.WritePacket(ci, p.Raw); err != nil {
+		if err := stream.write(p, first[p.SectionOffset]); err != nil {
 			return res, fmt.Errorf("export: write packet %d: %w", res.Packets, err)
 		}
 		res.Packets++
 	}
+	if stream.writer == nil {
+		if err := stream.begin(ifaceKey{name: "tcpview", linkType: fallbackLinkType}); err != nil {
+			return res, err
+		}
+	}
 	res.LinkTypes = len(linkTypes)
-	if err := w.Flush(); err != nil {
+	if err := stream.writer.Flush(); err != nil {
 		return res, fmt.Errorf("export: flush %s: %w", path, err)
 	}
 	return res, nil
@@ -174,6 +157,102 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 func ngInterface(k ifaceKey) pcapgo.NgInterface {
 	intf := pcapgo.DefaultNgInterface
 	intf.Name = k.name
+	intf.SnapLength = k.snapLength
 	intf.LinkType = k.linkType
 	return intf
+}
+
+// sectionWriter keeps PCAPNG interface numbers local to each source section.
+type sectionWriter struct {
+	output  io.Writer
+	writer  *pcapgo.NgWriter
+	section int64
+	index   map[ifaceKey]int
+}
+
+// begin reserves interface zero for untimed frames and starts a fresh interface table.
+func (s *sectionWriter) begin(first ifaceKey) error {
+	opts := pcapgo.DefaultNgWriterOptions
+	opts.SectionInfo.Application = "tcpview"
+	s.index = map[ifaceKey]int{first: 0}
+	w, err := pcapgo.NewNgWriterInterface(s.output, ngInterface(first), opts)
+	s.writer = w
+	return err
+}
+
+// write preserves selection order, flushing before direct block writes and section changes.
+func (s *sectionWriter) write(p store.Packet, first ifaceKey) error {
+	if s.writer != nil && s.section != p.SectionOffset {
+		if err := s.writer.Flush(); err != nil {
+			return err
+		}
+		s.writer = nil
+	}
+	if s.writer == nil {
+		if err := s.begin(first); err != nil {
+			return err
+		}
+		s.section = p.SectionOffset
+	}
+	key := keyOf(p)
+	index, ok := s.index[key]
+	if !ok {
+		added, err := s.writer.AddInterface(ngInterface(key))
+		if err != nil {
+			return err
+		}
+		index = added
+		s.index[key] = index
+	}
+	ci := gopacket.CaptureInfo{Timestamp: p.Time, CaptureLength: len(p.Raw), Length: max(p.Length, len(p.Raw)), InterfaceIndex: index}
+	if !p.Time.IsZero() {
+		return s.writer.WritePacket(ci, p.Raw)
+	}
+	if index != 0 {
+		return errors.New("untimed packet requires interface zero")
+	}
+	if err := s.writer.Flush(); err != nil {
+		return err
+	}
+	return writeSimple(s.output, ci.Length, p.SnapLength, p.Raw)
+}
+
+// writeSimple emits an untimed little-endian block with zero padding to a 32-bit boundary.
+func writeSimple(out io.Writer, length int, snap uint32, raw []byte) error {
+	const (
+		simplePacket = 3
+		overhead     = 16
+	)
+	padding := (-len(raw)) & 3
+	size, err := blockLength(overhead + int64(len(raw)) + int64(padding))
+	if err != nil {
+		return err
+	}
+	wire, err := blockLength(int64(length))
+	if err != nil {
+		return err
+	}
+	captured := wire
+	if snap != 0 {
+		captured = min(snap, wire)
+	}
+	if int64(captured) != int64(len(raw)) {
+		return errors.New("untimed frame length disagrees with interface snap length")
+	}
+	block := binary.LittleEndian.AppendUint32(make([]byte, 0, size), simplePacket)
+	block = binary.LittleEndian.AppendUint32(block, size)
+	block = binary.LittleEndian.AppendUint32(block, wire)
+	block = append(block, raw...)
+	block = append(block, make([]byte, padding)...)
+	block = binary.LittleEndian.AppendUint32(block, size)
+	_, err = out.Write(block)
+	return err
+}
+
+// blockLength rejects dimensions that would wrap in a PCAPNG length field.
+func blockLength(length int64) (uint32, error) {
+	if length < 0 || length > math.MaxUint32 {
+		return 0, errors.New("length outside PCAPNG range")
+	}
+	return uint32(length), nil
 }

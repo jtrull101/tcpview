@@ -182,6 +182,10 @@ performance-history: ## Verify live loopback throughput and PTY latency during h
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }
 	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
 
+.PHONY: test-export
+test-export: ## Check PCAPNG output and read-only round trips with the race detector
+	go test -race -count=1 ./internal/export ./internal/capture -run 'Export|Write|OfflineSections'
+
 .PHONY: test-flow
 test-flow: ## Exercise offline conversations and interface boundaries under the race detector
 	go test -race -count=1 ./internal/ui -run 'Flow'

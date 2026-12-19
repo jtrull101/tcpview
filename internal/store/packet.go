@@ -46,6 +46,10 @@ type Packet struct {
 	// InterfaceOffset identifies the original PCAPNG interface description within one
 	// offline file. Live and classic PCAP records leave it zero.
 	InterfaceOffset int64 `json:"-"`
+	// SectionOffset and SnapLength preserve the implicit interface and captured
+	// length of untimed PCAPNG Simple Packet Blocks during offline export.
+	SectionOffset int64  `json:"-"`
+	SnapLength    uint32 `json:"-"`
 
 	// LinkType is the pcap LINKTYPE_* value Raw was captured with (1 =
 	// Ethernet, 113 = Linux "cooked" capture as used by the "any" device,

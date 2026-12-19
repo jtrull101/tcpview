@@ -15,6 +15,8 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
+
+	"github.com/jtrull101/tcpview/internal/export"
 )
 
 // TestOfflineClassic checks nanosecond timestamps, truncated wire lengths, and independent frame reads.
@@ -140,6 +142,28 @@ func TestOfflineSections(t *testing.T) {
 			t.Fatalf("frame %d %+v %v", i, p, err)
 		}
 	}
+	for _, tc := range []struct {
+		name    string
+		indices []int
+	}{
+		{"both sections", []int{0, 1, 2, 3}},
+		{"timed first", []int{1, 0, 3, 2}},
+		{"only untimed", []int{0, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			copyPath := filepath.Join(t.TempDir(), "input")
+			if err := os.WriteFile(copyPath, data, 0400); err != nil {
+				t.Fatal(err)
+			}
+			input, err := OpenOffline(copyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer input.Close()
+			checkOfflineExport(t, input, tc.indices)
+		})
+	}
 	if err := os.Chtimes(path, time.Unix(100, 0), time.Unix(100, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +183,7 @@ func TestOfflineRecordLimits(t *testing.T) {
 		valid      bool
 	}{{0, 1, false}, {2, 1, false}, {1, 1, true}, {maxRecordSize, maxRecordSize, true}, {maxRecordSize + 1, maxRecordSize + 1, false}} {
 		var file Offline
-		err := file.add(make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, layers.LinkTypeEthernet, "test", 0, 0)
+		err := file.add(make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: "test"}, 0, 0, 0)
 		if (err == nil) != tc.valid {
 			t.Errorf("size %d wire %d: %v", tc.size, tc.wire, err)
 		}
@@ -287,4 +311,69 @@ func TestOfflineFrameOffset(t *testing.T) {
 			t.Fatalf("kind %d overrun: %v", tc.kind, err)
 		}
 	}
+}
+
+// checkOfflineExport compares selection order, timing and original bytes after reopening the output.
+func checkOfflineExport(t *testing.T, source *Offline, indices []int) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "export.pcapng")
+	if _, err := export.WriteSelection(path, source, indices); err != nil {
+		t.Fatal(err)
+	}
+	output, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	if output.Len() != len(indices) {
+		t.Fatal(output.Len())
+	}
+	positions := make([]int, len(indices))
+	for i := range positions {
+		positions[i] = i
+	}
+	before, after := source.Summary(indices), output.Summary(positions)
+	if before.Missing != after.Missing || !before.First.Equal(after.First) || !before.Last.Equal(after.Last) || before.Total != after.Total {
+		t.Fatalf("summary changed from %+v to %+v", before, after)
+	}
+	for i, index := range indices {
+		want, err := source.Packet(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := output.Packet(i)
+		if err != nil || !got.Time.Equal(want.Time) || got.Iface != want.Iface || got.Length != want.Length || got.LinkType != want.LinkType || !bytes.Equal(got.Raw, want.Raw) {
+			t.Fatalf("frame %d got %+v want %+v: %v", i, got, want, err)
+		}
+	}
+}
+
+// TestExportUntimedTruncation checks that padding and omitted bytes never become captured data.
+func TestExportUntimedTruncation(t *testing.T) {
+	t.Parallel()
+	var data bytes.Buffer
+	iface := pcapgo.DefaultNgInterface
+	iface.SnapLength = 3
+	writer, err := pcapgo.NewNgWriterInterface(&data, iface, pcapgo.DefaultNgWriterOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []uint32{simpleBlock, 20, 128, 0x00030201, 20} {
+		if err := binary.Write(&data, binary.LittleEndian, word); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "truncated")
+	if err := os.WriteFile(path, data.Bytes(), 0400); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	checkOfflineExport(t, file, []int{0})
 }

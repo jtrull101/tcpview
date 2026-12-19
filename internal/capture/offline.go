@@ -13,7 +13,7 @@ import (
 	"unicode"
 
 	"github.com/gopacket/gopacket"
-	"github.com/gopacket/gopacket/layers"
+
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/store"
@@ -118,7 +118,7 @@ func (o *Offline) scan() error {
 			return err
 		}
 		offset += packetHeader
-		if err := o.add(data, ci, reader.LinkType(), "pcap", offset, 0); err != nil {
+		if err := o.add(data, ci, pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap"}, offset, 0, 0); err != nil {
 			return err
 		}
 		offset += int64(len(data))
@@ -127,21 +127,22 @@ func (o *Offline) scan() error {
 }
 
 // add copies decoded metadata only. A timestamp-less simple packet must not inherit the wall clock.
-func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, link layers.LinkType, name string, offset, interfaceOffset int64) error {
+func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset, interfaceOffset, sectionOffset int64) error {
 	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
 		return errors.New("invalid captured frame length")
 	}
-	raw := gopacket.NewPacket(data, link, gopacket.NoCopy)
+	raw := gopacket.NewPacket(data, iface.LinkType, gopacket.NoCopy)
 	raw.Metadata().CaptureInfo = ci
-	packet, err := Decode(raw, name)
+	packet, err := Decode(raw, iface.Name)
 	if err != nil {
 		return err
 	}
 	packet.Time = ci.Timestamp
 	packet.InterfaceOffset = interfaceOffset
+	packet.SectionOffset, packet.SnapLength = sectionOffset, iface.SnapLength
 	packet.Raw = nil
 	packet.Summary = ""
-	packet.LinkType, packet.HasLinkType = uint16(link), true
+	packet.LinkType, packet.HasLinkType = uint16(iface.LinkType), true
 	o.records = append(o.records, record{packet: packet, offset: offset, size: len(data), signals: observeSignals(raw)})
 	return nil
 }
@@ -160,12 +161,13 @@ const (
 
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
-	input      *bufio.Reader
-	order      binary.ByteOrder
-	block      []byte
-	remaining  bytes.Reader
-	interfaces []int64
-	offset     int64
+	input         *bufio.Reader
+	order         binary.ByteOrder
+	block         []byte
+	remaining     bytes.Reader
+	interfaces    []int64
+	sectionOffset int64
+	offset        int64
 }
 
 // Read bounds each allocation and validates both block lengths before decoding options or data.
@@ -199,6 +201,7 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 		switch b.order.Uint32(b.block) {
 		case sectionType:
 			b.interfaces = b.interfaces[:0]
+			b.sectionOffset = b.offset
 			if size < packetPrefix {
 				return 0, io.ErrUnexpectedEOF
 			}
@@ -248,7 +251,8 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 		if err != nil {
 			return err
 		}
-		if err := o.add(data, ci, iface.LinkType, name, offset, blocks.interfaces[ci.InterfaceIndex]); err != nil {
+		iface.Name = name
+		if err := o.add(data, ci, iface, offset, blocks.interfaces[ci.InterfaceIndex], blocks.sectionOffset); err != nil {
 			return err
 		}
 	}

@@ -74,6 +74,7 @@
     "plan": "plans/export-integrity/plan.md",
     "tests": [
       "internal/export/pcapng_test.go",
+      "make test-export",
       "internal/ui/rewind_test.go",
       "make check",
       "make mutation"

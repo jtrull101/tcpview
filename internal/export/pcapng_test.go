@@ -1,8 +1,11 @@
 package export
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"math/rand"
 	"net/netip"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 func exportPacket(t time.Time, raw string) store.Packet {
@@ -500,5 +504,157 @@ func TestExportInterfaceIdentity(t *testing.T) {
 	second.InterfaceOffset = 48
 	if keyOf(first) == keyOf(second) {
 		t.Fatal("merged distinct interface descriptions")
+	}
+}
+
+// TestExportEmptySelectionData checks that an empty lazy record still leaves a readable header.
+func TestExportEmptySelectionData(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "empty")
+	result, err := WriteSelection(path, selectionFixture{packets: []store.Packet{{}}}, []int{0})
+	if err != nil || result.Packets != 0 || len(readBackPcapNG(t, path)) != 0 {
+		t.Fatalf("empty selection %v: %v", result, err)
+	}
+}
+
+// TestExportBlockLength covers the complete unsigned PCAPNG length range.
+func TestExportBlockLength(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		n     int64
+		valid bool
+	}{
+		{"negative", -1, false}, {"zero", 0, true}, {"largest", math.MaxUint32, true}, {"overflow", math.MaxUint32 + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := blockLength(tc.n)
+			if (err == nil) != tc.valid || tc.valid && int64(got) != tc.n {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+// TestWriteSimple checks byte order, padding and both block lengths against a known encoding.
+func TestWriteSimple(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	if err := writeSimple(&out, 128, 3, []byte{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), []byte{3, 0, 0, 0, 20, 0, 0, 0, 128, 0, 0, 0, 1, 2, 3, 0, 20, 0, 0, 0}) {
+		t.Fatal(out.Bytes())
+	}
+	if err := writeSimple(io.Discard, -1, 0, nil); err == nil {
+		t.Fatal("negative length accepted")
+	}
+}
+
+// TestExportUntimedSections verifies selection order, interface scope and timestamp presence.
+func TestExportUntimedSections(t *testing.T) {
+	t.Parallel()
+	first := exportPacket(time.Unix(1, 0), "first")
+	first.Iface = "timed"
+	second := exportPacket(time.Time{}, "second")
+	third := exportPacket(time.Time{}, "third")
+	third.Iface = "another"
+	third.SectionOffset = 128
+	path := filepath.Join(t.TempDir(), "simple")
+	packets := []store.Packet{first, second, first, third}
+	if _, err := WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	transitions := 0
+	opts := pcapgo.DefaultNgReaderOptions
+	opts.SectionEndCallback = func([]pcapgo.NgInterface, pcapgo.NgSectionInfo) { transitions++ }
+	reader, err := pcapgo.NewNgReader(f, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range packets {
+		data, ci, err := reader.ReadPacketData()
+		if err != nil || !ci.Timestamp.Equal(p.Time) || !bytes.Equal(data, p.Raw) {
+			t.Fatalf("packet %d: %v %v", i, ci, err)
+		}
+		iface, err := reader.Interface(ci.InterfaceIndex)
+		if err != nil || iface.Name != p.Iface {
+			t.Fatal(iface, err)
+		}
+	}
+	if transitions != 1 {
+		t.Fatalf("section transitions %d want one", transitions)
+	}
+	third.SectionOffset = 0
+	invalid := filepath.Join(t.TempDir(), "invalid")
+	if _, err := WritePcapNG(invalid, []store.Packet{second, third}); err == nil {
+		t.Fatal("two untimed interfaces in one section")
+	}
+	if _, err := os.Stat(invalid); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial capture retained")
+	}
+}
+
+// TestExportUntimedOutage injects a failed destination and verifies a fresh export can drain.
+func TestExportUntimedOutage(t *testing.T) {
+	t.Parallel()
+	const count = 20000
+	const deadline = 10 * time.Second
+	packet := exportPacket(time.Time{}, "payload")
+	packet.Length = 1500
+	packet.SnapLength = uint32(len("payload"))
+	sink := io.Discard
+	run := chaos.Builder{Name: "closed untimed output", Faults: []chaos.Fault{{
+		Inject: func() {
+			r, w := io.Pipe()
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			sink = w
+			t.Cleanup(func() { w.Close() })
+		},
+		Remediate: func() { sink = io.Discard },
+	}}, During: []func(*testing.T){func(t *testing.T) {
+		stream := sectionWriter{output: sink}
+		if err := stream.write(packet, keyOf(packet)); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("expected closed pipe, got %v", err)
+		}
+	}}, After: []func(*testing.T){func(t *testing.T) {
+		stream := sectionWriter{output: sink}
+		start := time.Now()
+		for range count {
+			if err := stream.write(packet, keyOf(packet)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if time.Since(start) > deadline {
+			t.Fatal("untimed export exceeded load budget")
+		}
+	}}}.Build()
+	run(t)
+}
+
+// TestExportUntimedMismatch rejects lengths that would make readers consume padding as data.
+func TestExportUntimedMismatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		snap uint32
+	}{{"unlimited", 0}, {"too short", 2}, {"too long", 4}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := exportPacket(time.Time{}, "abc")
+			p.Length = 64
+			p.SnapLength = tc.snap
+			if _, err := WritePcapNG(filepath.Join(t.TempDir(), "invalid"), []store.Packet{p}); err == nil {
+				t.Fatal("inconsistent simple packet accepted")
+			}
+		})
 	}
 }

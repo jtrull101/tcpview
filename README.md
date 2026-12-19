@@ -171,7 +171,7 @@ tcpview
 
 Run `tcpview -read trace.pcapng` or `tcpview -read trace.pcap` as a normal user. File mode skips live capture, configuration and archiving. It scans the entire file before opening the table. Memory grows with packet count because decoded fields and offsets stay in memory. Frame bytes remain in the original file. Keep it unchanged while browsing.
 
-Use ↑/↓ to move, Page Up/Down to jump 256 matches, Home/End for the first or last match, and ←/→ to seek ten seconds in file order. Press `/` to filter the entire file, Enter to inspect a frame, or `e` to write every match to a new PCAPNG file in the current directory. Quit with `q`.
+Use ↑/↓ to move, Page Up/Down to jump 256 matches, Home/End for the first or last match, and ←/→ to seek ten seconds in file order. Press `/` to filter the entire file, Enter to inspect a frame, or `e` to write every match to a new PCAPNG file in the current directory. Untimed PCAPNG frames stay untimed after export, including truncated frames. Quit with `q`.
 
 Press `f` on a TCP or UDP packet to follow the same pair of IP addresses and ports in either direction on that capture interface. PCAPNG interfaces stay separate even when their names match or a new section reuses an interface number. The view shows frame counts and original wire bytes relative to the selected direction. The current filter still applies, including to exports. Reused endpoint pairs are grouped together. Press `f` again to restore the previous row, or apply a filter to leave the flow.
 
