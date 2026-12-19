@@ -239,3 +239,25 @@ At 96a371e three temporary overlays timed file writes and eviction calls inside 
 Reservation alone failed every workload. The overlap experiment held the writer lock through unlink, then assigned final close to one of eight outstanding operations. A ninth unlinked file could wait for a slot. Shutdown collected all remaining results. Eviction wait measures synchronous time only. With default 32 MiB segments this can temporarily hold roughly 288 MiB of unlinked data per writer, plus record overshoot. Larger preexisting files could hold more. Close errors could arrive after the originating batch.
 
 Both inspection cases with overlap verified their retained suffixes, 610,965 JSONL and 857,824 binary records. A history write took 482.5 ms in the same trial that dropped 663 records. At the offered rate 50,000 queue slots cover about 476 ms from empty. This timing is consistent with loss but does not prove which write caused it. Keep production synchronous pending the disk budget and error timing decision. No production code changed. The full load gate remains open.
+
+### Measure smaller close limits
+
+- [x] Test two and four slots, reserving a slot before unlink so no extra removed segment waits for capacity.
+- [x] Measure peak outstanding logical bytes and active closes, verify final drain and compare all three sustained workloads.
+
+Temporary instrumentation only. Retain all production limits and run each configuration once. Use the existing load, stress and integration checks. No shipped code changes.
+
+At 1b810ba temporary Linux overlays acquired capacity before unlink and joined every close on shutdown. For each unlinked file the experiment added its logical length to an atomic counter before launching the close and subtracted it after close returned. This measures outstanding logical file lengths, not physical blocks. Each row used six million frames on the workspace HDD. Rates include shutdown. Worst p95 rounds up to hundredths of a millisecond.
+
+| Slots | Workload | Frames/s | Worst p95 ms | Drops | Peak active | Peak bytes | Longest write ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | History | 104,690 | 18.69 | 0 | 2 | 8,389,899 | 361.2 |
+| 2 | JSONL | 104,518 | 18.24 | 4,931 | 2 | 67,111,456 | 307.2 |
+| 2 | Binary | 104,548 | 15.84 | 0 | 2 | 67,110,122 | 214.2 |
+| 4 | History | 104,778 | 17.55 | 0 | 4 | 16,780,941 | 379.2 |
+| 4 | JSONL | 104,502 | 16.56 | 8,460 | 3 | 100,666,803 | 518.6 |
+| 4 | Binary | 104,878 | 16.23 | 0 | 1 | 33,555,242 | 330.2 |
+
+All six shutdowns had zero outstanding bytes and active closes. The four lossless trials verified retained sequences through frame 5,999,999. In the four-slot JSONL trial the peak number of active closes was below the limit and one write exceeded the 476 ms empty-queue budget. The two-slot JSONL trial also lost frames despite a shorter maximum write. Measure accumulated writer lag across consecutive batches before changing the close limit. Different contention prevents ranking the slot counts from these single samples. Both configurations failed the full load gate. No production changes.
+
+A separate two-slot JSONL overlay sampled queue length after dequeuing each batch and again after persistence. The slowest batch took 324.56 ms and the queue grew from 95 to 34,169. Peak observed occupancy was 34,250 frames (36,510,500 bytes). This instrumented run reached 104,869 frames/s with p95 under 15.87 ms, zero loss, complete shutdown and 610,965 reopened frames. It did not reproduce the loss, so the earlier failures remain unresolved. Make check passed at 96.4% aggregate coverage.

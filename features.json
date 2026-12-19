@@ -420,7 +420,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "HDD overlay with eight final closes passed both inspection trials. History dropped 663. Disk budget and error timing decision pending."
+    "notes": "Two and four close slots passed binary history and inspection on HDD. Both lost JSONL frames. Measure cumulative writer lag."
   },
   {
     "id": "windows-archive-scan",
