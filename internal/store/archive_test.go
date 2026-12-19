@@ -3,7 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"math"
+
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -960,7 +960,13 @@ func TestArchiveReadBoundary(t *testing.T) {
 }
 
 // readArchiveFile reads a whole fixture without an earlier directory snapshot.
-func readArchiveFile(path string) ([]Packet, int, error) { return readSegment(path, math.MaxInt64) }
+func readArchiveFile(path string) ([]Packet, int, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return readSegment(path, info.Size())
+}
 
 // TestArchiveBatch verifies that rotation and invalid records cannot hide adjacent valid frames.
 func TestArchiveBatch(t *testing.T) {

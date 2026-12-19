@@ -203,6 +203,19 @@
     "notes": "Only discovery has a deadline."
   },
   {
+    "id": "rewind-index",
+    "title": "Index capture session rewind windows across timestamp jumps",
+    "status": "done",
+    "plan": "plans/rewind-index/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "make check",
+      "make mutation",
+      "make performance-binary"
+    ],
+    "notes": "Current-session rewind verified for both encodings. Indexed binary capture passed three rate trials."
+  },
+  {
     "id": "session-isolation",
     "title": "Scope archive rewind to the current capture session",
     "status": "done",

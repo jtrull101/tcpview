@@ -1,0 +1,274 @@
+package store
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// TestSessionClockJumps verifies inclusive windows across nonmonotonic segment rotations.
+func TestSessionClockJumps(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			at := time.Unix(1700000000, 0).UTC()
+			writer, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			for i, second := range []int{10, 0, 40, 20, 30} {
+				p := archivePacket(at.Add(time.Duration(second)*time.Second), "frame")
+				p.Length = i + 1
+				if i == 3 {
+					writer.opts.MaxFileBytes = 1
+				}
+				if err := writer.Write(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reader := session.Reader(dir)
+			for i, second := range []int{10, 0, 40, 20, 30} {
+				when := at.Add(time.Duration(second) * time.Second)
+				got, err := reader.Range(when, when)
+				if err != nil || len(got) != 1 || got[0].Length != i+1 {
+					t.Errorf("second %d: got %d frames: %v", second, len(got), err)
+				}
+			}
+		})
+	}
+}
+
+// TestIndexSnapshotIsolation models rotation after the directory scan and before copying bounds.
+func TestIndexSnapshotIsolation(t *testing.T) {
+	t.Parallel()
+	idx := NewArchiveSession().index
+	at := time.Unix(1700000000, 0)
+	idx.add("first", at, 0, 10)
+	files := []archiveFileInfo{{path: "first", size: 10}}
+	idx.add("second", at, 0, 20)
+	idx.snapshot(files)
+	idx.add("first", at.Add(time.Second), 10, 30)
+	if len(files[0].groups) != 1 || files[0].groups[0].end != 10 {
+		t.Fatal("deferred query followed append")
+	}
+	later := []archiveFileInfo{{path: "second", size: 20}}
+	idx.snapshot(later)
+	if len(later[0].groups) != 1 {
+		t.Fatal("stale snapshot discarded the subsequent rotation")
+	}
+}
+
+// TestIndexBounds checks exact group cuts and a conservative fallback on size mismatch.
+func TestIndexBounds(t *testing.T) {
+	t.Parallel()
+	const groups = 3
+	idx := NewArchiveSession().index
+	at := time.Unix(1700000000, 0)
+	timeFor := func(i int) time.Time { return at.Add(time.Duration(i) * time.Second) }
+	for i := range recordsPerGroup * groups {
+		idx.add("segment", timeFor(i), int64(i), int64(i+1))
+	}
+	files := []archiveFileInfo{{path: "segment", size: recordsPerGroup * groups}, {path: "segment", size: 1}, {path: "unknown", size: 1}}
+	idx.snapshot(files)
+	if len(files[0].groups) != groups || len(files[1].groups) != 0 || len(files[2].groups) != 0 {
+		t.Fatal("unexpected index coverage")
+	}
+	for _, tc := range []struct {
+		name       string
+		from, to   int
+		start, end int64
+		found      bool
+	}{
+		{"before", -1, -1, 0, 0, false}, {"first", 0, 0, 0, 256, true}, {"last", 767, 767, 512, 768, true},
+		{"boundary", 255, 256, 0, 512, true}, {"middle", 256, 511, 256, 512, true}, {"all", 0, 767, 0, 768, true}, {"after", 768, 770, 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			start, end, ok := files[0].span(timeFor(tc.from), timeFor(tc.to))
+			if start != tc.start || end != tc.end || ok != tc.found {
+				t.Fatalf("got %d..%d %t", start, end, ok)
+			}
+		})
+	}
+	idx.add("segment", at, 0, 5)
+	idx.add("expired", at, 0, 3)
+	idx.add("retired", at, 0, 8)
+	idx.prune([]archiveFileInfo{{path: "segment"}, {path: "foreign"}})
+	if len(idx.files) != 1 || len(idx.files["segment"]) != 1 || idx.files["segment"][0].end != 5 {
+		t.Fatal("stale segment bounds")
+	}
+	idx.forget("segment")
+	if len(idx.files) != 0 {
+		t.Fatal("retired index retained")
+	}
+}
+
+// TestIndexReplacement catches another writer evicting one segment and creating one of its own.
+func TestIndexReplacement(t *testing.T) {
+	t.Parallel()
+	idx := NewArchiveSession().index
+	at := time.Unix(1700000000, 0)
+	idx.add("expired", at, 0, 10)
+	idx.add("current", at, 0, 20)
+	idx.prune([]archiveFileInfo{{path: "current"}, {path: "foreign"}})
+	if len(idx.files) != 1 || len(idx.files["current"]) != 1 {
+		t.Fatal("equal directory counts concealed an eviction")
+	}
+}
+
+// TestIndexedShortRead rejects a truncated file even when the requested section is entirely gone.
+func TestIndexedShortRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	session := NewArchiveSession()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(1700000000, 0)
+	if err := a.Write(archivePacket(at, "retained")); err != nil {
+		t.Fatal(err)
+	}
+	path := a.cur.Name()
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read := session.Reader(dir).Snapshot()
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(at, at); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("silent loss after snapshot: %v", err)
+	}
+}
+
+// TestIndexedRecovery proves narrow reads avoid unrelated damage and full reads reveal it.
+func TestIndexedRecovery(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, Binary: tc.binary, Session: session})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const count = recordsPerGroup * 3
+			base := time.Unix(1700000000, 0)
+			frames := make([]Packet, count)
+			for i := range frames {
+				frames[i] = archivePacket(base.Add(time.Duration(i)*time.Millisecond), "payload")
+			}
+			if failed, err := a.WriteBatch(frames); err != nil || failed != 0 {
+				t.Fatalf("write %d: %v", failed, err)
+			}
+			path := a.cur.Name()
+			if err := a.Close(); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damaged := bytes.Clone(data)
+			damaged[0] ^= 1
+			damaged[len(damaged)-2] ^= 1
+			read := session.Reader(dir).Snapshot()
+			replace := func(body []byte) func() {
+				return func() {
+					if err := os.WriteFile(path, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			run := chaos.Builder{Name: "corrupt outer groups", Faults: []chaos.Fault{{Inject: replace(damaged), Remediate: replace(data)}},
+				During: []func(*testing.T){func(t *testing.T) {
+					at := frames[recordsPerGroup].Time
+					got, err := read(at, at)
+					if err != nil || len(got) != 1 || !got[0].Time.Equal(at) {
+						t.Fatalf("narrow read decoded outside its group: %d, %v", len(got), err)
+					}
+					var corrupt *CorruptLinesError
+					if _, err := read(base, frames[count-1].Time); !errors.As(err, &corrupt) {
+						t.Fatalf("missing corruption warning: %v", err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					got, err := read(base, frames[count-1].Time)
+					if err != nil || len(got) != count {
+						t.Fatalf("restored %d: %v", len(got), err)
+					}
+				}},
+			}.Build()
+			run(t)
+		})
+	}
+}
+
+// TestIndexLiveLoad exercises concurrent deferred queries and rotation with 1 KiB frames.
+func TestIndexLiveLoad(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	session := NewArchiveSession()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Binary: true, Session: session, MaxFileBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	const batches = 64
+	const count = 1024
+	const deadline = 10 * time.Second
+	base := time.Unix(1700000000, 0)
+	raw := make([]byte, 1024)
+	reader := session.Reader(dir)
+	start := time.Now()
+	var previous <-chan error
+	for batch := range batches {
+		frames := make([]Packet, count)
+		for i := range frames {
+			frames[i] = Packet{Time: base.Add(time.Duration(batch*count+i) * time.Microsecond), Raw: raw, Length: len(raw)}
+		}
+		if failed, err := a.WriteBatch(frames); err != nil || failed != 0 {
+			t.Fatalf("write %d: %v", failed, err)
+		}
+		if previous != nil {
+			if err := <-previous; err != nil {
+				t.Fatal(err)
+			}
+		}
+		read := reader.Snapshot()
+		result := make(chan error, 1)
+		previous = result
+		go func() {
+			got, err := read(frames[0].Time, frames[count-1].Time)
+			if err == nil && len(got) != count {
+				err = errors.New("incomplete indexed window")
+			}
+			result <- err
+		}()
+	}
+	if err := <-previous; err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	t.Logf("%d indexed writes and reads in %s", count*batches, elapsed)
+	if elapsed > deadline {
+		t.Fatalf("load exceeded %s", deadline)
+	}
+}

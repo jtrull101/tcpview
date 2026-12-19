@@ -5,6 +5,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Verify private exports and installer failure on missing checksums.
 - [x] Preserve the raw archive default and verify opt-in metadata-only history.
 - [x] Scope rewind to the current capture process and verify overlapping sessions and keyboard exit.
+- [x] Verify indexed current-session time windows on Linux with JSONL, binary, timestamp jumps and concurrent rotation.
 - [ ] Verify indexed historical reads and cross-platform retention under live load.
 - [x] Separate steady-state ingestion from rendering and disk writes. Count rejected evictions and failed writes.
 - [x] Display local libpcap kernel and interface drops separately from archive losses.

@@ -175,7 +175,19 @@ func measureTargetRate(t *testing.T, binary bool) {
 	const cadence = group * time.Second / offeredRate
 	const refreshes = int(time.Duration(count/group) * cadence / renderInterval)
 	raw := payloadFrame(t)
-	m, dir := archivedModelWithFormat(t, binary)
+	dir := t.TempDir()
+	session := store.NewArchiveSession()
+	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session, Binary: binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	m := NewModelWithSource("eth0", newFakeSource())
+	m.EnableArchive(writer, session.Reader(dir))
 	archive := m.archive
 	var slowest time.Duration
 	var committed int

@@ -20,11 +20,14 @@ import (
 
 // ArchiveSession scopes filenames and rewind to one capture invocation.
 // The zero value retains the directory-wide reader for existing offline archives.
-type ArchiveSession struct{ suffix string }
+type ArchiveSession struct {
+	suffix string
+	index  *sessionIndex
+}
 
 // NewArchiveSession generates an opaque ID without recording SSH usernames or hostnames.
 func NewArchiveSession() ArchiveSession {
-	return ArchiveSession{suffix: "-" + rand.Text()}
+	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{files: make(map[string][]recordGroup)}}
 }
 
 // Reader limits history to files belonging to this session before time-based pruning.
@@ -169,7 +172,9 @@ func (a *Archive) appendLocked(p Packet) error {
 	if err != nil {
 		return fmt.Errorf("store: write archive: %w", err)
 	}
+	start := a.curBytes
 	a.curBytes += int64(n)
+	a.opts.Session.index.add(a.cur.Name(), p.Time, start, a.curBytes)
 	return nil
 }
 
@@ -231,6 +236,7 @@ func (a *Archive) enforceTotalCapLocked() error {
 		return err
 	}
 
+	a.opts.Session.index.prune(files)
 	var total int64
 	for _, f := range files {
 		total += f.size
@@ -255,15 +261,17 @@ func (a *Archive) enforceTotalCapLocked() error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("store: evict archive file %s: %w", f.path, err)
 		}
+		a.opts.Session.index.forget(f.path)
 		total -= f.size
 	}
 	return nil
 }
 
 type archiveFileInfo struct {
-	path string
-	name string
-	size int64
+	groups []recordGroup
+	path   string
+	name   string
+	size   int64
 }
 
 func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
@@ -372,12 +380,8 @@ func (e *CorruptLinesError) Error() string {
 }
 
 // Range returns archived packets with Time in [from, to], oldest first.
-// Files are named by their first packet's timestamp and read in that
-// order, so only files overlapping the window are read: a file is skipped
-// when the next one already starts before `from` (everything in it is
-// older still), and reading stops once a file starts after `to`. Without
-// that, every rewind query re-decoded the whole archive from its oldest
-// file - over a second per query on a ~80 MiB archive.
+// Session readers select indexed record groups by their actual timestamp extrema.
+// Directory-wide reads retain the chronological filename heuristic for legacy files.
 //
 // If some lines were corrupt, Range still returns every packet it could
 // decode, together with a *CorruptLinesError. Any other error means the
@@ -392,6 +396,9 @@ func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) 
 	files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
 		return !strings.HasSuffix(segmentStem(f.name), r.session.suffix)
 	})
+	if r.session.index != nil {
+		r.session.index.snapshot(files)
+	}
 	return func(from, to time.Time) ([]Packet, error) {
 		if err != nil {
 			return nil, err
@@ -405,17 +412,23 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
-		start, ok := parseArchiveFileStart(f.name)
-		if ok && start.After(to) {
-			break
-		}
-		// The next file only bounds this segment within the same session.
-		if i+1 < len(files) && segmentSession(f.name) == segmentSession(files[i+1].name) {
-			if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.Before(from) {
-				continue
+		if r.session.index == nil {
+			start, ok := parseArchiveFileStart(f.name)
+			if ok && start.After(to) {
+				break
+			}
+			// The next file only bounds this segment within the same session.
+			if i+1 < len(files) && segmentSession(f.name) == segmentSession(files[i+1].name) {
+				if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.Before(from) {
+					continue
+				}
 			}
 		}
-		pkts, skipped, err := readSegment(f.path, f.size)
+		start, end, found := f.span(from, to)
+		if !found {
+			continue
+		}
+		pkts, skipped, err := readSection(f.path, start, end-start)
 		var damaged *CorruptLinesError
 		if err != nil && !errors.As(err, &damaged) {
 			// Directory scans are best effort. A session snapshot backs an export and must flag gaps.
@@ -457,14 +470,26 @@ func parseArchiveFileStart(name string) (time.Time, bool) {
 
 // readSegment decodes each record of the archive file at path,
 // counting invalid records and stopping at an uncertain binary boundary.
-func readSegment(path string, size int64) (pkts []Packet, skipped int, err error) {
-	f, err := os.Open(path) //nolint:gosec // G304: path comes from listing the archive directory, not from user input
+func readSegment(path string, size int64) ([]Packet, int, error) { return readSection(path, 0, size) }
+
+// readSection decodes complete records between the frozen snapshot boundaries.
+func readSection(path string, start, size int64) (pkts []Packet, skipped int, err error) {
+	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }() // read-only handle; a close error here is inconsequential
 
-	input := io.LimitReader(f, size)
+	input := &io.LimitedReader{R: io.NewSectionReader(f, start, size), N: size}
+	pkts, skipped, err = decodeSection(path, input)
+	if input.N != 0 && err == nil {
+		return nil, 0, io.ErrUnexpectedEOF
+	}
+	return pkts, skipped, err
+}
+
+// decodeSection dispatches one bounded byte range to its on-disk decoder.
+func decodeSection(path string, input io.Reader) (pkts []Packet, skipped int, err error) {
 	if strings.HasSuffix(path, binarySuffix) {
 		return readBinary(input)
 	}

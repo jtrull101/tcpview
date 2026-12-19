@@ -211,6 +211,8 @@ With archiving enabled, **pending** includes an in-flight batch of up to 128 fra
 
 Each run has a unique capture ID. Rewind covers interfaces visited in the current run only. The disk cap is shared. Retention skips open segments, so simultaneous captures can temporarily exceed the cap until segments close and another write triggers cleanup. Use separate archive directories for concurrent captures that need independent retention.
 
+During capture, tcpview keeps an in-memory index of timestamps and byte offsets for groups of 256 archived packets. Rewind uses the earliest and latest timestamp in each group, so an out-of-order packet can still appear in the correct window. A narrow query reads from the first overlapping group through the last. If the index and file size disagree, rewind scans the entire segment. The index expires with the session.
+
 By default tcpview saves raw frames, including traffic hidden by display filters. Use `-archive-metadata-only` to omit raw bytes and free-form summaries from new archive records. Timestamps, addresses, ports, protocol, length and interface remain on disk. Existing archives are unchanged. Live packets can still be inspected and explicitly exported. Rewind export is blocked if any visible row is metadata-only.
 
 For high-volume capture, use `tcpview -archive-binary` to write compact `.tv1` segments. JSONL remains the default. Both formats support metadata-only retention and share the directory size cap. The reader accepts both formats without converting existing files. Earlier releases and tools that read only JSONL cannot see binary segments or account for their size. Use a separate directory if you also run an older version.
