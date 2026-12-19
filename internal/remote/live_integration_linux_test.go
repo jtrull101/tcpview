@@ -172,22 +172,31 @@ func verifyBurst(t *testing.T, ctx context.Context, s *SSH, gaps uint64) {
 	}
 }
 
+// interruption identifies which part of the SSH transport fails.
+type interruption uint8
+
+const (
+	halfClose interruption = iota
+	silentReplies
+	linkDown
+)
+
 // TestLiveSSHInterruption interrupts a real TCP session while tcpdump captures synthetic datagrams.
 func TestLiveSSHInterruption(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		silent bool
-	}{{"TCP half-close", false}, {"silent replies", true}} {
+		name  string
+		fault interruption
+	}{{"TCP half-close", halfClose}, {"silent replies", silentReplies}, {"private link down", linkDown}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			runSSHInterruption(t, tc.silent)
+			runSSHInterruption(t, tc.fault)
 		})
 	}
 }
 
 // runSSHInterruption verifies the outage signal and a fresh burst on the same capture source.
-func runSSHInterruption(t *testing.T, silent bool) {
+func runSSHInterruption(t *testing.T, fault interruption) {
 	t.Helper()
 	binaryPath, err := os.Executable()
 	if err != nil {
@@ -195,13 +204,22 @@ func runSSHInterruption(t *testing.T, silent bool) {
 	}
 	command := "env TCPVIEW_PRIVATE_DUMP=1 unshare --user --map-root-user --net sh -ec " + shellQuote("ip link set dev lo up; exec "+shellQuote(binaryPath)+" -test.run=^TestPrivateDump$ -test.timeout=25s") + " 3>&1 1>&2"
 	pair := newTestSSH(t, command)
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), liveDeadline)
 	defer cancel()
+	var listener *net.TCPListener
+	var link *privateLink
+	if fault == linkDown {
+		listener, link = openPrivateLink(t, ctx, binaryPath)
+		runLinkCommand(t, link.command(ctx, link.clientNS, "ip", "route", "get", serverAddress))
+		pair.args = append(pair.args, "-l", link.login)
+	} else {
+		listener, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer listener.Close()
+	host := listener.Addr().(*net.TCPAddr).IP.String()
 	deadline, _ := ctx.Deadline()
 	if err := listener.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
@@ -213,27 +231,37 @@ func runSSHInterruption(t *testing.T, silent bool) {
 	defer input.Close()
 	defer hold.Close()
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	if silent {
+	if fault != halfClose {
 		pair.args = append(pair.args, "-o", "ServerAliveInterval=1", "-o", "ServerAliveCountMax=2")
 	}
 	factory := func() *exec.Cmd {
-		client := exec.CommandContext(ctx, "ssh", append(pair.args, "-o", "HostKeyAlias=replay", "-p", port, "127.0.0.1", "tcpdump")...)
+		args := append(pair.args, "-o", "HostKeyAlias=replay", "-p", port, host, "tcpdump")
+		var client *exec.Cmd
+		if link != nil {
+			client = link.command(ctx, link.clientNS, append([]string{"ssh"}, args...)...)
+		} else {
+			client = exec.CommandContext(ctx, "ssh", args...)
+		}
 		client.Env = append(os.Environ(), "LC_ALL=C")
 		client.Stdin = input
 		return client
 	}
-	s, err := New(Options{Host: "127.0.0.1", Iface: "lo", cmdFactory: factory, Backoff: time.Millisecond})
+	s, err := New(Options{Host: host, Iface: "lo", cmdFactory: factory, Backoff: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	first := acceptSSH(t, listener, pair, silent)
+	first := acceptSSH(t, listener, pair, fault == silentReplies)
 	verifyBurst(t, ctx, s, 0)
 	var interrupted time.Time
 	run := chaos.Builder{Name: "interrupt authenticated SSH capture", Faults: []chaos.Fault{{
 		Inject: func() {
 			interrupted = time.Now()
-			if silent {
+			if link != nil {
+				runLinkCommand(t, link.command(ctx, link.serverNS, "ip", "link", "set", serverLink, "down"))
+				return
+			}
+			if fault == silentReplies {
 				first.blocked.Store(true)
 				return
 			}
@@ -242,6 +270,9 @@ func runSSHInterruption(t *testing.T, silent bool) {
 			}
 		},
 		Remediate: func() {
+			if link != nil {
+				runLinkCommand(t, link.command(ctx, link.serverNS, "ip", "link", "set", serverLink, "up"))
+			}
 			first.blocked.Store(false)
 			acceptSSH(t, listener, pair, false)
 		},
@@ -252,7 +283,10 @@ func runSSHInterruption(t *testing.T, silent bool) {
 				if err == nil {
 					t.Fatal("missing transport error")
 				}
-				if silent && (first.discarded.Load() == 0 || !strings.Contains(err.Error(), "not responding")) {
+				if fault != halfClose && !strings.Contains(err.Error(), "not responding") {
+					t.Fatalf("expected keepalive timeout, got %v", err)
+				}
+				if fault == silentReplies && first.discarded.Load() == 0 {
 					t.Fatalf("expected keepalive timeout after discarded responses, got %d bytes and %v", first.discarded.Load(), err)
 				}
 			case <-ctx.Done():

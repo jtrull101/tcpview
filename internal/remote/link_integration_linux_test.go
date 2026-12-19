@@ -150,7 +150,8 @@ func openPrivateLink(t *testing.T, ctx context.Context, binaryPath string) (*net
 
 // command joins the fixture's user namespace and one of its two network namespaces.
 func (l *privateLink) command(ctx context.Context, endpoint *os.File, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "nsenter", append([]string{"--user=/proc/self/fd/3", "--net=/proc/self/fd/4"}, args...)...)
+	// Root mapping disables setgroups. Keep the caller’s credentials when joining.
+	cmd := exec.CommandContext(ctx, "nsenter", append([]string{"--preserve-credentials", "--user=/proc/self/fd/3", "--net=/proc/self/fd/4"}, args...)...)
 	cmd.ExtraFiles = []*os.File{l.userNS, endpoint}
 	return cmd
 }

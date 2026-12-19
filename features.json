@@ -403,15 +403,15 @@
   },
   {
     "id": "ssh-interruption",
-    "title": "Verify live SSH capture through a real loopback TCP interruption",
-    "status": "in_progress",
+    "title": "Verify live SSH recovery across isolated Linux network endpoints",
+    "status": "done",
     "plan": "plans/ssh-interruption/plan.md",
     "tests": [
       "make test-ssh-live",
       "make test-ssh-replay",
       "make check"
     ],
-    "notes": "Verify TCP half-close and silent SSH response loss with synthetic traffic only."
+    "notes": "TCP half-close, silent replies and private link loss passed on one Linux host."
   },
   {
     "id": "terminal-rate",

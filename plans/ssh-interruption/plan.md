@@ -26,8 +26,12 @@ Three race-enabled trials recovered all 2,048 frames in the next burst after 3.4
 
 ### Two private Linux endpoints
 
-- [ ] Connect two disposable network namespaces by veth, using a private TCP listener and the existing authenticated server.
-- [ ] Disable the server side after the first ordered burst, require a keepalive timeout and one gap, restore it, then verify a second burst.
-- [ ] Run negative controls, tagged lint, replay, race tests and make check.
+- [x] Connect two disposable network namespaces by veth, using a private TCP listener and the existing authenticated server.
+- [x] Disable the server side after the first ordered burst, require a keepalive timeout and one gap, restore it, then verify a second burst.
+- [x] Run negative controls, tagged lint, replay, race tests and make check.
 
 Use a dedicated user namespace, synthetic traffic and isolated test addresses. Never reconfigure an existing host interface. The shared chaos scenario verifies loss detection, recovery and shutdown. Existing unit tests cover stream status. Integration, stress and load cover numbered bursts under the existing deadline. Inject a missing outage as a test mutation. This remains one physical host.
+
+The route check exposed a denied setgroups call inside the mapped user namespace. Preserving the caller's credentials let the client enter the disposable network. Three race-enabled runs verified 2,048 ordered frames before and after the partition, one gap and recovery in 4.97, 3.99 and 5.08 seconds. Replacing link down with link up failed the outage assertion at the deadline. Half-close, silent replies, authenticated replay, tagged lint, make mutation and make check passed. The aggregate coverage gate reported 96.5%.
+
+Run workspace secret scanning separately from live SSH tests. An overlapping scan flagged eight items across four concurrent fixtures. A focused redacted scan reproduced two temporary private keys per fixture (host and user). The workspace scan passed after normal fixture cleanup. No exclusions were added.
