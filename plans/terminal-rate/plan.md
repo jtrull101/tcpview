@@ -347,3 +347,18 @@ At 5ce8f25 exact queries on unscoped segments missed the first tied frame. Wider
 The first attempt fully decoded unscoped history and took 5.84 seconds for the 100,000-record load test. The revised version keeps the upper-bound shortcut for advancing consecutive unscoped segments, while declining to treat a numbered filename as the earliest possible packet time. This remains a heuristic for unscoped files. Session readers use actual timestamp bounds. The original two-second query gate, rotation stress, snapshot eviction, outage recovery, race tests, all 14 selected mutations and make check passed (96.5% aggregate). A separate reversed-comparator overlay failed all four new cases.
 
 Linux loopback history acknowledged one million records at 101,191/s including shutdown, worst p95 20.75 ms, and reopened sequences 892,396 through 999,999. Portable retention acknowledged one million at 104,992/s and reopened 25,635 records. Neither trial lost frames. Six-million-frame sustained HDD acceptance is still open.
+
+### Unscoped segment upper bounds
+
+- [x] Reproduce a hidden late packet when a segment starting at second 0 contains second 10 and the next starts at second 5.
+- [x] Keep each unscoped writer's rotation timestamp at least as late as its previous records. Preserve original packet times and session writer behavior.
+- [x] Verify exact and broad lookups, rotation, eviction, failed writes, directory recovery, portable load, mutation and make check.
+- [ ] Verify lossless live HDD load.
+
+Exercise both encodings and fresh readers. Compare scoped and unscoped filenames and decoded packets. This concerns one unscoped writer. Previously written names and independent writer clocks are outside that guarantee.
+
+At d24cb3e the first segment held timestamps 0, 10 and 0 seconds. After rotating at second 5, a query for second 10 returned no packet in either unscoped format. The next unscoped filename now uses the later of the incoming timestamp and the latest successfully appended record. Packet timestamps stay intact. Session writers still use the first packet timestamp. This does not repair old filenames or establish bounds across unrelated writers.
+
+The first mutation run exposed missing coverage for resumed forward time. A third rotation at second 11 now verifies that the filename advances again. All three mutations were caught. Race, storage fault, 100,000-record query, rotation and snapshot checks passed. Make check passed at 96.5% aggregate coverage.
+
+Portable retention acknowledged one million at 104,996 records/s and reopened 25,635 frames. Live history reached 104,356 input frames/s and 101,592 acknowledgments/s with worst p95 below 16.90 ms. The queue dropped 26,487 records and history query 11 missed its target. Live load acceptance remains incomplete.

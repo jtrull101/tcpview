@@ -293,3 +293,71 @@ func TestRotationClockJump(t *testing.T) {
 		})
 	}
 }
+
+// TestRotationUpperBound checks that a backward jump cannot prune a preceding packet.
+func TestRotationUpperBound(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		binary, scoped bool
+	}{
+		{"unscoped JSONL", false, false}, {"unscoped binary", true, false},
+		{"session JSONL", false, true}, {"session binary", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			opts := ArchiveOptions{Dir: t.TempDir(), Binary: tc.binary}
+			if tc.scoped {
+				opts.Session = NewArchiveSession()
+			}
+			writer, err := NewArchive(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			base := time.Unix(1700000000, 0)
+			peak := base.Add(10 * time.Second)
+			jump := base.Add(5 * time.Second)
+			for _, at := range []time.Time{base, peak, base} {
+				if err := writer.Write(archivePacket(at, "before")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writer.opts.MaxFileBytes = 1
+			if err := writer.Write(archivePacket(jump, "after")); err != nil {
+				t.Fatal(err)
+			}
+			recovered := peak.Add(time.Second)
+			if err := writer.Write(archivePacket(recovered, "recovered")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reader := NewArchiveReader(opts.Dir)
+			for _, ts := range []time.Time{peak, jump, recovered} {
+				got, err := reader.Range(ts, ts)
+				if err != nil || len(got) != 1 || !got[0].Time.Equal(ts) {
+					t.Errorf("at %v got %v, %v", ts, got, err)
+				}
+			}
+			files, err := listArchiveFiles(opts.Dir)
+			if err != nil || len(files) != 3 {
+				t.Fatalf("files %d: %v", len(files), err)
+			}
+			if got, ok := parseArchiveFileStart(files[2].name); !ok || !got.Equal(recovered) {
+				t.Errorf("recovered timestamp %v want %v", got, recovered)
+			}
+			if got, err := reader.Range(base, recovered); err != nil || len(got) != 5 {
+				t.Errorf("expected all five packets, got %d: %v", len(got), err)
+			}
+			want := peak
+			if tc.scoped {
+				want = jump
+			}
+			if got, ok := parseArchiveFileStart(files[1].name); !ok || !got.Equal(want) {
+				t.Errorf("rotation timestamp %v want %v", got, want)
+			}
+		})
+	}
+}

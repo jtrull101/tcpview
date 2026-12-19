@@ -421,7 +421,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Rewind ties follow rotation order across backward clocks. Native platform and sustained HDD acceptance remain open."
+    "notes": "Unscoped rotation preserves prior timestamp bounds within one writer. Live HDD load and native platform coverage remain incomplete."
   },
   {
     "id": "windows-archive-scan",

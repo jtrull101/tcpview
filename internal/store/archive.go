@@ -84,8 +84,9 @@ const (
 
 // Archive is a rotating, total-size-capped on-disk store for packets
 // evicted from a Ring. Each archive file is a JSONL or binary
-// stream named by its first timestamp and a fixed-width rotation number so
-// files sort chronologically by filename alone. Safe for concurrent use.
+// stream with a fixed-width rotation number. Session segments use the first
+// packet time. Unscoped names also bound all previous records from this writer.
+// Safe for concurrent use.
 //
 // Deliberately not real pcap format: a Ring eviction only carries
 // tcpview's own decoded Packet (and, when available, the original frame in
@@ -102,6 +103,8 @@ type Archive struct {
 	curOpenedAt  time.Time
 	curBytes     int64
 	rotation     uint64
+	latest       time.Time
+	hasLatest    bool
 	acknowledged uint64
 	scratch      []byte
 	line         bytes.Buffer
@@ -193,7 +196,13 @@ func (a *Archive) appendLocked(p Packet) error {
 	}
 	start := a.curBytes
 	a.curBytes += int64(n)
-	a.opts.Session.index.add(a.curPath, p.Time, start, a.curBytes)
+	if a.opts.Session.index == nil {
+		if !a.hasLatest || p.Time.After(a.latest) {
+			a.latest, a.hasLatest = p.Time, true
+		}
+	} else {
+		a.opts.Session.index.add(a.curPath, p.Time, start, a.curBytes)
+	}
 	return nil
 }
 
@@ -236,6 +245,10 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	dir, err := os.OpenRoot(filepath.Clean(a.opts.Dir))
 	if err != nil {
 		return fmt.Errorf("store: open archive directory: %w", err)
+	}
+	// Unscoped readers use the next filename to skip older segments.
+	if a.hasLatest && a.latest.After(startTime) {
+		startTime = a.latest
 	}
 	f, err := a.createSegment(dir, startTime, suffix)
 	if err != nil {
