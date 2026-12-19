@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"testing"
@@ -99,7 +100,7 @@ func TestTerminalKeys(t *testing.T) {
 	if _, err := controller.WriteString("q"); err != nil {
 		t.Fatal(err)
 	}
-	result := <-done
+	result := finishTerminal(controller, done)
 	if result.err != nil || result.model.source != nil {
 		t.Fatalf("quit: %v", result.err)
 	}
@@ -126,8 +127,72 @@ func TestTerminalSourceRecovery(t *testing.T) {
 	if _, err := controller.WriteString("q"); err != nil {
 		t.Fatal(err)
 	}
-	result := <-done
+	result := finishTerminal(controller, done)
 	if result.err != nil || result.model.sourceErrors != 1 {
 		t.Fatalf("source recovery: %v", result.err)
+	}
+}
+
+// TestTerminalDrain requires shutdown to consume final output beyond the PTY buffer.
+func TestTerminalDrain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{"idle", 0},
+		{"saturated", 1 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			controller, terminal := terminalPair(t)
+			if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan terminalResult, 1)
+			fault := errors.New("shutdown fault")
+			go func() {
+				_, err := terminal.Write(make([]byte, tc.size))
+				done <- terminalResult{err: errors.Join(fault, err)}
+			}()
+			result := finishTerminal(controller, done)
+			if !errors.Is(result.err, fault) || result.err.Error() != fault.Error() {
+				t.Fatalf("shutdown result: %v", result.err)
+			}
+		})
+	}
+}
+
+// finishTerminal drains final redraws so a full PTY cannot block the renderer during quit.
+func finishTerminal(controller *os.File, done <-chan terminalResult) terminalResult {
+	drained := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, controller)
+		drained <- err
+	}()
+	select {
+	case result := <-done:
+		closeErr := controller.Close()
+		readErr := <-drained
+		if errors.Is(readErr, os.ErrClosed) {
+			readErr = nil // Closing the master interrupts the outstanding read.
+		}
+		result.err = errors.Join(result.err, closeErr, readErr)
+		return result
+	case err := <-drained:
+		return terminalResult{err: errors.Join(errors.New("terminal output ended before shutdown"), err)}
+	}
+}
+
+// TestTerminalDrainDeadline ensures a missing exit cannot strand the shutdown reader.
+func TestTerminalDrainDeadline(t *testing.T) {
+	t.Parallel()
+	controller, _ := terminalPair(t)
+	if err := controller.SetReadDeadline(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	result := finishTerminal(controller, make(chan terminalResult))
+	if !errors.Is(result.err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected terminal deadline, got %v", result.err)
 	}
 }

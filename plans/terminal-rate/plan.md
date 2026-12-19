@@ -123,3 +123,13 @@ Run `make performance-sustained` on Linux for the three six-million-frame worklo
 History missed sample 34. A temporary Unix overlay unlinked synchronously, then closed at most one removed file in the background and collected its error before the next deletion or shutdown. History and binary detail passed with no drops. JSONL still dropped 710,026 records. A single comparison under variable disk contention does not warrant changing production error timing.
 
 The original million-frame PTY workload passed at 104,868 frames/s with zero drops. Injecting a zero PTY deadline through a Go overlay failed on the first render. The new target exercises existing integration, stress and load checks. Unit coverage of the test-only duration constants is inapplicable. Retain the failed load result until all workloads pass.
+
+### Terminal shutdown under output backpressure
+
+- [x] Reproduce the blocked shutdown during sustained capture and inspect the timeout stack.
+- [x] Drain unmeasured rendering while waiting for exit and join the reader at shutdown.
+- [ ] Verify idle and saturated terminals, error propagation and the sustained load gate.
+
+A four-run history comparison started with the background-close overlay. That trial timed out after ten minutes. The harness was waiting for exit while the renderer held its mutex in a PTY write. Both synchronous trials dropped records (2,001 and 227,587), as did the last overlay trial (116,698). Keep synchronous close and its existing error contract.
+
+Idle, 1 MiB output, shutdown error, expired deadline and source recovery PTY tests passed three race-enabled repetitions. Dropping the shutdown error via a Go overlay failed both output cases. All three sustained workloads terminated normally with measurements. Binary history, JSONL detail and binary detail reached 104,139, 103,504 and 104,891 frames/s, with respective archive losses of 4,326, 838,282 and 15,940. Worst p95 was 18.40 ms. The loss gate failed for all three. Running make check or mutation during workspace benchmarks picked up generated Go files. Both gates passed after benchmark teardown.

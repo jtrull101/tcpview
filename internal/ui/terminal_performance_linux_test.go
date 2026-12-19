@@ -100,7 +100,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	if _, err := controller.WriteString("q"); err != nil {
 		t.Fatal(errors.Join(verificationErr, err))
 	}
-	result := <-done
+	result := finishTerminal(controller, done)
 	elapsed := time.Since(start)
 	t.Logf("input and interactions %s, shutdown %s", delivered, elapsed-delivered)
 	failure := errors.Join(verificationErr, result.err)

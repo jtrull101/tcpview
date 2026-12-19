@@ -415,7 +415,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Six-million-frame binary inspection passed. History and JSONL inspection lost archive records under sustained load."
+    "notes": "PTY shutdown verified. All three sustained trials still show intermittent archive losses."
   },
   {
     "id": "windows-archive-scan",
