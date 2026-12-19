@@ -206,7 +206,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Transient write and edited payload checks passed. Legacy and enhanced packet options stay within the block trailer boundary."
+    "notes": "Packet option bounds and metadata tail rejection verified in both byte orders, including recovery and export."
   },
   {
     "id": "offline-dashboard",

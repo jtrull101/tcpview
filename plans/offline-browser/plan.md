@@ -93,3 +93,13 @@ The race-enabled offline target now runs capture and UI cases. Short reads, both
 Use both byte orders and a valid preceding section. Unit coverage checks option length and alignment. Integration exercises open and export. Existing offline stress and chaos checks cover damaged final sections and restored inputs.
 
 Four malformed legacy cases in both byte orders produced an index before validation. The reader now bounds each packet option against the space after the aligned payload and before the trailing length. The tests cover both packet types, padded and exact-fit values, overlong options and nonempty terminators. All valid selections reopened with the original frame bytes. Race-enabled offline tests, the compiled PTY, 10,000-frame load, 10,000-section stress and recovery, all 18 selected mutations and make check passed (96.5% aggregate).
+
+### Section and interface option boundaries
+
+- [x] Check whether a malformed metadata block at EOF publishes an incomplete index.
+- [x] Verify the decoder rejects comments overlapping the final block trailer.
+- [x] Exercise both byte orders, valid padded values, negative tail cases, unit boundaries, real exports, stress, load, recovery, mutation and make check.
+
+Keep the existing section and interface fixtures. Compare identical files with only the declared comment length changed and use the existing chaos recovery harness for tail damage.
+
+At e3f6642 the existing decoder rejected all four damaged tails. Valid padded comments passed before and after remediation, including selection export and reopen. No reader change was necessary. A temporary Go overlay that treated every packet read error as clean EOF failed all four cases. Gremlins selected no production mutants for the test-only change. The race suite including 10,000-frame load, 10,000-section recovery, compiled terminal tests and make check passed (96.5% aggregate).

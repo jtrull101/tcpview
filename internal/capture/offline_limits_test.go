@@ -238,3 +238,68 @@ func TestOfflineOptionAlignment(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineMetadataOptions checks final section and interface comments against their own trailer.
+func TestOfflineMetadataOptions(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, tc := range []struct {
+			name         string
+			offset, size int
+		}{
+			{"section", 0, 28},
+			{"interface", 28, 20},
+		} {
+			t.Run(fmt.Sprintf("%v/%s", order, tc.name), func(t *testing.T) {
+				t.Parallel()
+				const comment, optionSize = 1, 8
+				path := filepath.Join(t.TempDir(), "metadata.pcapng")
+				prefix := limitSection(order, enhancedBlock, 4, false)
+				block := bytes.Clone(prefix[tc.offset : tc.offset+tc.size-trailerSize])
+				size := uint32(tc.size + optionSize)
+				order.PutUint32(block[4:], size)
+				block = order.AppendUint16(block, comment)
+				write := func(length uint16) func() {
+					return func() {
+						tail := order.AppendUint16(block, length)
+						tail = append(tail, 'a', 'b', 'c', 0)
+						tail = order.AppendUint32(tail, size)
+						if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				restore := write(3)
+				restore()
+				check := func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					if file.Len() != 1 {
+						t.Fatalf("expected one packet, got %d", file.Len())
+					}
+					checkOfflineExport(t, file, []int{0})
+				}
+				check(t)
+				run := chaos.Builder{Name: "comment includes trailer", Faults: []chaos.Fault{{
+					Inject: write(8), Remediate: restore,
+				}}, During: []func(*testing.T){func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if file != nil {
+						file.Close()
+						t.Fatal("published an index despite an overlong metadata option")
+					}
+					if err == nil {
+						t.Fatal("missing option error")
+					}
+				}}, After: []func(*testing.T){check}}.Build()
+				run(t)
+			})
+		}
+	}
+}
