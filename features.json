@@ -197,6 +197,7 @@
     "tests": [
       "main_test.go",
       "internal/capture/offline_test.go",
+      "internal/capture/offline_limits_test.go",
       "internal/capture/offline_reference_unix_test.go",
       "internal/export/pcapng_test.go",
       "internal/ui/offline_test.go",
@@ -205,7 +206,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "PCAP snapshot lengths verified through PCAPNG export with libpcap. Nonzero limits enforced. Recovery and mutation passed."
+    "notes": "PCAP and PCAPNG snapshot limits enforced. Simple packet alignment, section recovery and round trips passed."
   },
   {
     "id": "offline-dashboard",

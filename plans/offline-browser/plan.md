@@ -51,3 +51,13 @@ Before the fix, the table showed midnight, detail showed year 1 and backward nav
 - [x] Verify unit boundaries, real file round trips, positive truncation, negative size violations, maximum snapshot length stress, source interruption, repeated reads and assignment mutations.
 
 Before the change each declared length reopened as zero. The reader now retains the original header while capping decoder input at 16 MiB. Some legacy writers exceed a nonzero advertised snapshot length. Those files now fail validation to prevent exporting an inconsistent interface. Zero remains unspecified. Exact, truncated, maximum and out-of-bounds cases passed. Independent libpcap confirmed exported lengths. A truncated 10,000-record source left no partial export, then reopened and verified all frames within the ten-second budget after restoration. Race checks, make check (96.3%), the clamping overlay and five Gremlins mutants passed.
+
+## PCAPNG capture limits
+
+- [x] Reproduce oversized enhanced and legacy records and excess simple packet data.
+- [x] Validate the capture length against the selected interface before publishing a record. Permit zero (no limit) and only alignment padding on simple packets.
+- [x] Verify unit boundaries, both byte orders, interface and section scoping, export round trips, invalid inputs, stress, source disruption, load, mutation and make check.
+
+Before validation, six malformed second sections in both byte orders were accepted. Both enhanced and legacy packet blocks now use the decoded interface limit. Simple packets allow at most three padding bytes. A declared limit of zero remains unrestricted by the interface, with the existing decoder size cap intact.
+
+Valid mixed sections exported and reopened. A 10,000-section fixture was read before and after restoring a damaged final packet. Each complete pass met the ten-second budget. During damage the reader rejected the entire index. The race-enabled capture and UI tests, compiled terminal workflow, all nine Gremlins mutations and make check passed (96.4% aggregate).

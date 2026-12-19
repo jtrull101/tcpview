@@ -118,11 +118,6 @@ func (o *Offline) scan() error {
 		if err != nil {
 			return err
 		}
-		// pcapgo tolerates legacy writers that exceed the declared limit.
-		// Reject those records before propagating a contradictory PCAPNG interface.
-		if iface.SnapLength != 0 && int64(len(data)) > int64(iface.SnapLength) {
-			return errors.New("captured frame exceeds declared snapshot length")
-		}
 		offset += packetHeader
 		if err := o.add(data, ci, iface, offset, 0, 0); err != nil {
 			return err
@@ -136,6 +131,10 @@ func (o *Offline) scan() error {
 func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset, interfaceOffset, sectionOffset int64) error {
 	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
 		return errors.New("invalid captured frame length")
+	}
+	// Keep both formats consistent with the interface that will be exported.
+	if iface.SnapLength != 0 && int64(len(data)) > int64(iface.SnapLength) {
+		return errors.New("captured frame exceeds declared snapshot length")
 	}
 	raw := gopacket.NewPacket(data, iface.LinkType, gopacket.NoCopy)
 	raw.Metadata().CaptureInfo = ci
@@ -278,6 +277,11 @@ func (b *ngBlocks) frameOffset(captured int) (int64, error) {
 	switch b.order.Uint32(b.block) {
 	case simpleBlock:
 		prefix = blockHeader
+		// Simple packets have no options. Only word alignment can follow the payload.
+		const maxPadding = 3
+		if len(b.block)-trailerSize-prefix-captured > maxPadding {
+			return 0, errors.New("excess simple packet data")
+		}
 	case enhancedBlock, legacyBlock:
 	default:
 		return 0, errors.New("unexpected pcapng packet block")
