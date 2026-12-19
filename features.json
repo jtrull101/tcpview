@@ -407,6 +407,7 @@
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "make performance-terminal",
+      "make performance-retention",
       "make test-detail",
       "make benchmark",
       "make benchmark-encoder",
@@ -420,7 +421,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Terminal trials require all archive acknowledgments. Unix lock release verified with duplicate descriptors. HDD throughput still below target."
+    "notes": "Portable and terminal benchmarks require all archive acknowledgments. Native Windows and macOS and sustained HDD performance remain open."
   },
   {
     "id": "windows-archive-scan",

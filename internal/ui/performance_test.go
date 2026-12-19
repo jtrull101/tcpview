@@ -193,19 +193,19 @@ func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
 	m.EnableArchive(writer, session.Reader(dir))
 	archive := m.archive
 	var slowest time.Duration
-	var committed int
+	var submitted int
 	m.pipeline = capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
 		started := time.Now()
 		failed, err := archive.WriteBatch(batch)
 		elapsed := time.Since(started)
-		committed += len(batch)
+		submitted += len(batch)
 		slowest = max(slowest, elapsed)
 		if elapsed > renderInterval/4 {
 			entries, readErr := os.ReadDir(dir)
 			if readErr != nil {
 				t.Error(readErr)
 			}
-			t.Logf("slow batch at %d frames: %v, %d segments", committed, elapsed, len(entries))
+			t.Logf("slow batch at %d frames: %v, %d segments", submitted, elapsed, len(entries))
 		}
 		return failed, err
 	})
@@ -230,8 +230,8 @@ func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
 		}
 	}
 	<-done
-	if m.ring.Len() != ringCapacity || committed+ringCapacity != count {
-		t.Errorf("expected %d frames, got %d submitted to storage and %d resident", count, committed, m.ring.Len())
+	if m.ring.Len() != ringCapacity || submitted+ringCapacity != count {
+		t.Errorf("expected %d frames, got %d submitted to storage and %d resident", count, submitted, m.ring.Len())
 	}
 	if err := m.resetRing(); err != nil {
 		t.Fatal(err)
@@ -240,11 +240,12 @@ func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
 		t.Fatal(err)
 	}
 	elapsed := time.Since(start)
+	checkAcknowledged(t, writer, elapsed)
 	if err := <-decodeErr; err != nil {
 		t.Fatal(err)
 	}
 	stats := m.pipeline.Progress()
-	t.Logf("slowest batch %v, %d committed", slowest, committed)
+	t.Logf("slowest batch %v, %d submitted", slowest, submitted)
 	slices.Sort(responses[:])
 	p95 := responses[(refreshes*95-1)/100]
 	t.Logf("%d TCP frames, %d bytes/frame, %.0f frames/s including drain, p95 %v, elapsed %v, %+v", count, len(raw), float64(count)/elapsed.Seconds(), p95, elapsed, stats)
@@ -253,6 +254,16 @@ func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
 	}
 	if opts.MaxTotalBytes != 0 {
 		checkRetainedTCP(t, writer, session.Reader(dir), start, raw)
+	}
+}
+
+// checkAcknowledged counts the entire workload, including batches evicted before readback.
+func checkAcknowledged(t *testing.T, writer *store.Archive, elapsed time.Duration) {
+	t.Helper()
+	acknowledged := writer.Acknowledged()
+	t.Logf("archive acknowledged %d records, %.0f records/s including shutdown", acknowledged, float64(acknowledged)/elapsed.Seconds())
+	if acknowledged != uint64(workloadFrames) {
+		t.Errorf("archive count mismatch: got %d want %d", acknowledged, workloadFrames)
 	}
 }
 

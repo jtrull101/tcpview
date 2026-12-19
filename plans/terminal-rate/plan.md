@@ -318,3 +318,18 @@ A duplicate descriptor reproduced retention failure after both rotation and writ
 - [ ] Reach lossless sustained HDD archive throughput. Load coverage remains incomplete.
 
 With both changes, the HDD acknowledged 1,680,577 history records (29,359/s), 4,479,174 JSONL (72,923/s) and 1,352,282 binary (23,638/s). Each acknowledgment count plus queue drops equalled six million. No writes failed or remained pending. All three workloads failed lossless acceptance and JSONL input including shutdown also fell below target. Worst PTY p95 stayed below 17.10 ms. Host I/O pressure varied substantially between trials. These results do not isolate the lock change's performance impact.
+
+### Portable archive acknowledgment gate
+
+- [x] Inject an omitted early batch outside the retained suffix and verify the portable benchmark rejects it.
+- [x] Distinguish submitted from acknowledged records across portable TCP targets and verify the full count after ring drain.
+- [x] Exercise loss and recovery tests, stress, positive Linux load, the injected mutation, tagged lint, Windows cross-compilation and make check.
+- [ ] Verify native Windows and macOS runs.
+
+Keep existing retained payload and sequence checks. Use the shared writer tests for unit, failure and chaos coverage. Native Windows and macOS execution needs CI.
+
+At f806c3f a temporary Go overlay acknowledged the first submission to the pipeline without calling the archive writer. The old portable test passed with 36 omitted frames. After sharing the terminal count check, the next injection failed with 999,963 acknowledgments for a million frames, matching the 37 omitted frames. Both retained suffixes were intact. First batch sizes depend on queue occupancy.
+
+On Linux, portable retention acknowledged one million frames at 104,997 records/s with 5.41 ms model p95 and reopened sequences 974,078 through 999,999. The binary, JSONL and PTY targets acknowledged a million records each at 104,871, 104,954 and 104,850 records/s respectively. Portable retention used the system temporary filesystem (tmpfs). The other three used the workspace HDD. These short tests do not establish sustained lossless performance.
+
+Tagged lint and make check passed (96.6% aggregate). Gremlins selected no production mutants for the test-only change. The Windows amd64 performance suite cross-compiled. The Darwin arm64 build without cgo failed on missing libpcap types. Native macOS CI installs libpcap and uses cgo. Native platform runs remain unverified.
