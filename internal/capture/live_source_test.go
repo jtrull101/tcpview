@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gopacket/gopacket"
@@ -351,4 +352,25 @@ func TestDropSampling(t *testing.T) {
 	if calls != 3 {
 		t.Fatalf("got %d samples, want 3", calls)
 	}
+}
+
+// TestLiveSaturatedShutdown requires the producer to exit even when neither queue drains.
+func TestLiveSaturatedShutdown(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const burst = 4096
+		frame := ethTCPFrame(t)
+		src := &fakePacketDataSource{packets: make([][]byte, burst)}
+		for i := range src.packets {
+			src.packets[i] = frame
+		}
+		live := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
+		synctest.Wait()
+		if len(live.packets) != cap(live.packets) || src.idx == burst {
+			t.Fatal("expected backpressure before end of input")
+		}
+		if err := live.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

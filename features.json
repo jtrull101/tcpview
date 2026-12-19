@@ -51,7 +51,7 @@
       "make mutation",
       "make check"
     ],
-    "notes": "Preserve directory refresh and append behavior."
+    "notes": "Await native CI for ee8060e."
   },
   {
     "id": "capture-lifecycle",
@@ -173,6 +173,18 @@
       "make mutation"
     ],
     "notes": "Three isolated Linux runs passed with zero gaps, at least 102,496 frames per second and worst p95 below 19 ms."
+  },
+  {
+    "id": "live-shutdown",
+    "title": "Release the producer when capture queues fill",
+    "status": "blocked",
+    "plan": "plans/live-shutdown/plan.md",
+    "tests": [
+      "internal/capture/live_source_test.go::TestLiveSaturatedShutdown",
+      "make mutation",
+      "make check"
+    ],
+    "notes": "Verify both stages exit without a consumer."
   },
   {
     "id": "loopback-capture",

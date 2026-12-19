@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -143,7 +144,10 @@ func (l *Live) loop(src gopacket.PacketDataSource, linkType layers.LinkType) {
 	defer close(l.errs)
 
 	packetSrc := gopacket.NewPacketSource(src, linkType)
-	pkts := packetSrc.Packets()
+	// A saturated producer cannot observe handle closure while blocked on send.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pkts := packetSrc.PacketsCtx(ctx)
 	for {
 		select {
 		case <-l.done:
