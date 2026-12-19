@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"net"
 	"strings"
 )
 
@@ -43,11 +44,13 @@ func encodeBinary(dst []byte, p Packet) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	src, err := p.SrcIP.MarshalBinary()
+	// Zoned addresses may grow beyond these stack buffers.
+	var srcBuf, dstBuf [net.IPv6len]byte
+	src, err := p.SrcIP.AppendBinary(srcBuf[:0])
 	if err != nil {
 		return nil, err
 	}
-	dest, err := p.DstIP.MarshalBinary()
+	dest, err := p.DstIP.AppendBinary(dstBuf[:0])
 	if err != nil {
 		return nil, err
 	}

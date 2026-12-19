@@ -101,6 +101,7 @@ type Archive struct {
 	scratch     []byte
 	line        bytes.Buffer
 	encoder     *json.Encoder
+	jsonInput   Packet
 }
 
 // NewArchive prepares (and creates, if needed) the archive directory. No
@@ -186,7 +187,12 @@ func (a *Archive) encode(p Packet) ([]byte, error) {
 		return record, err
 	}
 	a.line.Reset()
-	if err := a.encoder.Encode(&p); err != nil {
+	// Encode takes an interface. Keep its address stable under the writer
+	// lock so a packet copy does not escape on every call.
+	a.jsonInput = p
+	err := a.encoder.Encode(&a.jsonInput)
+	a.jsonInput = Packet{}
+	if err != nil {
 		return nil, err
 	}
 	return a.line.Bytes(), nil

@@ -408,6 +408,7 @@
       "make performance-terminal",
       "make test-detail",
       "make benchmark",
+      "make benchmark-encoder",
       "make test-pipeline",
       "make performance-detail",
       "make performance-detail-binary",
@@ -415,7 +416,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Compiler isolation verified. Sustained JSONL backlog exceeded 245,000 frames including drops. Keep the approved queue bounds."
+    "notes": "IPv4 encoder benchmarks reached zero allocations. Sustained binary passed this run. JSONL still lost archive records."
   },
   {
     "id": "windows-archive-scan",

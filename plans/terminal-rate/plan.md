@@ -149,3 +149,17 @@ All 13 make expansions initially failed the directory test. Applying TMPDIR thro
 A temporary Go overlay sampled queue counters every 10,000 input frames. One instrumented set passed all three six-million-frame trials with worst p95 18.49 ms and peak sampled pending counts of 340 (history), 8,140 (JSONL) and 1,601 (binary). Uninstrumented history then dropped 341,675 and missed query 18, JSONL dropped 662,176 and binary dropped none. All exceeded 104,000 input frames/s with p95 below 18 ms.
 
 Two further instrumented JSONL trials dropped 197,291 and 220,434 frames. Each loss episode reached 50,128 pending frames including the in-flight batch and 53,436,448 raw bytes, below the 64 MiB limit. The pending count stayed above 4,096 for roughly 10.1 and 14.6 seconds, respectively, through the last sample in the first run. Pending plus cumulative drops reached 245,746 and 266,502 in the affected intervals. A 200,000 frame queue would still overflow at those observed service rates. Keep the current bounds and investigate sustained write throughput.
+
+### Remove per-record encoder allocations
+
+- [x] Confirm the JSON encoder argument escapes to the heap and measure the 50,000-frame archive benchmark.
+- [x] Reuse an input slot under the writer lock and release references on both success and failure.
+- [ ] Verify byte compatibility, ownership, invalid timestamps, rotation, injected I/O faults, queue stress, throughput, mutation and standard checks.
+
+CPU profiling attributed 28.5% of sampled time to encoding. Go escape analysis moved the packet argument of encode to the heap. Before changes BenchmarkPipelineArchive reported 69,894 allocations and 31,082,136 bytes per batch at 212,211 frames/s.
+
+The isolated 1 KiB IPv4 encoder benchmark went from one allocation and 192 bytes for JSONL and three allocations and 200 bytes for binary to zero in both cases. Scoped IPv6 addresses can grow beyond the stack buffers. BenchmarkPipelineArchive measured 25,341 allocations and 22,175,440 bytes at 274,957 frames/s after the change. These are individual observations and do not establish a sustained speedup.
+
+JSONL byte comparisons, encoder recovery after invalid timestamps, binary IPv4, IPv6, scoped and mapped address checks, metadata rotation, pipeline stress, storage faults and stall tests passed. One Gremlins mutation and four targeted assignment mutations were killed. Make check passed at 96.3% aggregate coverage.
+
+Six-million-frame runs reached 104,714 frames/s for binary history and 104,884 for binary inspection, both lossless. JSONL reached 104,164 input frames/s but dropped 591,873 archive records. All p95 values were under 18 ms. Keep load acceptance open.
