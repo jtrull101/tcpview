@@ -130,6 +130,10 @@ test-shutdown: ## Verify final archive flush, partial failures and packet orderi
 test-pipeline: ## Exercise archive backpressure, rewind ordering and memory bounds
 	go test -race -count=1 ./internal/capture -run 'Pipeline|Pending|CumulativeBatch'
 
+.PHONY: benchmark-retention
+benchmark-retention: ## Measure sorted archive enumeration under ordinary and large retention sets
+	go test -count=1 ./internal/store -run "^TestRetentionDirectory$$" -bench "^BenchmarkRetentionDirectory$$" -benchmem
+
 .PHONY: benchmark-encoder
 benchmark-encoder: ## Measure per-record encoding time and allocations without file I/O
 	go test -count=1 ./internal/store -run "^TestArchiveEncoder$$" -bench "^BenchmarkArchiveEncoder$$" -benchmem

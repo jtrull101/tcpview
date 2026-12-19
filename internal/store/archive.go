@@ -311,18 +311,29 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
+	return inspectArchiveEntries(dir, entries)
+}
+
+// inspectArchiveEntries preserves ReadDir order while checking each candidate's current metadata.
+func inspectArchiveEntries(dir string, entries []os.DirEntry) ([]archiveFileInfo, error) {
 	out := make([]archiveFileInfo, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), archivePrefix) || (!strings.HasSuffix(e.Name(), archiveSuffix) && !strings.HasSuffix(e.Name(), binarySuffix)) {
+		if !strings.HasPrefix(e.Name(), archivePrefix) || (!strings.HasSuffix(e.Name(), archiveSuffix) && !strings.HasSuffix(e.Name(), binarySuffix)) {
 			continue
 		}
-		info, err := os.Lstat(filepath.Join(dir, e.Name()))
+		path := filepath.Join(dir, e.Name())
+		info, err := os.Lstat(path)
 		if err != nil {
-			continue // file vanished between ReadDir and Lstat - fine to skip
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // A concurrent writer evicted the segment after ReadDir.
+			}
+			return nil, fmt.Errorf("store: inspect archive segment: %w", err)
 		}
-		out = append(out, archiveFileInfo{path: filepath.Join(dir, e.Name()), name: e.Name(), size: info.Size(), info: info})
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		out = append(out, archiveFileInfo{path: path, name: e.Name(), size: info.Size(), info: info})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, nil
 }
 

@@ -173,3 +173,15 @@ Six-million-frame runs reached 104,714 frames/s for binary history and 104,884 f
 The original binary inspection trial accepted an altered first payload byte on the final datagram at 104,119 frames/s with zero reported loss. The same injection now fails at sequence 999,999. The reader uses a fresh directory snapshot after measured shutdown and checks a contiguous suffix in 100 ms windows. It checks the full 1 KiB fixture payload, excluding link and transport headers. Disk size and rotation checks cover both formats.
 
 One-million-frame JSONL detail, binary detail and history trials verified 610,900, 863,240 and 107,615 retained datagrams. The six-million-frame binary detail trial passed at 104,893 frames/s with worst p95 16.43 ms and verified 857,824 retained datagrams. Sustained history lost 97,993 records and JSONL lost 629,803. Both failed before readback. Unit boundaries, equal timestamps, damaged data, missing or duplicate frames, injected corruption and recovery, tagged lint, three targeted mutations and make check passed (96.3%). Gremlins generated no production mutants for these test changes.
+
+### Retention directory scans
+
+- [x] Measure directory scans with 32 and 1,024 entries and reproduce nonregular entries in retention.
+- [x] Reuse each path and the filename ordering supplied by ReadDir. Only include regular files at metadata inspection.
+- [ ] Verify ordering, real retention, nonregular names, large directories, competing sessions, storage interruptions, throughput, mutations and make check.
+
+The old scan included both a FIFO and a symlink. Replacing a listed directory with a file yielded an empty result without an error. The revised scan handles files missing after enumeration, reports other metadata errors and checks the file type at inspection time. This does not guard against a subsequent replacement after inspection. Directory moves, replacements and restoration passed in the chaos harness.
+
+The 32-file scan dropped from 208 to 173 allocations. The 1,024-file scan dropped from 6,166 to 5,139. Individual timings varied. Two paired 32-file measurements took 83.6 and 109.1 microseconds before, 66.7 and 81.0 after. Competing writer, rotation, storage fault, mixed-format order and race checks passed. Two Gremlins mutants and three injected changes to link handling, type filtering and error propagation were caught. Make check passed at 96.4%.
+
+Six-million-frame history and JSONL inspection trials reached 104,724 and 104,791 input frames/s but dropped 16,573 and 1,610,270 records. Binary inspection reached 104,875 frames/s with no drops and verified 857,824 retained records. Worst p95 across these trials was 19.76 ms. Load acceptance remains open.

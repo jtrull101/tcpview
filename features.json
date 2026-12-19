@@ -410,6 +410,7 @@
       "make test-detail",
       "make benchmark",
       "make benchmark-encoder",
+      "make benchmark-retention",
       "make test-pipeline",
       "make performance-detail",
       "make performance-detail-binary",
@@ -418,7 +419,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Readback verifies every retained UDP payload after live trials. Sustained history and JSONL loss remain open."
+    "notes": "Retention scans reject special files and report metadata errors. Sustained history and JSONL loss remain open."
   },
   {
     "id": "windows-archive-scan",
