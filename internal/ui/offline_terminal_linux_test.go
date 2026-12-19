@@ -1,0 +1,107 @@
+//go:build integration
+
+package ui
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
+func TestOfflineTerminal(t *testing.T) {
+	t.Parallel()
+	binary := filepath.Join(t.TempDir(), "tcpview")
+	if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../..").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, path, query, total, matches string }{
+		{"PCAP", "pcap/test_ethernet.pcap", "proto=tcp dport=80", "10", "5"},
+		{"PCAPNG big endian", "pcapgo/tests/be/test001.pcapng", "proto=udp dport=67", "4", "2"},
+		{"PCAPNG little endian", "pcapgo/tests/le/test001.pcapng", "proto=udp dport=67", "4", "2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			original, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "saved traffic")
+			if err := os.WriteFile(path, original, 0400); err != nil {
+				t.Fatal(err)
+			}
+			driveOfflineTerminal(t, binary, path, tc.query, tc.total, tc.matches)
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(after, original) {
+				t.Fatalf("input changed or unavailable: %v", err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+				t.Fatalf("unexpected files %v: %v", files, err)
+			}
+		})
+	}
+}
+
+// driveOfflineTerminal waits for each screen update before issuing the next key sequence.
+func driveOfflineTerminal(t *testing.T, binary, path, query, total, matches string) {
+	t.Helper()
+	dir := filepath.Dir(path)
+	controller, terminal := terminalPair(t)
+	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	defer cancel()
+	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, binary, "-read", path, "-archive-dir", filepath.Join(dir, "archive"))
+	cmd.Dir = dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if t.Failed() {
+			cancel()
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("browser exit: %v", err)
+		}
+	}()
+	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
+	for _, step := range []struct{ keys, marker string }{
+		{"", "1 of " + total + " matches"},
+		{"/", "enter apply"},
+		{query + "\r", "1 of " + matches + " matches"},
+		{"j", "2 of " + matches + " matches"},
+		{"\r", "tcpview - packet detail"},
+		{"q", "2 of " + matches + " matches"},
+		{"d", "Selection dashboard • " + matches + " frames"},
+		{"q", "2 of " + matches + " matches"},
+		{"/", "enter apply"},
+		{"\x15dport=65534\r", "0 of 0 matches"},
+	} {
+		if step.keys != "" {
+			if _, err := controller.WriteString(step.keys); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := awaitTerminalFrame(reader, step.marker); err != nil {
+			t.Fatalf("waiting for %q: %v", step.marker, err)
+		}
+	}
+	if _, err := controller.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+
+}

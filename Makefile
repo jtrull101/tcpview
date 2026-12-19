@@ -177,6 +177,11 @@ performance-history: ## Verify live loopback throughput and PTY latency during h
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }
 	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
 
+.PHONY: test-offline-terminal
+test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
+	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }
+	go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$'
+
 .PHONY: test-summary
 test-summary: ## Verify headless reports including native executable exit codes
 	go test -count=1 -run '^TestSummary' .

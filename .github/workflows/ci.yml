@@ -62,6 +62,9 @@ jobs:
       - name: Repository checks including architecture, race and coverage
         run: make check
 
+      - name: Browse read-only captures in a terminal
+        run: make test-offline-terminal
+
       - name: Verify TCP retention under load
         run: make performance-retention
 

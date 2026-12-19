@@ -23,3 +23,13 @@ Preserve file order and original lengths. Use bounded rendered pages and streame
 | Mutation | Changed Go code from b81859c | Passed (122 of 122) |
 
 Seek uses a forward/backward choice because no other direction is valid. Pages allocate exactly the number of matching records being displayed. The direct export tests raised package coverage from 79.2% to 93.1%.
+
+## Compiled terminal workflow
+
+- [x] Launch the executable in a Linux PTY with read-only PCAP and PCAPNG fixtures.
+- [x] Type a filter, inspect detail and dashboard, exercise empty matches and quit. Compare input bytes and check for unintended files.
+- [x] Add the workflow to Linux CI and run make check locally.
+
+Integration and positive coverage use real terminal frames. Negative coverage includes empty selections. Existing browser unit, stress, chaos and load suites cover indexing and file failures. No production mutation applies to this integration test.
+
+On Linux the compiled CLI rendered five of ten TCP frames and two of four UDP frames in each PCAPNG byte order. Navigation, packet detail, dashboard, zero matches, keyboard exit and unchanged input bytes passed. The temporary directories contained only the original captures. The harness passed five repetitions under the race detector, tagged lint and make check. Hosted execution is pending.
