@@ -406,6 +406,8 @@
     "tests": [
       "make performance-terminal",
       "make test-detail",
+      "make benchmark",
+      "make test-pipeline",
       "make performance-detail",
       "make performance-detail-binary",
       "make check",

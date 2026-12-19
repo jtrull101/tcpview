@@ -65,3 +65,22 @@ The inspection benchmark schedules Enter after the first table refresh. It measu
 | Synthetic TCP help | 103434 | 17.09 | 17.01 | 0 |
 
 The failed run reported no failed writes. Shutdown surfaced the archive loss before the latency report. The harness now prints the report before failing. Linux full I/O pressure averaged 33.58% over ten seconds shortly after the failure. Similar host pressure also occurred around successful trials, so causation remains unproven. Keep the approved buffer limits and all failures visible.
+
+## Pending archive storage
+
+- [x] Measure the existing queue and reproduce pending metadata growth beyond the frame budget.
+- [x] Share one fixed packet buffer between the archive writer and pending rewind reads. Keep the 50,000-slot channel, 128-frame in-flight maximum and 64 MiB raw byte limit.
+- [x] Check wraparound, oldest-first reads, rejected frames, failure recovery and race safety. Compare benchmark allocations and run the inspection load and mutation gates.
+
+Unit and integration verify ordering across the buffer boundary with a disk reader. Negative, stress and chaos scenarios hold a writer and inject failures at capacity. Load compares the synthetic queue benchmark and real PTY. Mutation targets the capture pipeline. A lower allocation cost does not establish the cause of the previous loss.
+
+At 6f64917 the growing pending slice reached 60,994 slots at queue capacity in addition to the buffered packet channel. One fixed array now holds 50,128 packets. The single producer sends slot addresses and the writer clears slots after commit. The no-archive path allocates no pending slots. The race suite verified ordering through wraparound, the exact capacity, byte limits and injected failures. All 15 generated mutants were killed.
+
+| Benchmark | Before | Fixed pending storage |
+| --- | ---: | ---: |
+| Half backlog, bytes allocated per 128 frames | 138912 | 24576 |
+| Half backlog, ns per 128 frames | 77624 | 33907 |
+| 50000 frames archived, bytes allocated | 87107510 | 41047602 |
+| Archive frames/s | 238216 | 261352 |
+
+Three JSONL inspection trials sustained 92,511, 89,912 and 102,366 frames/s including shutdown. All received one million frames. The first took 10.81 seconds despite no losses and the second dropped 34,551 archive evictions. Worst inspection p95 stayed below 17 ms. Binary inspection and history sustained 102,702 and 102,722 frames/s with zero drops. The portable binary retention test reached 104,451 frames/s. Allocation improvements alone did not fix storage pressure. Load coverage remains incomplete.

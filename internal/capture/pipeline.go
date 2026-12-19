@@ -11,6 +11,9 @@ import (
 // ArchiveQueueCapacity provides up to 500 ms of buffering at 100,000 frames/s.
 const ArchiveQueueCapacity = 50_000
 
+// maxBatch bounds the additional slots owned by the single archive writer.
+const maxBatch = 128
+
 // pendingPayloadLimit includes in-flight batches as well as queued frame buffers.
 const pendingPayloadLimit = 64 << 20
 
@@ -29,7 +32,8 @@ type Pipeline struct {
 	write        func([]store.Packet) (uint64, error)
 	mu           sync.Mutex
 	progress     Progress
-	queue        chan store.Packet
+	queue        chan *store.Packet
+	head         int
 	pending      []store.Packet
 	pendingBytes int
 	commit       sync.Mutex
@@ -38,10 +42,13 @@ type Pipeline struct {
 // NewPipeline associates a ring with an optional archive writer for one capture.
 func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *Pipeline {
 	capacity := ArchiveQueueCapacity
+	var pending []store.Packet
 	if write == nil {
 		capacity = 0
+	} else {
+		pending = make([]store.Packet, ArchiveQueueCapacity+maxBatch)
 	}
-	return &Pipeline{inputDone: make(chan struct{}), ring: ring, write: write, queue: make(chan store.Packet, capacity)}
+	return &Pipeline{inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
 }
 
 // Run drains one source exactly once, including outstanding writes before returning.
@@ -50,15 +57,14 @@ func (p *Pipeline) Run(packets <-chan store.Packet) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			const maxBatch = 128
 			batch := make([]store.Packet, maxBatch)
 			for frame := range p.queue {
-				batch[0] = frame
+				batch[0] = *frame
 				// Drain only frames already queued. A quiet stream never waits for a full batch.
 				n := 1 + min(len(p.queue), maxBatch-1)
 				tail := batch[1:n]
 				for i := range tail {
-					tail[i] = <-p.queue
+					tail[i] = *<-p.queue
 				}
 				p.persist(batch[:n])
 				clear(batch[:n])
@@ -73,6 +79,11 @@ func (p *Pipeline) Run(packets <-chan store.Packet) {
 	})
 }
 
+// pendingAt addresses a slot relative to the oldest uncommitted frame under mu.
+func (p *Pipeline) pendingAt(offset int) *store.Packet {
+	return &p.pending[(p.head+offset)%len(p.pending)]
+}
+
 // accept never waits on disk. Rejected evictions leave the newest live view intact.
 func (p *Pipeline) accept(frame store.Packet) {
 	p.mu.Lock()
@@ -83,17 +94,16 @@ func (p *Pipeline) accept(frame store.Packet) {
 		return
 	}
 	for _, old := range evicted {
-		if cap(old.Raw) > pendingPayloadLimit-p.pendingBytes {
+		// Only this producer can fill the queue. The reader can only free space.
+		if len(p.queue) == cap(p.queue) || cap(old.Raw) > pendingPayloadLimit-p.pendingBytes {
 			p.progress.Dropped++
 			continue
 		}
-		select {
-		case p.queue <- old:
-			p.pending = append(p.pending, old)
-			p.pendingBytes += cap(old.Raw)
-		default:
-			p.progress.Dropped++
-		}
+		slot := p.pendingAt(p.progress.Pending)
+		*slot = old
+		p.progress.Pending++
+		p.pendingBytes += cap(old.Raw)
+		p.queue <- slot
 	}
 }
 
@@ -106,9 +116,10 @@ func (p *Pipeline) persist(batch []store.Packet) {
 	defer p.mu.Unlock()
 	for _, frame := range batch {
 		p.pendingBytes -= cap(frame.Raw)
+		p.pending[p.head] = store.Packet{}
+		p.head = (p.head + 1) % len(p.pending)
 	}
-	clear(p.pending[:len(batch)])
-	p.pending = p.pending[len(batch):]
+	p.progress.Pending -= len(batch)
 	if err != nil {
 		p.progress.Failed += failed
 		p.progress.LastError = err
@@ -119,9 +130,7 @@ func (p *Pipeline) persist(batch []store.Packet) {
 func (p *Pipeline) Progress() Progress {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	stats := p.progress
-	stats.Pending = len(p.pending)
-	return stats
+	return p.progress
 }
 
 // Loss reports missing archive frames after a drain, preserving the latest storage error.
@@ -139,7 +148,8 @@ func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]st
 	live := p.ring.Range(from, to)
 	// Stable timestamp sorting preserves this order when frames share a timestamp.
 	var queued []store.Packet
-	for _, frame := range p.pending {
+	for i := range p.progress.Pending {
+		frame := *p.pendingAt(i)
 		if !frame.Time.Before(from) && !frame.Time.After(to) {
 			queued = append(queued, frame)
 		}

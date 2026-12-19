@@ -16,6 +16,18 @@ func pipelineFrame(index int) store.Packet {
 	return store.Packet{Time: time.Unix(int64(index), 0), Length: index, Iface: "eth0"}
 }
 
+// queuedFrame requires immediate availability after synchronous acceptance with no concurrent reader.
+func queuedFrame(t *testing.T, p *Pipeline) store.Packet {
+	t.Helper()
+	select {
+	case slot := <-p.queue:
+		return *slot
+	default:
+		t.Fatalf("missing queued frame after synchronous acceptance: %+v", p.Progress())
+		return store.Packet{}
+	}
+}
+
 // TestPipelineBackpressure holds the first write until every overflow frame has reached the ring.
 func TestPipelineBackpressure(t *testing.T) {
 	t.Parallel()
@@ -114,7 +126,7 @@ func TestPipelineWindow(t *testing.T) {
 	if p.Progress().Pending != 5 {
 		t.Fatal("pending count")
 	}
-	p.persist([]store.Packet{<-p.queue})
+	p.persist([]store.Packet{queuedFrame(t, p)})
 	for _, tc := range []struct {
 		lo, hi int
 		want   []int
@@ -219,7 +231,7 @@ func TestCumulativeBatchFailures(t *testing.T) {
 		}
 		batch := make([]store.Packet, size)
 		for i := range batch {
-			batch[i] = <-p.queue
+			batch[i] = queuedFrame(t, p)
 		}
 		p.persist(batch)
 	}
@@ -239,7 +251,7 @@ func TestPendingPayloadBudget(t *testing.T) {
 	if stats := p.Progress(); stats.Pending != 2 || stats.Dropped != 1 || p.pendingBytes != budget {
 		t.Fatalf("byte boundary: %+v", stats)
 	}
-	p.persist([]store.Packet{<-p.queue, <-p.queue})
+	p.persist([]store.Packet{queuedFrame(t, p), queuedFrame(t, p)})
 	p.accept(store.Packet{})
 	if stats := p.Progress(); stats.Pending != 1 || stats.Dropped != 1 || p.pendingBytes != 1 {
 		t.Fatalf("after drain: %+v", stats)
@@ -296,7 +308,7 @@ func TestPipelineWindowTies(t *testing.T) {
 						p.accept(frame)
 					}
 					for range tc.committed {
-						p.persist([]store.Packet{<-p.queue})
+						p.persist([]store.Packet{queuedFrame(t, p)})
 					}
 				},
 				Remediate: func() {
@@ -310,5 +322,91 @@ func TestPipelineWindowTies(t *testing.T) {
 			}.Build()
 			run(t)
 		})
+	}
+}
+
+// TestPendingStorageBound caps packet slots at the queue plus one writer batch.
+func TestPendingStorageBound(t *testing.T) {
+	t.Parallel()
+	const limit = ArchiveQueueCapacity + 128
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	for i := range ArchiveQueueCapacity + 1 {
+		p.accept(pipelineFrame(i))
+	}
+	if stats := p.Progress(); stats.Pending != ArchiveQueueCapacity || stats.Dropped != 0 {
+		t.Fatal(stats)
+	}
+	if cap(p.pending) > limit {
+		t.Fatalf("pending metadata allocated %d slots for a %d slot budget", cap(p.pending), limit)
+	}
+}
+
+// BenchmarkPipelineBacklog measures metadata allocations when the writer trails by half a queue.
+func BenchmarkPipelineBacklog(b *testing.B) {
+	const batchSize = 128
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	for i := range ArchiveQueueCapacity/2 + 1 {
+		p.accept(pipelineFrame(i))
+	}
+	if len(p.queue) != ArchiveQueueCapacity/2 {
+		b.Fatal(p.Progress())
+	}
+	batch := make([]store.Packet, batchSize)
+	frame := pipelineFrame(1)
+	b.ReportAllocs()
+	for b.Loop() {
+		for i := range batch {
+			batch[i] = *<-p.queue
+			p.accept(frame)
+		}
+		p.persist(batch)
+	}
+	if stats := p.Progress(); stats.Pending != ArchiveQueueCapacity/2 || stats.Dropped != 0 {
+		b.Fatal(stats)
+	}
+}
+
+// TestPendingWrap verifies a full queue cannot overwrite an in-flight batch at either boundary.
+func TestPendingWrap(t *testing.T) {
+	t.Parallel()
+	const batchSize = 128
+	const slots = ArchiveQueueCapacity + batchSize
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	if len(p.pending) != slots {
+		t.Fatalf("got %d slots want %d", len(p.pending), slots)
+	}
+	for i := range ArchiveQueueCapacity + 1 {
+		p.accept(pipelineFrame(i))
+	}
+	batch := make([]store.Packet, batchSize)
+	for round := range 3 {
+		for i := range batch {
+			batch[i] = queuedFrame(t, p)
+		}
+		for i := range batchSize {
+			p.accept(pipelineFrame(ArchiveQueueCapacity + 1 + round*batchSize + i))
+		}
+		first := round * batchSize
+		frames, err := p.Window(store.NewArchiveReader(t.TempDir()), pipelineFrame(first).Time, pipelineFrame(first+slots).Time)
+		if err != nil || len(frames) != slots+1 {
+			t.Fatalf("window %d: %v", len(frames), err)
+		}
+		for i, frame := range frames {
+			if frame.Length != first+i {
+				t.Fatalf("window %d got %d want %d", i, frame.Length, first+i)
+			}
+		}
+		p.persist(batch)
+	}
+	input := make(chan store.Packet)
+	close(input)
+	p.Run(input)
+	if stats := p.Progress(); stats.Pending != 0 || stats.Loss() != nil {
+		t.Fatal(stats)
+	}
+	for _, frame := range p.pending {
+		if !frame.Time.IsZero() {
+			t.Fatal("retained a committed frame")
+		}
 	}
 }
