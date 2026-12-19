@@ -206,7 +206,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "PCAP and PCAPNG snapshot limits enforced. Simple packet alignment, section recovery and round trips passed."
+    "notes": "Snapshot limits, alignment, recovery and round trips passed. Linux PTY checks detect transient fixture directory writes."
   },
   {
     "id": "offline-dashboard",

@@ -61,3 +61,13 @@ Before the change each declared length reopened as zero. The reader now retains 
 Before validation, six malformed second sections in both byte orders were accepted. Both enhanced and legacy packet blocks now use the decoded interface limit. Simple packets allow at most three padding bytes. A declared limit of zero remains unrestricted by the interface, with the existing decoder size cap intact.
 
 Valid mixed sections exported and reopened. A 10,000-section fixture was read before and after restoring a damaged final packet. Each complete pass met the ten-second budget. During damage the reader rejected the entire index. The race-enabled capture and UI tests, compiled terminal workflow, all nine Gremlins mutations and make check passed (96.4% aggregate).
+
+### Transient writes during interactive browsing
+
+- [x] Inject a temporary sibling file that disappears before the final directory check.
+- [x] Monitor the private fixture directory from before launch until exit for writes, metadata changes and entry changes.
+- [x] Verify all three compiled PTY cases, the injected fault, offline stress and recovery tests, mutation and make check.
+
+Integration and positive coverage use the compiled browser. The negative mutation creates and removes a sibling. Existing unit, stress, chaos and load cases cover the reader. This adds Linux test instrumentation only.
+
+A Go overlay created and removed a sibling copy before the keyboard workflow. The original test passed all three cases with the fault. With inotify active all three rejected the fault and passed without it. The watch covers the private fixture directory and its direct children only. Race-enabled offline tests, 10,000-frame load, classic and multi-interface recovery, integration lint and make check passed (96.4% aggregate). Gremlins selected no production mutants for this test-only change.

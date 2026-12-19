@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
@@ -41,6 +43,7 @@ func TestOfflineTerminal(t *testing.T) {
 			if err := os.WriteFile(path, original, 0400); err != nil {
 				t.Fatal(err)
 			}
+			watchReadOnlyDirectory(t, dir)
 			driveOfflineTerminal(t, binary, path, tc.query, tc.total, tc.matches)
 			after, err := os.ReadFile(path)
 			if err != nil || !bytes.Equal(after, original) {
@@ -104,4 +107,33 @@ func driveOfflineTerminal(t *testing.T, binary, path, query, total, matches stri
 		t.Fatal(err)
 	}
 
+}
+
+// watchReadOnlyDirectory detects transient writes that a final directory listing misses.
+func watchReadOnlyDirectory(t *testing.T, dir string) {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Close(fd); err != nil {
+			t.Error(err)
+		}
+	})
+	const mutations = unix.IN_MODIFY | unix.IN_ATTRIB | unix.IN_CLOSE_WRITE |
+		unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVE | unix.IN_DELETE_SELF | unix.IN_MOVE_SELF
+	if _, err := unix.InotifyAddWatch(fd, dir, mutations); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// The child has exited. Any queued event, including watch loss, fails the check.
+		var event [unix.SizeofInotifyEvent + unix.NAME_MAX + 1]byte
+		n, err := unix.Read(fd, event[:])
+		if err == nil {
+			t.Errorf("unexpected filesystem activity in %s: %x", dir, event[:n])
+		} else if err != unix.EAGAIN {
+			t.Error(err)
+		}
+	})
 }
