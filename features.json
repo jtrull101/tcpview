@@ -153,6 +153,7 @@
     "tests": [
       "make test-loopback",
       "make performance-loopback",
+      "make performance-default",
       "make performance-terminal",
       "make check",
       "make mutation"

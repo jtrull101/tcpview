@@ -163,6 +163,11 @@ performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary ca
 performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
 	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'
 
+.PHONY: performance-default
+performance-default: ## Exercise real libpcap, default JSONL archive and PTY in a private Linux network namespace
+	@test "$$(go env GOOS)" = linux || { echo "performance-default requires Linux" >&2; exit 1; }
+	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDefaultTargetRate$$'
+
 .PHONY: performance-loopback
 performance-loopback: ## Exercise real libpcap, indexed archive and PTY in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-loopback requires Linux" >&2; exit 1; }
