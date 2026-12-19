@@ -420,7 +420,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Repeated timestamp rotation and restart ordering fixed. Sustained history and JSONL loss remain open."
+    "notes": "All three sustained tmpfs controls passed at 6740d5a. Disk-backed history and JSONL loss remain open."
   },
   {
     "id": "windows-archive-scan",

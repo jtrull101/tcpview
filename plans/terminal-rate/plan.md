@@ -197,3 +197,18 @@ Before the fix 128 rotations at one timestamp appended to a single segment. The 
 Tests reproduced a restart ordering problem and a current-directory path mismatch during development. A cleaned segment path now agrees with directory scans, including when the archive directory is a single dot. Rotation, session and directory readback, active writer protection, injected directory interruption and recovery, shutdown and race tests passed. Seven Gremlins mutations and four injected changes were caught. Make check passed at 96.4%.
 
 Initial sustained trials lost 953,179 history and 841,127 JSONL records. After path normalization, portable retention passed at 104,973 frames/s. Binary inspection passed at 104,890 frames/s and reopened 857,824 records. History reached 102,838 input frames/s with 78,540 archive drops and JSONL reached 104,718 with 709,641 drops. All p95 measurements were below 18 ms. Sustained load acceptance is still open.
+
+### Storage control at 6740d5a
+
+- [x] Compare the sustained workload with the archive on tmpfs while keeping the frame count, payload, retention, queue and latency gates unchanged.
+- [ ] Validate sustained lossless operation on persistent reference storage.
+
+On this Linux host /tmp is tmpfs. Run `make performance-sustained WORKSPACE_EXEC='env TMPDIR=/tmp'` to repeat the volatile control here. Leave WORKSPACE_EXEC unchanged for disk acceptance. Each private loopback trial sent six million numbered 1 KiB UDP payloads and measured 285 transitions per view. Rates include shutdown. Latencies below round up to hundredths of a millisecond.
+
+| Trial | Frames/s | Open p95 ms | Return p95 ms | Reopened frames |
+| --- | ---: | ---: | ---: | ---: |
+| Binary history | 104,722 | 15.92 | 15.97 | 108,880 |
+| JSONL detail | 104,875 | 16.56 | 16.73 | 610,965 |
+| Binary detail | 104,846 | 16.05 | 16.13 | 857,824 |
+
+All three verified continuous retained sequences ending at 5,999,999 with zero kernel, interface or archive drops, failed writes or pending frames. The result implicates persistent storage pressure in previous losses. It does not establish a minimum drive speed or prove durability. The disk failures above remain open.
