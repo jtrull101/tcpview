@@ -279,6 +279,8 @@ Linux live capture requests a 16 MiB kernel buffer per handle and defaults to a 
 
 Run `make performance-history` to add a 128 MiB retention cap and 4 MiB segments to the loopback test. Every 75,000 packets it reads the previous sample twice, checking that both queries recover exactly one copy. It also checks the archive size and verifies that the first sample expires.
 
+On Linux, `make test-ssh-live` uses a temporary localhost TCP listener, ephemeral OpenSSH keys and two authenticated sessions. It requires `ssh`, `sshd`, `ssh-keygen`, `tcpdump`, `unshare`, `ip` and unprivileged user namespaces. Only a private loopback network carries the synthetic UDP capture. The test cuts the SSH transport, checks the stream gap indicator and verifies recovery. The gap count measures interrupted streams. Packet loss during an interruption remains unknown.
+
 On Linux, `make test-loopback` verifies kernel drop reporting in a disposable user and network namespace. It requires `unshare`, `ip`, and support for unprivileged user namespaces. Only the private loopback interface receives test traffic.
 
 See `CLAUDE.md` for the testing policy (every package needs positive/negative/load/stress/chaos tests, >90% aggregate coverage, plus a per-package floor) and architecture notes (why the archive isn't literal pcap format, why remote capture shells out to the remote's own `tcpdump` instead of needing an agent, etc).

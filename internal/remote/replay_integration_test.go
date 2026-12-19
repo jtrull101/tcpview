@@ -11,15 +11,17 @@ import (
 	"time"
 )
 
-// replayClient authenticates to a private sshd over stdio using only temporary keys.
-func replayClient(t *testing.T, fixture string) func() *exec.Cmd {
+// testSSH holds one private host identity and an authenticated client configuration.
+type testSSH struct {
+	server, config string
+	args           []string
+}
+
+// newTestSSH confines the temporary identity to the requested capture command.
+func newTestSSH(t *testing.T, command string) testSSH {
 	t.Helper()
 	dir := t.TempDir()
 	server, err := exec.LookPath("sshd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dump, err := exec.LookPath("tcpdump")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,14 +41,23 @@ func replayClient(t *testing.T, fixture string) func() *exec.Cmd {
 		t.Fatal(err)
 	}
 	config := filepath.Join(dir, "sshd_config")
-	settings := fmt.Sprintf("HostKey %q\nAuthorizedKeysFile %q\nAuthenticationMethods publickey\nDisableForwarding yes\nPermitTTY no\nForceCommand %s -r %s -w -\n", host, user+".pub", shellQuote(dump), shellQuote(fixture))
+	settings := fmt.Sprintf("HostKey %q\nAuthorizedKeysFile %q\nAuthenticationMethods publickey\nDisableForwarding yes\nPermitTTY no\nForceCommand %s\n", host, user+".pub", command)
 	if err := os.WriteFile(config, []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
-	proxy := "ProxyCommand=" + shellQuote(server) + " -i -e -f " + shellQuote(config)
-	return func() *exec.Cmd {
-		return exec.Command("ssh", "-F", os.DevNull, "-o", proxy, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile="+known, "-i", user, "replay", "tcpdump")
+	return testSSH{server: server, config: config, args: []string{"-F", os.DevNull, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + known, "-i", user}}
+}
+
+// replayClient authenticates to a private sshd over stdio using only temporary keys.
+func replayClient(t *testing.T, fixture string) func() *exec.Cmd {
+	t.Helper()
+	dump, err := exec.LookPath("tcpdump")
+	if err != nil {
+		t.Fatal(err)
 	}
+	pair := newTestSSH(t, shellQuote(dump)+" -r "+shellQuote(fixture)+" -w -")
+	proxy := "ProxyCommand=" + shellQuote(pair.server) + " -i -e -f " + shellQuote(pair.config)
+	return func() *exec.Cmd { return exec.Command("ssh", append(pair.args, "-o", proxy, "replay", "tcpdump")...) }
 }
 
 // TestAuthenticatedReplay checks decoded packets from two independent SSH sessions.

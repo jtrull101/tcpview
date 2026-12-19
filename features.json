@@ -368,6 +368,18 @@
     "notes": "Local follow-up to PR 27. Offline libpcap and synthetic counters tested. Live NIC unverified. Remote loss unavailable."
   },
   {
+    "id": "ssh-interruption",
+    "title": "Verify live SSH capture through a real loopback TCP interruption",
+    "status": "done",
+    "plan": "plans/ssh-interruption/plan.md",
+    "tests": [
+      "make test-ssh-live",
+      "make test-ssh-replay",
+      "make check"
+    ],
+    "notes": "Capture only synthetic traffic in a private Linux network namespace."
+  },
+  {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
     "status": "done",

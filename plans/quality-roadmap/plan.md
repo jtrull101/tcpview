@@ -14,10 +14,12 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Display local libpcap kernel and interface drops separately from archive losses.
 - [x] Verify Linux kernel drop reporting on isolated loopback.
 - [x] Verify one million numbered 1 KiB UDP datagrams through Linux loopback, libpcap, indexed binary archive and PTY.
-- [ ] Verify physical NIC counters and remote capture gaps.
+- [x] Verify one remote stream gap per interrupted live loopback SSH session.
+- [ ] Verify physical NIC counters.
 - [x] Bound remote discovery output and time. Verify a stalled OpenSSH handshake and local tcpdump discovery.
 - [x] Verify authenticated SSH reconnects with tcpdump fixture replay and display stream gaps.
-- [ ] Measure live remote capture during real network interruptions.
+- [x] Measure live remote capture across an established TCP socket interruption on Linux loopback.
+- [ ] Verify remote recovery across independent hosts during a network partition.
 - [x] Measure sustained throughput, burst losses, memory, disk usage and p95 interaction latency on documented hardware.
 - [x] Measure scheduled keyboard input through complete Linux PTY output under indexed binary capture.
 - [x] Compare offline TCP and UDP display filters and exported frames with libpcap BPF on Linux.
