@@ -136,15 +136,17 @@ func (s Progress) Loss() error {
 func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]store.Packet, error) {
 	p.commit.Lock()
 	p.mu.Lock()
-	recent := p.ring.Range(from, to)
+	live := p.ring.Range(from, to)
+	// Stable timestamp sorting preserves this order when frames share a timestamp.
+	var queued []store.Packet
 	for _, frame := range p.pending {
 		if !frame.Time.Before(from) && !frame.Time.After(to) {
-			recent = append(recent, frame)
+			queued = append(queued, frame)
 		}
 	}
 	p.mu.Unlock()
 	read := reader.Snapshot()
 	p.commit.Unlock()
 	archived, err := read(from, to)
-	return append(archived, recent...), err
+	return append(append(archived, queued...), live...), err
 }

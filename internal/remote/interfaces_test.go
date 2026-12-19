@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // listFactory fakes the remote `tcpdump -D` by printing out to stdout (and
@@ -263,13 +265,13 @@ func TestDiscoveryDeadline(t *testing.T) {
 	opts := Options{Host: "h", cmdFactory: good}
 	blocked := helperCmd("blocked-list")
 	blocked.Stdin = reader
-	run := scenarioBuilder{
-		name: "blocked SSH listing",
-		faults: []fault{{
-			inject:    func() { opts.cmdFactory = func() *exec.Cmd { return blocked } },
-			remediate: func() { opts.cmdFactory = good },
+	run := chaos.Builder{
+		Name: "blocked SSH listing",
+		Faults: []chaos.Fault{{
+			Inject:    func() { opts.cmdFactory = func() *exec.Cmd { return blocked } },
+			Remediate: func() { opts.cmdFactory = good },
 		}},
-		during: []func(*testing.T){func(t *testing.T) {
+		During: []func(*testing.T){func(t *testing.T) {
 			guard := time.AfterFunc(watchdog, func() { writer.Close() })
 			defer guard.Stop()
 			start := time.Now()
@@ -278,13 +280,13 @@ func TestDiscoveryDeadline(t *testing.T) {
 				t.Errorf("expected reaped timeout without partial results, got %v, %v, state %v", got, err, blocked.ProcessState)
 			}
 		}},
-		after: []func(*testing.T){func(t *testing.T) {
+		After: []func(*testing.T){func(t *testing.T) {
 			got, err := ListInterfaces(opts)
 			if err != nil || len(got) != 5 {
 				t.Errorf("recovery got %v, %v", got, err)
 			}
 		}},
-	}.build()
+	}.Build()
 	run(t)
 }
 

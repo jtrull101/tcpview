@@ -410,7 +410,7 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	if corrupt > 0 {
 		return out, &CorruptLinesError{Lines: corrupt}
 	}

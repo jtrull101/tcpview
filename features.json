@@ -1,5 +1,19 @@
 [
   {
+    "id": "archive-burst-budget",
+    "title": "Measure clustered archive stalls under sustained capture",
+    "status": "blocked",
+    "plan": "plans/archive-burst-budget/plan.md",
+    "tests": [
+      "internal/capture/pipeline_test.go::TestPipelineWindowTies",
+      "make check",
+      "make mutation",
+      "make performance-stall",
+      "make performance-rate"
+    ],
+    "notes": "Ordering verified. Full archive missed the sustained rate in two of three runs. Storage policy pending."
+  },
+  {
     "id": "archive-cap-validation",
     "title": "Reject unrepresentable archive sizes",
     "status": "done",

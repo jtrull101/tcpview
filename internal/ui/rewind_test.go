@@ -980,3 +980,23 @@ func TestMetadataShutdown(t *testing.T) {
 		}
 	}
 }
+
+// TestRewindTimestampTies keeps archived packets first when the ring shares their timestamp.
+func TestRewindTimestampTies(t *testing.T) {
+	t.Parallel()
+	m := NewModelWithSource("test", nil)
+	at := time.Unix(1700000000, 0)
+	m.timeline = timelineState{active: true, at: at}
+	m.rewindArchiveAt = at
+	m.rewindArchive = []store.Packet{{Time: at, Length: 1}, {Time: at, Length: 2}}
+	m.ring.Add(store.Packet{Time: at, Length: 3})
+	got := m.packetsForDisplay()
+	if len(got) != 3 {
+		t.Fatal(len(got))
+	}
+	for i, p := range got {
+		if p.Length != i+1 {
+			t.Fatalf("position %d got frame %d", i, p.Length)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -947,8 +948,8 @@ func (m Model) packetsForDisplay() []store.Packet {
 	from, to := m.timeline.window()
 	pkts := m.ring.Range(from, to)
 	if len(m.rewindArchive) > 0 && m.rewindArchiveAt.Equal(m.timeline.at) {
-		pkts = append(pkts, m.rewindArchive...)
-		sort.Slice(pkts, func(i, j int) bool { return pkts[i].Time.Before(pkts[j].Time) })
+		pkts = slices.Concat(m.rewindArchive, pkts)
+		sort.SliceStable(pkts, func(i, j int) bool { return pkts[i].Time.Before(pkts[j].Time) })
 	}
 	return pkts
 }

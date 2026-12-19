@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // pipelineFrame supplies unique, ordered timestamps without depending on the wall clock.
@@ -127,7 +128,6 @@ func TestPipelineWindow(t *testing.T) {
 			for _, frame := range frames {
 				got = append(got, frame.Length)
 			}
-			slices.Sort(got)
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("frames %v: %v", got, err)
 			}
@@ -243,5 +243,72 @@ func TestPendingPayloadBudget(t *testing.T) {
 	p.accept(store.Packet{})
 	if stats := p.Progress(); stats.Pending != 1 || stats.Dropped != 1 || p.pendingBytes != 1 {
 		t.Fatalf("after drain: %+v", stats)
+	}
+}
+
+// TestPipelineWindowTies preserves source order across archive, queue and ring for equal timestamps.
+func TestPipelineWindowTies(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                    string
+		committed, queued, live int
+	}{
+		{"all tiers", 2, 3, 2}, {"empty archive", 0, 4, 1}, {"drained", 3, 0, 1}, {"backlog", 1, ArchiveQueueCapacity - 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			archive, err := store.NewArchive(store.ArchiveOptions{Dir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := archive.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			at := time.Unix(1700000000, 0)
+			p := NewPipeline(store.NewRing(tc.live, 0), archive.WriteBatch)
+			count := tc.committed + tc.queued + tc.live
+			reader := store.NewArchiveReader(dir)
+			check := func(pending int) func(*testing.T) {
+				return func(t *testing.T) {
+					t.Helper()
+					if stats := p.Progress(); stats.Pending != pending || stats.Loss() != nil {
+						t.Fatalf("progress %+v", stats)
+					}
+					frames, err := p.Window(reader, at, at)
+					if err != nil || len(frames) != count {
+						t.Fatalf("window %d want %d: %v", len(frames), count, err)
+					}
+					for i, frame := range frames {
+						if frame.Length != i {
+							t.Fatalf("pending %d position %d got frame %d", pending, i, frame.Length)
+						}
+					}
+				}
+			}
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject: func() {
+					for i := range count {
+						frame := pipelineFrame(i)
+						frame.Time = at
+						p.accept(frame)
+					}
+					for range tc.committed {
+						p.persist([]store.Packet{<-p.queue})
+					}
+				},
+				Remediate: func() {
+					input := make(chan store.Packet)
+					close(input)
+					p.Run(input)
+				},
+			}},
+				During: []func(*testing.T){check(tc.queued)},
+				After:  []func(*testing.T){check(0)},
+			}.Build()
+			run(t)
+		})
 	}
 }

@@ -1122,3 +1122,35 @@ func TestMetadataArchiveRotation(t *testing.T) {
 		}
 	}
 }
+
+// TestArchivedTimestampTies checks source order within each timestamp after packet clock jitter.
+func TestArchivedTimestampTies(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	archive, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pairs = 32
+	start := time.Unix(1700000000, 0)
+	end := start.Add(time.Millisecond)
+	batch := make([]Packet, 2*pairs)
+	for i := range batch {
+		batch[i] = Packet{Time: []time.Time{start, end}[i%2], Length: i}
+	}
+	if _, err := archive.WriteBatch(batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewArchiveReader(dir).Range(start, end)
+	if err != nil || len(got) != len(batch) {
+		t.Fatalf("read %d: %v", len(got), err)
+	}
+	for i, p := range got {
+		if want := 2*(i%pairs) + i/pairs; p.Length != want {
+			t.Fatalf("position %d got frame %d want %d", i, p.Length, want)
+		}
+	}
+}
