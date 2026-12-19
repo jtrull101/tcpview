@@ -420,7 +420,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "All three sustained tmpfs controls passed at 6740d5a. Disk-backed history and JSONL loss remain open."
+    "notes": "HDD overlay with eight final closes passed both inspection trials. History dropped 663. Disk budget and error timing decision pending."
   },
   {
     "id": "windows-archive-scan",

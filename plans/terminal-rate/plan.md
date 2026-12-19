@@ -212,3 +212,30 @@ On this Linux host /tmp is tmpfs. Run `make performance-sustained WORKSPACE_EXEC
 | Binary detail | 104,846 | 16.05 | 16.13 | 857,824 |
 
 All three verified continuous retained sequences ending at 5,999,999 with zero kernel, interface or archive drops, failed writes or pending frames. The result implicates persistent storage pressure in previous losses. It does not establish a minimum drive speed or prove durability. The disk failures above remain open.
+
+### Segment allocation experiment
+
+- [x] Compare the current writer with Linux KEEP_SIZE allocation in temporary overlays on the same filesystem.
+- [x] Record write and eviction timing, throughput, drops and PTY response for all three sustained workloads.
+
+Use the existing integration, stress and load gates. Keep production unchanged while investigating. File size, segment limits, retention and failure conditions remain in effect. Unit, fault and mutation gates apply to any subsequent implementation.
+
+- [x] Test at most eight concurrent final closes after synchronous unlink. Join every close at shutdown and propagate errors. Measure the extra potential disk footprint before considering adoption.
+
+At 96a371e three temporary overlays timed file writes and eviction calls inside the existing sustained target on the ext4 workspace HDD. Each row covers six million frames. Trial order was baseline, KEEP_SIZE reservation at segment creation, then bounded final closes without reservation. Disk contention varied across trials. Rates count input including shutdown and do not imply lossless storage.
+
+| Writer | Workload | Frames/s | Worst p95 ms | Archive drops | Write total s | Eviction wait s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | History | 104,313 | 17.60 | 1,288,639 | 4.46 | 27.273 |
+| Baseline | JSONL | 104,824 | 16.13 | 1,525,312 | 8.74 | 22.981 |
+| Baseline | Binary | 102,714 | 16.05 | 1,271,789 | 5.28 | 25.763 |
+| Reserve | History | 104,891 | 16.34 | 618,341 | 6.00 | 13.466 |
+| Reserve | JSONL | 103,649 | 16.51 | 1,903,453 | 4.91 | 27.234 |
+| Reserve | Binary | 103,814 | 16.29 | 341,795 | 5.18 | 8.380 |
+| Overlap | History | 104,623 | 16.69 | 663 | 6.64 | 0.109 |
+| Overlap | JSONL | 104,801 | 17.10 | 0 | 7.34 | 0.039 |
+| Overlap | Binary | 104,870 | 16.59 | 0 | 8.52 | 0.070 |
+
+Reservation alone failed every workload. The overlap experiment held the writer lock through unlink, then assigned final close to one of eight outstanding operations. A ninth unlinked file could wait for a slot. Shutdown collected all remaining results. Eviction wait measures synchronous time only. With default 32 MiB segments this can temporarily hold roughly 288 MiB of unlinked data per writer, plus record overshoot. Larger preexisting files could hold more. Close errors could arrive after the originating batch.
+
+Both inspection cases with overlap verified their retained suffixes, 610,965 JSONL and 857,824 binary records. A history write took 482.5 ms in the same trial that dropped 663 records. At the offered rate 50,000 queue slots cover about 476 ms from empty. This timing is consistent with loss but does not prove which write caused it. Keep production synchronous pending the disk budget and error timing decision. No production code changed. The full load gate remains open.
