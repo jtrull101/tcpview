@@ -146,3 +146,63 @@ func TestSummaryLoad(t *testing.T) {
 		t.Fatal("five 10,000-frame reports exceeded ten seconds")
 	}
 }
+
+// TestSummaryExecutable checks native process exits and stream separation without a terminal.
+func TestSummaryExecutable(t *testing.T) {
+	t.Parallel()
+	binary := filepath.Join(t.TempDir(), "tcpview.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	const classic = "pcap/test_ethernet.pcap"
+	for _, tc := range []struct {
+		name, fixture, filter string
+		code, frames          int
+	}{
+		{"classic outbound", classic, "proto=tcp dport=80", 0, 5},
+		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1},
+		{"empty selection", classic, "proto=udp", 0, 0},
+		{"malformed capture", "", "proto=tcp", 1, 0},
+		{"invalid filter", classic, "invalid", 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			input := []byte("invalid capture")
+			if tc.fixture != "" {
+				data, err := os.ReadFile(summaryFixture(t, tc.fixture))
+				if err != nil {
+					t.Fatal(err)
+				}
+				input = data
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "saved traffic")
+			if err := os.WriteFile(path, input, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), binary, "-read", path, "-summary", "-filter", tc.filter)
+			cmd.Dir = dir
+			var out, diagnostic bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &diagnostic
+			err := cmd.Run()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code || (err == nil) != (tc.code == 0) {
+				t.Fatalf("expected exit %d, got %v, stderr %q", tc.code, err, diagnostic.String())
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(input, after) {
+				t.Fatalf("capture changed or unavailable: %v", err)
+			}
+			if tc.code != 0 {
+				if out.Len() != 0 || diagnostic.Len() == 0 {
+					t.Fatalf("stdout %q stderr %q", out.String(), diagnostic.String())
+				}
+				return
+			}
+			var report capture.Summary
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Frames != tc.frames || report.Protocols == nil || diagnostic.Len() != 0 {
+				t.Fatalf("stdout %q stderr %q error %v", out.String(), diagnostic.String(), err)
+			}
+		})
+	}
+}

@@ -87,6 +87,7 @@
     "plan": "plans/headless-summary/plan.md",
     "tests": [
       "summary_test.go",
+      "make test-summary",
       "internal/capture/summary_test.go",
       "internal/ui/dashboard_test.go",
       "make check",

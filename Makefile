@@ -173,6 +173,10 @@ performance-history: ## Verify live loopback throughput and PTY latency during h
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }
 	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
 
+.PHONY: test-summary
+test-summary: ## Verify headless reports including native executable exit codes
+	go test -count=1 -run '^TestSummary' .
+
 .PHONY: architecture
 architecture: ## Exercise dependency gates against valid and invalid Go modules
 	go test -count=1 -tags=architecture . -run '^Test(DependencyPolicy|PackagePlacement)$$'
