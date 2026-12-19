@@ -169,6 +169,17 @@ The dashboard counts observed TCP flags and decoded UDP DNS messages. SYN exclud
 
 Use an uncompressed regular file. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. File mode rejects remote flags.
 
+### Summarize a capture without a terminal
+
+```fish
+tcpview -read trace.pcapng -summary
+tcpview -read trace.pcap -summary -filter 'proto=tcp dport=443'
+```
+
+The command writes one JSON object to standard output and exits. It uses the same display filter and counters as the offline dashboard. The report includes `total`, `protocols`, `diagnostics` and `missing_timestamps`. When timestamps exist, `first` and `last` are UTC timestamps. An empty selection succeeds with zero totals and an empty protocol object. Reports exclude file paths, addresses, question names and packet contents.
+
+Use `-filter` with `-summary` only. Invalid arguments return exit code 2. File and report failures return 1. Diagnostics go to standard error. The command builds the offline index in memory and creates no archive.
+
 ### Remote capture
 
 ```sh

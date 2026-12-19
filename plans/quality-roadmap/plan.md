@@ -25,6 +25,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Follow filtered TCP and UDP endpoint pairs offline with directional wire totals and scoped export.
 - [x] Summarize protocol mix, wire and captured lengths, truncation and timestamps for offline selections.
 - [x] Validate offline bidirectional flows, dashboards, TCP flags and UDP DNS diagnostics with complete and partial traces.
+- [x] Verify filtered headless JSON summaries on Linux without a TTY.
 - [ ] Evaluate process attribution, multi-source and headless workflows on each supported platform.
 - [ ] Audit package boundaries, mutation coverage, platform CI, release provenance and user documentation.
 

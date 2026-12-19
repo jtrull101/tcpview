@@ -4,15 +4,18 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/remote"
 	"github.com/jtrull101/tcpview/internal/store"
 	"github.com/jtrull101/tcpview/internal/ui"
@@ -67,9 +70,17 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
+// run routes command results to standard output and diagnostics to stderr.
 func run(args []string, stderr *os.File) int {
+	return runWithOutput(args, os.Stdout, stderr)
+}
+
+// runWithOutput keeps machine-readable output separate from diagnostics.
+func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	fs := flag.NewFlagSet("tcpview", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	summary := fs.Bool("summary", false, "print a JSON summary of -read and exit")
+	expression := fs.String("filter", "", "display filter for -summary")
 	readPath := fs.String("read", "", "browse an uncompressed PCAP or PCAPNG file read-only")
 	remoteHost := fs.String("remote", "", "capture on a remote host over SSH, e.g. user@host")
 	remoteTcpdump := fs.String("remote-tcpdump", "tcpdump", `remote tcpdump command (with -remote), e.g. "sudo -n tcpdump" when the SSH user isn't root`)
@@ -92,10 +103,21 @@ func run(args []string, stderr *os.File) int {
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
+	if *summary && fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "tcpview: unexpected positional arguments to -summary")
+		return 2
+	}
+	if *summary && !explicit["read"] || explicit["filter"] && !*summary {
+		fmt.Fprintln(stderr, "tcpview: -summary requires -read and -filter requires -summary")
+		return 2
+	}
 	if explicit["read"] {
 		if *readPath == "" || explicit["remote"] || explicit["remote-iface"] || explicit["remote-tcpdump"] {
 			fmt.Fprintln(stderr, "tcpview: -read requires a file and cannot be combined with remote capture flags")
 			return 2
+		}
+		if *summary {
+			return runSummary(*readPath, *expression, stdout, stderr)
 		}
 		return runOffline(*readPath, stderr)
 	}
@@ -269,6 +291,30 @@ func runOffline(path string, stderr *os.File) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "tcpview: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// runSummary validates the filter before opening a read-only file and writes exactly one report.
+func runSummary(path, expression string, stdout, stderr io.Writer) int {
+	query, err := filter.ParseExpression(expression)
+	if err != nil {
+		fmt.Fprintf(stderr, "tcpview: invalid filter: %v\n", err)
+		return 2
+	}
+	file, err := capture.OpenOffline(path)
+	if err == nil {
+		var matches []int
+		for i := range file.Len() {
+			if query.Matches(file.Metadata(i)) {
+				matches = append(matches, i)
+			}
+		}
+		err = errors.Join(json.NewEncoder(stdout).Encode(file.Summary(matches)), file.Close())
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "tcpview: summary: %v\n", err)
 		return 1
 	}
 	return 0

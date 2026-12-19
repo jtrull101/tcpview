@@ -20,7 +20,7 @@ import (
 // TestDashboardTotals checks mixed protocols, clock jumps and missing timestamps.
 func TestDashboardTotals(t *testing.T) {
 	t.Parallel()
-	s := captureSummary{protocols: make(map[store.Proto]trafficTotals)}
+	var s capture.Summary
 	at := time.Unix(1700000000, 0)
 	for _, row := range []struct {
 		at           time.Time
@@ -32,9 +32,9 @@ func TestDashboardTotals(t *testing.T) {
 		{at, store.ProtoTCP, 100, 50},
 		{at.Add(3 * time.Second), store.ProtoUDP, 80, 80},
 	} {
-		s.observe(store.Packet{Time: row.at, Proto: row.proto, Length: row.wire}, row.stored)
+		s.Observe(store.Packet{Time: row.at, Proto: row.proto, Length: row.wire}, row.stored)
 	}
-	view := strings.Join(strings.Fields(s.view()), " ")
+	view := strings.Join(strings.Fields(dashboardView(s)), " ")
 	for _, want := range []string{"4 frames", "364 wire bytes • 254 captured bytes", "2 truncated • 1 without timestamps", "Start 2023-11-14T22:13:20Z • span 3s", "TCP 2 164 114 1 UDP 2 200 140 1"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in %s", want, view)

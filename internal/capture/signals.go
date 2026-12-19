@@ -59,8 +59,16 @@ func classifyDNS(dns *layers.DNS) dnsEvent {
 
 // Diagnostics counts observed flags and messages without inferring missing traffic.
 type Diagnostics struct {
-	SYN, SYNACK, FIN, RST                                             int
-	Queries, Responses, NXDomain, ServFail, OtherErrors, TruncatedDNS int
+	SYN          int `json:"syn"`
+	SYNACK       int `json:"syn_ack"`
+	FIN          int `json:"fin"`
+	RST          int `json:"rst"`
+	Queries      int `json:"dns_queries"`
+	Responses    int `json:"dns_responses"`
+	NXDomain     int `json:"dns_nxdomain"`
+	ServFail     int `json:"dns_servfail"`
+	OtherErrors  int `json:"dns_other_errors"`
+	TruncatedDNS int `json:"dns_truncated"`
 }
 
 // Diagnostics summarizes the supplied file indices without reading any raw frames.

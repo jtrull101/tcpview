@@ -81,6 +81,20 @@
     "notes": "Linux checks passed, 6 of 6 changed-code mutants killed. Hosted CI and Windows ACLs unverified."
   },
   {
+    "id": "headless-summary",
+    "title": "Produce filtered offline capture summaries without a terminal",
+    "status": "done",
+    "plan": "plans/headless-summary/plan.md",
+    "tests": [
+      "summary_test.go",
+      "internal/capture/summary_test.go",
+      "internal/ui/dashboard_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Share the dashboard counters and omit packet contents."
+  },
+  {
     "id": "historical-index",
     "title": "Rebuild historical record groups on first read",
     "status": "done",
