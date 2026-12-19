@@ -3,6 +3,7 @@ package capture
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -28,11 +29,14 @@ type Offline struct {
 
 // record locates a single captured frame without retaining the decoder's reusable buffer.
 type record struct {
+	digest  [sha256.Size]byte
 	signals frameSignals
 	packet  store.Packet
 	offset  int64
 	size    int
 }
+
+var errCaptureChanged = errors.New("capture changed while browsing, reopen the file")
 
 const maxRecordSize = 16 << 20
 
@@ -76,8 +80,14 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 	r := o.records[i]
 	p := r.packet
 	p.Raw = make([]byte, r.size)
-	_, err := o.file.ReadAt(p.Raw, r.offset)
-	return p, err
+	if _, err := o.file.ReadAt(p.Raw, r.offset); err != nil {
+		return store.Packet{}, err
+	}
+	// An in-place edit can preserve size and modification time.
+	if sha256.Sum256(p.Raw) != r.digest {
+		return store.Packet{}, errCaptureChanged
+	}
+	return p, nil
 }
 
 // verify detects replacement during open and writes or truncation to the open file.
@@ -87,7 +97,7 @@ func (o *Offline) verify() error {
 		return err
 	}
 	if !os.SameFile(o.initial, info) || o.initial.Size() != info.Size() || !o.initial.ModTime().Equal(info.ModTime()) {
-		return errors.New("capture changed while browsing, reopen the file")
+		return errCaptureChanged
 	}
 	return nil
 }
@@ -148,7 +158,10 @@ func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInter
 	packet.Raw = nil
 	packet.Summary = ""
 	packet.LinkType, packet.HasLinkType = uint16(iface.LinkType), true
-	o.records = append(o.records, record{packet: packet, offset: offset, size: len(data), signals: observeSignals(raw)})
+	o.records = append(o.records, record{
+		packet: packet, offset: offset, size: len(data),
+		signals: observeSignals(raw), digest: sha256.Sum256(data),
+	})
 	return nil
 }
 

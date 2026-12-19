@@ -231,7 +231,7 @@ test-detail: ## Exercise packet inspection, scrolling and terminal bounds
 
 .PHONY: test-offline
 test-offline: ## Verify offline navigation, filtering and rendering under the race detector
-	go test -race -count=1 ./internal/ui -run 'Offline'
+	go test -race -count=1 ./internal/ui ./internal/capture -run 'Offline'
 
 .PHONY: test-offline-terminal
 test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY

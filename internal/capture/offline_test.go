@@ -499,3 +499,103 @@ func TestOfflineClassicRecovery(t *testing.T) {
 	}}}.Build()
 	run(t)
 }
+
+// TestOfflineFrameReplacement rejects a same-size edit even on filesystems with coarse timestamps.
+func TestOfflineFrameReplacement(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"pcap", "pcapng"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			const size = 64
+			data := replacementFixture(t, format, size)
+			dir := t.TempDir()
+			path, output := filepath.Join(dir, format), filepath.Join(dir, "selection.pcapng")
+			stamp := time.Unix(1700000000, 0)
+			replace := func(content []byte) {
+				if err := os.WriteFile(path, content, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore := func() { replace(data) }
+			restore()
+			source, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close()
+			edited := bytes.Clone(data)
+			edited[source.records[1].offset+size-1] ^= 1
+			run := chaos.Builder{Name: "same-size payload change", Faults: []chaos.Fault{{
+				Inject: func() { replace(edited) }, Remediate: restore,
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				if _, err := source.Packet(0); err != nil {
+					t.Fatal(err)
+				}
+				if p, err := source.Packet(1); err == nil || !strings.Contains(err.Error(), "capture changed") || p.Raw != nil {
+					t.Errorf("edited frame returned %d bytes and %v", len(p.Raw), err)
+				}
+				if _, err := export.WriteSelection(output, source, []int{0, 1}); err == nil {
+					t.Error("export accepted changed bytes")
+				}
+				if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("partial export: %v", err)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				checkOfflineExport(t, source, []int{0, 1})
+			}}}.Build()
+			run(t)
+		})
+	}
+}
+
+// replacementFixture encodes two distinct frames for partial export checks.
+func replacementFixture(t *testing.T, format string, size int) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	classic := pcapgo.NewWriter(&data)
+	write := classic.WritePacket
+	flush := func() error { return nil }
+	if format == "pcapng" {
+		ng, err := pcapgo.NewNgWriter(&data, layers.LinkTypeEthernet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write, flush = ng.WritePacket, ng.Flush
+	} else if err := classic.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		info := gopacket.CaptureInfo{Timestamp: time.Unix(int64(i+1), 0), CaptureLength: size, Length: size}
+		if err := write(info, bytes.Repeat([]byte{byte(i)}, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := flush(); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
+// TestOfflineShortRead simulates truncation after the file metadata check.
+func TestOfflineShortRead(t *testing.T) {
+	t.Parallel()
+	f, err := os.CreateTemp(t.TempDir(), "short")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("a"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := Offline{file: f, initial: info, records: []record{{size: 2}}}
+	if p, err := source.Packet(0); !errors.Is(err, io.EOF) || p.Raw != nil {
+		t.Fatalf("short read returned %d bytes and %v", len(p.Raw), err)
+	}
+}

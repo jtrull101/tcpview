@@ -71,3 +71,15 @@ Valid mixed sections exported and reopened. A 10,000-section fixture was read be
 Integration and positive coverage use the compiled browser. The negative mutation creates and removes a sibling. Existing unit, stress, chaos and load cases cover the reader. This adds Linux test instrumentation only.
 
 A Go overlay created and removed a sibling copy before the keyboard workflow. The original test passed all three cases with the fault. With inotify active all three rejected the fault and passed without it. The watch covers the private fixture directory and its direct children only. Race-enabled offline tests, 10,000-frame load, classic and multi-interface recovery, integration lint and make check passed (96.4% aggregate). Gremlins selected no production mutants for this test-only change.
+
+### In-place frame edits with restored modification time
+
+- [x] Reproduce same-size frame replacement in classic PCAP and PCAPNG.
+- [x] Compare requested frame bytes with the indexed digest before returning them.
+- [x] Verify direct reads, partial export cleanup, recovery, existing load and stress bounds, mutation and make check.
+
+Use generated two-frame captures and the chaos builder. Preserve the first frame, corrupt the second, restore the timestamp and require the failed selection to leave no output. Restore bytes and verify both frames. Exercise existing reader unit and load tests alongside compiled integration.
+
+Before the fix both formats returned 64 edited bytes with stale metadata and completed the export. The index now stores a 32-byte SHA-256 digest per captured frame. Each raw read verifies the returned buffer. Short reads return no partial bytes. This covers requested payloads only. Header-only changes with restored timestamps still require reopening the file.
+
+The race-enabled offline target now runs capture and UI cases. Short reads, both format faults, partial output cleanup, same-session recovery, 10,000-frame load, section stress and the compiled PTY cases passed. Gremlins killed both selected mutants. Make check passed with 96.4% aggregate coverage.

@@ -206,7 +206,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Snapshot limits, alignment, recovery and round trips passed. Linux PTY checks detect transient fixture directory writes."
+    "notes": "Linux PTY detects transient writes. Inspection and export reject edited payloads even with restored size and timestamp."
   },
   {
     "id": "offline-dashboard",

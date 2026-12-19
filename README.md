@@ -169,7 +169,7 @@ tcpview
 
 ### Browse a saved capture
 
-Run `tcpview -read trace.pcapng` or `tcpview -read trace.pcap` as a normal user. File mode skips live capture, configuration and archiving. It scans the entire file before opening the table. Memory grows with packet count because decoded fields and offsets stay in memory. Frame bytes remain in the original file. Keep it unchanged while browsing.
+Run `tcpview -read trace.pcapng` or `tcpview -read trace.pcap` as a normal user. File mode skips live capture, configuration and archiving. It scans the entire file before opening the table. Memory grows with packet count because each index entry holds decoded fields, an offset and a 32-byte SHA-256 digest. Frame bytes remain in the original file. Keep it unchanged while browsing. Inspection and export verify each requested frame against its digest. Reopen the file after edits to refresh indexed metadata.
 
 Use ↑/↓ to move, Page Up/Down to jump 256 matches, Home/End for the first or last match, and ←/→ to seek ten seconds in file order. Time seeks skip untimed rows. From an untimed row they jump to the nearest timestamp in that direction. Press `/` to filter the entire file, Enter to inspect a frame, or `e` to write every match to a new PCAPNG file in the current directory. Untimed PCAPNG frames stay untimed after export, including truncated frames. Quit with `q`.
 
