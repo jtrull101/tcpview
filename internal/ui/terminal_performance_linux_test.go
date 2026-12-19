@@ -39,11 +39,11 @@ func TestTerminalTargetRate(t *testing.T) {
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	raw := payloadFrame(t)
-	measureTerminal(t, source, store.ArchiveOptions{Binary: true}, func(start time.Time, _ *store.Archive) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
+	measureTerminal(t, source, viewHelp, store.ArchiveOptions{Binary: true}, func(start time.Time, _ *store.Archive) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
 }
 
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
-func measureTerminal(t *testing.T, source capture.Source, opts store.ArchiveOptions, offer func(time.Time, *store.Archive) <-chan error) {
+func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, offer func(time.Time, *store.Archive) <-chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
@@ -61,22 +61,29 @@ func measureTerminal(t *testing.T, source capture.Source, opts store.ArchiveOpti
 	m.EnableArchive(writer, session.Reader(dir))
 	controller, reader, done := startTerminal(t, m)
 	const pairs = refreshes / 2
-	var help, live [pairs]time.Duration
+	var opened, live [pairs]time.Duration
+	key, marker, name := "?", helpMarker, "help"
+	first := renderInterval / 2
+	if overlay == viewDetail {
+		// Enter needs a populated table. Schedule after the first live render tick.
+		first += renderInterval
+		key, marker, name = "\r", "00000000  ", "detail"
+	}
 	start := time.Now()
 	decoded := offer(start, writer)
 	for i := range pairs {
-		for direction, marker := range []string{helpMarker, liveMarker} {
-			arrival := start.Add(time.Duration(2*i+direction)*renderInterval + renderInterval/2)
+		for direction, response := range []string{marker, liveMarker} {
+			arrival := start.Add(time.Duration(2*i+direction)*renderInterval + first)
 			<-time.After(time.Until(arrival))
-			if _, err := controller.WriteString("?"); err != nil {
+			if _, err := controller.WriteString(key); err != nil {
 				t.Fatal(err)
 			}
-			if err := awaitTerminalFrame(reader, marker); err != nil {
-				t.Fatalf("response %d %s: %v", i, marker, err)
+			if err := awaitTerminalFrame(reader, response); err != nil {
+				t.Fatalf("response %d %s: %v", i, response, err)
 			}
 			elapsed := time.Since(arrival)
 			if direction == 0 {
-				help[i] = elapsed
+				opened[i] = elapsed
 			} else {
 				live[i] = elapsed
 			}
@@ -90,16 +97,19 @@ func measureTerminal(t *testing.T, source capture.Source, opts store.ArchiveOpti
 	}
 	result := <-done
 	elapsed := time.Since(start)
-	if result.err != nil {
-		t.Fatal(result.err)
+	if result.model.pipeline == nil {
+		t.Fatalf("missing capture pipeline: %v", result.err)
 	}
 	stats := result.model.pipeline.Progress()
 	received := stats.Received + result.model.received
-	slices.Sort(help[:])
+	slices.Sort(opened[:])
 	slices.Sort(live[:])
 	const rank = (pairs*95 - 1) / 100
-	t.Logf("%d frames, %.0f frames/s including shutdown, %d transitions per view, p95 help %v live %v, dropped %d failed %d pending %d", received, float64(received)/elapsed.Seconds(), pairs, help[rank], live[rank], stats.Dropped, stats.Failed, stats.Pending)
-	if received != uint64(workloadFrames) || stats.Loss() != nil || stats.Pending != 0 || result.model.sourceErrors != 0 || elapsed > captureDuration || help[rank] >= renderInterval || live[rank] >= renderInterval {
+	t.Logf("%d frames, %.0f frames/s including shutdown, %d transitions per view, p95 %s %v live %v, dropped %d failed %d pending %d", received, float64(received)/elapsed.Seconds(), pairs, name, opened[rank], live[rank], stats.Dropped, stats.Failed, stats.Pending)
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if received != uint64(workloadFrames) || stats.Loss() != nil || stats.Pending != 0 || result.model.sourceErrors != 0 || elapsed > captureDuration || opened[rank] >= renderInterval || live[rank] >= renderInterval {
 		t.Fatalf("terminal target missed in %v: %+v", elapsed, stats)
 	}
 	if !opts.Binary {

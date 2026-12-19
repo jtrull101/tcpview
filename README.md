@@ -81,7 +81,7 @@ This is the feature a plain `tcpdump`/Wireshark live-capture session can't give 
 
 ### Packet detail, down to the bytes
 
-`enter` on any row in the live or rewound view opens a full breakdown plus a classic hex+ASCII dump of the actual captured frame - no separate tool needed to go one level deeper than the summary table:
+`enter` opens the packet fields and hex dump in live, rewind and file views. Scroll with ↑/↓, page with Page Up/Down, or jump to the first or last line with Home/End. Offsets stay relative to the original frame. Press Esc, Enter or `q` to return.
 
 ![Opening a captured frame to its full breakdown and hex+ASCII dump, then returning to the table](docs/demo-detail.gif)
 

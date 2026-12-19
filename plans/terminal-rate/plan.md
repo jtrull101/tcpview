@@ -39,3 +39,29 @@ Three consecutive runs of `make performance-terminal` passed. Each delivered one
 | 3 | 103,421 | 17.11 ms | 17.23 ms |
 
 The model-only binary regression check passed at 103,429 frames/s with 4.15 ms p95. The standard gate passed with 95.8% aggregate coverage. This evidence covers terminal output on Linux, excluding physical NIC ingestion, graphical terminal paint and other operating systems.
+
+## Packet inspection during capture
+
+- [x] Reproduce a 1 KiB detail view overflowing the benchmark terminal.
+- [x] Limit formatting to visible lines, retain byte offsets and support arrows, pages and first/last navigation.
+- [x] Verify live inspection and return to capture with the same million-frame Linux PTY budget.
+
+Unit and positive checks compare visible metadata and exact byte offsets. Negative and stress cases cover empty data, short terminals and maximum offline payloads. Integration and load use live loopback and PTY responses. Chaos exercises resize and source failure. Mutation covers new navigation and formatting.
+
+- [ ] Establish why one default-storage inspection run lost archive evictions under host I/O pressure and verify sustained repeatability.
+
+The regression produced 78 lines at height 40. Render only visible hex lines and use absolute offsets. Tests cover one-line resize and recovery, a partial last line and 100 navigation cycles over 16 MiB. An initial mutation run exposed a missing second-page assertion and an unbounded mutated loop. The chunk iterator and exact row tests passed 26 of 26 generated mutants.
+
+The inspection benchmark schedules Enter after the first table refresh. It measures through the first hex row and final terminal cursor command, and separately measures Enter back to the live table. The same rate, latency, loss and shutdown gates apply. Each passing trial measured 47 transitions each way for one million 1 KiB payloads.
+
+| Trial | Frames/s | Open p95 ms | Live p95 ms | Archive drops |
+| --- | ---: | ---: | ---: | ---: |
+| JSONL inspection before chunk iteration | 102207 | 16.56 | 16.25 | 0 |
+| JSONL inspection after chunk iteration | unavailable | unavailable | unavailable | 34620 |
+| Binary inspection | 102355 | 16.69 | 16.74 | 0 |
+| JSONL inspection with diagnostic logging | 102811 | 16.04 | 16.11 | 0 |
+| JSONL help | 103057 | 16.47 | 16.49 | 0 |
+| Binary history help | 102134 | 16.57 | 16.62 | 0 |
+| Synthetic TCP help | 103434 | 17.09 | 17.01 | 0 |
+
+The failed run reported no failed writes. Shutdown surfaced the archive loss before the latency report. The harness now prints the report before failing. Linux full I/O pressure averaged 33.58% over ten seconds shortly after the failure. Similar host pressure also occurred around successful trials, so causation remains unproven. Keep the approved buffer limits and all failures visible.

@@ -163,6 +163,16 @@ performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary ca
 performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
 	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'
 
+.PHONY: performance-detail
+performance-detail: ## Measure live packet inspection and return to the table in a private Linux network namespace
+	@test "$$(go env GOOS)" = linux || { echo "performance-detail requires Linux" >&2; exit 1; }
+	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDetailTargetRate$$'
+
+.PHONY: performance-detail-binary
+performance-detail-binary: ## Measure live packet inspection with binary storage in a private Linux network namespace
+	@test "$$(go env GOOS)" = linux || { echo "performance-detail-binary requires Linux" >&2; exit 1; }
+	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestBinaryDetailTargetRate$$'
+
 .PHONY: performance-default
 performance-default: ## Exercise real libpcap, default JSONL archive and PTY in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-default requires Linux" >&2; exit 1; }
@@ -189,6 +199,10 @@ test-export: ## Check PCAPNG output and read-only round trips with the race dete
 .PHONY: test-flow
 test-flow: ## Exercise offline conversations and interface boundaries under the race detector
 	go test -race -count=1 ./internal/ui -run 'Flow'
+
+.PHONY: test-detail
+test-detail: ## Exercise packet inspection, scrolling and terminal bounds
+	go test -race -count=1 ./internal/ui -run 'Detail|HexDump'
 
 .PHONY: test-offline
 test-offline: ## Verify offline navigation, filtering and rendering under the race detector

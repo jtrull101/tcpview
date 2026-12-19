@@ -82,6 +82,7 @@ type Model struct {
 	// always returns there - no separate "previous state" needs tracking.
 	displayed []store.Packet
 	selected  store.Packet
+	detailTop int
 
 	// pickerReturn distinguishes the picker shown at startup (nothing to go
 	// back to; esc does nothing) from the picker reopened mid-capture with
@@ -756,7 +757,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.quit()
 	}
 
-	if m.state == viewDetail || m.state == viewHelp || m.state == viewDashboard {
+	if m.state == viewDetail {
+		m.navigateDetail(msg.String())
+		return m, nil
+	}
+	if m.state == viewHelp || m.state == viewDashboard {
 		// These are read-only overlays entered from viewLiveTail - any key
 		// closes them back to it, matching "press any key to continue".
 		m.state = viewLiveTail
@@ -992,14 +997,6 @@ func (m Model) View() string {
 		}
 		return m.viewLiveTail()
 	}
-}
-
-func (m Model) viewDetail() string {
-	var b strings.Builder
-	b.WriteString("tcpview - packet detail\n\n")
-	b.WriteString(renderDetail(m.selected))
-	b.WriteString("\nesc/enter/q back\n")
-	return b.String()
 }
 
 const helpText = `tcpview - keybindings

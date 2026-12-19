@@ -401,14 +401,17 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "done",
+    "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "make performance-terminal",
+      "make test-detail",
+      "make performance-detail",
+      "make performance-detail-binary",
       "make check",
       "make mutation"
     ],
-    "notes": "Three one-million-frame PTY trials passed. Worst p95 was 18.38 ms."
+    "notes": "Inspection fits the terminal. Investigate one JSONL trial with 34,620 archive drops."
   },
   {
     "id": "windows-archive-scan",

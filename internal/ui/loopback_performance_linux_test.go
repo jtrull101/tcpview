@@ -26,16 +26,28 @@ type measuredLoopback struct {
 // Packets returns only packets observed by the sequence checker.
 func (m *measuredLoopback) Packets() <-chan store.Packet { return m.verified }
 
+// TestDetailTargetRate verifies live row inspection through the PTY with the default archive.
+func TestDetailTargetRate(t *testing.T) {
+	t.Parallel()
+	runLoopback(t, viewDetail, store.ArchiveOptions{}, false)
+}
+
+// TestBinaryDetailTargetRate compares the same inspection workload with compact retention.
+func TestBinaryDetailTargetRate(t *testing.T) {
+	t.Parallel()
+	runLoopback(t, viewDetail, store.ArchiveOptions{Binary: true}, false)
+}
+
 // TestDefaultTargetRate measures the same live workload with unmodified archive defaults.
 func TestDefaultTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, store.ArchiveOptions{}, false)
+	runLoopback(t, viewHelp, store.ArchiveOptions{}, false)
 }
 
 // TestLoopbackTargetRate confines synthetic UDP traffic to the namespace created by the Make target.
 func TestLoopbackTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, store.ArchiveOptions{Binary: true}, false)
+	runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, false)
 }
 
 const (
@@ -47,11 +59,11 @@ const (
 // TestHistoryTargetRate applies the same live budgets during repeated directory reads and eviction.
 func TestHistoryTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, store.ArchiveOptions{Binary: true}, true)
+	runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, true)
 }
 
 // runLoopback confines the producer and capture handle to a private network namespace.
-func runLoopback(t *testing.T, opts store.ArchiveOptions, history bool) {
+func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool) {
 	t.Helper()
 	interfaces, err := net.Interfaces()
 	if err != nil || len(interfaces) != 1 || interfaces[0].Name != "lo" || interfaces[0].Flags&net.FlagLoopback == 0 {
@@ -89,7 +101,7 @@ func runLoopback(t *testing.T, opts store.ArchiveOptions, history bool) {
 		opts.MaxFileBytes, opts.MaxTotalBytes = segmentLimit, historyLimit
 		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
 	}
-	measureTerminal(t, source, opts, func(start time.Time, writer *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, opts, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
 		sent := make(chan error, 1)
 		var checked chan error
