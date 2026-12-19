@@ -150,6 +150,11 @@ performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloa
 performance-binary: ## Verify the same sustained rate and UI latency with opt-in binary archives
 	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestBinaryTargetRate$$'
 
+.PHONY: performance-terminal
+performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary capture on Linux
+	@test "$$(go env GOOS)" = linux || { echo "performance-terminal requires Linux and /dev/ptmx" >&2; exit 1; }
+	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestTerminalTargetRate$$'
+
 .PHONY: performance-stall
 performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
 	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'

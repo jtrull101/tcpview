@@ -609,7 +609,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 
 	case fromSourceMsg:
-		if msg.source != m.source {
+		// Source implementations can contain functions or slices. Their channels identify the stream.
+		if m.source == nil || msg.source.Packets() != m.source.Packets() || msg.source.Errors() != m.source.Errors() {
 			return m, nil // from a source a tab switch already replaced
 		}
 		return m.Update(msg.msg)

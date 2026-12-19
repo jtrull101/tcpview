@@ -253,6 +253,8 @@ Run `make benchmark` for synthetic ring acceptance latency and archive throughpu
 
 Use `make performance-rate` to run a million synthetic Ethernet frames through TCP decoding, the live ring and the rotating archive. Each TCP payload is 1 KiB. The source offers 105,000 frames/s to leave headroom for a 100,000 frames/s target including drain. The test checks for zero queue drops and write errors, and p95 below 100 ms from scheduled key input through model rendering. This excludes terminal painting and NIC capture. Run `make performance-binary` to check the same workload and thresholds with binary segments.
 
+On Linux, `make performance-terminal` drives a private 140 × 40 pseudo-terminal with the same indexed binary workload. It alternates between the live view and help, measuring from scheduled key input until the final cursor command for each screen reaches the PTY. Both directions must meet the 100 ms p95 budget. This includes Bubble Tea rendering and terminal I/O. It excludes graphical display time and physical NIC capture.
+
 Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.
 
 On Linux, `make test-loopback` verifies kernel drop reporting in a disposable user and network namespace. It requires `unshare`, `ip`, and support for unprivileged user namespaces. Only the private loopback interface receives test traffic.

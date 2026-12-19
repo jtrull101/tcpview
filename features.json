@@ -243,6 +243,18 @@
     "notes": "Local follow-up to PR 27. Offline libpcap and synthetic counters tested. Live NIC unverified. Remote loss unavailable."
   },
   {
+    "id": "terminal-rate",
+    "title": "Measure scheduled keyboard input through terminal output during indexed capture",
+    "status": "done",
+    "plan": "plans/terminal-rate/plan.md",
+    "tests": [
+      "make performance-terminal",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Three one-million-frame PTY trials passed. Worst p95 was 18.38 ms."
+  },
+  {
     "id": "windows-archive-scan",
     "title": "Distinguish invalid archive directories and Windows SSH lookup errors",
     "status": "done",

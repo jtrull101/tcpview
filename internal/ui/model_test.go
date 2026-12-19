@@ -596,3 +596,46 @@ func TestPickerNameWidth_CappedForPathologicalNames(t *testing.T) {
 		t.Fatalf("pickerNameWidth(nil) = %d, want 0", w)
 	}
 }
+
+// valueSource implements capture.Source with a non-comparable field, as a callback-based adapter can.
+type valueSource struct {
+	*fakeSource
+	onStop func()
+}
+
+// TestValueSourceIdentity accepts only the current channel pair, including after a source switch.
+func TestValueSourceIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                                  string
+		changePackets, changeErrors, detached bool
+	}{
+		{"current", false, false, false}, {"old packets", true, false, false}, {"old errors", false, true, false}, {"detached", false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			current := valueSource{fakeSource: newFakeSource(), onStop: func() {}}
+			original := *current.fakeSource
+			tagged := valueSource{fakeSource: &original, onStop: current.onStop}
+			if tc.changePackets {
+				tagged.packets = make(chan store.Packet)
+			}
+			if tc.changeErrors {
+				tagged.errs = make(chan error)
+			}
+			m := NewModelWithSource("test", current)
+			if tc.detached {
+				m.source = nil
+			}
+			m, cmd := update(t, m, fromSourceMsg{source: tagged, msg: packetMsg(samplePacket(1))})
+			active := !tc.changePackets && !tc.changeErrors && !tc.detached
+			if (cmd != nil) != active || (m.ring.Len() == 1) != active {
+				t.Fatal("wrong source accepted or current source ignored")
+			}
+			m, cmd = update(t, m, fromSourceMsg{source: tagged, msg: sourceErrMsg{err: fmt.Errorf("source failure")}})
+			if (cmd != nil) != active || (m.err != nil) != active {
+				t.Fatal("wrong source error routing")
+			}
+		})
+	}
+}

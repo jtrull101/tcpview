@@ -1,0 +1,127 @@
+package ui
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"golang.org/x/sys/unix"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+const terminalTimeout = 20 * time.Second
+
+// terminalPair connects Bubble Tea to a private, fixed-size Linux pseudo-terminal.
+func terminalPair(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
+	controller, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { controller.Close() })
+	fd := int(controller.Fd())
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	number, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := os.OpenFile("/dev/pts/"+strconv.Itoa(number), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { terminal.Close() })
+	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: 40, Col: 140}); err != nil {
+		t.Fatal(err)
+	}
+	return controller, terminal
+}
+
+// terminalResult transfers the final model after all queued input and writes drain.
+type terminalResult struct {
+	model Model
+	err   error
+}
+
+// startTerminal waits for the first real render and arranges bounded teardown on failure.
+func startTerminal(t *testing.T, m Model) (*os.File, *bufio.Reader, <-chan terminalResult) {
+	t.Helper()
+	controller, terminal := terminalPair(t)
+	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	t.Cleanup(cancel)
+	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	program := tea.NewProgram(m, tea.WithInput(terminal), tea.WithOutput(terminal), tea.WithContext(ctx), tea.WithAltScreen(), tea.WithoutSignalHandler())
+	done := make(chan terminalResult, 1)
+	go func() {
+		final, err := program.Run()
+		model, ok := final.(Model)
+		if !ok {
+			err = errors.Join(err, fmt.Errorf("invalid terminal result %T", final))
+		}
+		done <- terminalResult{model, errors.Join(err, model.ShutdownError())}
+	}()
+	// A full width table can span many rows between ANSI commands.
+	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
+	if err := awaitTerminalFrame(reader, liveMarker); err != nil {
+		t.Fatalf("initial view: %v", err)
+	}
+	return controller, reader, done
+}
+
+// TestTerminalKeys verifies real input parsing, view changes and keyboard shutdown.
+func TestTerminalKeys(t *testing.T) {
+	t.Parallel()
+	controller, reader, done := startTerminal(t, NewModelWithSource("eth0", newFakeSource()))
+	for _, marker := range []string{helpMarker, liveMarker} {
+		if _, err := controller.WriteString("?"); err != nil {
+			t.Fatal(err)
+		}
+		if err := awaitTerminalFrame(reader, marker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := controller.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	result := <-done
+	if result.err != nil || result.model.source != nil {
+		t.Fatalf("quit: %v", result.err)
+	}
+}
+
+// TestTerminalSourceRecovery verifies that a source failure and resumed input reach a live terminal.
+func TestTerminalSourceRecovery(t *testing.T) {
+	t.Parallel()
+	source := newFakeSource()
+	controller, reader, done := startTerminal(t, NewModelWithSource("eth0", source))
+	const outage = "fixture outage"
+	check := func(marker string) func(*testing.T) {
+		return func(t *testing.T) {
+			if err := awaitTerminalFrame(reader, marker); err != nil {
+				t.Fatalf("waiting for %q: %v", marker, err)
+			}
+		}
+	}
+	run := chaos.Builder{Name: "temporary capture failure", Faults: []chaos.Fault{{
+		Inject:    func() { source.errs <- errors.New(outage) },
+		Remediate: func() { source.packets <- samplePacket(1) },
+	}}, During: []func(*testing.T){check("error: " + outage)}, After: []func(*testing.T){check("received 1 | source errors 1")}}.Build()
+	run(t)
+	if _, err := controller.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	result := <-done
+	if result.err != nil || result.model.sourceErrors != 1 {
+		t.Fatalf("source recovery: %v", result.err)
+	}
+}

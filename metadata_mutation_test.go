@@ -18,6 +18,8 @@ func TestMetadataMutations(t *testing.T) {
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"partial terminal output", "internal/ui/terminal_test.go", "terminalFrameEnd.Match(span) && matched", "matched", "TestTerminalMarker", "want EOF"},
+		{"unrelated terminal output", "internal/ui/terminal_test.go", "terminalFrameEnd.Match(span) && matched", "terminalFrameEnd.Match(span)", "TestTerminalMarker", "want EOF"},
 		{"binary precedence", "config.go", `!explicitFlags["archive-binary"]`, `explicitFlags["archive-binary"]`, cliTest, "unexpected binary archive"},
 		{"lost binary option", "main.go", "ac.binary,", "false,", cliTest, "unexpected binary archive"},
 		{"missing binary payload", "internal/store/binary.go", "out = append(out, p.Raw...)", "", "TestBinaryArchive", "round trip failed"},

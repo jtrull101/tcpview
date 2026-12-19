@@ -9,6 +9,7 @@ import "github.com/jtrull101/tcpview/internal/store"
 // (Live, in this package) and remote SSH capture (internal/remote.SSH)
 // implement this, so everything downstream (the store-owning goroutine, the
 // UI, main) is agnostic to where packets actually come from.
+// Each source returns the same pair of channels throughout its lifetime, even after Close.
 type Source interface {
 	// Packets returns a channel of decoded packets. The channel is closed
 	// once the source stops, whether from an error or from Close.

@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"context"
 	"net"
 	"os"
 	"runtime"
@@ -167,13 +168,8 @@ func TestBinaryTargetRate(t *testing.T) {
 // measureTargetRate includes decoding, archive drain and scheduled UI events.
 func measureTargetRate(t *testing.T, binary bool) {
 	t.Helper()
-	// Offer 5% above the required rate to include scheduling and final drain in the budget.
-	const offeredRate = 105000
-	const duration = 10 * time.Second
-	const group = 250
-	const count = targetRate * int(duration/time.Second)
-	const cadence = group * time.Second / offeredRate
-	const refreshes = int(time.Duration(count/group) * cadence / renderInterval)
+	const count = workloadFrames
+	const duration = captureDuration
 	raw := payloadFrame(t)
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
@@ -210,26 +206,7 @@ func measureTargetRate(t *testing.T, binary bool) {
 	done := make(chan struct{})
 	go func(p *capture.Pipeline) { defer close(done); p.Run(input) }(m.pipeline)
 	start := time.Now()
-	decodeErr := make(chan error, 1)
-	go func() {
-		defer close(input)
-		defer close(decodeErr)
-		// Absolute release times preserve offered load when the scheduler falls behind.
-		for i := range count / group {
-			release := start.Add(time.Duration(i) * cadence)
-			<-time.After(time.Until(release))
-			for range group {
-				frame := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
-				packet, err := capture.Decode(frame, "eth0")
-				if err != nil {
-					decodeErr <- err
-					return
-				}
-				packet.LinkType, packet.HasLinkType = uint16(layers.LinkTypeEthernet), true
-				input <- packet
-			}
-		}
-	}()
+	decodeErr := offerTCP(t.Context(), start, raw, input)
 	var responses [refreshes]time.Duration
 	for i := range refreshes {
 		arrival := start.Add(time.Duration(i)*renderInterval + renderInterval/2)
@@ -267,4 +244,42 @@ func measureTargetRate(t *testing.T, binary bool) {
 	if stats.Received != uint64(count) || stats.Loss() != nil || stats.Pending != 0 || elapsed > duration || p95 >= renderInterval {
 		t.Fatal("capture target missed")
 	}
+}
+
+// Offer 5% above the required rate to include scheduling and final drain in the budget.
+const offeredRate = 105000
+const captureDuration = 10 * time.Second
+const frameGroup = 250
+const workloadFrames = targetRate * int(captureDuration/time.Second)
+const groupCadence = frameGroup * time.Second / offeredRate
+const refreshes = int(time.Duration(workloadFrames/frameGroup) * groupCadence / renderInterval)
+
+// offerTCP sends a fixed-rate sequence to a receiver that owns the input until EOF.
+func offerTCP(ctx context.Context, start time.Time, raw []byte, input chan<- store.Packet) <-chan error {
+	decodeErr := make(chan error, 1)
+	go func() {
+		defer close(input)
+		defer close(decodeErr)
+		// Absolute release times preserve offered load when the scheduler falls behind.
+		for i := range workloadFrames / frameGroup {
+			release := start.Add(time.Duration(i) * groupCadence)
+			<-time.After(time.Until(release))
+			for range frameGroup {
+				frame := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
+				packet, err := capture.Decode(frame, "eth0")
+				if err != nil {
+					decodeErr <- err
+					return
+				}
+				packet.LinkType, packet.HasLinkType = uint16(layers.LinkTypeEthernet), true
+				select {
+				case input <- packet:
+				case <-ctx.Done():
+					decodeErr <- ctx.Err()
+					return
+				}
+			}
+		}
+	}()
+	return decodeErr
 }
