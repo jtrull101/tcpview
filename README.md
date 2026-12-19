@@ -173,7 +173,7 @@ Run `tcpview -read trace.pcapng` or `tcpview -read trace.pcap` as a normal user.
 
 Use ↑/↓ to move, Page Up/Down to jump 256 matches, Home/End for the first or last match, and ←/→ to seek ten seconds in file order. Press `/` to filter the entire file, Enter to inspect a frame, or `e` to write every match to a new PCAPNG file in the current directory. Quit with `q`.
 
-Press `f` on a TCP or UDP packet to follow the same pair of IP addresses and ports in either direction on that interface label. The view shows frame counts and original wire bytes relative to the selected direction. The current filter still applies, including to exports. Reused endpoint pairs are grouped together. Press `f` again to restore the previous row, or apply a filter to leave the flow.
+Press `f` on a TCP or UDP packet to follow the same pair of IP addresses and ports in either direction on that capture interface. PCAPNG interfaces stay separate even when their names match or a new section reuses an interface number. The view shows frame counts and original wire bytes relative to the selected direction. The current filter still applies, including to exports. Reused endpoint pairs are grouped together. Press `f` again to restore the previous row, or apply a filter to leave the flow.
 
 Press `d` to summarize all current matches by protocol, including original wire bytes, captured bytes and truncated frames. The time span uses the earliest and latest recorded timestamps. The dashboard uses the index built when the file opened. Press any key to return.
 

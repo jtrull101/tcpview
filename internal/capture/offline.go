@@ -118,7 +118,7 @@ func (o *Offline) scan() error {
 			return err
 		}
 		offset += packetHeader
-		if err := o.add(data, ci, reader.LinkType(), "pcap", offset); err != nil {
+		if err := o.add(data, ci, reader.LinkType(), "pcap", offset, 0); err != nil {
 			return err
 		}
 		offset += int64(len(data))
@@ -127,7 +127,7 @@ func (o *Offline) scan() error {
 }
 
 // add copies decoded metadata only. A timestamp-less simple packet must not inherit the wall clock.
-func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, link layers.LinkType, name string, offset int64) error {
+func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, link layers.LinkType, name string, offset, interfaceOffset int64) error {
 	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
 		return errors.New("invalid captured frame length")
 	}
@@ -138,6 +138,7 @@ func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, link layers.LinkType
 		return err
 	}
 	packet.Time = ci.Timestamp
+	packet.InterfaceOffset = interfaceOffset
 	packet.Raw = nil
 	packet.Summary = ""
 	packet.LinkType, packet.HasLinkType = uint16(link), true
@@ -148,6 +149,7 @@ func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, link layers.LinkType
 const (
 	sectionType    = 0x0a0d0d0a
 	byteOrderMagic = 0x1a2b3c4d
+	interfaceBlock = 1
 	simpleBlock    = 3
 	enhancedBlock  = 6
 	legacyBlock    = 2
@@ -158,11 +160,12 @@ const (
 
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
-	input     *bufio.Reader
-	order     binary.ByteOrder
-	block     []byte
-	remaining bytes.Reader
-	offset    int64
+	input      *bufio.Reader
+	order      binary.ByteOrder
+	block      []byte
+	remaining  bytes.Reader
+	interfaces []int64
+	offset     int64
 }
 
 // Read bounds each allocation and validates both block lengths before decoding options or data.
@@ -195,13 +198,15 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 		}
 		switch b.order.Uint32(b.block) {
 		case sectionType:
+			b.interfaces = b.interfaces[:0]
 			if size < packetPrefix {
 				return 0, io.ErrUnexpectedEOF
 			}
-		case 1:
+		case interfaceBlock:
 			if size < 20 {
 				return 0, io.ErrUnexpectedEOF
 			}
+			b.interfaces = append(b.interfaces, b.offset)
 		case simpleBlock:
 			if size < blockHeader+trailerSize || b.order.Uint32(b.block[8:]) > maxRecordSize {
 				return 0, errors.New("invalid simple packet")
@@ -243,7 +248,7 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 		if err != nil {
 			return err
 		}
-		if err := o.add(data, ci, iface.LinkType, name, offset); err != nil {
+		if err := o.add(data, ci, iface.LinkType, name, offset, blocks.interfaces[ci.InterfaceIndex]); err != nil {
 			return err
 		}
 	}

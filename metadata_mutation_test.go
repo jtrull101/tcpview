@@ -14,10 +14,16 @@ import (
 // TestMetadataMutations exercises privacy-sensitive assignments and rewind ordering that Gremlins does not mutate.
 func TestMetadataMutations(t *testing.T) {
 	t.Parallel()
+	const offline = "internal/capture/offline.go"
 	const archive = "internal/store/archive.go"
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"lost file interface", offline, "packet.InterfaceOffset = interfaceOffset", "", "TestOfflineSections", "interface offset"},
+		{"stale section interfaces", offline, "b.interfaces = b.interfaces[:0]", "", "TestOfflineSections", "interface offset"},
+		{"wrong interface description", offline, "blocks.interfaces[ci.InterfaceIndex]", "blocks.interfaces[0]", "TestOfflineSections", "interface offset"},
+		{"merged export interfaces", "internal/export/pcapng.go", "interfaceOffset: p.InterfaceOffset,", "", "TestExportInterfaceIdentity", "merged distinct interface descriptions"},
+		{"merged flow interfaces", "internal/ui/flow.go", "interfaceOffset: p.InterfaceOffset,", "", "TestFlowInterfaceIdentity", "reopened=false selected"},
 		{"partial terminal output", "internal/ui/terminal_test.go", "terminalFrameEnd.Match(span) && matched", "matched", "TestTerminalMarker", "want EOF"},
 		{"unrelated terminal output", "internal/ui/terminal_test.go", "terminalFrameEnd.Match(span) && matched", "terminalFrameEnd.Match(span)", "TestTerminalMarker", "want EOF"},
 		{"binary precedence", "config.go", `!explicitFlags["archive-binary"]`, `explicitFlags["archive-binary"]`, cliTest, "unexpected binary archive"},

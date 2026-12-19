@@ -491,3 +491,14 @@ func TestWriteSelection(t *testing.T) {
 		t.Fatal(frames)
 	}
 }
+
+// TestExportInterfaceIdentity distinguishes IDBs with identical names and link types.
+func TestExportInterfaceIdentity(t *testing.T) {
+	t.Parallel()
+	first := store.Packet{Iface: "eth0", InterfaceOffset: 28}
+	second := first
+	second.InterfaceOffset = 48
+	if keyOf(first) == keyOf(second) {
+		t.Fatal("merged distinct interface descriptions")
+	}
+}

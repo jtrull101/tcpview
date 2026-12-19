@@ -89,6 +89,7 @@ func TestOfflineInvalid(t *testing.T) {
 func TestOfflineSections(t *testing.T) {
 	t.Parallel()
 	var data []byte
+	var offsets []int64
 	for _, order := range []interface {
 		binary.ByteOrder
 		binary.AppendByteOrder
@@ -110,8 +111,10 @@ func TestOfflineSections(t *testing.T) {
 		if order == binary.BigEndian {
 			iface = 65536
 		}
-		block(1, iface, 65535)
-		block(1, iface*113, 65535)
+		offsets = append(offsets, int64(len(data)))
+		block(interfaceBlock, iface, 65535)
+		offsets = append(offsets, int64(len(data)))
+		block(interfaceBlock, iface*113, 65535)
 		block(12345)
 		block(simpleBlock, 4, 0xabababab)
 		block(enhancedBlock, 1, 0, 1, 4, 4, 0xcdcdcdcd)
@@ -130,6 +133,9 @@ func TestOfflineSections(t *testing.T) {
 	}
 	for i := range file.Len() {
 		p, err := file.Packet(i)
+		if p.InterfaceOffset != offsets[i] {
+			t.Fatalf("interface offset %d want %d", p.InterfaceOffset, offsets[i])
+		}
 		if err != nil || p.Iface != []string{"interface-0", "interface-1"}[i%2] || p.LinkType != []uint16{1, 113}[i%2] || p.Time.IsZero() != (i%2 == 0) || !bytes.Equal(p.Raw, bytes.Repeat([]byte{[]byte{0xab, 0xcd}[i%2]}, 4)) {
 			t.Fatalf("frame %d %+v %v", i, p, err)
 		}
@@ -153,7 +159,7 @@ func TestOfflineRecordLimits(t *testing.T) {
 		valid      bool
 	}{{0, 1, false}, {2, 1, false}, {1, 1, true}, {maxRecordSize, maxRecordSize, true}, {maxRecordSize + 1, maxRecordSize + 1, false}} {
 		var file Offline
-		err := file.add(make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, layers.LinkTypeEthernet, "test", 0)
+		err := file.add(make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, layers.LinkTypeEthernet, "test", 0, 0)
 		if (err == nil) != tc.valid {
 			t.Errorf("size %d wire %d: %v", tc.size, tc.wire, err)
 		}

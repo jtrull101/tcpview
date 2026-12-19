@@ -223,6 +223,7 @@
     "plan": "plans/offline-flow/plan.md",
     "tests": [
       "internal/ui/flow_test.go",
+      "make test-flow",
       "make check",
       "make mutation"
     ],

@@ -43,6 +43,10 @@ type Packet struct {
 	Summary string
 	Raw     []byte
 
+	// InterfaceOffset identifies the original PCAPNG interface description within one
+	// offline file. Live and classic PCAP records leave it zero.
+	InterfaceOffset int64 `json:"-"`
+
 	// LinkType is the pcap LINKTYPE_* value Raw was captured with (1 =
 	// Ethernet, 113 = Linux "cooked" capture as used by the "any" device,
 	// 0 = BSD loopback, ...), meaningful only when HasLinkType is set:

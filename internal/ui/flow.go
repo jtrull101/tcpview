@@ -9,14 +9,15 @@ import (
 
 // flowKey identifies one direction of a transport conversation on an interface.
 type flowKey struct {
-	iface    string
-	proto    store.Proto
-	src, dst netip.AddrPort
+	interfaceOffset int64
+	iface           string
+	proto           store.Proto
+	src, dst        netip.AddrPort
 }
 
 // direction preserves port zero, which can occur in partial UDP traces.
 func direction(p store.Packet) flowKey {
-	return flowKey{iface: p.Iface, proto: p.Proto, src: netip.AddrPortFrom(p.SrcIP, p.SrcPort), dst: netip.AddrPortFrom(p.DstIP, p.DstPort)}
+	return flowKey{interfaceOffset: p.InterfaceOffset, iface: p.Iface, proto: p.Proto, src: netip.AddrPortFrom(p.SrcIP, p.SrcPort), dst: netip.AddrPortFrom(p.DstIP, p.DstPort)}
 }
 
 // supported excludes records lacking decoded transport endpoints.

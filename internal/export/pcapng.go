@@ -28,8 +28,9 @@ const fallbackLinkType = layers.LinkTypeEthernet
 // file can hold frames of several link types, but each IDB has exactly
 // one, so packets get an IDB per distinct (interface, link type) pair.
 type ifaceKey struct {
-	name     string
-	linkType layers.LinkType
+	interfaceOffset int64
+	name            string
+	linkType        layers.LinkType
 }
 
 func keyOf(p store.Packet) ifaceKey {
@@ -37,7 +38,7 @@ func keyOf(p store.Packet) ifaceKey {
 	if p.HasLinkType {
 		lt = layers.LinkType(p.LinkType)
 	}
-	return ifaceKey{name: p.Iface, linkType: lt}
+	return ifaceKey{interfaceOffset: p.InterfaceOffset, name: p.Iface, linkType: lt}
 }
 
 // Result describes what WritePcapNG wrote.

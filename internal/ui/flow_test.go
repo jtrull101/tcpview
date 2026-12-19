@@ -10,7 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+
 	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/store"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
@@ -193,5 +198,85 @@ func TestOneSidedFlow(t *testing.T) {
 	flowPress(&m, "f")
 	if f := m.offline.flow; f == nil || f.forward.frames != 1 || f.reverse != (flowTotals{}) || len(m.offline.matches) != 1 {
 		t.Fatal(f)
+	}
+}
+
+// TestFlowInterfaceIdentity isolates identical endpoints even when labels and link types collide.
+func TestFlowInterfaceIdentity(t *testing.T) {
+	t.Parallel()
+	fixture, _ := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	packet, err := fixture.offline.file.Packet(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name                 string
+		sections, interfaces int
+	}{
+		{"same section", 1, 2}, {"reused index", 2, 1}, {"many interfaces", 32, 32},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var data bytes.Buffer
+			for range tc.sections {
+				writeFlowSection(t, &data, packet, tc.interfaces)
+			}
+			dir := t.TempDir()
+			original := filepath.Join(dir, "original.pcapng")
+			if err := os.WriteFile(original, data.Bytes(), 0400); err != nil {
+				t.Fatal(err)
+			}
+			file, err := capture.OpenOffline(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			m := NewOfflineModel("original", file)
+			destination := filepath.Join(dir, "export.pcapng")
+			if _, err := export.WriteSelection(destination, file, m.offline.matches); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := capture.OpenOffline(destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			for _, input := range []*capture.Offline{file, reopened} {
+				model := NewOfflineModel("interfaces", input)
+				if input.Len() != tc.sections*tc.interfaces*2 {
+					t.Fatal(input.Len())
+				}
+				flowPress(&model, "end", "f")
+				if len(model.offline.matches) != 2 || model.offline.matches[0] != input.Len()-2 || model.offline.position != 1 || input.Metadata(input.Len()-1).Iface != "eth0" {
+					t.Errorf("reopened=%t selected %d of %d at %d", input == reopened, len(model.offline.matches), input.Len(), model.offline.position)
+				}
+			}
+		})
+	}
+}
+
+// writeFlowSection emits two copies of the same frame per identically named interface.
+func writeFlowSection(t *testing.T, out *bytes.Buffer, packet store.Packet, count int) {
+	t.Helper()
+	iface := pcapgo.NgInterface{Name: "eth0", LinkType: layers.LinkTypeEthernet}
+	w, err := pcapgo.NewNgWriterInterface(out, iface, pcapgo.DefaultNgWriterOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range count {
+		if index != 0 {
+			if _, err := w.AddInterface(iface); err != nil {
+				t.Fatal(err)
+			}
+		}
+		info := gopacket.CaptureInfo{Timestamp: packet.Time, Length: packet.Length, CaptureLength: len(packet.Raw), InterfaceIndex: index}
+		for range 2 {
+			if err := w.WritePacket(info, packet.Raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
 	}
 }
