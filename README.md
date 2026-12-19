@@ -165,6 +165,8 @@ Press `f` on a TCP or UDP packet to follow the same pair of IP addresses and por
 
 Press `d` to summarize all current matches by protocol, including original wire bytes, captured bytes and truncated frames. The time span uses the earliest and latest recorded timestamps. The dashboard uses the index built when the file opened. Press any key to return.
 
+The dashboard counts observed TCP flags and decoded UDP DNS messages. SYN excludes SYN-ACK. TC counts DNS messages with the truncation bit, independently of shortened capture records. DNS errors count nonzero response codes. Malformed decodes are omitted from these counters. Missing replies can reflect a filter or a partial trace. No TCP stream reassembly or DNS timeout inference is performed.
+
 Use an uncompressed regular file. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. File mode rejects remote flags.
 
 ### Remote capture

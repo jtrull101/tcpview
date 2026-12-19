@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,4 +131,83 @@ func TestDashboardTruncation(t *testing.T) {
 		}},
 	}.Build()
 	run(t)
+}
+
+// TestDashboardSignals compares TCP and DNS counts from independent captures and filtered traces.
+func TestDashboardSignals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path, filter, want string
+		copies                   int
+	}{
+		{"conversation", "pcap/test_ethernet.pcap", "", "SYN 1 • SYN-ACK 1 • FIN 2 • RST 0", 1},
+		{"client only", "pcap/test_ethernet.pcap", "dport=80", "SYN 1 • SYN-ACK 0 • FIN 1 • RST 0", 1},
+		{"lone SYN", "pcapgo/tests/epb.pcapng", "", "SYN 1 • SYN-ACK 0 • FIN 0 • RST 0", 1},
+		{"queries", "pcap/test_dns.pcap", "", "UDP DNS • 10000 queries • 0 responses • TC 0", 1000},
+		{"no replies", "pcap/test_dns.pcap", "sport=53", "UDP DNS • 0 queries • 0 responses • TC 0", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := flowFixture(t, tc.path, tc.copies)
+			flowPress(&m, "/")
+			m.filterBar.input.SetValue(tc.filter)
+			flowPress(&m, "enter", "d")
+			if !strings.Contains(m.View(), tc.want) {
+				t.Fatalf("want %q in %s", tc.want, m.View())
+			}
+		})
+	}
+}
+
+// TestDNSDashboardExchange checks paired UDP messages and header truncation independently of capture truncation.
+func TestDNSDashboardExchange(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	w := pcapgo.NewWriter(&buf)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	client, server := net.IPv4(192, 0, 2, 1), net.IPv4(192, 0, 2, 2)
+	const clientPort, serverPort = 53000, 53
+	for id, code := range []layers.DNSResponseCode{layers.DNSResponseCodeNoErr, layers.DNSResponseCodeNXDomain, layers.DNSResponseCodeServFail, layers.DNSResponseCodeRefused} {
+		for _, reply := range []bool{false, true} {
+			eth := layers.Ethernet{SrcMAC: net.HardwareAddr{2, 0, 0, 0, 0, 1}, DstMAC: net.HardwareAddr{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
+			ip := layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: client, DstIP: server}
+			udp := layers.UDP{SrcPort: clientPort, DstPort: serverPort}
+			dns := layers.DNS{ID: uint16(id), QR: reply, Questions: []layers.DNSQuestion{{Name: []byte("example.invalid"), Type: layers.DNSTypeA, Class: layers.DNSClassIN}}}
+			if reply {
+				ip.SrcIP, ip.DstIP = server, client
+				udp.SrcPort, udp.DstPort = serverPort, clientPort
+				dns.ResponseCode = code
+				dns.TC = code == layers.DNSResponseCodeNoErr
+			}
+			if err := udp.SetNetworkLayerForChecksum(&ip); err != nil {
+				t.Fatal(err)
+			}
+			b := gopacket.NewSerializeBuffer()
+			if err := gopacket.SerializeLayers(b, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, &eth, &ip, &udp, &dns); err != nil {
+				t.Fatal(err)
+			}
+			size := len(b.Bytes())
+			if err := w.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(1700000000, int64(id)), Length: size, CaptureLength: size}, b.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	path := filepath.Join(t.TempDir(), "dns.pcap")
+	if err := os.WriteFile(path, buf.Bytes(), 0400); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := NewOfflineModel("dns", file)
+	flowPress(&m, "f", "d")
+	for _, want := range []string{"0 truncated •", "UDP DNS • 4 queries • 4 responses • TC 1", "DNS errors • NXDOMAIN 1 • SERVFAIL 1 • other 1"} {
+		if !strings.Contains(m.View(), want) {
+			t.Fatalf("missing %q in %s", want, m.View())
+		}
+	}
 }

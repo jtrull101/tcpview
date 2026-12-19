@@ -222,6 +222,19 @@
     "notes": "Compare indexed browsing and exported packets with libpcap BPF."
   },
   {
+    "id": "offline-signals",
+    "title": "Report observed TCP flags and UDP DNS results on the offline dashboard",
+    "status": "done",
+    "plan": "plans/offline-signals/plan.md",
+    "tests": [
+      "internal/capture/signals_test.go",
+      "internal/ui/dashboard_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "No connection or timeout inference from partial traces."
+  },
+  {
     "id": "performance-evidence",
     "title": "Measure capture and interaction under archive load",
     "status": "done",

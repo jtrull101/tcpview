@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
@@ -28,6 +29,7 @@ func (s *trafficTotals) add(length, captured int) {
 
 // captureSummary describes the current selection in file order.
 type captureSummary struct {
+	signals     capture.Diagnostics
 	total       trafficTotals
 	protocols   map[store.Proto]trafficTotals
 	first, last time.Time
@@ -58,6 +60,7 @@ func (o offlineBrowser) summarize() string {
 	for _, index := range o.matches {
 		s.observe(o.file.Metadata(index), o.file.CapturedLength(index))
 	}
+	s.signals = o.file.Diagnostics(o.matches)
 	return s.view()
 }
 
@@ -74,6 +77,10 @@ func (s captureSummary) view() string {
 		t := s.protocols[proto]
 		fmt.Fprintf(&b, row, proto, t.frames, t.wire, t.captured, t.truncated)
 	}
+	d := s.signals
+	fmt.Fprintf(&b, "\nTCP flags • SYN %d • SYN-ACK %d • FIN %d • RST %d\n", d.SYN, d.SYNACK, d.FIN, d.RST)
+	fmt.Fprintf(&b, "UDP DNS • %d queries • %d responses • TC %d\n", d.Queries, d.Responses, d.TruncatedDNS)
+	fmt.Fprintf(&b, "DNS errors • NXDOMAIN %d • SERVFAIL %d • other %d\n", d.NXDomain, d.ServFail, d.OtherErrors)
 	b.WriteString("\nPress any key to return")
 	return b.String()
 }

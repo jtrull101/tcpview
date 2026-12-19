@@ -28,9 +28,10 @@ type Offline struct {
 
 // record locates a single captured frame without retaining the decoder's reusable buffer.
 type record struct {
-	packet store.Packet
-	offset int64
-	size   int
+	signals frameSignals
+	packet  store.Packet
+	offset  int64
+	size    int
 }
 
 const maxRecordSize = 16 << 20
@@ -140,7 +141,7 @@ func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, link layers.LinkType
 	packet.Raw = nil
 	packet.Summary = ""
 	packet.LinkType, packet.HasLinkType = uint16(link), true
-	o.records = append(o.records, record{packet: packet, offset: offset, size: len(data)})
+	o.records = append(o.records, record{packet: packet, offset: offset, size: len(data), signals: observeSignals(raw)})
 	return nil
 }
 

@@ -167,7 +167,11 @@ func TestFlowRecovery(t *testing.T) {
 	}
 	run := chaos.Builder{Name: "changed capture", Faults: []chaos.Fault{{Inject: touch(info.ModTime().Add(time.Hour)), Remediate: touch(info.ModTime())}},
 		During: []func(*testing.T){func(t *testing.T) {
-			flowPress(&m, "f", "enter")
+			flowPress(&m, "f", "d")
+			if !strings.Contains(m.View(), "SYN 1 • SYN-ACK 1 • FIN 2 • RST 0") {
+				t.Fatal(m.View())
+			}
+			flowPress(&m, "x", "enter")
 			if m.offline.flow == nil || m.state == viewDetail || m.err == nil {
 				t.Fatal("stale frame opened")
 			}
