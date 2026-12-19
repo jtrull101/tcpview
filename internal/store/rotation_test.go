@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,5 +235,61 @@ func TestRotationWorkingDirectory(t *testing.T) {
 	}
 	if files[0].size != logicalSize || len(session.index.files[files[0].path]) == 0 {
 		t.Fatal("working directory segment missing from retention or index")
+	}
+}
+
+// TestRotationClockJump verifies exact windows and stable ties when filenames run backward.
+func TestRotationClockJump(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		binary, scoped bool
+	}{
+		{"directory JSONL", false, false}, {"directory binary", true, false},
+		{"session JSONL", false, true}, {"session binary", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			opts := ArchiveOptions{Dir: t.TempDir(), Binary: tc.binary}
+			if tc.scoped {
+				opts.Session = NewArchiveSession()
+			}
+			writer, err := NewArchive(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			base := time.Unix(1700000000, 0)
+			later := base.Add(time.Second)
+			for _, p := range []Packet{archivePacket(later, "later"), archivePacket(base, "first")} {
+				if err := writer.Write(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writer.opts.MaxFileBytes = 1
+			if err := writer.Write(archivePacket(base, "second")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, reader := range []*ArchiveReader{opts.Session.Reader(opts.Dir), NewArchiveReader(opts.Dir)} {
+				for _, row := range []struct {
+					start, end time.Time
+					want       string
+				}{
+					{base, base, "first second"}, {base, later, "first second later"}, {later, later, "later"}, {base, base, "first second"},
+				} {
+					frames, err := reader.Range(row.start, row.end)
+					var labels []string
+					for _, frame := range frames {
+						labels = append(labels, frame.Summary)
+					}
+					if err != nil || strings.Join(labels, " ") != row.want {
+						t.Errorf("window ending %v: got %v, want %s: %v", row.end, labels, row.want, err)
+					}
+				}
+			}
+		})
 	}
 }

@@ -333,3 +333,17 @@ At f806c3f a temporary Go overlay acknowledged the first submission to the pipel
 On Linux, portable retention acknowledged one million frames at 104,997 records/s with 5.41 ms model p95 and reopened sequences 974,078 through 999,999. The binary, JSONL and PTY targets acknowledged a million records each at 104,871, 104,954 and 104,850 records/s respectively. Portable retention used the system temporary filesystem (tmpfs). The other three used the workspace HDD. These short tests do not establish sustained lossless performance.
 
 Tagged lint and make check passed (96.6% aggregate). Gremlins selected no production mutants for the test-only change. The Windows amd64 performance suite cross-compiled. The Darwin arm64 build without cgo failed on missing libpcap types. Native macOS CI installs libpcap and uses cgo. Native platform runs remain unverified.
+
+### Rewind across backward clock jumps
+
+- [x] Reproduce missing frames and reversed timestamp ties across rotated segments after a backward jump.
+- [x] Preserve existing timestamp-based retention and legacy filename pruning while reading numbered segments in capture order.
+- [x] Verify session and directory readers, binary and JSONL, exact and wide windows, rotation stress, outage recovery, load, mutation and make check.
+
+Use real rotated segments, a backward clock jump, and distinct payloads. Verify both indexed and reopened queries. Existing snapshot eviction and directory outage tests cover negative and recovery behavior.
+
+At 5ce8f25 exact queries on unscoped segments missed the first tied frame. Wider queries returned both ties in reverse order for unscoped and session archives in both formats. Snapshots now order numbered segments by their fixed-width rotation digits while leaving unnumbered positions intact. Packet time remains the primary sort key. This restores tie order within a writer. Independent writers can share ordinals and have no global arrival order. Retention still uses filename order.
+
+The first attempt fully decoded unscoped history and took 5.84 seconds for the 100,000-record load test. The revised version keeps the upper-bound shortcut for advancing consecutive unscoped segments, while declining to treat a numbered filename as the earliest possible packet time. This remains a heuristic for unscoped files. Session readers use actual timestamp bounds. The original two-second query gate, rotation stress, snapshot eviction, outage recovery, race tests, all 14 selected mutations and make check passed (96.5% aggregate). A separate reversed-comparator overlay failed all four new cases.
+
+Linux loopback history acknowledged one million records at 101,191/s including shutdown, worst p95 20.75 ms, and reopened sequences 892,396 through 999,999. Portable retention acknowledged one million at 104,992/s and reopened 25,635 records. Neither trial lost frames. Six-million-frame sustained HDD acceptance is still open.

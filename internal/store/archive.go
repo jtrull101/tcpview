@@ -259,8 +259,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 func lastRotation(files []archiveFileInfo) uint64 {
 	var last uint64
 	for _, file := range files {
-		_, tail, _ := strings.Cut(segmentStem(file.name), rotationSeparator)
-		digits, _, _ := strings.Cut(tail, "-")
+		digits := rotationDigits(file.name)
 		if value, err := strconv.ParseUint(digits, 10, 63); err == nil {
 			last = max(last, value)
 		}
@@ -486,6 +485,7 @@ func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) 
 	} else {
 		r.attachHistory(files)
 	}
+	orderRotations(files)
 	return func(from, to time.Time) ([]Packet, error) {
 		if err != nil {
 			return nil, err
@@ -499,15 +499,15 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
-		if segmentSession(f.name) == "" {
+		if unscopedSegment(f.name) {
 			start, ok := parseArchiveFileStart(f.name)
-			if ok && start.After(to) {
+			if ok && start.After(to) && rotationDigits(f.name) == "" {
 				// A later session may contain timestamps preceding its filename.
 				continue
 			}
-			// Only consecutive legacy names bound a legacy segment.
-			if i+1 < len(files) && segmentSession(files[i+1].name) == "" {
-				if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.Before(from) {
+			// Preserve the unscoped fast path only for advancing segment clocks.
+			if i+1 < len(files) && unscopedSegment(files[i+1].name) {
+				if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.After(start) && next.Before(from) {
 					continue
 				}
 			}
@@ -535,10 +535,36 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	return out, nil
 }
 
-// segmentSession extracts the optional capture identifier from a segment name.
-func segmentSession(name string) string {
-	_, id, _ := strings.Cut(segmentStem(strings.TrimPrefix(name, archivePrefix)), "-")
-	return id
+// unscopedSegment identifies files written without a capture session.
+func unscopedSegment(name string) bool {
+	stem := segmentStem(strings.TrimPrefix(name, archivePrefix))
+	return !strings.Contains(stem, "-")
+}
+
+// rotationDigits returns the fixed-width rotation number without the optional session ID.
+func rotationDigits(name string) string {
+	_, tail, _ := strings.Cut(segmentStem(name), rotationSeparator)
+	digits, _, _ := strings.Cut(tail, "-")
+	return digits
+}
+
+// orderRotations restores capture order before stable timestamp sorting. Keep unnumbered
+// files in their original slots because legacy pruning depends on adjacent filenames.
+func orderRotations(files []archiveFileInfo) {
+	var slots []int
+	var numbered []archiveFileInfo
+	for i, file := range files {
+		if rotationDigits(file.name) != "" {
+			slots = append(slots, i)
+			numbered = append(numbered, file)
+		}
+	}
+	slices.SortStableFunc(numbered, func(a, b archiveFileInfo) int {
+		return strings.Compare(rotationDigits(a.name), rotationDigits(b.name))
+	})
+	for i, slot := range slots {
+		files[slot] = numbered[i]
+	}
 }
 
 // parseArchiveFileStart handles legacy and session-qualified segment timestamps.

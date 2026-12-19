@@ -421,7 +421,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Portable and terminal benchmarks require all archive acknowledgments. Native Windows and macOS and sustained HDD performance remain open."
+    "notes": "Rewind ties follow rotation order across backward clocks. Native platform and sustained HDD acceptance remain open."
   },
   {
     "id": "windows-archive-scan",
