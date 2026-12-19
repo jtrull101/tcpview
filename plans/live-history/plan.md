@@ -21,3 +21,13 @@ Each Linux trial sent one million sequenced 1 KiB UDP datagrams. The reader chec
 The loopback baseline delivered 102,680 frames/s and the synthetic TCP baseline delivered 103,431 frames/s. The storage tests cross-compiled for Windows amd64 and macOS arm64. Native execution remains outstanding.
 
 TestCommittedRetention also verified 32 batches of 512 frames per format with a 4 MiB cap in the Linux race suite. The injected corruption and repair suite exercised the committed reader. All four changed-code mutants were killed against 641436c. Tagged lint and make check passed with 95.8% aggregate coverage.
+
+## Portable retention load
+
+- [x] Schedule one million decoded 1 KiB TCP payloads under the existing drain and model latency budgets.
+- [x] Reopen a 32 MiB binary archive with 4 MiB segments and verify a contiguous retained suffix using unique packet times and original bytes.
+- [ ] Exercise the target on Linux, macOS and Windows.
+
+Unit and integration reuse the archive reader and pipeline tests. Positive and negative checks require the newest frames and eviction of old frames. Stress and load force repeated rotations at the target rate. Existing truncation and repair tests cover chaos. No production mutation applies to the benchmark. This isolates the platform storage path from capture driver availability.
+
+Linux passed at 104,729 frames/s including drain, 4.14 ms model p95 and zero dropped, failed or pending frames. A fresh reader recovered 25,635 matching packets from sequence 974365 through 999999 in 31,677,538 bytes. The separate PTY run reached 103,040 frames/s with help and live p95 below 18 ms. Tagged lint, actionlint and make check passed. The Windows test cross-compiled. Native macOS and Windows evidence requires the hosted jobs.

@@ -139,6 +139,7 @@
     "tests": [
       "internal/store/index_test.go",
       "make performance-history",
+      "make performance-retention",
       "make check",
       "make mutation"
     ],

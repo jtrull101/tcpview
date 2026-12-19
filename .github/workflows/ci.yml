@@ -62,6 +62,9 @@ jobs:
       - name: Repository checks including architecture, race and coverage
         run: make check
 
+      - name: Verify TCP retention under load
+        run: make performance-retention
+
       - name: Coverage gate (aggregate >= 90%, per-package floors)
         run: |
           set -o pipefail
@@ -119,6 +122,9 @@ jobs:
       - name: Test (race)
         run: go test ./... -race
 
+      - name: Verify TCP retention under load
+        run: make performance-retention
+
   test-windows:
     # Release builds a Windows binary too. GitHub's Windows runners can't
     # have Npcap (its free edition has no unattended install), so tests
@@ -147,6 +153,11 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go test ./...
+
+      - name: Verify TCP retention under load
+        env:
+          CGO_ENABLED: "0"
+        run: go test -tags=performance -count=1 -v ./internal/ui -run '^TestRetentionTargetRate$'
 
   static-build:
     # Exercises the release's Linux build path (static libpcap, see

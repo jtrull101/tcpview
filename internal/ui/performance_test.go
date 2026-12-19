@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"os"
@@ -156,24 +157,31 @@ func payloadFrame(t *testing.T) []byte {
 // TestTargetRate schedules input independently of storage, with a separate UI event every render interval.
 func TestTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, false)
+	measureTargetRate(t, store.ArchiveOptions{})
 }
 
 // TestBinaryTargetRate applies the unchanged throughput and UI budgets to binary archives.
 func TestBinaryTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, true)
+	measureTargetRate(t, store.ArchiveOptions{Binary: true})
+}
+
+// TestRetentionTargetRate requires a gapless retained suffix after sustained rotation.
+func TestRetentionTargetRate(t *testing.T) {
+	t.Parallel()
+	measureTargetRate(t, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
 }
 
 // measureTargetRate includes decoding, archive drain and scheduled UI events.
-func measureTargetRate(t *testing.T, binary bool) {
+func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
 	t.Helper()
 	const count = workloadFrames
 	const duration = captureDuration
 	raw := payloadFrame(t)
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
-	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session, Binary: binary})
+	opts.Dir, opts.Session = dir, session
+	writer, err := store.NewArchive(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,6 +252,34 @@ func measureTargetRate(t *testing.T, binary bool) {
 	if stats.Received != uint64(count) || stats.Loss() != nil || stats.Pending != 0 || elapsed > duration || p95 >= renderInterval {
 		t.Fatal("capture target missed")
 	}
+	if opts.MaxTotalBytes != 0 {
+		checkRetainedTCP(t, writer, session.Reader(dir), start, raw)
+	}
+}
+
+// checkRetainedTCP verifies disk usage and every frame recovered by a fresh session reader.
+func checkRetainedTCP(t *testing.T, writer *store.Archive, reader *store.ArchiveReader, start time.Time, raw []byte) {
+	t.Helper()
+	size, err := writer.TotalBytes()
+	if err != nil || size > archiveBudget || size < archiveBudget-segmentBudget {
+		t.Fatalf("retained %d bytes: %v", size, err)
+	}
+	packets, err := reader.Range(start, start.Add(captureDuration))
+	if err != nil || len(packets) <= ringCapacity || len(packets) >= workloadFrames {
+		t.Fatalf("retained %d packets: %v", len(packets), err)
+	}
+	first := workloadFrames - len(packets)
+	for i, p := range packets {
+		if !p.Time.Equal(frameTimestamp(start, first+i)) || !bytes.Equal(p.Raw, raw) {
+			t.Fatalf("unexpected retained frame at sequence %d", first+i)
+		}
+	}
+	t.Logf("reopened %d bytes, retained sequences %d through %d", size, first, workloadFrames-1)
+}
+
+// frameTimestamp assigns a unique capture time at the offered rate for replay verification.
+func frameTimestamp(start time.Time, sequence int) time.Time {
+	return start.Add(time.Duration(sequence) * time.Second / offeredRate)
 }
 
 // Offer 5% above the required rate to include scheduling and final drain in the budget.
@@ -264,8 +300,9 @@ func offerTCP(ctx context.Context, start time.Time, raw []byte, input chan<- sto
 		for i := range workloadFrames / frameGroup {
 			release := start.Add(time.Duration(i) * groupCadence)
 			<-time.After(time.Until(release))
-			for range frameGroup {
+			for j := range frameGroup {
 				frame := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
+				frame.Metadata().Timestamp = frameTimestamp(start, i*frameGroup+j)
 				packet, err := capture.Decode(frame, "eth0")
 				if err != nil {
 					decodeErr <- err
