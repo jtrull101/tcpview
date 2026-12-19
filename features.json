@@ -11,7 +11,7 @@
       "make performance-stall",
       "make performance-rate"
     ],
-    "notes": "Ordering verified. Full archive missed the sustained rate in two of three runs. Storage policy pending."
+    "notes": "Binary overlay passed three trials. Awaiting format decision. Production JSONL missed two of three trials."
   },
   {
     "id": "archive-cap-validation",

@@ -53,3 +53,36 @@ The race, coverage, lint and security gates passed with 95.7% aggregate coverage
 | Approved, metadata only | 104348 | 4.58 | 0 | 36 |
 
 Metadata-only runs used a Go overlay to set ArchiveOptions.MetadataOnly in the test fixture. They diagnose the effect of fewer bytes written. They cannot demonstrate full-payload retention or export. Increasing queue capacity alone missed the required drain rate in one of three trials. Keep the approved defaults while deciding the full-payload storage strategy.
+
+## Isolated format trial
+
+- [x] Use a temporary Go overlay for a binary record prototype. Keep the repository writer and reader unchanged pending a format decision.
+- [x] Compare round trips against legacy JSON lines and reject partial or corrupted frames.
+- [x] Measure encoded sizes and three consecutive full-payload trials using the approved memory limits. Count drain time and report every result.
+
+The first overlay stored a sample 1,078-byte frame in 1,206 bytes, down from 1,729 bytes in JSONL. It passed three one-million-frame runs at 103,604, 103,341 and 103,625 frames/s with zero drops. It accepted an out-of-range timestamp and the smaller fixture no longer triggered eviction in the 4 KiB retention test.
+
+The revised overlay used a version marker, length and CRC32C per record, a validated RFC 3339 timestamp with fractional seconds, length-prefixed addresses and text, binary ports, link type and flags, and the original raw bytes. The sample was 1,229 bytes. The reader handled legacy JSONL and trial segments in the same directory. The mixed-format round trip, invalid-year batch, retention, truncated input, byte corruption and rewind ordering tests passed.
+
+| Revised trial | Frames/s including drain | UI p95 (ms) | Dropped | Slowest batch (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 103782 | 4.43 | 0 | 220 |
+| 2 | 103783 | 3.52 | 0 | 10 |
+| 3 | 103790 | 8.41 | 0 | 99 |
+
+These trials used the existing 50,000-frame queue and 64 MiB raw buffer, synthetic TCP input and the workspace filesystem. Each processed one million frames with 1 KiB payloads. No trial measured physical NIC drops or terminal paint. No trial encountered the 603 ms storage stall observed with JSONL. The trials establish feasibility on this host, with no guarantee across other storage devices.
+
+The unmodified storage suite failed the private-file test because its glob only matched JSONL. The compatibility overlay enumerated every file, required exactly one trial segment and retained all permission assertions. No production source, default or test in the checkout changed for this experiment.
+
+The corrupt-tail UI test also searched only for JSONL. Pointing the isolated test at the trial extension exposed a reader bug. A damaged final record hid earlier verified frames. The revised reader reports corruption, keeps verified frames and stops when the next boundary is unknown. With those two test discovery changes the overlay passed the full race suite. The timed trials preceded this reader-only fix.
+
+| Trial coverage | Evidence |
+| --- | --- |
+| Unit and positive | Passed. Packet fields and raw bytes round-tripped. |
+| Integration | Passed. Legacy and binary segments shared one directory. |
+| Negative and chaos | Passed. Checksum mismatch, partial input, damaged tail and storage faults. |
+| Stress | Passed. Rotation, retention and pending rewind windows under the race detector. |
+| Load | Passed for the three revised writer trials on this host. |
+| Mutation | Blocked for the temporary overlay. The production mutation target compares tracked changes and does not exercise the isolated codec. |
+
+A production switch requires a decision on external JSONL consumers. An old binary cannot read or account for new segments when enforcing retention. Keep the current format until the migration policy is decided.
