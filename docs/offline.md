@@ -1,0 +1,41 @@
+# Inspect a capture
+
+Open a regular, uncompressed PCAP or PCAPNG file. tcpview indexes packet metadata and byte offsets in memory. It reads original frame bytes on demand. Leave the input unchanged until you quit.
+
+```fish
+tcpview -read trace.pcapng
+```
+
+File mode bypasses live interfaces, remote connections, configuration and automatic archives. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. Memory use grows with the frame count.
+
+## Find a conversation
+
+1. Press `/`, enter `proto=tcp`, then press Enter. The filter applies to the whole capture.
+2. Select a packet with the arrow keys. Page Up and Page Down move 256 matches. Home and End jump to the first and last match.
+3. Press `f` to follow the TCP or UDP endpoint pair on the same capture interface. PCAPNG interface names can repeat. Each interface description defines a separate group, including after export and reopen. Directional counts use the selected packet as the forward direction. Reused address and port pairs share one group.
+4. Press `d` for the selection dashboard. Press any key to return, then Enter to inspect a frame.
+5. Press `f` again to restore the earlier row. Applying a new filter also leaves the flow.
+
+Filters remain active inside a flow. For example, `dport=443` can hide replies. Use a protocol-only filter to include both directions. Left and right seek ten seconds through matching frames in file order. They skip rows marked `untimed`. From an untimed row they move to the nearest timed match in the requested direction. If none exists, the cursor stays in place. Up and down still reach every row.
+
+In packet detail, scroll with ↑/↓ or Page Up/Down. Home and End jump to the first and last lines. Hex offsets start at the beginning of the original frame. Press Esc, Enter or `q` to return.
+
+Press `e` to export **all matches** to a new PCAPNG in the current directory. Untimed Simple Packet Blocks stay untimed. The exported capture preserves original wire lengths and the count of missing timestamps. Export reads the original frames and may include sensitive payloads. Press `q` in the table to quit.
+
+## JSON reports
+
+```fish
+tcpview -read trace.pcapng -summary -filter 'proto=tcp dport=443'
+```
+
+Standard output contains one JSON object. `total` and `protocols` report counts, original wire bytes, captured bytes and truncated frames. `first` and `last` give UTC time bounds when available. `missing_timestamps` counts untimed frames. An empty selection returns zero totals and an empty protocol object.
+
+The dashboard and JSON `diagnostics` count observed TCP flags and decoded UDP DNS messages. SYN excludes SYN-ACK. DNS TC counts messages carrying the truncation flag independently of capture truncation. Missing replies can result from partial input or filtering. The counters cannot establish connection success or DNS timeouts.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Report written, including an empty selection |
+| 1 | File or report output failed |
+| 2 | Invalid arguments or filter |
+
+Errors go to standard error. Reports omit payloads, endpoint addresses, DNS names and input paths.

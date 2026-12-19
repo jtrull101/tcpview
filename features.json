@@ -285,6 +285,19 @@
     "notes": "Approved 50,000 queued frames and 64 MiB pending raw buffer capacity. Verify the final build."
   },
   {
+    "id": "quality-audit",
+    "title": "Audit combined mutation coverage and build the user guide",
+    "status": "blocked",
+    "plan": "plans/quality-audit/plan.md",
+    "tests": [
+      "make docs",
+      "make test-summary",
+      "make mutation",
+      "make check"
+    ],
+    "notes": "372 of 372 selected mutants killed. Strict docs passed. Material support decision pending."
+  },
+  {
     "id": "quality-roadmap",
     "title": "Verify capture reliability and improve diagnostic workflows",
     "status": "planned",

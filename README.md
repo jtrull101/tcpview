@@ -2,6 +2,8 @@
 
 A terminal UI network traffic analyzer. No more remembering interface names, ports, or `tcpdump` filter syntax up front: pick an interface (or a remote host over SSH) from a list, watch decoded traffic live, filter it interactively, and rewind to see what already passed.
 
+The [user guide](docs/index.md) covers this source checkout. Released binaries may have fewer features.
+
 ## Contents
 
 - [Features](#features)
@@ -14,14 +16,19 @@ A terminal UI network traffic analyzer. No more remembering interface names, por
   - [Packet detail, down to the bytes](#packet-detail-down-to-the-bytes)
   - [Full keybinding reference, always one keypress away](#full-keybinding-reference-always-one-keypress-away)
 - [Installing a release binary](#installing-a-release-binary)
+  - [Verify build provenance](#verify-build-provenance)
   - [Windows](#windows)
 - [Building](#building)
 - [Running](#running)
+  - [Browse a saved capture](#browse-a-saved-capture)
+  - [Summarize a capture without a terminal](#summarize-a-capture-without-a-terminal)
   - [Remote capture](#remote-capture)
   - [Keybindings](#keybindings)
+  - [Capture health](#capture-health)
   - [Rewind archive flags](#rewind-archive-flags)
   - [Config file](#config-file)
 - [Development](#development)
+  - [Demo GIFs](#demo-gifs)
   - [CI / releases](#ci--releases)
 - [License](#license)
 
@@ -29,6 +36,8 @@ A terminal UI network traffic analyzer. No more remembering interface names, por
 
 ## Features
 
+- **Saved captures** - browse PCAP and PCAPNG files read-only with `-read`, or add `-summary` for JSON output.
+- **Traffic analysis** - press `f` to follow a conversation or `d` to summarize the current selection.
 - **Live capture** on a local interface via libpcap, or on a **remote host over SSH** (`ssh <host> tcpdump -i <iface> -U -w -`, piped and decoded locally - no agent to install on the remote box, just SSH access and `tcpdump`). The SSH connection carrying the capture is filtered out of it automatically.
 - **Live interface switching** - press `i` mid-capture to reopen the interface list and jump straight to any interface, or `tab` / `shift+tab` to cycle to the next / previous one, without restarting - locally or on a remote host.
 - **Interactive filtering** - press `/` and type a simple expression like `proto=tcp dport=443 src=10.0.0.0/24`, applied live against whatever's currently buffered.
@@ -278,6 +287,8 @@ Precedence: an explicitly-passed CLI flag always wins over the config file, whic
 
 ## Development
 
+With uv 0.13.7, run `make docs` to check the guide or `make docs-serve` to preview it locally. uv manages Python and the locked dependencies.
+
 Run `make benchmark` for synthetic ring acceptance latency and archive throughput with 1 KiB frames in batches of 50,000. The archive measurement includes draining the writer. Both measurements exclude live capture, decoding, SSH and terminal rendering.
 
 Use `make performance-rate` to run a million synthetic Ethernet frames through TCP decoding, the live ring and the rotating archive. Each TCP payload is 1 KiB. The source offers 105,000 frames/s to leave headroom for a 100,000 frames/s target including drain. The test checks for zero queue drops and write errors, and p95 below 100 ms from scheduled key input through model rendering. This excludes terminal painting and NIC capture. Run `make performance-binary` to check the same workload and thresholds with binary segments.
@@ -304,7 +315,7 @@ make check   # format, vet, lint, architecture, security, race tests and coverag
 
 Use golangci-lint 2.15.0 to match CI. The depguard rules in `.golangci.yml` restrict production imports by package. Storage and test support use the standard library. Filtering depends on storage. Capture and export can also use packet libraries. Remote capture uses the capture layer, and UI code uses the capture, export, filter and storage packages. The CLI wires them together. `make architecture` checks package names and placement across build tags and runs the linter against allowed and forbidden dependencies in temporary modules.
 
-Every parser-like function (filter expressions, packet decoding, archive file parsing, remote `tcpdump -D` output, the `/proc/self/status` capability parser) also has a native Go fuzz test (`make fuzz` for a quick local smoke pass); CI runs a short fuzz pass on every push, and the project has been fuzzed for 5M+ executions locally with zero crashes found.
+Every parser-like function (filter expressions, packet decoding, archive file parsing, remote `tcpdump -D` output, the `/proc/self/status` capability parser) also has a native Go fuzz test (`make fuzz` for a quick local smoke pass); CI runs a short fuzz pass on pushes and pull requests targeting main or master, and the project has been fuzzed for 5M+ executions locally with zero crashes found.
 
 ### Demo GIFs
 
@@ -322,7 +333,7 @@ Two things worth knowing before re-recording. Capture runs on a real interface (
 
 ### CI / releases
 
-- `.github/workflows/ci.yml` runs on every push/PR: build, `gofmt` check, `go vet`, `golangci-lint`, race-enabled tests, coverage gates (`scripts/coverage-gate.sh`: 90% aggregate, 85% per `internal/` package, 75% for the root package), `govulncheck`, and a fuzz smoke pass on Linux; race-enabled tests on macOS; tests on Windows (without real capture, since CI runners can't have Npcap); and the release's static-libpcap Linux build, so a break there shows up before a tag does.
+- `.github/workflows/ci.yml` checks pushes and pull requests targeting main or master. It runs the documentation build, Go build, `gofmt` check, `go vet`, `golangci-lint`, race-enabled tests, coverage gates (`scripts/coverage-gate.sh`: 90% aggregate, 85% per `internal/` package, 75% for the root package), `govulncheck`, and a fuzz smoke pass on Linux; race-enabled tests on macOS; tests on Windows (without real capture, since CI runners can't have Npcap); and the release's static-libpcap Linux build, so a break there shows up before a tag does.
 - `.github/workflows/release.yml` runs on any `vX.Y.Z` tag push: builds native binaries for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, and windows/amd64, and publishes them as a GitHub Release with a `SHA256SUMS` file.
 - Renovate (`renovate.json`, extending the shared policy) opens update PRs for Go modules and the Actions the workflows use, a week after a release, and merges minor and patch ones once CI passes.
 

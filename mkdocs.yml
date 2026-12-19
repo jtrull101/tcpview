@@ -1,0 +1,22 @@
+site_name: tcpview
+site_description: Inspect saved packet captures and monitor live network traffic in the terminal.
+repo_url: https://github.com/jtrull101/tcpview
+edit_uri: ""
+theme:
+  name: material
+  font: false
+nav:
+  - Start here: index.md
+  - Inspect a capture: offline.md
+  - Live capture and retention: capture.md
+  - Performance checks: performance.md
+  - Decisions:
+      - Binary rewind segments: adr/0001-opt-in-binary-archive.md
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    unrecognized_links: warn

@@ -250,3 +250,10 @@ architecture: ## Exercise dependency gates against valid and invalid Go modules
 test-ssh-live: ## Verify TCP interruption and silent reply loss during isolated Linux capture
 	@test "$$(go env GOOS)" = linux || { echo "test-ssh-live requires Linux" >&2; exit 1; }
 	go test -exec '$(WORKSPACE_EXEC)' -v -race -count=1 -tags=integration ./internal/remote -run '^TestLiveSSHInterruption$$'
+
+.PHONY: docs docs-serve
+docs: ## Build the locked user guide and fail on broken links
+	uv run --isolated --locked mkdocs build --strict
+
+docs-serve: ## Preview the locked user guide on localhost
+	uv run --isolated --locked mkdocs serve --strict
