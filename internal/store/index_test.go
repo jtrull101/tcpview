@@ -217,6 +217,7 @@ func TestIndexedRecovery(t *testing.T) {
 			damaged[len(damaged)-2] ^= 1
 			read := session.Reader(dir).Snapshot()
 			historical := NewArchiveReader(dir).Snapshot()
+			committed := a.HistoricalReader().Snapshot()
 			replace := func(body []byte) func() {
 				return func() {
 					if err := os.WriteFile(path, body, 0600); err != nil {
@@ -238,6 +239,9 @@ func TestIndexedRecovery(t *testing.T) {
 					if _, err := historical(base, frames[count-1].Time); !errors.As(err, &corrupt) {
 						t.Fatalf("missing historical corruption warning: %v", err)
 					}
+					if _, err := committed(base, frames[count-1].Time); !errors.As(err, &corrupt) {
+						t.Fatalf("missing committed corruption warning: %v", err)
+					}
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
 					got, err := read(base, frames[count-1].Time)
@@ -246,6 +250,9 @@ func TestIndexedRecovery(t *testing.T) {
 					}
 					if got, err := historical(base, frames[count-1].Time); err != nil || len(got) != count {
 						t.Fatalf("historical recovery %d: %v", len(got), err)
+					}
+					if got, err := committed(base, frames[count-1].Time); err != nil || len(got) != count {
+						t.Fatalf("committed recovery %d: %v", len(got), err)
 					}
 				}},
 			}.Build()
@@ -503,5 +510,119 @@ func TestHistoryPartialScan(t *testing.T) {
 	bounds := reader.history[path].bounds()
 	if len(bounds) != 1 || bounds[0].end != int64(len(line)) {
 		t.Fatalf("unterminated final line: %v", bounds)
+	}
+}
+
+// TestCommittedHistory checks that a deferred directory snapshot stops at the writer's batch boundary.
+func TestCommittedHistory(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			at := time.Unix(1700000000, 0)
+			writer, err := NewArchive(ArchiveOptions{Dir: dir, Session: NewArchiveSession(), Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			writeArchiveFile(t, dir, at, packetLine(t, at, "legacy"))
+			reader := writer.HistoricalReader()
+			for i := range 2 {
+				if err := writer.Write(archivePacket(at.Add(time.Second), "current")); err != nil {
+					t.Fatal(err)
+				}
+				read := reader.Snapshot()
+				if err := writer.Write(archivePacket(at.Add(time.Second), "later")); err != nil {
+					t.Fatal(err)
+				}
+				got, err := read(at, at.Add(time.Second))
+				if err != nil || len(got) != 2*i+2 || got[0].Summary != "legacy" || got[len(got)-1].Summary != "current" {
+					t.Fatalf("batch %d: %d records: %v", i, len(got), err)
+				}
+			}
+			// Simulate a directory listing lagging behind the writer's acknowledged length.
+			writer.curBytes++
+			if _, err := reader.Range(at, at.Add(time.Second)); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("expected short read, got %v", err)
+			}
+		})
+	}
+}
+
+// TestCommittedRetention overlaps reads with the next batch and checks eviction without Linux capture privileges.
+func TestCommittedRetention(t *testing.T) {
+	t.Parallel()
+	const (
+		batches      = 32
+		count        = 512
+		segmentBytes = 256 << 10
+		capBytes     = 4 << 20
+		deadline     = 10 * time.Second
+	)
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			writer, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Session: NewArchiveSession(), Binary: tc.binary, MaxFileBytes: segmentBytes, MaxTotalBytes: capBytes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			reader := writer.HistoricalReader()
+			base := time.Unix(1700000000, 0).UTC()
+			raw := make([]byte, 1024)
+			start := time.Now()
+			var previous <-chan error
+			for batch := range batches {
+				frames := make([]Packet, count)
+				for i := range frames {
+					frames[i] = Packet{Time: base.Add(time.Duration(batch*count+i) * time.Microsecond), Raw: raw, Length: len(raw)}
+				}
+				if failed, err := writer.WriteBatch(frames); failed != 0 || err != nil {
+					t.Fatalf("write %d: %v", failed, err)
+				}
+				if previous != nil {
+					if err := <-previous; err != nil {
+						t.Fatal(err)
+					}
+				}
+				read := reader.Snapshot()
+				result := make(chan error, 1)
+				previous = result
+				go func() {
+					got, err := read(frames[0].Time, frames[count-1].Time)
+					if err == nil && len(got) != count {
+						err = errors.New("incomplete historical batch")
+					}
+					if err == nil {
+						for i, p := range got {
+							if !p.Time.Equal(frames[i].Time) || !bytes.Equal(p.Raw, raw) {
+								err = errors.New("historical batch mismatch")
+								break
+							}
+						}
+					}
+					result <- err
+				}()
+			}
+			if err := <-previous; err != nil {
+				t.Fatal(err)
+			}
+			if got, err := reader.Range(base, base); err != nil || len(got) != 0 {
+				t.Fatalf("first packet survived retention: %d %v", len(got), err)
+			}
+			if size, err := writer.TotalBytes(); err != nil || size > capBytes {
+				t.Fatalf("retained %d: %v", size, err)
+			}
+			if elapsed := time.Since(start); elapsed > deadline {
+				t.Fatalf("retention workload took %v", elapsed)
+			}
+		})
 	}
 }

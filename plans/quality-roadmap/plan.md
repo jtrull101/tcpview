@@ -8,7 +8,8 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Verify indexed current-session time windows on Linux with JSONL, binary, timestamp jumps and concurrent rotation.
 - [x] Recover session-qualified JSONL and binary records after restart and clock jumps on Linux.
 - [x] Verify reconstructed historical groups on Linux after rotation with concurrent queries.
-- [ ] Verify indexed historical reads and cross-platform retention under live load.
+- [x] Verify indexed historical reads during live Linux loopback capture, rotation and eviction.
+- [ ] Verify retention under live load on Windows and macOS.
 - [x] Separate steady-state ingestion from rendering and disk writes. Count rejected evictions and failed writes.
 - [x] Display local libpcap kernel and interface drops separately from archive losses.
 - [x] Verify Linux kernel drop reporting on isolated loopback.

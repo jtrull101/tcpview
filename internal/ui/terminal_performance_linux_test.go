@@ -37,15 +37,16 @@ func TestTerminalTargetRate(t *testing.T) {
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	raw := payloadFrame(t)
-	measureTerminal(t, source, func(start time.Time) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
+	measureTerminal(t, source, store.ArchiveOptions{}, func(start time.Time, _ *store.Archive) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
 }
 
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
-func measureTerminal(t *testing.T, source capture.Source, offer func(time.Time) <-chan error) {
+func measureTerminal(t *testing.T, source capture.Source, opts store.ArchiveOptions, offer func(time.Time, *store.Archive) <-chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
-	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session, Binary: true})
+	opts.Dir, opts.Session, opts.Binary = dir, session, true
+	writer, err := store.NewArchive(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func measureTerminal(t *testing.T, source capture.Source, offer func(time.Time) 
 	const pairs = refreshes / 2
 	var help, live [pairs]time.Duration
 	start := time.Now()
-	decoded := offer(start)
+	decoded := offer(start, writer)
 	for i := range pairs {
 		for direction, marker := range []string{helpMarker, liveMarker} {
 			arrival := start.Add(time.Duration(2*i+direction)*renderInterval + renderInterval/2)

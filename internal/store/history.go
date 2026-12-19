@@ -42,7 +42,8 @@ func (r *ArchiveReader) attachHistory(files []archiveFileInfo) {
 	defer r.historyMu.Unlock()
 	retained := make(map[string]*historicalFile)
 	for i, f := range files {
-		if segmentSession(f.name) == "" {
+		// A lagging directory entry cannot identify the writer’s committed generation.
+		if segmentSession(f.name) == "" || f.size != f.info.Size() {
 			continue
 		}
 		entry := r.history[f.path]

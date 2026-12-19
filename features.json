@@ -117,6 +117,19 @@
     "notes": "Seven synthetic release cases and four shell mutations passed on Linux. Releases without SHA256SUMS are rejected."
   },
   {
+    "id": "live-history",
+    "title": "Read committed history during active capture and eviction",
+    "status": "done",
+    "plan": "plans/live-history/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "make performance-history",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keep directory snapshots between writer batches."
+  },
+  {
     "id": "live-loopback-rate",
     "title": "Verify kernel capture and terminal latency together on isolated loopback",
     "status": "done",

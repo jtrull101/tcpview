@@ -259,6 +259,8 @@ Use `make performance-stall` to simulate 321 ms of queued input without waiting 
 
 Linux live capture requests a 16 MiB kernel buffer per handle and defaults to a 25 ms read timeout. This buffer is separate from the archive queue. Run `make performance-loopback` with the namespace prerequisites below to send one million numbered 1 KiB UDP payloads through real libpcap, the indexed binary archive and the same terminal test. The test checks packet order, loss counters, throughput including shutdown and both p95 budgets. It excludes physical NIC delivery and display painting.
 
+Run `make performance-history` to add a 128 MiB retention cap and 4 MiB segments to the loopback test. Every 75,000 packets it reads the previous sample twice, checking that both queries recover exactly one copy. It also checks the archive size and verifies that the first sample expires.
+
 On Linux, `make test-loopback` verifies kernel drop reporting in a disposable user and network namespace. It requires `unshare`, `ip`, and support for unprivileged user namespaces. Only the private loopback interface receives test traffic.
 
 See `CLAUDE.md` for the testing policy (every package needs positive/negative/load/stress/chaos tests, >90% aggregate coverage, plus a per-package floor) and architecture notes (why the archive isn't literal pcap format, why remote capture shells out to the remote's own `tcpdump` instead of needing an agent, etc).

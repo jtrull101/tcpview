@@ -3,8 +3,10 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -18,6 +20,7 @@ import (
 type measuredLoopback struct {
 	*capture.Live
 	verified chan store.Packet
+	samples  chan store.Packet
 }
 
 // Packets returns only packets observed by the sequence checker.
@@ -26,6 +29,24 @@ func (m *measuredLoopback) Packets() <-chan store.Packet { return m.verified }
 // TestLoopbackTargetRate confines synthetic UDP traffic to the namespace created by the Make target.
 func TestLoopbackTargetRate(t *testing.T) {
 	t.Parallel()
+	runLoopback(t, false)
+}
+
+const (
+	historyStride = 75000
+	segmentLimit  = 4 << 20
+	historyLimit  = 128 << 20
+)
+
+// TestHistoryTargetRate applies the same live budgets during repeated directory reads and eviction.
+func TestHistoryTargetRate(t *testing.T) {
+	t.Parallel()
+	runLoopback(t, true)
+}
+
+// runLoopback confines the producer and capture handle to a private network namespace.
+func runLoopback(t *testing.T, history bool) {
+	t.Helper()
 	interfaces, err := net.Interfaces()
 	if err != nil || len(interfaces) != 1 || interfaces[0].Name != "lo" || interfaces[0].Flags&net.FlagLoopback == 0 {
 		t.Fatalf("requires private loopback: %v", err)
@@ -58,13 +79,28 @@ func TestLoopbackTargetRate(t *testing.T) {
 			}
 		}
 	}()
-	measureTerminal(t, source, func(start time.Time) <-chan error {
+	opts := store.ArchiveOptions{}
+	if history {
+		opts.MaxFileBytes, opts.MaxTotalBytes = segmentLimit, historyLimit
+		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
+	}
+	measureTerminal(t, source, opts, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
 		sent := make(chan error, 1)
+		var checked chan error
+		if history {
+			checked = make(chan error, 1)
+			go func() { checked <- checkHistory(writer, source.samples) }()
+		}
 		go func() { sent <- sendLoopback(ctx, sender, start) }()
 		go func() {
 			defer close(source.verified)
-			result <- source.verify(ctx, dest.Port, sent)
+			err := source.verify(ctx, dest.Port, sent)
+			if history {
+				close(source.samples)
+				err = errors.Join(err, <-checked)
+			}
+			result <- err
 		}()
 		return result
 	})
@@ -120,11 +156,56 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 			case <-ctx.Done():
 				return ctx.Err()
 			}
+			if m.samples != nil && i%historyStride == 0 {
+				m.samples <- p
+			}
 			i++
 		}
 	}
 	if sent != nil {
 		return <-sent
+	}
+	return nil
+}
+
+// checkHistory reads one stride behind capture so the target has passed the ring and archive queue.
+func checkHistory(writer *store.Archive, samples <-chan store.Packet) error {
+	reader := writer.HistoricalReader()
+	var previous, first store.Packet
+	queries := 0
+	for current := range samples {
+		if previous.Raw == nil {
+			first, previous = current, current
+			continue
+		}
+		for pass := range 2 {
+			matches, err := reader.Range(previous.Time, previous.Time)
+			if err != nil {
+				return err
+			}
+			found := 0
+			for _, p := range matches {
+				if bytes.Equal(p.Raw, previous.Raw) {
+					found++
+				}
+			}
+			if found != 1 {
+				return fmt.Errorf("history query %d pass %d found %d copies", queries, pass, found)
+			}
+		}
+		size, err := writer.TotalBytes()
+		if err != nil || size > historyLimit {
+			return fmt.Errorf("archive size %d, limit %d: %v", size, historyLimit, err)
+		}
+		queries++
+		previous = current
+	}
+	if queries != (workloadFrames-1)/historyStride {
+		return fmt.Errorf("only %d historical queries", queries)
+	}
+	expired, err := reader.Range(first.Time, first.Time)
+	if err != nil || len(expired) != 0 {
+		return fmt.Errorf("expected first sample eviction, found %d: %v", len(expired), err)
 	}
 	return nil
 }

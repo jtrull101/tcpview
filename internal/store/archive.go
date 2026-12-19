@@ -359,10 +359,27 @@ func (a *Archive) Close() error {
 // ArchiveReader reads archived packets back in chronological order, for
 // rewind queries once data has aged out of the in-memory Ring.
 type ArchiveReader struct {
+	writer    *Archive
 	historyMu sync.Mutex
 	history   map[string]*historicalFile
 	session   ArchiveSession
 	dir       string
+}
+
+// HistoricalReader snapshots all sessions between this writer's batches.
+// Other processes can still append or evict files independently.
+func (a *Archive) HistoricalReader() *ArchiveReader {
+	return &ArchiveReader{dir: a.opts.Dir, writer: a}
+}
+
+// listCommitted releases the writer before indexing or decoding any packets.
+func (r *ArchiveReader) listCommitted() ([]archiveFileInfo, error) {
+	if r.writer == nil {
+		return listArchiveFiles(r.dir)
+	}
+	r.writer.mu.Lock()
+	defer r.writer.mu.Unlock()
+	return r.writer.listFilesLocked()
 }
 
 // NewArchiveReader reads all sessions for directory-wide offline inspection.
@@ -396,7 +413,7 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 
 // Snapshot captures file lengths before releasing the writer. Decoding happens later.
 func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) {
-	files, err := listArchiveFiles(r.dir)
+	files, err := r.listCommitted()
 	files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
 		return !strings.HasSuffix(segmentStem(f.name), r.session.suffix)
 	})
