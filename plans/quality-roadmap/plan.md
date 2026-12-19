@@ -18,7 +18,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Measure sustained throughput, burst losses, memory, disk usage and p95 interaction latency on documented hardware.
 - [x] Measure scheduled keyboard input through complete Linux PTY output under indexed binary capture.
 - [x] Compare offline TCP and UDP display filters and exported frames with libpcap BPF on Linux.
-- [ ] Verify offline import, capture and display filters, time navigation and export against reference captures.
+- [x] Verify offline import, capture and display filters, time navigation and export against reference captures.
 - [ ] Validate bidirectional flows, dashboards, TCP and DNS diagnostics with complete and partial traces.
 - [ ] Evaluate process attribution, multi-source and headless workflows on each supported platform.
 - [ ] Audit package boundaries, mutation coverage, platform CI, release provenance and user documentation.
