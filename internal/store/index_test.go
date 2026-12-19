@@ -46,6 +46,27 @@ func TestSessionClockJumps(t *testing.T) {
 					t.Errorf("second %d: got %d frames: %v", second, len(got), err)
 				}
 			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			// An earlier legacy filename cannot bound a session's first timestamp.
+			writeArchiveFile(t, dir, at.Add(5*time.Second), "corrupt legacy line")
+			historical := NewArchiveReader(dir)
+			for _, row := range []struct{ second, length int }{{0, 2}, {40, 3}} {
+				when := at.Add(time.Duration(row.second) * time.Second)
+				got, err := historical.Range(when, when)
+				var corrupt *CorruptLinesError
+				if row.second == 40 {
+					if !errors.As(err, &corrupt) || corrupt.Lines != 1 {
+						t.Errorf("expected legacy corruption warning, got %v", err)
+					}
+				} else if err != nil {
+					t.Error(err)
+				}
+				if len(got) != 1 || got[0].Length != row.length {
+					t.Errorf("after restart at %d: got %d frames: %v", row.second, len(got), err)
+				}
+			}
 		})
 	}
 }
@@ -146,11 +167,15 @@ func TestIndexedShortRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := session.Reader(dir).Snapshot()
+	historical := NewArchiveReader(dir).Snapshot()
 	if err := os.Truncate(path, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := read(at, at); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("silent loss after snapshot: %v", err)
+	}
+	if _, err := historical(at, at); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("silent historical loss: %v", err)
 	}
 }
 
@@ -190,6 +215,7 @@ func TestIndexedRecovery(t *testing.T) {
 			damaged[0] ^= 1
 			damaged[len(damaged)-2] ^= 1
 			read := session.Reader(dir).Snapshot()
+			historical := NewArchiveReader(dir).Snapshot()
 			replace := func(body []byte) func() {
 				return func() {
 					if err := os.WriteFile(path, body, 0600); err != nil {
@@ -208,11 +234,17 @@ func TestIndexedRecovery(t *testing.T) {
 					if _, err := read(base, frames[count-1].Time); !errors.As(err, &corrupt) {
 						t.Fatalf("missing corruption warning: %v", err)
 					}
+					if _, err := historical(base, frames[count-1].Time); !errors.As(err, &corrupt) {
+						t.Fatalf("missing historical corruption warning: %v", err)
+					}
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
 					got, err := read(base, frames[count-1].Time)
 					if err != nil || len(got) != count {
 						t.Fatalf("restored %d: %v", len(got), err)
+					}
+					if got, err := historical(base, frames[count-1].Time); err != nil || len(got) != count {
+						t.Fatalf("historical recovery %d: %v", len(got), err)
 					}
 				}},
 			}.Build()
@@ -270,5 +302,42 @@ func TestIndexLiveLoad(t *testing.T) {
 	t.Logf("%d indexed writes and reads in %s", count*batches, elapsed)
 	if elapsed > deadline {
 		t.Fatalf("load exceeded %s", deadline)
+	}
+}
+
+// TestHistoricalLoad checks complete recovery across many rotated segments without a live index.
+func TestHistoricalLoad(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const count = 32768
+	const deadline = 10 * time.Second
+	writer, err := NewArchive(ArchiveOptions{Dir: dir, Session: NewArchiveSession(), Binary: true, MaxFileBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Unix(1700000000, 0)
+	raw := make([]byte, 1024)
+	frames := make([]Packet, count)
+	for i := range frames {
+		frames[i] = Packet{Time: base.Add(time.Duration(count-i) * time.Microsecond), Raw: raw, Length: len(raw)}
+	}
+	if failed, err := writer.WriteBatch(frames); err != nil || failed != 0 {
+		t.Fatalf("write %d: %v", failed, err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	got, err := NewArchiveReader(dir).Range(base, frames[0].Time)
+	if err != nil || len(got) != count {
+		t.Fatalf("historical load %d: %v", len(got), err)
+	}
+	for i, p := range got {
+		if !p.Time.Equal(frames[count-1-i].Time) || !bytes.Equal(p.Raw, raw) {
+			t.Fatalf("wrong frame %d", i)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > deadline {
+		t.Fatalf("historical read took %s", elapsed)
 	}
 }

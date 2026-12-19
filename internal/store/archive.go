@@ -412,13 +412,14 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
-		if r.session.index == nil {
+		if segmentSession(f.name) == "" {
 			start, ok := parseArchiveFileStart(f.name)
 			if ok && start.After(to) {
-				break
+				// A later session may contain timestamps preceding its filename.
+				continue
 			}
-			// The next file only bounds this segment within the same session.
-			if i+1 < len(files) && segmentSession(f.name) == segmentSession(files[i+1].name) {
+			// Only consecutive legacy names bound a legacy segment.
+			if i+1 < len(files) && segmentSession(files[i+1].name) == "" {
 				if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.Before(from) {
 					continue
 				}

@@ -14,7 +14,7 @@ A segment beginning at second 10 contained frames at seconds 0 and 40. The previ
 
 Groups of 256 records amortize the cost of storing two timestamps and two offsets. Snapshots copy the group bounds so later writes cannot extend a deferred read. A query spanning disjoint groups reads the intervening bytes too. The writer clears entries on eviction and reconciles against the directory after rotation. A stale reader never prunes the writer's state.
 
-The unscoped directory reader still uses the legacy filename heuristic. The in-memory index cannot accelerate queries over other sessions or recover timestamp bounds after a restart. The current UI limits rewind to the active session.
+The directory reader reserves filename pruning for unqualified legacy files. See [historical rewind](../historical-rewind/plan.md). The in-memory index cannot accelerate queries over other sessions or recover timestamp bounds after a restart. The current UI limits rewind to the active session.
 
 ## Verification on Linux
 
