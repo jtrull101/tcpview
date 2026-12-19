@@ -285,3 +285,36 @@ Test-only change. Use the existing counter unit tests, private loopback integrat
 Before the change a Go overlay injected a shutdown error after one million verified frames and the output lacked libpcap counters. After moving the check to teardown, the same error failed the trial with both counters visible. A second overlay injected one kernel drop into an otherwise successful tmpfs run and failed the trial after retained sequence verification. The private loopback overflow test measured 8,161 kernel drops through both libpcap and the source. Tagged lint and make check passed at 96.5% aggregate coverage. Gremlins selected no production mutants.
 
 The three six-million-frame HDD trials reported available last samples with zero kernel and interface drops. These are cached samples taken while the handle was open. The sequence checker reported no missing datagrams. Archive queues dropped 763,752 history frames, 2,232,427 JSONL and 943,469 binary. History query 3 found no copy. All three trials still failed sustained acceptance despite exceeding 102,700 input frames/s and keeping p95 below 16.89 ms.
+
+### Request segment writeback at rotation
+
+- [x] Use a temporary Linux overlay to request writeback of flushed segments before synchronous close.
+- [x] Compare write, writeback submission and eviction timing on the HDD across all sustained workloads.
+
+Keep the existing file sizes, retention rules, queue and shutdown behavior. Treat request errors as failures. This is an integration, stress and load experiment. No production change or durability claim.
+
+The overlay requested SYNC_FILE_RANGE_WRITE at rotation. Submissions took 52.65, 48.35 and 52.60 seconds in history, JSONL and binary trials. Writes took 1.88, 3.58 and 1.59 seconds and eviction took 0.82, 0.28 and 0.25 seconds. All trials failed, losing 4,856,200, 4,353,607 and 4,280,413 frames respectively. Reject this approach.
+
+### Measure acknowledged archive throughput
+
+- [x] Inject an omitted final ring batch and check whether the terminal benchmark detects it.
+- [x] Count successful records under the archive writer lock, excluding rejected records and all uncertain batches. Require the full workload count after shutdown.
+- [x] Test partial batches, failed flush and retention, directory outage and recovery, rotation, real terminal throughput, stress, load, mutation and make check.
+
+Keep input speed, sequence validation, pending and failed counts, shutdown and PTY limits. Report acknowledged records independently of later eviction. Acknowledgment means WriteBatch success after flushing to the OS and checking retention. It does not guarantee power-loss durability.
+
+A temporary build omitted one 128-frame ring batch. The original million-frame terminal target passed. The new gate measured 999,872 and failed. The intact tmpfs control acknowledged all one million records at 104,851 records/s. On the HDD before the lock change, history acknowledged all six million records at 104,492 records/s. JSONL acknowledged 4,971,913 at 86,090 records/s and binary inspection acknowledged 5,970,993 at 104,365 records/s. Both inspection trials failed. All three selected arithmetic mutations were caught.
+
+### Retention while a descriptor survives rotation
+
+- [x] Reproduce a stale lock with a duplicate descriptor representing a concurrent fork.
+- [x] Release the writer lock after the final flush, even if another descriptor remains open.
+- [x] Verify active protection, immediate eviction after rotation and shutdown, snapshot errors, competing writers, stress, injected failures, throughput and mutation.
+
+The first combined make check failed TestSessionSnapshotEviction. Test the descriptor lifetime independently of process scheduling. Preserve Windows sharing semantics and all retention limits.
+
+A duplicate descriptor reproduced retention failure after both rotation and writer shutdown. The original incident did not identify the lock holder. Unix writers now unlock after flush and before close. Both errors propagate. Duplicates no longer prolong protection, while eviction still fails for an active writer. Removing the unlock through a Go overlay broke both cases. Storage fault and recovery, rotation, snapshot, race, tagged lint and make check passed (96.6% aggregate). Windows amd64 and macOS arm64 store tests cross-compiled. Native verification remains open.
+
+- [ ] Reach lossless sustained HDD archive throughput. Load coverage remains incomplete.
+
+With both changes, the HDD acknowledged 1,680,577 history records (29,359/s), 4,479,174 JSONL (72,923/s) and 1,352,282 binary (23,638/s). Each acknowledgment count plus queue drops equalled six million. No writes failed or remained pending. All three workloads failed lossless acceptance and JSONL input including shutdown also fell below target. Worst PTY p95 stayed below 17.10 ms. Host I/O pressure varied substantially between trials. These results do not isolate the lock change's performance impact.

@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-// pinSegment keeps other writers from evicting an open segment. Close releases the lock.
+// pinSegment keeps other writers from evicting an open segment. The writer unlocks after its final flush.
 func pinSegment(file *os.File) error {
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return err
@@ -40,3 +40,9 @@ func evictSegment(path string) (err error) {
 }
 
 const segmentBusy = syscall.EWOULDBLOCK
+
+// closeSegment releases the writer lock even when a fork still holds the file description.
+func closeSegment(file *os.File) error {
+	unlockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	return errors.Join(unlockErr, file.Close())
+}

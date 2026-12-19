@@ -113,6 +113,11 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	slices.Sort(live[:])
 	const rank = (pairs*95 - 1) / 100
 	t.Logf("%d frames, %.0f frames/s including shutdown, %d transitions per view, p95 %s %v live %v, dropped %d failed %d pending %d", received, float64(received)/elapsed.Seconds(), pairs, name, opened[rank], live[rank], stats.Dropped, stats.Failed, stats.Pending)
+	acknowledged := writer.Acknowledged()
+	t.Logf("archive acknowledged %d records, %.0f records/s including shutdown", acknowledged, float64(acknowledged)/elapsed.Seconds())
+	if acknowledged != uint64(workloadFrames) {
+		t.Errorf("archive count mismatch: got %d want %d", acknowledged, workloadFrames)
+	}
 	if failure != nil {
 		t.Fatal(failure)
 	}

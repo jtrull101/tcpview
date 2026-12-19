@@ -94,18 +94,19 @@ const (
 // needing to track link-type per packet (a real concern once a user
 // switches interfaces, or uses the "any" pseudo-device, mid-session).
 type Archive struct {
-	mu          sync.Mutex
-	opts        ArchiveOptions
-	cur         *os.File
-	curPath     string
-	curBuf      *bufio.Writer
-	curOpenedAt time.Time
-	curBytes    int64
-	rotation    uint64
-	scratch     []byte
-	line        bytes.Buffer
-	encoder     *json.Encoder
-	jsonInput   Packet
+	mu           sync.Mutex
+	opts         ArchiveOptions
+	cur          *os.File
+	curPath      string
+	curBuf       *bufio.Writer
+	curOpenedAt  time.Time
+	curBytes     int64
+	rotation     uint64
+	acknowledged uint64
+	scratch      []byte
+	line         bytes.Buffer
+	encoder      *json.Encoder
+	jsonInput    Packet
 }
 
 // NewArchive prepares the archive directory and scans retained rotation numbers.
@@ -156,7 +157,16 @@ func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 	if err := a.enforceTotalCapLocked(); err != nil {
 		return uint64(len(packets)), errors.Join(last, err)
 	}
+	a.acknowledged += uint64(len(packets)) - failed
 	return failed, last
+}
+
+// Acknowledged counts records accepted by this writer after flush and retention checks,
+// including records since evicted. It does not measure durable storage.
+func (a *Archive) Acknowledged() uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.acknowledged
 }
 
 // appendLocked buffers one record under the archive writer lock.
@@ -212,7 +222,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 		if err := a.curBuf.Flush(); err != nil {
 			return err
 		}
-		err := a.cur.Close()
+		err := closeSegment(a.cur)
 		a.cur, a.curPath = nil, ""
 		if err != nil {
 			return err
@@ -399,7 +409,7 @@ func (a *Archive) Close() error {
 		return nil
 	}
 	flushErr := a.curBuf.Flush()
-	closeErr := a.cur.Close()
+	closeErr := closeSegment(a.cur)
 	a.cur, a.curPath = nil, ""
 	if flushErr != nil {
 		return fmt.Errorf("store: flush archive on close: %w", flushErr)

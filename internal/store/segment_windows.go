@@ -13,3 +13,6 @@ func evictSegment(path string) error { return os.Remove(path) }
 
 // segmentBusy is the Win32 ERROR_SHARING_VIOLATION result.
 const segmentBusy = syscall.Errno(32)
+
+// closeSegment restores delete sharing by closing the writer handle.
+func closeSegment(file *os.File) error { return file.Close() }

@@ -991,6 +991,9 @@ func TestArchiveBatch(t *testing.T) {
 			if failed, err := a.WriteBatch(packets); failed != 2 || err == nil {
 				t.Fatalf("failed=%d err=%v", failed, err)
 			}
+			if got := a.Acknowledged(); got != 2 {
+				t.Fatalf("partial batch acknowledged %d records", got)
+			}
 			got, err := NewArchiveReader(dir).Range(start, start.Add(time.Second))
 			if err != nil || len(got) != 2 || got[0].Summary != "first" || got[1].Summary != "last" {
 				t.Fatalf("records %v err %v", got, err)
@@ -1033,6 +1036,9 @@ func TestBatchStorageFaults(t *testing.T) {
 			tc.inject(t, a)
 			if n, err := a.WriteBatch([]Packet{p}); n != 1 || err == nil {
 				t.Fatalf("failed %d err %v", n, err)
+			}
+			if got := a.Acknowledged(); got != 1 {
+				t.Fatalf("uncertain batch changed acknowledged count to %d", got)
 			}
 		})
 	}

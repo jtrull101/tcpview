@@ -420,7 +420,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Last libpcap samples now survive benchmark failure. All HDD trials verified incoming sequences but lost archive frames."
+    "notes": "Terminal trials require all archive acknowledgments. Unix lock release verified with duplicate descriptors. HDD throughput still below target."
   },
   {
     "id": "windows-archive-scan",

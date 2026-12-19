@@ -45,6 +45,9 @@ func TestRotationTimestamp(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if got := writer.Acknowledged(); got != rotations {
+				t.Fatalf("acknowledged %d of %d rotations", got, rotations)
+			}
 			files, err := listArchiveFiles(opts.Dir)
 			if err != nil || len(files) != tc.want {
 				t.Fatalf("segments %d want %d: %v", len(files), tc.want, err)
@@ -173,11 +176,17 @@ func TestRotationRecovery(t *testing.T) {
 		if err := writer.Write(archivePacket(at, "lost")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("missing directory: %v", err)
 		}
+		if got := writer.Acknowledged(); got != 0 {
+			t.Fatalf("acknowledged %d records during outage", got)
+		}
 	}}, After: []func(*testing.T){func(t *testing.T) {
 		for _, label := range []string{"first", "second"} {
 			if err := writer.Write(archivePacket(at, label)); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if got := writer.Acknowledged(); got != 2 {
+			t.Fatalf("acknowledged %d records after recovery", got)
 		}
 		got, err := opts.Session.Reader(dir).Range(at, at)
 		if err != nil || len(got) != 2 || got[0].Summary != "first" || got[1].Summary != "second" {
