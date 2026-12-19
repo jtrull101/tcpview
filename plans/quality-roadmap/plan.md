@@ -10,6 +10,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Separate steady-state ingestion from rendering and disk writes. Count rejected evictions and failed writes.
 - [x] Display local libpcap kernel and interface drops separately from archive losses.
 - [x] Verify Linux kernel drop reporting on isolated loopback.
+- [x] Verify one million numbered 1 KiB UDP datagrams through Linux loopback, libpcap, indexed binary archive and PTY.
 - [ ] Verify physical NIC counters and remote capture gaps.
 - [x] Bound remote discovery output and time. Verify a stalled OpenSSH handshake and local tcpdump discovery.
 - [x] Verify authenticated SSH reconnects with tcpdump fixture replay and display stream gaps.

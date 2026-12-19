@@ -93,6 +93,20 @@
     "notes": "Seven synthetic release cases and four shell mutations passed on Linux. Releases without SHA256SUMS are rejected."
   },
   {
+    "id": "live-loopback-rate",
+    "title": "Verify kernel capture and terminal latency together on isolated loopback",
+    "status": "done",
+    "plan": "plans/live-loopback-rate/plan.md",
+    "tests": [
+      "make test-loopback",
+      "make performance-loopback",
+      "make performance-terminal",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Three isolated Linux runs passed with zero gaps, at least 102,496 frames per second and worst p95 below 19 ms."
+  },
+  {
     "id": "loopback-capture",
     "title": "Verify Linux live capture counters on isolated loopback",
     "status": "done",

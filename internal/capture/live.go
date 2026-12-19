@@ -21,12 +21,13 @@ type Options struct {
 	Timeout     time.Duration // 0 => sensible default
 }
 
+// withDefaults fills unspecified capture settings.
 func (o Options) withDefaults() Options {
 	if o.SnapLen <= 0 {
 		o.SnapLen = 262144
 	}
 	if o.Timeout <= 0 {
-		o.Timeout = time.Second
+		o.Timeout = defaultReadTimeout
 	}
 	return o
 }
@@ -54,7 +55,7 @@ func NewLive(opts Options) (*Live, error) {
 	}
 	opts = opts.withDefaults()
 
-	handle, err := pcap.OpenLive(opts.Iface, opts.SnapLen, opts.Promiscuous, opts.Timeout)
+	handle, err := openLive(opts)
 	if err != nil {
 		return nil, fmt.Errorf("capture: open %s: %w", opts.Iface, err)
 	}

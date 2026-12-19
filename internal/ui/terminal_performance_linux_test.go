@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
@@ -30,6 +31,18 @@ func (s scheduledSource) Close() error { s.cancel(); return nil }
 // TestTerminalTargetRate measures scheduled input through the complete PTY response and final drain.
 func TestTerminalTargetRate(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	defer cancel()
+	errs := make(chan error)
+	close(errs)
+	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
+	raw := payloadFrame(t)
+	measureTerminal(t, source, func(start time.Time) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
+}
+
+// measureTerminal drives the same capture, archive and PTY budgets for each frame source.
+func measureTerminal(t *testing.T, source capture.Source, offer func(time.Time) <-chan error) {
+	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
 	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session, Binary: true})
@@ -41,19 +54,13 @@ func TestTerminalTargetRate(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
-	defer cancel()
-	errs := make(chan error)
-	close(errs)
-	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	m := NewModelWithSource("eth0", source)
 	m.EnableArchive(writer, session.Reader(dir))
-	raw := payloadFrame(t)
 	controller, reader, done := startTerminal(t, m)
 	const pairs = refreshes / 2
 	var help, live [pairs]time.Duration
 	start := time.Now()
-	decoded := offerTCP(ctx, start, raw, source.frames)
+	decoded := offer(start)
 	for i := range pairs {
 		for direction, marker := range []string{helpMarker, liveMarker} {
 			arrival := start.Add(time.Duration(2*i+direction)*renderInterval + renderInterval/2)

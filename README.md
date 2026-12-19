@@ -257,6 +257,8 @@ On Linux, `make performance-terminal` drives a private 140 × 40 pseudo-terminal
 
 Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.
 
+Linux live capture requests a 16 MiB kernel buffer per handle and defaults to a 25 ms read timeout. This buffer is separate from the archive queue. Run `make performance-loopback` with the namespace prerequisites below to send one million numbered 1 KiB UDP payloads through real libpcap, the indexed binary archive and the same terminal test. The test checks packet order, loss counters, throughput including shutdown and both p95 budgets. It excludes physical NIC delivery and display painting.
+
 On Linux, `make test-loopback` verifies kernel drop reporting in a disposable user and network namespace. It requires `unshare`, `ip`, and support for unprivileged user namespaces. Only the private loopback interface receives test traffic.
 
 See `CLAUDE.md` for the testing policy (every package needs positive/negative/load/stress/chaos tests, >90% aggregate coverage, plus a per-package floor) and architecture notes (why the archive isn't literal pcap format, why remote capture shells out to the remote's own `tcpdump` instead of needing an agent, etc).
