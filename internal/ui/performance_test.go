@@ -284,7 +284,6 @@ func frameTimestamp(start time.Time, sequence int) time.Time {
 
 // Offer 5% above the required rate to include scheduling and final drain in the budget.
 const offeredRate = 105000
-const captureDuration = 10 * time.Second
 const frameGroup = 250
 const workloadFrames = targetRate * int(captureDuration/time.Second)
 const groupCadence = frameGroup * time.Second / offeredRate

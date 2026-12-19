@@ -102,3 +102,24 @@ A temporary Go overlay timed writer stages without recording packet contents. JS
 After reusing the eviction slot, BenchmarkPipelineBacklog measured zero allocations per 128 frames. Pipeline race and stalled-writer tests passed. Uninstrumented history passed at 102,568 frames/s with no loss. JSONL inspection reached 100,368 frames/s and 16.36 ms p95 but dropped 15,106 archive records. Keep load coverage open.
 
 Four Go overlay mutants were killed (phantom Add eviction, missing age eviction, discarded caller storage, spurious pipeline eviction). Gremlins generated no mutants for these changed assignments. The 100% thresholds remain unchanged.
+
+### Sustained retention
+
+- [x] Isolate directory scan, pruning, unlink and final close with temporary timing overlays.
+- [x] Reproduce the fixed PTY timeout when offering six million frames.
+- [ ] Verify original and sustained workloads with unchanged rate, loss and latency gates.
+- [x] Test bounded overlap of final close with writing before changing production code.
+
+Instrumented short history, JSONL inspection and history passed at 104,119, 104,074 and 104,348 frames/s. Extended trials all terminated at the fixed 20-second harness deadline. In partial history 534 final closes consumed 5.26 seconds, peaking at 359 ms. Opening, locking and unlinking together consumed 32 ms. Scans above 3 ms accounted for 138 ms including 41 microseconds of index pruning.
+
+Run `make performance-sustained` on Linux for the three six-million-frame workloads. Each trial runs in a separate private network namespace on the workspace filesystem and has a 60-second budget including shutdown. The PTY and generator have a further 10 seconds for failure handling, matching the margin in the original 10-second workload. All trials run even if one fails. Each requires 100,000 frames/s, 1 KiB payloads, p95 under 100 ms and zero loss.
+
+| Workload | Frames/s | Worst p95 ms | Archive drops |
+|---|---:|---:|---:|
+| Binary history | 104,883 | 17.99 | 196,938 |
+| JSONL detail | 103,832 | 17.85 | 699,102 |
+| Binary detail | 104,876 | 16.39 | 0 |
+
+History missed sample 34. A temporary Unix overlay unlinked synchronously, then closed at most one removed file in the background and collected its error before the next deletion or shutdown. History and binary detail passed with no drops. JSONL still dropped 710,026 records. A single comparison under variable disk contention does not warrant changing production error timing.
+
+The original million-frame PTY workload passed at 104,868 frames/s with zero drops. Injecting a zero PTY deadline through a Go overlay failed on the first render. The new target exercises existing integration, stress and load checks. Unit coverage of the test-only duration constants is inapplicable. Retain the failed load result until all workloads pass.

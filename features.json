@@ -411,10 +411,11 @@
       "make test-pipeline",
       "make performance-detail",
       "make performance-detail-binary",
+      "make performance-sustained",
       "make check",
       "make mutation"
     ],
-    "notes": "Backlog benchmark reached zero allocations. Retention stalls and intermittent archive drops still block load acceptance."
+    "notes": "Six-million-frame binary inspection passed. History and JSONL inspection lost archive records under sustained load."
   },
   {
     "id": "windows-archive-scan",

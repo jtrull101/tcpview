@@ -195,6 +195,13 @@ performance-loopback: ## Exercise real libpcap, indexed archive and PTY in a pri
 test-loopback: ## Verify real libpcap counters with synthetic traffic in a private Linux network namespace
 	go test -v -count=1 -race -tags=loopback -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/capture -run '^TestIsolatedLoopback$$'
 
+.PHONY: performance-sustained
+performance-sustained: ## Exercise six million live frames per history, JSONL and binary inspection trial on Linux
+	@test "$$(go env GOOS)" = linux || { echo "performance-sustained requires Linux" >&2; exit 1; }
+	@result=0; for trial in History Detail BinaryDetail; do \
+		TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance,sustained -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+	done; exit $$result
+
 .PHONY: performance-history
 performance-history: ## Verify live loopback throughput and PTY latency during historical queries and eviction
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }

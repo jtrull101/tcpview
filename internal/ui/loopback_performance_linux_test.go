@@ -85,7 +85,7 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 		t.Fatal(err)
 	}
 	defer live.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), workloadTimeout)
 	defer cancel()
 	source := &measuredLoopback{Live: live, verified: make(chan store.Packet, 1024)}
 	// Drain the receiving socket independently of libpcap.

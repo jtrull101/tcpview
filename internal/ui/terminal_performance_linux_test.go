@@ -15,6 +15,9 @@ import (
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
+// Keep the same teardown margin for both workloads. The rate gate includes shutdown.
+const workloadTimeout = captureDuration + 10*time.Second
+
 // scheduledSource gives the traffic generator exclusive ownership of channel closure.
 type scheduledSource struct {
 	frames chan store.Packet
@@ -34,7 +37,7 @@ func (s scheduledSource) Close() error { s.cancel(); return nil }
 // TestTerminalTargetRate measures scheduled input through the complete PTY response and final drain.
 func TestTerminalTargetRate(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), workloadTimeout)
 	defer cancel()
 	errs := make(chan error)
 	close(errs)
@@ -60,7 +63,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	})
 	m := NewModelWithSource("eth0", source)
 	m.EnableArchive(writer, session.Reader(dir))
-	controller, reader, done := startTerminal(t, m)
+	controller, reader, done := startTerminalWithin(t, m, workloadTimeout)
 	const pairs = refreshes / 2
 	var opened, live [pairs]time.Duration
 	key, marker, name := "?", helpMarker, "help"

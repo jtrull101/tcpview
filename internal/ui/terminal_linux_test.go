@@ -54,10 +54,16 @@ type terminalResult struct {
 // startTerminal waits for the first real render and arranges bounded teardown on failure.
 func startTerminal(t *testing.T, m Model) (*os.File, *bufio.Reader, <-chan terminalResult) {
 	t.Helper()
+	return startTerminalWithin(t, m, terminalTimeout)
+}
+
+// startTerminalWithin bounds the entire PTY session including scheduled input and shutdown.
+func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File, *bufio.Reader, <-chan terminalResult) {
+	t.Helper()
 	controller, terminal := terminalPair(t)
-	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	t.Cleanup(cancel)
-	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+	if err := controller.SetReadDeadline(time.Now().Add(budget)); err != nil {
 		t.Fatal(err)
 	}
 	program := tea.NewProgram(m, tea.WithInput(terminal), tea.WithOutput(terminal), tea.WithContext(ctx), tea.WithAltScreen(), tea.WithoutSignalHandler())
