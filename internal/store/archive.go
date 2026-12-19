@@ -366,32 +366,51 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 	if !info.IsDir() {
 		return nil, &os.PathError{Op: "list archive directory", Path: dir, Err: os.ErrInvalid}
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := archiveNames(dir)
 	if err != nil {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
 	return inspectArchiveEntries(dir, entries)
 }
 
-// inspectArchiveEntries preserves ReadDir order while checking each candidate's current metadata.
-func inspectArchiveEntries(dir string, entries []os.DirEntry) ([]archiveFileInfo, error) {
+// archiveNames sorts bare names because retention needs fresh metadata after enumeration.
+func archiveNames(dir string) ([]string, error) {
+	f, err := os.OpenInRoot(dir, ".")
+	if err != nil {
+		return nil, err
+	}
+	return readArchiveNames(f)
+}
+
+// readArchiveNames owns the directory handle and rejects partial reads or failed closes.
+func readArchiveNames(f *os.File) ([]string, error) {
+	names, readErr := f.Readdirnames(-1)
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// inspectArchiveEntries preserves filename order while checking each candidate's current metadata.
+func inspectArchiveEntries(dir string, entries []string) ([]archiveFileInfo, error) {
 	out := make([]archiveFileInfo, 0, len(entries))
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), archivePrefix) || (!strings.HasSuffix(e.Name(), archiveSuffix) && !strings.HasSuffix(e.Name(), binarySuffix)) {
+	for _, name := range entries {
+		if !strings.HasPrefix(name, archivePrefix) || (!strings.HasSuffix(name, archiveSuffix) && !strings.HasSuffix(name, binarySuffix)) {
 			continue
 		}
-		path := filepath.Join(dir, e.Name())
+		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				continue // A concurrent writer evicted the segment after ReadDir.
+				continue // A concurrent writer evicted the segment after enumeration.
 			}
 			return nil, fmt.Errorf("store: inspect archive segment: %w", err)
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		out = append(out, archiveFileInfo{path: path, name: e.Name(), size: info.Size(), info: info})
+		out = append(out, archiveFileInfo{path: path, name: name, size: info.Size(), info: info})
 	}
 	return out, nil
 }

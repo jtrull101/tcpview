@@ -421,7 +421,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Unscoped rotation preserves prior timestamp bounds within one writer. Live HDD load and native platform coverage remain incomplete."
+    "notes": "Retention enumeration allocations reduced. Full queues still lose records under sustained HDD load. Native platform coverage remains open."
   },
   {
     "id": "windows-archive-scan",

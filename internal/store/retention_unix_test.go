@@ -53,7 +53,7 @@ func TestRetentionMetadataRace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := retentionDirectory(t, 2)
-			entries, err := os.ReadDir(dir)
+			entries, err := archiveNames(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,6 +90,39 @@ func TestRetentionMetadataRace(t *testing.T) {
 				}
 			}}}.Build()
 			run(t)
+		})
+	}
+}
+
+// TestArchiveNamesErrors distinguishes failed opens from failed directory reads.
+func TestArchiveNamesErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"missing", os.ErrNotExist}, {"file", syscall.ENOTDIR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), tc.name)
+			var names []string
+			var err error
+			if tc.err == syscall.ENOTDIR {
+				f, openErr := os.CreateTemp(t.TempDir(), "regular")
+				if openErr != nil {
+					t.Fatal(openErr)
+				}
+				names, err = readArchiveNames(f)
+				if _, statErr := f.Stat(); !errors.Is(statErr, os.ErrClosed) {
+					t.Fatalf("handle still open: %v", statErr)
+				}
+			} else {
+				names, err = archiveNames(path)
+			}
+			if !errors.Is(err, tc.err) || names != nil {
+				t.Fatalf("got %v, %v want %v", names, err, tc.err)
+			}
 		})
 	}
 }

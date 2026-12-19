@@ -362,3 +362,18 @@ At d24cb3e the first segment held timestamps 0, 10 and 0 seconds. After rotating
 The first mutation run exposed missing coverage for resumed forward time. A third rotation at second 11 now verifies that the filename advances again. All three mutations were caught. Race, storage fault, 100,000-record query, rotation and snapshot checks passed. Make check passed at 96.5% aggregate coverage.
 
 Portable retention acknowledged one million at 104,996 records/s and reopened 25,635 frames. Live history reached 104,356 input frames/s and 101,592 acknowledgments/s with worst p95 below 16.90 ms. The queue dropped 26,487 records and history query 11 missed its target. Live load acceptance remains incomplete.
+
+### Directory scan cost within writer batches
+
+- [x] Time directory listing separately from eviction and total batch time in live loopback capture.
+- [x] Compare a names-only directory read followed by fresh metadata checks against the existing scan at 32 and 1,024 entries.
+- [x] Preserve mixed-format order, regular-file checks, metadata race handling and directory outage recovery. Verify mutation and make check.
+- [ ] Verify lossless sustained HDD load.
+
+Use the existing directory benchmarks, unit and integration cases, concurrent writer and retention stress cases, shared chaos harness and terminal workloads. Keep full retention checks on every batch.
+
+At f388418 a temporary timing overlay measured 15,776 history batch listings taking 2.63 of 6.34 seconds, plus 1.64 seconds of eviction. The million-frame trial lost 2,811 records. Binary inspection passed with 21,243 listings taking 2.40 of 4.34 seconds. Each listing allocated directory entries that fresh Lstat calls superseded.
+
+The writer now sorts bare filenames and still checks current metadata for each candidate. A direct open triggered G304. Using OpenInRoot confines enumeration to the archive root. Tests separately cover a missing root and failure to read a regular file as a directory, including handle closure. The 32-entry benchmark fell from 173 to 146 allocations and 1,024 entries from 5,139 to 4,120. Baseline and final samples took 84.2 and 72.2 microseconds at 32 files, 2.14 and 1.86 ms at 1,024. Timings varied across runs. Retention, competing writer, directory replacement and recovery, race tests, five Gremlins mutants, an injected reversed order and make check passed at 96.6% aggregate coverage.
+
+Before switching to rooted enumeration the six-million-frame history test passed while JSONL and binary inspection lost 430,443 and 74,951 records. Final history, JSONL and binary trials acknowledged 103,135, 83,144 and 101,657 records/s. Full queues rejected 69,578, 1,222,797 and 183,989 records respectively. Peak p95 stayed below 16.81 ms. The lower allocation count does not establish lossless disk performance.
