@@ -133,3 +133,19 @@ The original million-frame PTY workload passed at 104,868 frames/s with zero dro
 A four-run history comparison started with the background-close overlay. That trial timed out after ten minutes. The harness was waiting for exit while the renderer held its mutex in a PTY write. Both synchronous trials dropped records (2,001 and 227,587), as did the last overlay trial (116,698). Keep synchronous close and its existing error contract.
 
 Idle, 1 MiB output, shutdown error, expired deadline and source recovery PTY tests passed three race-enabled repetitions. Dropping the shutdown error via a Go overlay failed both output cases. All three sustained workloads terminated normally with measurements. Binary history, JSONL detail and binary detail reached 104,139, 103,504 and 104,891 frames/s, with respective archive losses of 4,326, 838,282 and 15,940. Worst p95 was 18.40 ms. The loss gate failed for all three. Running make check or mutation during workspace benchmarks picked up generated Go files. Both gates passed after benchmark teardown.
+
+### Keep compiler files out of the capture directory
+
+- [x] Reproduce architecture and format failures against temporary Go build sources under internal.
+- [x] Verify compiler and test process directories separately for standard, profiled and isolated loopback runs.
+- [x] Exercise parallel make expansions, a live run alongside package placement, mutation and make check.
+
+Use the workspace filesystem for fixture I/O and preserve the caller's build environment. Keep the architecture and formatting gates intact.
+
+All 13 make expansions initially failed the directory test. Applying TMPDIR through Go's test executor kept runtime data on the same disk while leaving compiler settings intact. Package placement passed during a million-frame live run (104,115 frames/s, zero drops). The profile target reached 104,894 frames/s with no drops. Both SSH replay and interruption tests passed. Two Makefile mutations were caught. Gremlins found no production changes. make check passed at 96.3%.
+
+### Sustained backlog measurements
+
+A temporary Go overlay sampled queue counters every 10,000 input frames. One instrumented set passed all three six-million-frame trials with worst p95 18.49 ms and peak sampled pending counts of 340 (history), 8,140 (JSONL) and 1,601 (binary). Uninstrumented history then dropped 341,675 and missed query 18, JSONL dropped 662,176 and binary dropped none. All exceeded 104,000 input frames/s with p95 below 18 ms.
+
+Two further instrumented JSONL trials dropped 197,291 and 220,434 frames. Each loss episode reached 50,128 pending frames including the in-flight batch and 53,436,448 raw bytes, below the 64 MiB limit. The pending count stayed above 4,096 for roughly 10.1 and 14.6 seconds, respectively, through the last sample in the first run. Pending plus cumulative drops reached 245,746 and 266,502 in the affected intervals. A 200,000 frame queue would still overflow at those observed service rates. Keep the current bounds and investigate sustained write throughput.

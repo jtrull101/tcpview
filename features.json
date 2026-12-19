@@ -415,7 +415,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "PTY shutdown verified. All three sustained trials still show intermittent archive losses."
+    "notes": "Compiler isolation verified. Sustained JSONL backlog exceeded 245,000 frames including drops. Keep the approved queue bounds."
   },
   {
     "id": "windows-archive-scan",

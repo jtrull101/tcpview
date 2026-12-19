@@ -2,6 +2,8 @@ BINARY     := tcpview
 VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS    := -s -w -X main.version=$(VERSION)
 FUZZTIME   := 10s
+# Only the test process writes fixtures on the workspace disk. Keep Go build files outside internal.
+WORKSPACE_EXEC := env "TMPDIR=$(CURDIR)/internal"
 # Pinned exact; run through `go run`, so they never enter go.mod. Bump deliberately.
 GOVULNCHECK_VERSION := v1.9.0
 GITLEAKS_VERSION    := v8.30.1
@@ -115,7 +117,7 @@ MUTATION_BASE ?= origin/main
 .PHONY: mutation
 mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
 	go test -race -tags=mutation . -run "^TestMetadataMutations$$"
-	go test -race . -run "^Test(Installer|Release)Mutations$$"
+	go test -race . -run "^Test(Installer|Release|Workspace)Mutations$$"
 	GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
 		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
 		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
@@ -138,21 +140,21 @@ test-discovery: ## Test discovery against installed tcpdump and a stalled loopba
 
 .PHONY: test-ssh-replay
 test-ssh-replay: ## Replay a fixture through private OpenSSH sessions and tcpdump on Unix
-	TMPDIR="$(CURDIR)/internal" go test -race -count=1 -tags=integration ./internal/remote -run '^TestAuthenticatedReplay$$'
+	go test -exec '$(WORKSPACE_EXEC)' -race -count=1 -tags=integration ./internal/remote -run '^TestAuthenticatedReplay$$'
 
 .PHONY: performance
 performance: ## Measure UI, heap and archive under steady and burst load on the workspace filesystem
-	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestArchivePerformance$$'
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestArchivePerformance$$'
 
 .PHONY: profile-performance
 profile-performance: ## Profile TCP decoding and the archive at the target input rate
 	@dir=$$(mktemp -d) || exit 1; \
-    TMPDIR="$(CURDIR)/internal" go test -v -tags=performance -cpuprofile="$$dir/cpu" -o "$$dir/ui.test" ./internal/ui -run '^TestTargetRate$$'; result=$$?; \
+    go test -exec '$(WORKSPACE_EXEC)' -v -tags=performance -cpuprofile="$$dir/cpu" -o "$$dir/ui.test" ./internal/ui -run '^TestTargetRate$$'; result=$$?; \
     go tool pprof -top -cum -nodecount=30 "$$dir/ui.test" "$$dir/cpu" && exit "$$result"
 
 .PHONY: performance-rate
 performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloads per second on the workspace filesystem
-	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestTargetRate$$'
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestTargetRate$$'
 
 .PHONY: performance-retention
 performance-retention: ## Reopen and verify retained TCP frames under sustained capture load
@@ -160,12 +162,12 @@ performance-retention: ## Reopen and verify retained TCP frames under sustained 
 
 .PHONY: performance-binary
 performance-binary: ## Verify the same sustained rate and UI latency with opt-in binary archives
-	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestBinaryTargetRate$$'
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestBinaryTargetRate$$'
 
 .PHONY: performance-terminal
 performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary capture on Linux
 	@test "$$(go env GOOS)" = linux || { echo "performance-terminal requires Linux and /dev/ptmx" >&2; exit 1; }
-	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestTerminalTargetRate$$'
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestTerminalTargetRate$$'
 
 .PHONY: performance-stall
 performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
@@ -174,22 +176,22 @@ performance-stall: ## Verify a 321 ms archive stall at the offered rate without 
 .PHONY: performance-detail
 performance-detail: ## Measure live packet inspection and return to the table in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-detail requires Linux" >&2; exit 1; }
-	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDetailTargetRate$$'
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDetailTargetRate$$'
 
 .PHONY: performance-detail-binary
 performance-detail-binary: ## Measure live packet inspection with binary storage in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-detail-binary requires Linux" >&2; exit 1; }
-	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestBinaryDetailTargetRate$$'
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestBinaryDetailTargetRate$$'
 
 .PHONY: performance-default
 performance-default: ## Exercise real libpcap, default JSONL archive and PTY in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-default requires Linux" >&2; exit 1; }
-	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDefaultTargetRate$$'
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDefaultTargetRate$$'
 
 .PHONY: performance-loopback
 performance-loopback: ## Exercise real libpcap, indexed archive and PTY in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-loopback requires Linux" >&2; exit 1; }
-	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestLoopbackTargetRate$$'
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestLoopbackTargetRate$$'
 
 .PHONY: test-loopback
 test-loopback: ## Verify real libpcap counters with synthetic traffic in a private Linux network namespace
@@ -199,13 +201,13 @@ test-loopback: ## Verify real libpcap counters with synthetic traffic in a priva
 performance-sustained: ## Exercise six million live frames per history, JSONL and binary inspection trial on Linux
 	@test "$$(go env GOOS)" = linux || { echo "performance-sustained requires Linux" >&2; exit 1; }
 	@result=0; for trial in History Detail BinaryDetail; do \
-		TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance,sustained -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
 	done; exit $$result
 
 .PHONY: performance-history
 performance-history: ## Verify live loopback throughput and PTY latency during historical queries and eviction
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }
-	TMPDIR="$(CURDIR)/internal" go test -v -count=1 -tags=loopback,performance -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
 
 .PHONY: test-export
 test-export: ## Check PCAPNG output and read-only round trips with the race detector
@@ -239,4 +241,4 @@ architecture: ## Exercise dependency gates against valid and invalid Go modules
 .PHONY: test-ssh-live
 test-ssh-live: ## Verify TCP interruption and silent reply loss during isolated Linux capture
 	@test "$$(go env GOOS)" = linux || { echo "test-ssh-live requires Linux" >&2; exit 1; }
-	TMPDIR="$(CURDIR)/internal" go test -v -race -count=1 -tags=integration ./internal/remote -run '^TestLiveSSHInterruption$$'
+	go test -exec '$(WORKSPACE_EXEC)' -v -race -count=1 -tags=integration ./internal/remote -run '^TestLiveSSHInterruption$$'
