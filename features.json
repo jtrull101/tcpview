@@ -288,6 +288,18 @@
     "notes": "Split each milestone into independently tested changes before implementation."
   },
   {
+    "id": "release-provenance",
+    "title": "Validate and attest tagged release artifacts",
+    "status": "blocked",
+    "plan": "plans/release-provenance/plan.md",
+    "tests": [
+      "release_test.go",
+      "make check",
+      "actionlint .github/workflows/release.yml"
+    ],
+    "notes": "Actual signing requires a tagged release."
+  },
+  {
     "id": "remote-gaps",
     "title": "Show SSH stream interruptions and recovery",
     "status": "done",

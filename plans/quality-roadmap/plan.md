@@ -30,6 +30,8 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Verify filtered headless JSON summaries on Linux without a TTY.
 - [ ] Evaluate process attribution, multi-source and headless workflows on each supported platform.
 - [x] Enforce internal package placement and dependency direction in make check and Linux CI.
+- [x] Validate the release asset set locally and configure build provenance for future releases.
+- [ ] Verify signed provenance for the next authorized release.
 - [ ] Audit package boundaries, mutation coverage, platform CI, release provenance and user documentation.
 
 Open questions include supported capture rates, reference hardware and retention defaults. Record measured limits before assigning scores.

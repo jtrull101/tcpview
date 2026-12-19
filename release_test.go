@@ -1,0 +1,160 @@
+//go:build linux
+
+package main
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// TestReleaseManifest executes the release checksum step against isolated artifact sets.
+func TestReleaseManifest(t *testing.T) {
+	t.Parallel()
+	script, err := filepath.Abs("scripts/release-checksums.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tag = "v1.2.3-rc.1"
+	const prefix = "tcpview-" + tag + "-"
+	platforms := []string{"linux-amd64.tar.gz", "linux-arm64.tar.gz", "darwin-amd64.tar.gz", "darwin-arm64.tar.gz", "windows-amd64.zip"}
+	for _, tc := range []struct {
+		name                        string
+		missing, empty, link, extra int
+		valid                       bool
+	}{
+		{"complete", -1, -1, -1, 0, true},
+		{"missing Linux", 1, -1, -1, 0, false},
+		{"missing macOS", 2, -1, -1, 0, false},
+		{"missing Windows", 4, -1, -1, 0, false},
+		{"empty", -1, 0, -1, 0, false},
+		{"linked archive", -1, -1, 1, 0, false},
+		{"extra assets", -1, -1, -1, 100, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := filepath.Join(root, "artifacts")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			var expected strings.Builder
+			for i, platform := range platforms {
+				name := prefix + platform
+				file := filepath.Join(dir, name)
+				if i == tc.missing {
+					continue
+				}
+				if i == tc.link {
+					if err := os.Symlink(prefix+platforms[0], file); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				data := []byte(platform)
+				if i == tc.empty {
+					data = nil
+				}
+				if err := os.WriteFile(file, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				fmt.Fprintf(&expected, "%x  %s\n", sha256.Sum256(data), name)
+			}
+			for i := range tc.extra {
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("extra%d.zip", i)), []byte("extra"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.valid {
+				// Produce a partial result before failing, as a read error midway through hashing would.
+				shim := filepath.Join(root, "sha256sum")
+				run := chaos.Builder{Name: "interrupted digest", Faults: []chaos.Fault{{
+					Inject: func() {
+						if err := os.WriteFile(shim, []byte("#!/bin/sh\necho partial\nexit 1\n"), 0700); err != nil {
+							t.Fatal(err)
+						}
+					},
+					Remediate: func() {
+						if err := os.Remove(shim); err != nil {
+							t.Fatal(err)
+						}
+					},
+				}}, During: []func(*testing.T){func(t *testing.T) {
+					broken := exec.Command("bash", script)
+					broken.Dir = root
+					broken.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag, "PATH="+root+":"+os.Getenv("PATH"))
+					if err := broken.Run(); err == nil {
+						t.Fatal("digest failure accepted")
+					}
+					if _, err := os.Stat(filepath.Join(dir, "SHA256SUMS")); !os.IsNotExist(err) {
+						t.Fatal("partial manifest published")
+					}
+				}}, After: []func(*testing.T){func(t *testing.T) {
+					if _, err := os.Stat(shim); !os.IsNotExist(err) {
+						t.Fatal("digest tool not restored")
+					}
+				}}}.Build()
+				run(t)
+			}
+			cmd := exec.Command("bash", script)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.valid {
+				t.Fatalf("unexpected exit %v: %.120s", err, out)
+			}
+			manifest, readErr := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+			if tc.valid {
+				if readErr != nil || string(manifest) != expected.String() {
+					t.Fatalf("unexpected manifest: %v %s", readErr, manifest)
+				}
+			} else if !os.IsNotExist(readErr) {
+				t.Fatalf("failed release left manifest: %v", readErr)
+			}
+		})
+	}
+}
+
+// TestReleaseMutations proves the asset checks reject weakened manifest generation.
+func TestReleaseMutations(t *testing.T) {
+	t.Parallel()
+	const script = "scripts/release-checksums.sh"
+	data, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, original, mutated, scenario, want string }{
+		{"empty", " || ! -s $asset", "", "empty", "unexpected exit"},
+		{"symlink", " || -L $asset", "", "linked_archive", "unexpected exit"},
+		{"extra", " != ", " < ", "extra_assets", "unexpected exit"},
+		{"partial", "set -euo pipefail", "set -uo pipefail", "complete", "partial manifest published"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "scripts"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			mutant := strings.Replace(string(data), tc.original, tc.mutated, 1)
+			if err := os.WriteFile(filepath.Join(dir, script), []byte(mutant), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(binary, "-test.run=^TestReleaseManifest$/^"+tc.scenario+"$")
+			cmd.Dir = dir
+			output, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(output), tc.want) {
+				t.Fatalf("mutation survived or failed unexpectedly: %v %s", err, output)
+			}
+		})
+	}
+}

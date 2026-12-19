@@ -100,6 +100,17 @@ sudo tcpview
 
 Detects your OS/arch, downloads the matching asset from the [latest release](https://github.com/jtrull101/tcpview/releases), and installs it to `/usr/local/bin/tcpview`, using `sudo` for that one copy if the directory isn't writable. `/usr/local/bin` is on `sudo`'s `secure_path`, which is why plain `sudo tcpview` works afterwards; a directory like `~/.local/bin` isn't, so `sudo` wouldn't find it there. Override with `INSTALL_DIR=/somewhere` (the script then tells you to run it by full path if `sudo` won't find it); pin a version with `VERSION=v0.1.0`. Both go before `sh` in the pipe, e.g. `curl ... | INSTALL_DIR=$HOME/.local/bin sh`. Prebuilt binaries cover linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, and windows/amd64 (see [Windows](#windows) below; the script is for Linux and macOS). The installer requires a successful `SHA256SUMS` download and exactly one matching checksum for the selected asset. Releases without a checksum file cannot be installed with this script.
 
+### Verify build provenance
+
+The release workflow requests GitHub build attestations for the five platform archives and `SHA256SUMS` before publication. Older releases may lack attestations. The installer checks the downloaded checksum manifest only. To verify an attested archive separately, download it, set `tag` to the expected release tag and use the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) before extracting it.
+
+```fish
+read -P 'Expected release tag: ' tag
+gh attestation verify "tcpview-$tag-linux-amd64.tar.gz" --repo jtrull101/tcpview --signer-workflow jtrull101/tcpview/.github/workflows/release.yml --source-ref "refs/tags/$tag"
+```
+
+Substitute your platform archive or `SHA256SUMS` as needed. If verification fails, leave the archive unopened until you can confirm its origin.
+
 The Linux binaries link libpcap statically (a minimal build, see `.github/libpcap/build.sh`), so they run on any glibc distro regardless of which libpcap soname it ships. They leave out libpcap's Bluetooth, D-Bus, USB and RDMA capture backends, so those pseudo-interfaces don't appear in the picker; build from source (below) if you need them.
 
 Releases before static linking were built against Ubuntu's legacy `libpcap.so.0.8` soname and fail to launch on distros that only ship `libpcap.so.1` (e.g. Arch). The install script detects that and prints the fix (`sudo ln -s /usr/lib/libpcap.so.1 /usr/lib/libpcap.so.0.8`).
