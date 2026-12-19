@@ -17,6 +17,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // TestOfflineClassic checks nanosecond timestamps, truncated wire lengths, and independent frame reads.
@@ -342,7 +343,7 @@ func checkOfflineExport(t *testing.T, source *Offline, indices []int) {
 			t.Fatal(err)
 		}
 		got, err := output.Packet(i)
-		if err != nil || !got.Time.Equal(want.Time) || got.Iface != want.Iface || got.Length != want.Length || got.LinkType != want.LinkType || !bytes.Equal(got.Raw, want.Raw) {
+		if err != nil || !got.Time.Equal(want.Time) || got.Iface != want.Iface || got.Length != want.Length || got.LinkType != want.LinkType || got.SnapLength != want.SnapLength || !bytes.Equal(got.Raw, want.Raw) {
 			t.Fatalf("frame %d got %+v want %+v: %v", i, got, want, err)
 		}
 	}
@@ -376,4 +377,125 @@ func TestExportUntimedTruncation(t *testing.T) {
 	}
 	defer file.Close()
 	checkOfflineExport(t, file, []int{0})
+}
+
+// TestOfflineClassicSnapLength keeps the original interface limit separate from the decoder budget.
+func TestOfflineClassicSnapLength(t *testing.T) {
+	t.Parallel()
+	const captured = 64
+	for _, tc := range []struct {
+		name string
+		snap uint32
+	}{
+		{"unspecified limit", 0},
+		{"exact capture", captured},
+		{"larger than packet", 65535},
+		{"maximum declaration", ^uint32(0)},
+		{"capture exceeds declaration", captured - 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var data bytes.Buffer
+			writer := pcapgo.NewWriter(&data)
+			if err := writer.WriteFileHeader(tc.snap, layers.LinkTypeEthernet); err != nil {
+				t.Fatal(err)
+			}
+			ci := gopacket.CaptureInfo{Timestamp: time.Unix(42, 0), CaptureLength: captured, Length: 1500}
+			if err := writer.WritePacket(ci, make([]byte, captured)); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "original.pcap")
+			if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			source, err := OpenOffline(path)
+			if tc.snap != 0 && tc.snap < captured {
+				if err == nil {
+					source.Close()
+					t.Fatal("accepted capture beyond snapshot length")
+				}
+				if !strings.Contains(err.Error(), "exceeds declared snapshot length") {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close()
+			if got := source.Metadata(0).SnapLength; got != tc.snap {
+				t.Fatalf("snapshot length %d want %d", got, tc.snap)
+			}
+			checkOfflineExport(t, source, []int{0})
+		})
+	}
+}
+
+// TestOfflineClassicRecovery checks that a changed source cannot leave a misleading partial export.
+func TestOfflineClassicRecovery(t *testing.T) {
+	t.Parallel()
+	const frames, captured = 10000, 1024
+	var data bytes.Buffer
+	writer := pcapgo.NewWriter(&data)
+	if err := writer.WriteFileHeader(captured, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, captured)
+	for i := range frames {
+		binary.BigEndian.PutUint64(payload, uint64(i))
+		info := gopacket.CaptureInfo{Timestamp: time.Unix(int64(i), 0), CaptureLength: captured, Length: 1500}
+		if err := writer.WritePacket(info, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "source.pcap")
+	output := filepath.Join(dir, "result.pcapng")
+	restore := func() {
+		if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore()
+	source, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	run := chaos.Builder{Name: "truncated classic capture", Faults: []chaos.Fault{{
+		Inject: func() {
+			if err := os.Truncate(path, 0); err != nil {
+				t.Fatal(err)
+			}
+		},
+		Remediate: restore,
+	}}, During: []func(*testing.T){func(t *testing.T) {
+		if _, err := export.WriteSelection(output, source, []int{0}); err == nil || !strings.Contains(err.Error(), "capture changed") {
+			t.Fatalf("stale source: %v", err)
+		}
+		if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("partial export: %v", err)
+		}
+	}}, After: []func(*testing.T){func(t *testing.T) {
+		start := time.Now()
+		reopened, err := OpenOffline(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		if reopened.Len() != frames {
+			t.Fatal(reopened.Len())
+		}
+		for i := range frames {
+			packet, err := reopened.Packet(i)
+			if err != nil || packet.SnapLength != captured || binary.BigEndian.Uint64(packet.Raw) != uint64(i) {
+				t.Fatalf("recovered frame %d: %v", i, err)
+			}
+		}
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Fatal(elapsed)
+		}
+		checkOfflineExport(t, reopened, []int{frames - 1, 0})
+	}}}.Build()
+	run(t)
 }

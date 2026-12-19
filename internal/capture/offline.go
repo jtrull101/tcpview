@@ -109,7 +109,8 @@ func (o *Offline) scan() error {
 	if err != nil {
 		return err
 	}
-	reader.SetSnaplen(min(reader.Snaplen(), maxRecordSize))
+	iface := pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap", SnapLength: reader.Snaplen()}
+	reader.SetSnaplen(min(iface.SnapLength, maxRecordSize))
 	const globalHeader, packetHeader = 24, 16
 	offset := int64(globalHeader)
 	for offset < o.initial.Size() {
@@ -117,8 +118,13 @@ func (o *Offline) scan() error {
 		if err != nil {
 			return err
 		}
+		// pcapgo tolerates legacy writers that exceed the declared limit.
+		// Reject those records before propagating a contradictory PCAPNG interface.
+		if iface.SnapLength != 0 && int64(len(data)) > int64(iface.SnapLength) {
+			return errors.New("captured frame exceeds declared snapshot length")
+		}
 		offset += packetHeader
-		if err := o.add(data, ci, pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap"}, offset, 0, 0); err != nil {
+		if err := o.add(data, ci, iface, offset, 0, 0); err != nil {
 			return err
 		}
 		offset += int64(len(data))

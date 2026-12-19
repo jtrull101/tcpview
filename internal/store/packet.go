@@ -46,8 +46,8 @@ type Packet struct {
 	// InterfaceOffset identifies the original PCAPNG interface description within one
 	// offline file. Live and classic PCAP records leave it zero.
 	InterfaceOffset int64 `json:"-"`
-	// SectionOffset and SnapLength preserve the implicit interface and captured
-	// length of untimed PCAPNG Simple Packet Blocks during offline export.
+	// SectionOffset preserves the implicit interface for PCAPNG simple packets.
+	// SnapLength preserves the declared PCAP or PCAPNG capture limit on export.
 	SectionOffset int64  `json:"-"`
 	SnapLength    uint32 `json:"-"`
 

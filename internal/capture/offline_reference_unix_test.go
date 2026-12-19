@@ -82,6 +82,9 @@ func TestOfflineReference(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer actual.Close()
+			if tc.count > 0 && actual.SnapLen() != reference.SnapLen() {
+				t.Fatalf("snapshot length %d want %d", actual.SnapLen(), reference.SnapLen())
+			}
 			for i := range tc.count {
 				want, expected, err := reference.ReadPacketData()
 				if err != nil {

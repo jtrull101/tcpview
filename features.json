@@ -205,7 +205,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux libpcap comparisons, make check and all 122 changed-code mutants passed."
+    "notes": "PCAP snapshot lengths verified through PCAPNG export with libpcap. Nonzero limits enforced. Recovery and mutation passed."
   },
   {
     "id": "offline-dashboard",

@@ -43,3 +43,11 @@ On Linux the compiled CLI rendered five of ten TCP frames and two of four UDP fr
 Unit and integration use the actual seek routine with a real PCAPNG file. Positive cases include the exact ten-second boundary. Negative cases include leading and trailing untimed frames and no valid time. Stress and load exercise repeated cross-page scans. Existing interruption coverage verifies stale source reads fail.
 
 Before the fix, the table showed midnight, detail showed year 1 and backward navigation stopped on missing timestamps. The race-enabled mixed file and filtered selection tests passed, including 100 round trips across 4,095 untimed matches under ten seconds. A reverse-direction mutation required a new interior boundary case. The seven targeted overlays all failed as expected. Gremlins generated no mutants for this diff. The compiled terminal workflow and make check passed at 96.3% aggregate coverage. The default Linux loopback run reached 102,464 frames/s including shutdown with worst p95 under 17 ms.
+
+## Classic PCAP snapshot length
+
+- [x] Reproduce a lost snapshot length on a truncated frame and a header above the decoder limit.
+- [x] Preserve the declared value in metadata and PCAPNG exports independently of read limits.
+- [x] Verify unit boundaries, real file round trips, positive truncation, negative size violations, maximum snapshot length stress, source interruption, repeated reads and assignment mutations.
+
+Before the change each declared length reopened as zero. The reader now retains the original header while capping decoder input at 16 MiB. Some legacy writers exceed a nonzero advertised snapshot length. Those files now fail validation to prevent exporting an inconsistent interface. Zero remains unspecified. Exact, truncated, maximum and out-of-bounds cases passed. Independent libpcap confirmed exported lengths. A truncated 10,000-record source left no partial export, then reopened and verified all frames within the ten-second budget after restoration. Race checks, make check (96.3%), the clamping overlay and five Gremlins mutants passed.
