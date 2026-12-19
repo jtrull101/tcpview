@@ -59,7 +59,7 @@ func (r *ArchiveReader) attachHistory(files []archiveFileInfo) {
 // readHistorical builds bounds only from a complete, undamaged first pass.
 func (h *historicalFile) readHistorical() ([]Packet, int, error) {
 	idx := &sessionIndex{files: make(map[string][]recordGroup)}
-	packets, skipped, err := readSection(h.path, 0, h.info.Size(), idx)
+	packets, skipped, err := readSection(h.path, 0, h.info.Size(), idx, nil)
 	if err == nil && skipped == 0 && h.current() {
 		groups := idx.files[h.path]
 		h.groups.Store(&groups)
@@ -79,5 +79,5 @@ func (f archiveFileInfo) readRange(from, to time.Time) ([]Packet, int, error) {
 	if !found {
 		return nil, 0, nil
 	}
-	return readSection(f.path, start, end-start, nil)
+	return readSection(f.path, start, end-start, nil, f.expected)
 }

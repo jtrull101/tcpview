@@ -333,12 +333,13 @@ func (a *Archive) enforceTotalCapLocked() error {
 }
 
 type archiveFileInfo struct {
-	info    os.FileInfo
-	history *historicalFile
-	groups  []recordGroup
-	path    string
-	name    string
-	size    int64
+	info     os.FileInfo
+	expected os.FileInfo
+	history  *historicalFile
+	groups   []recordGroup
+	path     string
+	name     string
+	size     int64
 }
 
 func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
@@ -470,7 +471,11 @@ func (a *Archive) HistoricalReader() *ArchiveReader {
 // listCommitted releases the writer before indexing or decoding any packets.
 func (r *ArchiveReader) listCommitted() ([]archiveFileInfo, error) {
 	if r.writer == nil {
-		return listArchiveFiles(r.dir)
+		files, err := listArchiveFiles(r.dir)
+		if err != nil {
+			return nil, err
+		}
+		return snapshotMetadata(files)
 	}
 	r.writer.mu.Lock()
 	defer r.writer.mu.Unlock()
@@ -614,17 +619,26 @@ func parseArchiveFileStart(name string) (time.Time, bool) {
 // readSegment decodes each record of the archive file at path,
 // counting invalid records and stopping at an uncertain binary boundary.
 func readSegment(path string, size int64) ([]Packet, int, error) {
-	return readSection(path, 0, size, nil)
+	return readSection(path, 0, size, nil, nil)
 }
 
 // readSection decodes complete records between the frozen snapshot boundaries.
-func readSection(path string, start, size int64, idx *sessionIndex) (pkts []Packet, skipped int, err error) {
+func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo) (pkts []Packet, skipped int, err error) {
 	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }() // read-only handle; a close error here is inconsequential
 
+	if expected != nil {
+		current, err := f.Stat()
+		if err != nil {
+			return nil, 0, err
+		}
+		if !os.SameFile(expected, current) {
+			return nil, 0, fmt.Errorf("store: session segment replaced: %s", path)
+		}
+	}
 	input := &io.LimitedReader{R: io.NewSectionReader(f, start, size), N: size}
 	pkts, skipped, err = decodeSection(path, input, idx)
 	if input.N != 0 && err == nil {

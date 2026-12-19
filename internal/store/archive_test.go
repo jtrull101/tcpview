@@ -1166,3 +1166,50 @@ func TestArchivedTimestampTies(t *testing.T) {
 		}
 	}
 }
+
+// TestSessionSnapshotReplacement rejects a new segment even when its size matches.
+func TestSessionSnapshotReplacement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"jsonl", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			at := time.Unix(1700000000, 0)
+			write := func(summary string) string {
+				a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: tc.binary})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer a.Close()
+				if err := a.Write(archivePacket(at, summary)); err != nil {
+					t.Fatal(err)
+				}
+				return a.curPath
+			}
+			path := write("old")
+			read := session.Reader(dir).Snapshot()
+			saved := filepath.Join(dir, "saved")
+			move := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move(path, saved)
+			if replacement := write("new"); replacement != path {
+				move(replacement, path)
+			}
+			if got, err := read(at, at); err == nil || got != nil {
+				t.Fatalf("substituted segment returned %v, %v", got, err)
+			}
+			move(path, filepath.Join(dir, "other"))
+			move(saved, path)
+			if got, err := read(at, at); err != nil || len(got) != 1 || got[0].Summary != "old" {
+				t.Fatalf("restored segment returned %v, %v", got, err)
+			}
+		})
+	}
+}

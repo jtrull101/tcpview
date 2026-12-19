@@ -1,0 +1,13 @@
+# Session snapshot identity
+
+Prevent a deferred session read from substituting another segment at the same path. Preserve append and directory refresh behavior.
+
+- [x] Reproduce equal-size replacement in both formats and recover by restoring the original file.
+- [x] Validate the opened file against snapshot identity before decoding.
+- [ ] Run unit and filesystem integration, append and replacement, rotation stress and load, mutation and make check.
+
+PR 28 review of 69675dd found additional shutdown and export cleanup races. The review streak resets after fixes.
+
+Native CI on 69675dd reproduced stale active segment lengths and inconsistent closed-input errors on Windows. macOS system libpcap rejected both reference PCAPNG byte orders. Verify handle metadata, explicit close reporting and selection of the installed Homebrew libpcap with unchanged native tests.
+
+Both formats returned substituted records before the identity check. Replacement and recovery now pass. Linux make check passed at 96.5% aggregate with four selected mutants killed. Windows store tests cross-compiled. Verify Windows and macOS behavior in CI before closing.

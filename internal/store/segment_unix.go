@@ -46,3 +46,6 @@ func closeSegment(file *os.File) error {
 	unlockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 	return errors.Join(unlockErr, file.Close())
 }
+
+// snapshotMetadata uses the size and identity already provided by lstat on Unix.
+func snapshotMetadata(files []archiveFileInfo) ([]archiveFileInfo, error) { return files, nil }

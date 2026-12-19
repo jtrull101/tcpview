@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/gopacket/gopacket"
@@ -22,6 +23,7 @@ import (
 
 // Offline indexes decoded fields in file order. Raw frames stay in the original file.
 type Offline struct {
+	closed  atomic.Bool
 	file    *os.File
 	initial os.FileInfo
 	records []record
@@ -61,7 +63,7 @@ func OpenOffline(path string) (*Offline, error) {
 }
 
 // Close releases the original file without writing an archive.
-func (o *Offline) Close() error { return o.file.Close() }
+func (o *Offline) Close() error { o.closed.Store(true); return o.file.Close() }
 
 // Len reports the number of indexed records, including frames beyond the live ring.
 func (o *Offline) Len() int { return len(o.records) }
@@ -92,6 +94,9 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 
 // verify detects replacement during open and writes or truncation to the open file.
 func (o *Offline) verify() error {
+	if o.closed.Load() {
+		return os.ErrClosed
+	}
 	info, err := o.file.Stat()
 	if err != nil {
 		return err

@@ -42,6 +42,18 @@
     "notes": "Keyboard exit drains queued frames and shares the initial read with the UI."
   },
   {
+    "id": "archive-snapshot-identity",
+    "title": "Reject substituted session segments",
+    "status": "in_progress",
+    "plan": "plans/archive-snapshot-identity/plan.md",
+    "tests": [
+      "internal/store/archive_test.go::TestSessionSnapshotReplacement",
+      "make mutation",
+      "make check"
+    ],
+    "notes": "Preserve directory refresh and append behavior."
+  },
+  {
     "id": "capture-lifecycle",
     "title": "Protect pending opens and active capture history",
     "status": "done",

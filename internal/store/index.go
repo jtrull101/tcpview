@@ -87,6 +87,7 @@ func (idx *sessionIndex) snapshot(files []archiveFileInfo) {
 	defer idx.mu.Unlock()
 
 	for i, f := range files {
+		files[i].expected = f.info
 		groups := idx.files[f.path]
 		if len(groups) != 0 && groups[len(groups)-1].end == f.size {
 			files[i].groups = slices.Clone(groups)
