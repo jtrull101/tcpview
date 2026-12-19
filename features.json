@@ -187,6 +187,18 @@
     "notes": "Linux libpcap comparisons, make check and all 122 changed-code mutants passed."
   },
   {
+    "id": "offline-flow",
+    "title": "Follow filtered TCP and UDP conversations in saved captures",
+    "status": "done",
+    "plan": "plans/offline-flow/plan.md",
+    "tests": [
+      "internal/ui/flow_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keep filtered exports scoped to visible conversations."
+  },
+  {
     "id": "offline-reference",
     "title": "Validate offline keyboard workflows against independent captures",
     "status": "done",

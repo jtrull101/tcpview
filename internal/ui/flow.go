@@ -1,0 +1,85 @@
+package ui
+
+import (
+	"fmt"
+	"net/netip"
+
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+// flowKey identifies one direction of a transport conversation on an interface.
+type flowKey struct {
+	iface    string
+	proto    store.Proto
+	src, dst netip.AddrPort
+}
+
+// direction preserves port zero, which can occur in partial UDP traces.
+func direction(p store.Packet) flowKey {
+	return flowKey{iface: p.Iface, proto: p.Proto, src: netip.AddrPortFrom(p.SrcIP, p.SrcPort), dst: netip.AddrPortFrom(p.DstIP, p.DstPort)}
+}
+
+// supported excludes records lacking decoded transport endpoints.
+func (k flowKey) supported() bool {
+	return (k.proto == store.ProtoTCP || k.proto == store.ProtoUDP) && k.src.IsValid() && k.dst.IsValid()
+}
+
+// flowTotals counts original wire lengths even for truncated captures.
+type flowTotals struct {
+	frames int
+	bytes  int64
+}
+
+// offlineFlow owns the original filtered positions while a conversation is selected.
+type offlineFlow struct {
+	parent           []int
+	position         int
+	key              flowKey
+	forward, reverse flowTotals
+}
+
+// summary describes both directions relative to the originally selected frame.
+func (f offlineFlow) summary() string {
+	return fmt.Sprintf("Flow %s %s → %s • %d frames / %d B • reverse %d frames / %d B\n", f.key.proto, f.key.src, f.key.dst, f.forward.frames, f.forward.bytes, f.reverse.frames, f.reverse.bytes)
+}
+
+// toggleFlow narrows only the current matches so a directional filter remains an export boundary.
+func (m *Model) toggleFlow() {
+	o := &m.offline
+	if f := o.flow; f != nil {
+		o.matches, o.position, o.flow = f.parent, f.position, nil
+		m.loadPage()
+		return
+	}
+	selected := o.matches[o.position]
+	key := direction(o.file.Metadata(selected))
+	if !key.supported() {
+		m.status = "Flow requires a TCP or UDP packet with IP endpoints"
+		return
+	}
+	reverse := key
+	reverse.src, reverse.dst = key.dst, key.src
+	f := &offlineFlow{parent: o.matches, position: o.position, key: key}
+	var matches []int
+	for _, index := range f.parent {
+		p := o.file.Metadata(index)
+		var totals *flowTotals
+		switch direction(p) {
+		case key:
+			totals = &f.forward
+		case reverse:
+			totals = &f.reverse
+		default:
+			continue
+		}
+		if index == selected {
+			o.position = len(matches)
+		}
+		totals.frames++
+		totals.bytes += int64(p.Length)
+		matches = append(matches, index)
+	}
+	o.matches, o.flow = matches, f
+	m.status = ""
+	m.loadPage()
+}

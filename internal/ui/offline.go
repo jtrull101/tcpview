@@ -9,10 +9,11 @@ import (
 )
 
 const offlinePageSize = 256
-const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last • ←/→ seek 10s\n/ filter • enter detail • e export all matches • ? help • q quit"
+const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last • ←/→ seek 10s\n/ filter • f toggle flow • enter detail • e export all matches • ? help • q quit"
 
 // offlineBrowser tracks the current position among matching file offsets.
 type offlineBrowser struct {
+	flow     *offlineFlow
 	file     *capture.Offline
 	matches  []int
 	position int
@@ -30,6 +31,7 @@ func NewOfflineModel(label string, file *capture.Offline) Model {
 func (m *Model) indexMatches() {
 	o := &m.offline
 	o.matches = nil
+	o.flow = nil
 	for i := range o.file.Len() {
 		if m.filterBar.active.Matches(o.file.Metadata(i)) {
 			o.matches = append(o.matches, i)
@@ -86,6 +88,9 @@ func (m Model) handleOfflineKey(key string) Model {
 	last := len(o.matches) - 1
 	pos := o.position
 	switch key {
+	case "f":
+		m.toggleFlow()
+		return m
 	case "enter":
 		p, err := o.file.Packet(o.matches[pos])
 		m.err = err
@@ -129,6 +134,9 @@ func (m Model) viewOffline() string {
 	o := m.offline
 	var b strings.Builder
 	fmt.Fprintf(&b, "tcpview offline %s • %d of %d matches • %d total\n", m.label, min(o.position+1, len(o.matches)), len(o.matches), o.file.Len())
+	if o.flow != nil {
+		b.WriteString(o.flow.summary())
+	}
 	b.WriteString(m.table.View())
 	fmt.Fprintf(&b, "\n%s\n%s%s", offlineHelp, m.filterBar.view(), m.status)
 	if m.err != nil {

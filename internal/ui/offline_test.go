@@ -38,6 +38,10 @@ func TestOfflineNavigation(t *testing.T) {
 		next, _ := m.Update(keyMsg(key))
 		m = next.(Model)
 	}
+	press("f")
+	if m.offline.flow != nil || !strings.Contains(m.View(), "Flow requires") {
+		t.Fatal("unsupported frame entered flow mode")
+	}
 	for _, step := range []struct {
 		key  string
 		want int

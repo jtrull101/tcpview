@@ -1,0 +1,193 @@
+package ui
+
+import (
+	"bytes"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// TestFlowKey checks endpoint identity across address families and transport protocols.
+func TestFlowKey(t *testing.T) {
+	t.Parallel()
+	ipv4 := netip.MustParseAddr("192.0.2.1")
+	ipv6 := netip.MustParseAddr("2001:db8::1")
+	for _, tc := range []struct {
+		name     string
+		proto    store.Proto
+		src, dst netip.Addr
+		want     bool
+	}{
+		{"TCP IPv4", store.ProtoTCP, ipv4, ipv4, true},
+		{"UDP IPv6", store.ProtoUDP, ipv6, ipv6, true},
+		{"missing source", store.ProtoUDP, netip.Addr{}, ipv4, false},
+		{"missing destination", store.ProtoTCP, ipv6, netip.Addr{}, false},
+		{"ICMP", store.ProtoICMP, ipv4, ipv4, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := store.Packet{Proto: tc.proto, Iface: "eth0", SrcIP: tc.src, DstIP: tc.dst, DstPort: 53}
+			k := direction(p)
+			if k.supported() != tc.want || k.src.Addr() != tc.src || k.dst.Addr() != tc.dst || k.src.Port() != 0 || k.dst.Port() != 53 || k.iface != p.Iface || k.proto != p.Proto {
+				t.Fatal(k)
+			}
+		})
+	}
+}
+
+// flowFixture repeats complete classic PCAP records from the pinned module without changing frame bytes.
+func flowFixture(t *testing.T, name string, copies int) (Model, string) {
+	t.Helper()
+	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header = 24
+	path := filepath.Join(t.TempDir(), "fixture.pcap")
+	if copies > 1 {
+		body := bytes.Repeat(data[header:], copies)
+		data = append(data[:header], body...)
+	}
+	if err := os.WriteFile(path, data, 0400); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return NewOfflineModel(name, file), path
+}
+
+// flowPress exercises the same keyboard routing as an interactive file session.
+func flowPress(m *Model, keys ...string) {
+	for _, key := range keys {
+		next, _ := m.Update(keyMsg(key))
+		*m = next.(Model)
+	}
+}
+
+// TestFlowNavigation checks file order, directional totals, export and restoration across pages.
+func TestFlowNavigation(t *testing.T) {
+	t.Parallel()
+	const copies = 2000
+	m, _ := flowFixture(t, "layers/testdata/bacnet-devobjref.pcap", copies)
+	flowPress(&m, "end", "up", "f")
+	if len(m.offline.matches) != 4*copies || m.offline.position != 4*copies-1 || !strings.Contains(m.View(), "Flow UDP 192.168.1.1:47808 → 192.168.1.100:47808 • 4000 frames / 400000 B • reverse 4000 frames / 236000 B") {
+		t.Fatal(m.View())
+	}
+	flowPress(&m, "home", "enter")
+	if m.state != viewDetail || m.selected.Length != 59 {
+		t.Fatal("wrong first frame")
+	}
+	flowPress(&m, "x")
+	dir := t.TempDir()
+	m.SetExportDir(dir)
+	flowPress(&m, "e")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("export %v: %v", err, m.err)
+	}
+	exported, err := capture.OpenOffline(filepath.Join(dir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exported.Close()
+	if exported.Len() != 4*copies {
+		t.Fatal(exported.Len())
+	}
+	for i := range exported.Len() {
+		if p := exported.Metadata(i); p.SrcPort != 47808 || p.DstPort != 47808 || p.Length != []int{59, 135, 59, 65}[i%4] {
+			t.Fatalf("wrong export at %d", i)
+		}
+	}
+	flowPress(&m, "f")
+	if m.offline.position != 6*copies-2 || len(m.offline.matches) != 6*copies || m.offline.flow != nil {
+		t.Fatal("lost original selection")
+	}
+	start := time.Now()
+	for range 100 {
+		flowPress(&m, "f", "f")
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("100 flow selections exceeded ten seconds")
+	}
+}
+
+// TestFlowFilter checks that applying a directional filter never widens the export scope.
+func TestFlowFilter(t *testing.T) {
+	t.Parallel()
+	m, _ := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	flowPress(&m, "f")
+	if f := m.offline.flow; f == nil || f.forward.frames != 5 || f.reverse.frames != 5 {
+		t.Fatal(f)
+	}
+	flowPress(&m, "/")
+	m.filterBar.input.SetValue("dport=80")
+	flowPress(&m, "enter")
+	if m.offline.flow != nil {
+		t.Fatal("stale flow after applying filter")
+	}
+	flowPress(&m, "f")
+	if f := m.offline.flow; f == nil || f.forward.frames != 5 || f.reverse.frames != 0 || len(m.offline.matches) != 5 {
+		t.Fatal(f)
+	}
+}
+
+// TestFlowRecovery verifies metadata-only navigation survives a stale file and detail recovers after repair.
+func TestFlowRecovery(t *testing.T) {
+	t.Parallel()
+	m, path := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	touch := func(at time.Time) func() {
+		return func() {
+			if err := os.Chtimes(path, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	run := chaos.Builder{Name: "changed capture", Faults: []chaos.Fault{{Inject: touch(info.ModTime().Add(time.Hour)), Remediate: touch(info.ModTime())}},
+		During: []func(*testing.T){func(t *testing.T) {
+			flowPress(&m, "f", "enter")
+			if m.offline.flow == nil || m.state == viewDetail || m.err == nil {
+				t.Fatal("stale frame opened")
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			flowPress(&m, "enter")
+			if m.state != viewDetail || m.err != nil || m.offline.flow == nil {
+				t.Fatal("detail failed after restore")
+			}
+		}},
+	}.Build()
+	run(t)
+}
+
+// TestOneSidedFlow uses a capture containing one TCP SYN and no reply.
+func TestOneSidedFlow(t *testing.T) {
+	t.Parallel()
+	m, _ := flowFixture(t, "pcapgo/tests/epb.pcapng", 1)
+	flowPress(&m, "f")
+	if f := m.offline.flow; f == nil || f.forward.frames != 1 || f.reverse != (flowTotals{}) || len(m.offline.matches) != 1 {
+		t.Fatal(f)
+	}
+}
