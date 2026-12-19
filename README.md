@@ -234,7 +234,7 @@ After the first frame, a background consumer updates the live ring while a separ
 
 For SSH capture, **connecting** means tcpview is waiting for its first pcap header. **Reconnecting** means a previously established stream ended. Each interruption adds one **stream gap**, including clean EOF. Failed retries leave the count unchanged. The count remains visible after capture resumes. It cannot tell you how many packets were missed.
 
-With archiving enabled, **pending** includes an in-flight batch of up to 128 frames and up to 50,000 queued frames. Together these are limited to 64 MiB of raw frame buffer capacity, excluding metadata and the live ring. **Dropped** counts evictions rejected at either limit. **Failed** counts frames affected by write errors. A failed batch flush or retention check marks the entire batch as uncertain. Either count means rewind may have gaps. Live capture continues. Switching or quitting waits for queued writes and reports losses.
+With archiving enabled, **pending** includes an in-flight batch of up to 128 frames and up to 50,000 queued frames. Together these are limited to 64 MiB of raw frame buffer capacity, excluding metadata and the live ring. **Dropped** counts evictions rejected at either limit. **Failed** counts frames affected by write errors. A failed batch flush or retention check marks the entire batch as uncertain. Either count means rewind may have gaps. Live capture continues. Switching or quitting waits for queued writes and reports losses separately for a full queue and the raw buffer limit. A frame that exceeds both limits counts once under the full queue.
 
 ### Rewind archive flags
 

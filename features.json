@@ -420,7 +420,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Two and four close slots passed binary history and inspection on HDD. Both lost JSONL frames. Measure cumulative writer lag."
+    "notes": "Loss reports distinguish queue and payload pressure. All three production HDD trials saturated the frame queue. Sustained load incomplete."
   },
   {
     "id": "windows-archive-scan",

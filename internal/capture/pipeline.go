@@ -22,6 +22,7 @@ type Progress struct {
 	Received, Dropped, Failed uint64
 	Pending                   int
 	LastError                 error
+	payloadDrops              uint64 // Subset of Dropped rejected while a queue slot was available.
 }
 
 // Pipeline consumes one source after the initial frame and owns its archive queue.
@@ -97,7 +98,12 @@ func (p *Pipeline) accept(frame store.Packet) {
 	}
 	for _, old := range evicted {
 		// Only this producer can fill the queue. The reader can only free space.
-		if len(p.queue) == cap(p.queue) || cap(old.Raw) > pendingPayloadLimit-p.pendingBytes {
+		if len(p.queue) == cap(p.queue) {
+			p.progress.Dropped++
+			continue
+		}
+		if cap(old.Raw) > pendingPayloadLimit-p.pendingBytes {
+			p.progress.payloadDrops++
 			p.progress.Dropped++
 			continue
 		}
@@ -140,7 +146,8 @@ func (s Progress) Loss() error {
 	if s.Dropped == 0 && s.Failed == 0 {
 		return nil
 	}
-	return fmt.Errorf("archive queue dropped %d, writes failed %d: %v", s.Dropped, s.Failed, s.LastError)
+	return fmt.Errorf("archive queue dropped %d (queue full %d, payload limit %d), writes failed %d: %v",
+		s.Dropped, s.Dropped-s.payloadDrops, s.payloadDrops, s.Failed, s.LastError)
 }
 
 // Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.

@@ -261,3 +261,15 @@ At 1b810ba temporary Linux overlays acquired capacity before unlink and joined e
 All six shutdowns had zero outstanding bytes and active closes. The four lossless trials verified retained sequences through frame 5,999,999. In the four-slot JSONL trial the peak number of active closes was below the limit and one write exceeded the 476 ms empty-queue budget. The two-slot JSONL trial also lost frames despite a shorter maximum write. Measure accumulated writer lag across consecutive batches before changing the close limit. Different contention prevents ranking the slot counts from these single samples. Both configurations failed the full load gate. No production changes.
 
 A separate two-slot JSONL overlay sampled queue length after dequeuing each batch and again after persistence. The slowest batch took 324.56 ms and the queue grew from 95 to 34,169. Peak observed occupancy was 34,250 frames (36,510,500 bytes). This instrumented run reached 104,869 frames/s with p95 under 15.87 ms, zero loss, complete shutdown and 610,965 reopened frames. It did not reproduce the loss, so the earlier failures remain unresolved. Make check passed at 96.4% aggregate coverage.
+
+### Attribute archive drops
+
+- [x] Reproduce indistinguishable loss reports for queue and payload pressure.
+- [x] Preserve aggregate drops and report counts by first rejecting limit on shutdown. Queue saturation takes precedence when both limits apply.
+- [ ] Verify exact totals at limits, simultaneous pressure, recovery, stalled storage, write failure, race tests, sustained load, mutation and make check.
+
+Unit and negative tests exercise individual boundaries. Integration, stress and chaos cover a stalled writer and resumed delivery. Sustained tests verify the reported cause under disk load without changing the throughput, latency or zero loss requirements.
+
+Before the change, overflow, mixed failure and byte-pressure tests received only the aggregate loss. With cause reporting, queue-only, byte-only and simultaneous pressure cases passed. The chaos builder withheld writes until both limits were reached, released a batch and verified stable totals after drain. Race tests, synthetic pipeline load, all seven selected mutations and make check passed (96.5% aggregate).
+
+The unmodified storage policy still failed all three six-million-frame HDD trials. History reached 104,847 frames/s with 614,663 drops and missed query 12. JSONL and binary inspection reached 103,616 and 103,268 frames/s with 1,552,173 and 943,405 drops respectively. Worst p95 was below 17.11 ms. Every reported rejection occurred with a full queue. No additional rejections were attributed to payload capacity. No writes failed and nothing remained pending. Raising the byte cap alone would not address those rejections. Sustained lossless load coverage remains incomplete.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +91,9 @@ func TestPipelineBackpressure(t *testing.T) {
 			}
 			if stats.Received != uint64(total) || stats.Dropped != uint64(tc.overflow) || stats.Failed != uint64(failed) || stats.Pending != 0 || errors.Is(stats.LastError, fault) != tc.fail {
 				t.Fatalf("progress %+v", stats)
+			}
+			if tc.overflow > 0 {
+				checkDropCauses(t, stats, tc.overflow, 0)
 			}
 			if (stats.Loss() != nil) != (tc.fail || tc.overflow > 0) {
 				t.Fatalf("loss %v", stats.Loss())
@@ -251,6 +255,7 @@ func TestPendingPayloadBudget(t *testing.T) {
 	if stats := p.Progress(); stats.Pending != 2 || stats.Dropped != 1 || p.pendingBytes != budget {
 		t.Fatalf("byte boundary: %+v", stats)
 	}
+	checkDropCauses(t, p.Progress(), 0, 1)
 	p.persist([]store.Packet{queuedFrame(t, p), queuedFrame(t, p)})
 	p.accept(store.Packet{})
 	if stats := p.Progress(); stats.Pending != 1 || stats.Dropped != 1 || p.pendingBytes != 1 {
@@ -409,4 +414,50 @@ func TestPendingWrap(t *testing.T) {
 			t.Fatal("retained a committed frame")
 		}
 	}
+}
+
+// checkDropCauses requires mutually exclusive rejection counts in the user-facing error.
+func checkDropCauses(t *testing.T, stats Progress, queue, payload int) {
+	t.Helper()
+	want := fmt.Sprintf("archive queue dropped %d (queue full %d, payload limit %d)", queue+payload, queue, payload)
+	if err := stats.Loss(); err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("want %q, got %v", want, err)
+	}
+}
+
+// TestPipelineCombinedPressure counts each rejection once when both limits are reached.
+func TestPipelineCombinedPressure(t *testing.T) {
+	t.Parallel()
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	tiny := store.Packet{Raw: []byte{1}}
+	run := chaos.Builder{Name: "withhold archive writes until both limits apply", Faults: []chaos.Fault{{
+		Inject: func() {
+			p.accept(store.Packet{Raw: make([]byte, pendingPayloadLimit)})
+			p.accept(tiny)
+			p.accept(tiny)
+			p.accept(store.Packet{})
+			for range ArchiveQueueCapacity - 1 {
+				p.accept(store.Packet{})
+			}
+			p.accept(tiny)
+			p.accept(store.Packet{})
+		},
+		Remediate: func() {
+			p.persist([]store.Packet{queuedFrame(t, p)})
+		},
+	}}, During: []func(*testing.T){func(t *testing.T) {
+		checkDropCauses(t, p.Progress(), 2, 2)
+	}}, After: []func(*testing.T){func(t *testing.T) {
+		p.accept(tiny)
+		checkDropCauses(t, p.Progress(), 2, 2)
+		input := make(chan store.Packet)
+		close(input)
+		p.Run(input)
+		stats := p.Progress()
+		checkDropCauses(t, stats, 2, 2)
+		if stats.Pending != 0 || p.pendingBytes != 0 {
+			t.Fatalf("incomplete drain: %+v, %d bytes", stats, p.pendingBytes)
+		}
+	}}}.Build()
+	run(t)
 }
