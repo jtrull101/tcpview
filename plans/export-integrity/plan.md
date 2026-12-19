@@ -33,4 +33,16 @@ The old writer exposed its destination before the final frame read. Both complet
 
 Linux make check passed at 96.5% aggregate and 94.0% export coverage. The race suite covered one winner among 32 publishers, competing output preservation, rejected flags, unsupported operations, interrupted reads, closed pipes and recovery, and 100 exports of 1,000 frames within ten seconds. Explicit mutations caught premature publication and removal of competing files. Gremlins killed all eight selected mutants with 798 skipped. Windows amd64 and macOS arm64 test binaries cross-compiled.
 
-- [ ] Verify native CI after push. Physical FAT and exFAT volumes remain untested.
+- [x] Verify native CI after push at 510c6a0. Physical FAT and exFAT volumes remain untested.
+
+## Windows directory identity
+
+- [x] Reproduce publication through a closed root whose path has been reused.
+- [x] Anchor exclusive Windows publication to the directory handle and retain collision semantics.
+- [ ] Exercise fallback failure, concurrent publishers, interrupted writes, throughput and mutation tests.
+
+Use a real filesystem for closure and path reuse. Verify the Windows adapter with the native runner. Test unavailable operations with the chaos builder and verify a subsequent publication succeeds. Existing contention, load and export checks cover concurrent writes, timing and round trips.
+
+At 510c6a0 a temporary Linux overlay preserved the Windows pathname construction and replaced the move syscall with Linux no-replace rename. TestExportReusedDirectory failed because the adapter moved the unrelated stage under the retired pathname. The Windows adapter now opens staging and renames it relative to the same directory handle. UTF-16 lengths come from the native counted string.
+
+Linux make test-export and make check passed, including 32 publishers, interrupted input, failed linking, recovery and the 100,000-frame export load. Aggregate coverage was 96.5%. The explicit mutation for dropping link errors was killed. Gremlins selected no changed mutants on Linux. Windows amd64 compilation, vet and export lint passed. Native directory reuse, Unicode, replacement, status mapping and three Windows overlay mutations await CI approval. Physical removable media remain untested.

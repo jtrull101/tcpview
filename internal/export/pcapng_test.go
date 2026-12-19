@@ -806,3 +806,50 @@ func TestExportPanic(t *testing.T) {
 	_, err := writeFrames(filepath.Join(dir, "capture"), 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) { panic(os.ErrClosed) })
 	t.Fatalf("missing panic: %v", err)
 }
+
+// TestExportUnavailablePublication rejects unsupported media and verifies recovery without stale files.
+func TestExportUnavailablePublication(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const stage, target = "staged", "capture"
+	link := root.Link
+	publish := func(t *testing.T) error {
+		t.Helper()
+		if err := root.WriteFile(stage, []byte(stage), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return finishPublication(root, stage, target, errors.ErrUnsupported, link)
+	}
+	scenario := chaos.Builder{
+		Name: "exclusive rename and hard links unavailable",
+		Faults: []chaos.Fault{{
+			Inject:    func() { link = func(string, string) error { return errors.ErrUnsupported } },
+			Remediate: func() { link = root.Link },
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			if err := publish(t); !errors.Is(err, errors.ErrUnsupported) {
+				t.Fatalf("unsupported publication: %v", err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("output left behind: %v %v", entries, err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if err := publish(t); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := root.ReadFile(target); err != nil || string(got) != stage {
+				t.Fatalf("recovered capture: %q %v", got, err)
+			}
+			if _, err := root.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staging file remains: %v", err)
+			}
+		}},
+	}.Build()
+	scenario(t)
+}

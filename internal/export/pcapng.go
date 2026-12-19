@@ -154,12 +154,16 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 // publishCapture consumes the staging name. Only an unsupported rename permits
 // a hard-link attempt. Neither operation replaces an existing destination.
 func publishCapture(dir *os.Root, stage, target string, rename func(*os.Root, string, string) error) error {
-	err := rename(dir, stage, target)
+	return finishPublication(dir, stage, target, rename(dir, stage, target), dir.Link)
+}
+
+// finishPublication releases staging even if the filesystem cannot link files.
+func finishPublication(dir *os.Root, stage, target string, err error, link func(string, string) error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, errors.ErrUnsupported) {
-		err = dir.Link(stage, target)
+		err = link(stage, target)
 	}
 	return errors.Join(err, dir.Remove(stage))
 }

@@ -2,14 +2,7 @@
 
 package main
 
-import (
-	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"testing"
-)
+import "testing"
 
 // TestMetadataMutations exercises privacy-sensitive assignments and rewind ordering that Gremlins does not mutate.
 func TestMetadataMutations(t *testing.T) {
@@ -22,7 +15,7 @@ func TestMetadataMutations(t *testing.T) {
 	const archive = "internal/store/archive.go"
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
-	for _, tc := range []struct{ name, file, before, after, test, want string }{
+	for _, tc := range []sourceMutation{
 		{"strand saturated producer", "internal/capture/live.go", "PacketsCtx(ctx)", "PacketsCtx(context.WithoutCancel(ctx))", "TestLiveSaturatedShutdown", "blocked goroutines remain"},
 		{"trust replacement segment", archive, "!os.SameFile(expected, current)", "!os.SameFile(current, current)", "TestSessionSnapshotReplacement", "substituted segment"},
 		{"inspect unrelated sessions", archive, "!strings.HasSuffix(segmentStem(f.name), r.session.suffix)", "false", "TestSessionRetention", "unrelated segment selected"},
@@ -53,6 +46,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"stale section interfaces", offline, "b.interfaces = b.interfaces[:0]", "", "TestOfflineSections", "interface offset"},
 		{"wrong interface description", offline, "blocks.interfaces[ci.InterfaceIndex]", "blocks.interfaces[0]", "TestOfflineSections", "interface offset"},
 		{"publish unflushed capture", "internal/export/pcapng.go", "flushed := false", "flushed := true", "TestExportPanic", "panic left output"},
+		{"lose unsupported link failure", "internal/export/pcapng.go", "err = link(stage, target)", "err = nil", "TestExportUnavailablePublication", "unsupported publication"},
 		{"remove competing capture", "internal/export/pcapng.go", "errors.Join(err, dir.Remove(stage))\n}", "errors.Join(err, dir.Remove(target))\n}", "TestExportPublication", "competing capture changed"},
 		{"merged export interfaces", "internal/export/pcapng.go", "interfaceOffset: p.InterfaceOffset,", "", "TestExportInterfaceIdentity", "merged distinct interface descriptions"},
 		{"merged flow interfaces", "internal/ui/flow.go", "interfaceOffset: p.InterfaceOffset,", "", "TestFlowInterfaceIdentity", "reopened=false selected"},
@@ -73,37 +67,7 @@ func TestMetadataMutations(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			path, err := filepath.Abs(tc.file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Count(string(data), tc.before) != 1 {
-				t.Fatalf("expected one mutation site in %s", tc.file)
-			}
-			dir := t.TempDir()
-			replacement := filepath.Join(dir, "mutant.go")
-			if err := os.WriteFile(replacement, []byte(strings.Replace(string(data), tc.before, tc.after, 1)), 0600); err != nil {
-				t.Fatal(err)
-			}
-			// Go overlays require the absolute source path as a dynamic JSON key.
-			overlay, err := json.Marshal(struct{ Replace map[string]string }{map[string]string{path: replacement}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			config := filepath.Join(dir, "overlay.json")
-			if err := os.WriteFile(config, overlay, 0600); err != nil {
-				t.Fatal(err)
-			}
-			pkg := "./" + filepath.ToSlash(filepath.Dir(tc.file))
-			cmd := exec.Command("go", "test", "-overlay", config, "-run", "^"+tc.test+"$", pkg)
-			output, err := cmd.CombinedOutput()
-			if err == nil || !strings.Contains(string(output), "--- FAIL: "+tc.test) || !strings.Contains(string(output), tc.want) {
-				t.Fatalf("mutation did not trigger expected assertion: %v %s", err, output)
-			}
+			verifySourceMutation(t, tc)
 		})
 	}
 }

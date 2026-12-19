@@ -44,14 +44,14 @@
   {
     "id": "archive-snapshot-identity",
     "title": "Reject substituted session segments",
-    "status": "blocked",
+    "status": "done",
     "plan": "plans/archive-snapshot-identity/plan.md",
     "tests": [
       "internal/store/archive_test.go::TestSessionSnapshotReplacement",
       "make mutation",
       "make check"
     ],
-    "notes": "CI passed at 645c219. Verify early session selection on Windows."
+    "notes": "Session filtering, replacement and retention passed native CI at 510c6a0."
   },
   {
     "id": "capture-lifecycle",
@@ -92,7 +92,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux checks passed. Await push approval for native Windows and macOS CI."
+    "notes": "Windows handle-relative publication and mutation tests await native CI approval."
   },
   {
     "id": "headless-summary",
@@ -177,14 +177,14 @@
   {
     "id": "live-shutdown",
     "title": "Release the producer when capture queues fill",
-    "status": "blocked",
+    "status": "done",
     "plan": "plans/live-shutdown/plan.md",
     "tests": [
       "internal/capture/live_source_test.go::TestLiveSaturatedShutdown",
       "make mutation",
       "make check"
     ],
-    "notes": "Verify both stages exit without a consumer."
+    "notes": "Saturated shutdown and cancellation mutation passed CI at 510c6a0."
   },
   {
     "id": "loopback-capture",

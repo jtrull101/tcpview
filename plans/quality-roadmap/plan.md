@@ -35,3 +35,15 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [ ] Audit package boundaries, mutation coverage, platform CI, release provenance and user documentation.
 
 Open questions include supported capture rates, reference hardware and retention defaults. Record measured limits before assigning scores.
+
+## Cross-platform retention evidence
+
+[Run 50553471395](https://github.com/jtrull101/tcpview/actions/runs/50553471395) at 510c6a0 verified binary rotation and retention on generated TCP frames with 1 KiB payloads. Each platform acknowledged all 1,000,000 records with no drops, failures or pending writes.
+
+| Runner | Frames/s including drain | Model p95, ms |
+|---|---:|---:|
+| Linux | 104,997 | 2.931 |
+| Windows | 104,957 | 3.090 |
+| macOS | 104,985 | 3.723 |
+
+Latency runs from scheduled input through model rendering, rounded up. The test uses a synthetic source and temporary storage. Live adapter, terminal and sustained HDD results require separate evidence.
