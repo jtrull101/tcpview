@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -75,6 +76,7 @@ func (o ArchiveOptions) withDefaults() ArchiveOptions {
 }
 
 const (
+	rotationSeparator = "~"
 	archivePrefix     = "tcpview-"
 	archiveSuffix     = ".jsonl"
 	archiveTimeLayout = "20060102T150405.000000000"
@@ -82,7 +84,7 @@ const (
 
 // Archive is a rotating, total-size-capped on-disk store for packets
 // evicted from a Ring. Each archive file is a JSONL or binary
-// stream of Packet values, named by the timestamp of its first packet so
+// stream named by its first timestamp and a fixed-width rotation number so
 // files sort chronologically by filename alone. Safe for concurrent use.
 //
 // Deliberately not real pcap format: a Ring eviction only carries
@@ -95,17 +97,19 @@ type Archive struct {
 	mu          sync.Mutex
 	opts        ArchiveOptions
 	cur         *os.File
+	curPath     string
 	curBuf      *bufio.Writer
 	curOpenedAt time.Time
 	curBytes    int64
+	rotation    uint64
 	scratch     []byte
 	line        bytes.Buffer
 	encoder     *json.Encoder
 	jsonInput   Packet
 }
 
-// NewArchive prepares (and creates, if needed) the archive directory. No
-// file is opened until the first Write.
+// NewArchive prepares the archive directory and scans retained rotation numbers.
+// Segment creation is deferred until the first Write.
 func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	opts = opts.withDefaults()
 	if opts.Dir == "" {
@@ -114,7 +118,11 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	if err := os.MkdirAll(opts.Dir, 0o750); err != nil {
 		return nil, fmt.Errorf("store: create archive dir: %w", err)
 	}
-	a := &Archive{opts: opts}
+	files, err := listArchiveFiles(opts.Dir)
+	if err != nil {
+		return nil, err
+	}
+	a := &Archive{opts: opts, rotation: lastRotation(files)}
 	a.encoder = json.NewEncoder(&a.line)
 	return a, nil
 }
@@ -175,7 +183,7 @@ func (a *Archive) appendLocked(p Packet) error {
 	}
 	start := a.curBytes
 	a.curBytes += int64(n)
-	a.opts.Session.index.add(a.cur.Name(), p.Time, start, a.curBytes)
+	a.opts.Session.index.add(a.curPath, p.Time, start, a.curBytes)
 	return nil
 }
 
@@ -205,7 +213,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 			return err
 		}
 		err := a.cur.Close()
-		a.cur = nil
+		a.cur, a.curPath = nil, ""
 		if err != nil {
 			return err
 		}
@@ -215,20 +223,54 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.opts.Binary {
 		suffix = binarySuffix
 	}
-	name := archivePrefix + startTime.UTC().Format(archiveTimeLayout) + a.opts.Session.suffix + suffix
-	f, err := os.OpenFile(filepath.Join(a.opts.Dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // G304: the directory is the user's configured archive dir and name is generated here
+	dir, err := os.OpenRoot(filepath.Clean(a.opts.Dir))
 	if err != nil {
-		return fmt.Errorf("store: rotate archive: %w", err)
+		return fmt.Errorf("store: open archive directory: %w", err)
 	}
-	if err := pinSegment(f); err != nil {
+	f, err := a.createSegment(dir, startTime, suffix)
+	if err != nil {
+		return errors.Join(fmt.Errorf("store: rotate archive: %w", err), dir.Close())
+	}
+	if err := errors.Join(pinSegment(f), dir.Close()); err != nil {
 		return errors.Join(err, f.Close())
 	}
 	a.cur = f
+	// Root.OpenFile preserves a leading "./" while directory scans use filepath.Join.
+	a.curPath = filepath.Clean(f.Name())
 	const bufferSize = 128 << 10
 	a.curBuf = bufio.NewWriterSize(f, bufferSize)
 	a.curOpenedAt = time.Now()
 	a.curBytes = 0
 	return nil
+}
+
+// lastRotation avoids reusing an evicted ordinal after restart. Legacy names
+// have no ordinal. Reserve the high bit so a parsed number can be incremented.
+func lastRotation(files []archiveFileInfo) uint64 {
+	var last uint64
+	for _, file := range files {
+		_, tail, _ := strings.Cut(segmentStem(file.name), rotationSeparator)
+		digits, _, _ := strings.Cut(tail, "-")
+		if value, err := strconv.ParseUint(digits, 10, 63); err == nil {
+			last = max(last, value)
+		}
+	}
+	return last
+}
+
+// createSegment claims a fresh filename atomically. Fixed-width ordinals keep
+// equal timestamps in rotation order even after retention removes earlier files.
+func (a *Archive) createSegment(dir *os.Root, start time.Time, suffix string) (*os.File, error) {
+	const privateSegment = 0600
+	stem := archivePrefix + start.UTC().Format(archiveTimeLayout)
+	for {
+		a.rotation++
+		name := fmt.Sprintf("%s%s%020d%s%s", stem, rotationSeparator, a.rotation, a.opts.Session.suffix, suffix)
+		file, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, privateSegment)
+		if !errors.Is(err, fs.ErrExist) {
+			return file, err
+		}
+	}
 }
 
 // enforceTotalCapLocked deletes the oldest archive files (by filename,
@@ -248,16 +290,11 @@ func (a *Archive) enforceTotalCapLocked() error {
 		total += f.size
 	}
 
-	curPath := ""
-	if a.cur != nil {
-		curPath = a.cur.Name()
-	}
-
 	for _, f := range files {
 		if total <= a.opts.MaxTotalBytes {
 			break
 		}
-		if f.path == curPath {
+		if f.path == a.curPath {
 			continue
 		}
 		err := evictSegment(f.path)
@@ -286,7 +323,7 @@ func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
 	files, err := listArchiveFiles(a.opts.Dir)
 	// Windows directory metadata can lag writes until the file handle closes.
 	for i, f := range files {
-		if a.cur != nil && f.path == a.cur.Name() {
+		if f.path == a.curPath {
 			files[i].size = max(f.size, a.curBytes)
 		}
 	}
@@ -363,7 +400,7 @@ func (a *Archive) Close() error {
 	}
 	flushErr := a.curBuf.Flush()
 	closeErr := a.cur.Close()
-	a.cur = nil
+	a.cur, a.curPath = nil, ""
 	if flushErr != nil {
 		return fmt.Errorf("store: flush archive on close: %w", flushErr)
 	}
@@ -498,6 +535,7 @@ func segmentSession(name string) string {
 func parseArchiveFileStart(name string) (time.Time, bool) {
 	trimmed := segmentStem(strings.TrimPrefix(name, archivePrefix))
 	stamp, _, _ := strings.Cut(trimmed, "-")
+	stamp, _, _ = strings.Cut(stamp, rotationSeparator)
 	t, err := time.ParseInLocation(archiveTimeLayout, stamp, time.UTC)
 	if err != nil {
 		return time.Time{}, false

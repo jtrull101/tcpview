@@ -411,6 +411,7 @@
       "make benchmark",
       "make benchmark-encoder",
       "make benchmark-retention",
+      "internal/store/rotation_test.go",
       "make test-pipeline",
       "make performance-detail",
       "make performance-detail-binary",
@@ -419,7 +420,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Retention scans reject special files and report metadata errors. Sustained history and JSONL loss remain open."
+    "notes": "Repeated timestamp rotation and restart ordering fixed. Sustained history and JSONL loss remain open."
   },
   {
     "id": "windows-archive-scan",

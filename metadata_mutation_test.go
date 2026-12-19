@@ -23,6 +23,10 @@ func TestMetadataMutations(t *testing.T) {
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []struct{ name, file, before, after, test, want string }{
+		{"unmatched relative segment", archive, "filepath.Clean(f.Name())", "f.Name()", "TestRotationWorkingDirectory", "working directory segment missing"},
+		{"append to prior segment", archive, "os.O_EXCL", "os.O_APPEND", "TestRotationExistingFile", "original segment changed"},
+		{"forget retained ordinal", archive, "lastRotation(files)", "lastRotation(files[:0])", "TestRotationRestart", "restart reordered"},
+		{"variable width rotation", archive, "%020d", "%d", "TestRotationTimestamp", "rotation "},
 		{"accept altered payload", retained, "!bytes.Equal(payload, expected[:])", "!bytes.Equal(payload[1:], expected[1:])", "TestRetainedUDP", "want"},
 		{"lose terminal frame", retained, "if next != total", "if next > total", "TestRetainedUDP", "want"},
 		{"ignore archive corruption", retained, "return count, err", "return count, nil", "TestRetainedUDPRecovery", "expected one corrupt line"},

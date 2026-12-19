@@ -1,0 +1,229 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// TestRotationTimestamp checks retention and stable order when the packet clock stalls.
+func TestRotationTimestamp(t *testing.T) {
+	t.Parallel()
+	const rotations = 128
+	for _, tc := range []struct {
+		name           string
+		binary, scoped bool
+		limit          int64
+		want           int
+	}{
+		{"legacy JSONL order", false, false, 0, rotations},
+		{"session binary order", true, true, 0, rotations},
+		{"session JSONL eviction", false, true, 1, 1},
+		{"legacy binary eviction", true, false, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			opts := ArchiveOptions{Dir: t.TempDir(), Binary: tc.binary, MaxFileBytes: 1, MaxTotalBytes: tc.limit}
+			if tc.scoped {
+				opts.Session = NewArchiveSession()
+			}
+			writer, err := NewArchive(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			at := time.Unix(1700000000, 123).UTC()
+			for i := range rotations {
+				packet := archivePacket(at, "same clock")
+				packet.Length = i
+				if err := writer.Write(packet); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files, err := listArchiveFiles(opts.Dir)
+			if err != nil || len(files) != tc.want {
+				t.Fatalf("segments %d want %d: %v", len(files), tc.want, err)
+			}
+			if files[len(files)-1].size != writer.curBytes {
+				t.Fatalf("segment size %d tracked %d", files[len(files)-1].size, writer.curBytes)
+			}
+			for _, file := range files {
+				if stamp, ok := parseArchiveFileStart(file.name); !ok || !stamp.Equal(at) {
+					t.Fatalf("bad start %s", file.name)
+				}
+			}
+			for _, reader := range []*ArchiveReader{opts.Session.Reader(opts.Dir), NewArchiveReader(opts.Dir)} {
+				frames, err := reader.Range(at, at)
+				if err != nil || len(frames) != tc.want {
+					t.Fatalf("read %d want %d: %v", len(frames), tc.want, err)
+				}
+				for i, p := range frames {
+					if p.Length != rotations-tc.want+i {
+						t.Fatalf("rotation %d got frame %d", i, p.Length)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestRotationExistingFile ensures a fresh writer never appends to an earlier segment.
+func TestRotationExistingFile(t *testing.T) {
+	t.Parallel()
+	opts := ArchiveOptions{Dir: t.TempDir(), Session: NewArchiveSession()}
+	at := time.Unix(1700000000, 123).UTC()
+	firstWriter, err := NewArchive(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondWriter, err := NewArchive(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(writer *Archive, summary string) string {
+		if err := writer.Write(archivePacket(at, summary)); err != nil {
+			t.Fatal(err)
+		}
+		name := writer.cur.Name()
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	first := write(firstWriter, "first")
+	before, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := write(secondWriter, "second")
+	after, err := os.ReadFile(first)
+	if err != nil || first == second || string(before) != string(after) {
+		t.Fatalf("original segment changed: %v", err)
+	}
+}
+
+// TestRotationRestart keeps retained segments ahead of new ones when earlier ordinals have expired.
+func TestRotationRestart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Unix(1700000000, 123).UTC()
+	opts := ArchiveOptions{Dir: dir, MaxFileBytes: 1, MaxTotalBytes: 1}
+	write := func(count int, summary string) {
+		writer, err := NewArchive(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		for range count {
+			if err := writer.Write(archivePacket(at, summary)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(12, "old")
+	opts.MaxTotalBytes = 0
+	write(1, "new")
+	got, err := NewArchiveReader(dir).Range(at, at)
+	if err != nil || len(got) != 2 || got[0].Summary != "old" || got[1].Summary != "new" {
+		t.Fatalf("restart reordered retained segments: %v %v", got, err)
+	}
+}
+
+// TestLastRotation considers both formats, unordered session names and legacy captures.
+func TestLastRotation(t *testing.T) {
+	t.Parallel()
+	files := []archiveFileInfo{
+		{name: "tcpview-20260101T000000.000000000~00000000000000000029-session.tv1"},
+		{name: "tcpview-20260102T000000.000000000~00000000000000000012.jsonl"},
+		{name: "tcpview-20260103T000000.000000000-session.jsonl"},
+		{name: "tcpview-20260104T000000.000000000~18446744073709551615.tv1"},
+	}
+	if got := lastRotation(files); got != 29 {
+		t.Fatalf("last ordinal %d", got)
+	}
+}
+
+// TestRotationRecovery ensures a missing directory fails the write and the same writer can recover.
+func TestRotationRecovery(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	moved := filepath.Join(t.TempDir(), "moved")
+	opts := ArchiveOptions{Dir: dir, Session: NewArchiveSession(), MaxFileBytes: 1}
+	writer, err := NewArchive(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	at := time.Unix(1700000000, 123).UTC()
+	rename := func(from, to string) func() {
+		return func() {
+			if err := os.Rename(from, to); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	run := chaos.Builder{Name: "directory offline during rotation", Faults: []chaos.Fault{{
+		Inject: rename(dir, moved), Remediate: rename(moved, dir),
+	}}, During: []func(*testing.T){func(t *testing.T) {
+		if err := writer.Write(archivePacket(at, "lost")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("missing directory: %v", err)
+		}
+	}}, After: []func(*testing.T){func(t *testing.T) {
+		for _, label := range []string{"first", "second"} {
+			if err := writer.Write(archivePacket(at, label)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := opts.Session.Reader(dir).Range(at, at)
+		if err != nil || len(got) != 2 || got[0].Summary != "first" || got[1].Summary != "second" {
+			t.Fatalf("recovery: %v %v", got, err)
+		}
+	}}}.Build()
+	run(t)
+}
+
+// TestRotationWorkingDirectory runs in an isolated process so parallel tests keep their working directory.
+func TestRotationWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	const child = "TCPVIEW_TEST_ROTATION_DIR"
+	if os.Getenv(child) == "" {
+		binary, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), binary, "-test.run=^TestRotationWorkingDirectory$")
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(cmd.Environ(), child+"="+cmd.Dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("working directory archive: %v %s", err, output)
+		}
+		return
+	}
+	dir, err := os.Getwd()
+	if err != nil || dir != os.Getenv(child) {
+		t.Fatalf("unexpected test directory %q: %v", dir, err)
+	}
+	session := NewArchiveSession()
+	writer, err := NewArchive(ArchiveOptions{Dir: ".", Session: session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := writer.Write(archivePacket(time.Unix(42, 0), "relative")); err != nil {
+		t.Fatal(err)
+	}
+	const logicalSize = 4096
+	writer.curBytes = logicalSize
+	files, err := writer.listFilesLocked()
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected one segment: %v", err)
+	}
+	if files[0].size != logicalSize || len(session.index.files[files[0].path]) == 0 {
+		t.Fatal("working directory segment missing from retention or index")
+	}
+}

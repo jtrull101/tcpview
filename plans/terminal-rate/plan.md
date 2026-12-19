@@ -185,3 +185,15 @@ The old scan included both a FIFO and a symlink. Replacing a listed directory wi
 The 32-file scan dropped from 208 to 173 allocations. The 1,024-file scan dropped from 6,166 to 5,139. Individual timings varied. Two paired 32-file measurements took 83.6 and 109.1 microseconds before, 66.7 and 81.0 after. Competing writer, rotation, storage fault, mixed-format order and race checks passed. Two Gremlins mutants and three injected changes to link handling, type filtering and error propagation were caught. Make check passed at 96.4%.
 
 Six-million-frame history and JSONL inspection trials reached 104,724 and 104,791 input frames/s but dropped 16,573 and 1,610,270 records. Binary inspection reached 104,875 frames/s with no drops and verified 857,824 retained records. Worst p95 across these trials was 19.76 ms. Load acceptance remains open.
+
+### Timestamp collisions in archive rotation
+
+- [x] Reproduce reused filenames, incorrect retained size and loss of the rotation boundary with repeated timestamps.
+- [x] Create new segments exclusively and preserve lexical rotation order for equal timestamps without changing session selection or record formats.
+- [ ] Verify legacy parsing, real JSONL and binary rotation, readback, existing-file protection, retention stress, injected failures and recovery, load and mutation.
+
+Before the fix 128 rotations at one timestamp appended to a single segment. The JSONL writer tracked 203 bytes for a 25,874-byte file and a fresh writer modified its predecessor. Segments now use an exclusive create with a tilde and fixed-width ordinal between the timestamp and optional session ID. On startup the writer reads the largest retained ordinal so earlier evictions leave no reusable holes. Old timestamp names remain readable. Packet encoding and session suffixes are unchanged.
+
+Tests reproduced a restart ordering problem and a current-directory path mismatch during development. A cleaned segment path now agrees with directory scans, including when the archive directory is a single dot. Rotation, session and directory readback, active writer protection, injected directory interruption and recovery, shutdown and race tests passed. Seven Gremlins mutations and four injected changes were caught. Make check passed at 96.4%.
+
+Initial sustained trials lost 953,179 history and 841,127 JSONL records. After path normalization, portable retention passed at 104,973 frames/s. Binary inspection passed at 104,890 frames/s and reopened 857,824 records. History reached 102,838 input frames/s with 78,540 archive drops and JSONL reached 104,718 with 709,641 drops. All p95 measurements were below 18 ms. Sustained load acceptance is still open.
