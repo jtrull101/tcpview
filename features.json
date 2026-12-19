@@ -420,7 +420,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Loss reports distinguish queue and payload pressure. All three production HDD trials saturated the frame queue. Sustained load incomplete."
+    "notes": "Last libpcap samples now survive benchmark failure. All HDD trials verified incoming sequences but lost archive frames."
   },
   {
     "id": "windows-archive-scan",

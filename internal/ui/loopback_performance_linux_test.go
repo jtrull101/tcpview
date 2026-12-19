@@ -84,7 +84,17 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer live.Close()
+	// Archive failures can end measureTerminal before it returns a reader.
+	defer func() {
+		if err := live.Close(); err != nil {
+			t.Error(err)
+		}
+		kernel, device, available := live.CaptureDrops()
+		t.Logf("last sampled libpcap drops kernel %d device %d available %t", kernel, device, available)
+		if !available || kernel != 0 || device != 0 {
+			t.Fatal("live loss counters unavailable or nonzero")
+		}
+	}()
 	ctx, cancel := context.WithTimeout(t.Context(), workloadTimeout)
 	defer cancel()
 	source := &measuredLoopback{Live: live, verified: make(chan store.Packet, 1024)}
@@ -121,11 +131,6 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 		}()
 		return result
 	})
-	kernel, device, available := live.CaptureDrops()
-	t.Logf("libpcap drops kernel %d device %d available %t", kernel, device, available)
-	if !available || kernel != 0 || device != 0 {
-		t.Fatal("live loss counters unavailable or nonzero")
-	}
 	count, err := verifyRetainedUDP(reader, started, started.Add(captureDuration), uint64(workloadFrames))
 	if err != nil || count <= ringCapacity || count >= workloadFrames {
 		t.Fatalf("retained %d datagrams: %v", count, err)

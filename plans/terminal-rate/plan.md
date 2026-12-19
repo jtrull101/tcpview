@@ -273,3 +273,15 @@ Unit and negative tests exercise individual boundaries. Integration, stress and 
 Before the change, overflow, mixed failure and byte-pressure tests received only the aggregate loss. With cause reporting, queue-only, byte-only and simultaneous pressure cases passed. The chaos builder withheld writes until both limits were reached, released a batch and verified stable totals after drain. Race tests, synthetic pipeline load, all seven selected mutations and make check passed (96.5% aggregate).
 
 The unmodified storage policy still failed all three six-million-frame HDD trials. History reached 104,847 frames/s with 614,663 drops and missed query 12. JSONL and binary inspection reached 103,616 and 103,268 frames/s with 1,552,173 and 943,405 drops respectively. Worst p95 was below 17.11 ms. Every reported rejection occurred with a full queue. No additional rejections were attributed to payload capacity. No writes failed and nothing remained pending. Raising the byte cap alone would not address those rejections. Sustained lossless load coverage remains incomplete.
+
+### Preserve live diagnostics when shutdown fails
+
+- [x] Inject a terminal shutdown failure and require the libpcap sample in the failing benchmark output.
+- [x] Verify the last available sample during teardown independently of archive success. Keep missing and nonzero counters fatal to the trial.
+- [x] Exercise isolated kernel overflow and recovery, the injected failure, real sustained capture, tagged lint and repository gates.
+
+Test-only change. Use the existing counter unit tests, private loopback integration, real overflow stress, recovery and the shutdown fault as a negative control. No production changes to mutate.
+
+Before the change a Go overlay injected a shutdown error after one million verified frames and the output lacked libpcap counters. After moving the check to teardown, the same error failed the trial with both counters visible. A second overlay injected one kernel drop into an otherwise successful tmpfs run and failed the trial after retained sequence verification. The private loopback overflow test measured 8,161 kernel drops through both libpcap and the source. Tagged lint and make check passed at 96.5% aggregate coverage. Gremlins selected no production mutants.
+
+The three six-million-frame HDD trials reported available last samples with zero kernel and interface drops. These are cached samples taken while the handle was open. The sequence checker reported no missing datagrams. Archive queues dropped 763,752 history frames, 2,232,427 JSONL and 943,469 binary. History query 3 found no copy. All three trials still failed sustained acceptance despite exceeding 102,700 input frames/s and keeping p95 below 16.89 ms.
