@@ -799,3 +799,18 @@ Both Linux private loopback suites ran on the shared workspace HDD with unchange
 Both JSONL trials hit the slot ceiling with zero payload-limit rejections. Numbered JSONL reopened an intact suffix despite earlier losses. Entropy JSONL also had a retained gap. No failed or pending writes remained. Load coverage remains incomplete. Contention varied and a single pass per binary workload cannot establish a sustained speedup or repeatability.
 
 make check passed with 96.6% aggregate coverage.
+
+### Sequential JSONL storage control
+
+- [x] Compare actual JSONL bytes and independent gzip members on high-entropy frames at 105,000/s with an isolated temporary Go overlay. Include final sync, reopened verification and lag relative to current queue capacity. Keep the live gate independent.
+
+At b46b2df a 1,066-byte capture uses 1,424 base64 characters for Raw alone, or 142.4 MB/s at 100,000 frames/s before metadata. The measured 130.28 MB/s including sync was one shared HDD observation, not a device ceiling. The current retention writer flushes to the OS and can retire files before writeback. This separate control forces all data to disk via a final file sync.
+
+A temporary overlay used the production JSONL encoder with blockFrames(true), cycling through 128 deterministic high-entropy bodies, replacing the final eight bytes with the frame number and setting timestamps at the offered rate. Each 64-frame batch used one file write at a scheduled 105,000 frames/s. Independent gzip members reset the fast compressor at each batch. Both variants hashed the uncompressed bytes before writing. Readback reopened the file, read each recorded byte range independently, and checked decoded length, end of stream and digest. This control excludes live capture, UI, index, segment rotation, retention and concurrent history. It continues after a missed deadline to count accumulated lag relative to the 50,000-slot queue. It never buffers the entire input. Each run writes six million records to its own temporary file on the shared ext4 HDD.
+
+| Format | Bytes | Frames/s before sync | Frames/s through sync | Slowest write | Peak schedule lag | Batches over 476.19 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain JSONL | 9861936451 | 82746 | 39220 | 612.60 ms | 15.379 s | 40044 |
+| Independent gzip JSONL | 6238731807 | 94179 | 88852 | 467.08 ms | 6.566 s | 78427 |
+
+Both reopened all 93,750 batches correctly and failed the rate and backlog requirements. Plain elapsed time was 72.511 s before sync and 152.982 s through close. Compressed elapsed time was 63.709 s and 67.528 s respectively. The second file was 36.74% smaller. Disk contention changed between these sequential runs, so the timing difference cannot be attributed to compression alone. Even though no compressed write exceeded the nominal queue interval, accumulated lag greatly exceeded it. Do not adopt gzip as a standalone fix. Further experiments should separate compression CPU time from writer backpressure and keep the same ordered verification. No production settings or archive formats changed.
