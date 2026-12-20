@@ -524,3 +524,32 @@ All trials drained with zero failed writes. History query 18 missed its sample o
 The first fix passed the restart regression but took 6.59 s for the 100,000-record query (2 s limit). Add an opaque writer suffix to new directory-wide segments. Use a subsequent timestamp as an upper bound only within that writer or between legacy timestamp-only neighbors. Older numbered files lack writer provenance and need decoded bounds.
 
 At 0e8141f both JSONL and binary lost the first writer's 10-second packet on two consecutive queries after restart at second 5. The writer-specific fix passed both exact and broad reads, mixed and invalid bounds, eviction and recovery checks, the 100,000-record query under 2 s, and 64 concurrent windows over 32,768 packets in both naming modes. An initially surviving bound mutation led to explicit invalid and nonadvancing cases. All 13 selected mutations died. Linux make check passed at 96.6% aggregate coverage.
+
+### Mandatory lossless HDD performance
+
+The reference storage must include a rotational HDD. SSD and memory-backed results are supplemental. Keep all three sustained trials, 1 KiB payloads, 100,000 acknowledged frames/s including shutdown, zero losses and p95 below 100 ms.
+
+- [x] Measure uninterrupted queue pressure episodes on the workspace HDD. Count an episode from the first dropped frame until the writer observes an empty queue. Report duration, losses and successful records during pressure alongside the maximum single batch time.
+- [x] Separate isolated stalls from extended throughput deficits before choosing the next change. Use a diagnostic overlay only and keep all production limits intact.
+
+At f6cd9cd the diagnostic Go overlay passed the capture pipeline race tests. The workspace ext4 device sda reported rotational=1. A pressure period begins at the first queue rejection and ends when a batch completion leaves zero pending records. Writes count completed records during that period including preexisting backlog. A batch timer covers the commit lock, storage call and pending accounting. These observations measure pipeline delay, not device bandwidth in isolation.
+
+| Trial | Periods | Longest period | Lost during longest | Written during longest | Max batch | Total dropped | Acknowledged/s | Worst p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| History | 1 | 3.792 s | 198,098 | 250,032 | 476.26 ms | 198,098 | 101,168 | 16.08 ms |
+| JSONL | 3 | 18.057 s | 1,279,045 | 666,918 | 893.63 ms | 2,272,156 | 64,990 | 16.86 ms |
+| Binary | 4 | 16.154 s | 354,503 | 1,391,773 | 1,051.18 ms | 1,025,604 | 85,652 | 16.90 ms |
+
+All three live tests failed the zero-loss gate with six million frames each and zero failed or pending writes at shutdown. History query 12 missed its sample. The longest periods span many batches. The 50,000-slot queue covers about 476 ms at 105,000 offered frames/s. Holding just the 1,279,045 rejected JSONL payloads from one period would require over 1.2 GiB excluding packet metadata. Keep the memory limits. Prioritize reducing physical write and eviction work under sustained HDD contention and measure device traffic alongside pipeline service before choosing a storage change.
+
+- [x] Repeat the three pressure measurements with Linux process write accounting and whole-device counters at pipeline start and drain. Separate process data dirtied and canceled from shared disk traffic.
+
+The second overlay sampled /proc/self/io and /sys/block/sda/stat at pipeline entry and after the last queued write. GB are decimal. Process write_bytes counts bytes charged for writeback. Cancellation can include truncation or deletion. Device write sectors and busy time cover the entire shared disk, including unrelated activity. The sample ends before readback and cleanup. It cannot establish physical durability or isolate the archive's disk bandwidth.
+
+| Trial | Process GB | Canceled GB | Canceled share | Device GB written | Device busy seconds | Longest pressure | Drops | Acknowledged/s | Worst p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| History | 7.249 | 5.848 | 80.7% | 6.378 | 54.913 | 1.895 s | 95,260 | 103,213 | 15.86 ms |
+| JSONL | 8.892 | 0.436 | 4.9% | 7.486 | 56.965 | 38.916 s | 844,092 | 89,865 | 16.36 ms |
+| Binary | 4.961 | 1.196 | 24.1% | 4.192 | 55.980 | 36.549 s | 1,955,491 | 69,118 | 16.09 ms |
+
+All three sustained trials failed. The low cancellation fraction for JSONL and long pressure periods in both detail modes justify measuring sustained encoded byte volume independently of close delays. History needs a separate check of eviction cost under contention. Both diagnostic overlays were temporary. Strict docs and make check passed on the normal build (96.6% aggregate). Material for MkDocs reported its May 2027 end of life.

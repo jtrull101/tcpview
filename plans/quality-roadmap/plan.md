@@ -34,7 +34,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [ ] Verify signed provenance for the next authorized release.
 - [ ] Audit package boundaries, mutation coverage, platform CI, release provenance and user documentation.
 
-Open questions include supported capture rates, reference hardware and retention defaults. Record measured limits before assigning scores.
+Require lossless capture at 100,000 frames/s with 1 KiB payloads and p95 UI response below 100 ms on a rotational HDD. SSD results are supplemental. Retention defaults remain open. Record measured limits before assigning scores.
 
 ## Cross-platform retention evidence
 

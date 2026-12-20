@@ -26,7 +26,7 @@ The history trials used the opt-in binary archive. They exclude physical NIC del
 
 ## Sustained recording on Linux
 
-Run `make performance-sustained` to test three private-loopback workloads in sequence on the workspace filesystem. A fast UI can coexist with archive loss. Check the acknowledged count as well as the input rate and latency. Each trial must acknowledge all six million records, finish with no pending writes and pass both terminal latency checks.
+Acceptance requires lossless capture on a rotational HDD. SSD and memory-backed runs provide additional comparisons only. Run `make performance-sustained` to test three private-loopback workloads in sequence on the workspace filesystem. A fast UI can coexist with archive loss. Check the acknowledged count as well as the input rate and latency. Each trial must acknowledge all six million records, finish with no pending writes and pass both terminal latency checks.
 
 A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.
 
