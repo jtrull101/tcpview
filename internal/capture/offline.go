@@ -386,6 +386,7 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	const word = 4
 	const lengthOffset = 2
 	const endOfOptions = 0
+	var seenResolution, seenOffset bool
 	for len(options) != 0 {
 		length := int(b.order.Uint16(options[lengthOffset:]))
 		code := b.order.Uint16(options)
@@ -396,10 +397,20 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 		if length > len(options) {
 			return 0, errors.New("pcapng option exceeds block")
 		}
-		if kind == interfaceBlock && code == offsetCode && length != offsetSize {
-			return 0, errors.New("invalid pcapng timestamp offset length")
+		if kind == interfaceBlock && code == offsetCode {
+			if seenOffset {
+				return 0, errors.New("duplicate pcapng timestamp offset")
+			}
+			seenOffset = true
+			if length != offsetSize {
+				return 0, errors.New("invalid pcapng timestamp offset length")
+			}
 		}
 		if kind == interfaceBlock && code == resolutionCode {
+			if seenResolution {
+				return 0, errors.New("duplicate pcapng timestamp resolution")
+			}
+			seenResolution = true
 			if length != 1 {
 				return 0, errors.New("invalid pcapng timestamp resolution length")
 			}

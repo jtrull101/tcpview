@@ -210,3 +210,10 @@ Unit and real-file checks passed all 32 combinations of length, byte order and b
 At 95b6011 CI exercised arbitrary Ethernet decode inputs but lacked a generated full file round trip. Eight portable seeds now cover both classic byte orders, microsecond and nanosecond clocks, the first and last representable ticks, single-byte and 65,535-byte frames, truncation and reversed selection at identical timestamps. Each case checks the original file after closing. Linux make fuzz completed 181,237 executions of the new target in ten seconds. Native Windows and macOS seed runs await CI.
 
 Linux unit, real-file integration, positive, malformed input, stress, restoration, reverse-read load and terminal tests passed. A temporary selection-order mutation failed all eight seeds. Replacing wire length with capture length failed the four truncated seeds. make mutation passed metadata checks and selected no Gremlins targets for this test-only change. make check passed at 96.7% aggregate coverage.
+
+### Ambiguous interface clocks
+
+- [x] Reproduce conflicting resolution and offset options inside a single PCAPNG interface. Reject repeated clock fields before decoding and preserve repeated comments, packet options and independent interfaces.
+- [x] Check unit, real-file integration, valid and malformed blocks, repeated sections under load, chaos restoration, UI and mutation checks.
+
+At 0a104a1 direct option tests accepted both duplicated clock fields and the real-file test indexed a second resolution for both packet formats in both byte orders. Each interface now accepts at most one offset and one resolution, including when values repeat. The check resets for each block and ignores matching codes on packet blocks. Unit, real-file, positive, negative, 30,000-section stress and load, chaos restoration, Linux terminal and four changed-line mutation checks passed.

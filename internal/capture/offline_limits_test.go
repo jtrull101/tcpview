@@ -376,6 +376,24 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					block = order.AppendUint32(block, size)
 					return append(block, data[trailer+trailerSize:]...)
 				}
+				duplicate := func(code uint16) []byte {
+					const offsetCode = 14
+					const offsetBytes = 12
+					const trailer = secondInterface + interfaceSize + optionSize + offsetBytes - trailerSize
+					data := withOffset(6, 1, 8, 1)
+					block := order.AppendUint16(bytes.Clone(data[:trailer]), code)
+					if code == offsetCode {
+						block = order.AppendUint16(block, 8)
+						block = order.AppendUint64(block, 2)
+					} else {
+						block = order.AppendUint16(block, 1)
+						block = append(block, 9, 0, 0, 0)
+					}
+					size := uint32(len(block) - secondInterface + trailerSize)
+					order.PutUint32(block[secondInterface+4:], size)
+					block = order.AppendUint32(block, size)
+					return append(block, data[trailer+trailerSize:]...)
+				}
 				const negativeSecond = ^uint64(0)
 				const maxSeconds = negativeSecond >> 1
 				valid := append(bytes.Clone(original), section(1, 0)...)
@@ -440,6 +458,8 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					name string
 					data []byte
 				}{
+					{"duplicate resolution", duplicate(resolution)},
+					{"duplicate offset", duplicate(14)},
 					{"invalid resolution width", section(2, 0)},
 					{"short offset", withOffset(6, 1, 7, 1)},
 					{"long offset", withOffset(9, 1, 9, 1)},
@@ -618,5 +638,35 @@ func TestOfflineSectionBounds(t *testing.T) {
 	blocks := ngBlocks{section: &captureHeader{size: headerSize}, block: make([]byte, headerSize-1)}
 	if err := blocks.checkSectionLength(); err == nil || !strings.Contains(err.Error(), "before its header") {
 		t.Fatalf("inverted section span: %v", err)
+	}
+}
+
+// TestOfflineRepeatedOptions keeps clock uniqueness local to each interface block.
+func TestOfflineRepeatedOptions(t *testing.T) {
+	t.Parallel()
+	const resolution, offset, comment = 9, 14, 1
+	for _, tc := range []struct {
+		name   string
+		kind   uint32
+		code   byte
+		reject bool
+	}{
+		{"duplicate resolution", interfaceBlock, resolution, true},
+		{"duplicate offset", interfaceBlock, offset, true},
+		{"repeated comments", interfaceBlock, comment, false},
+		{"packet resolution code", enhancedBlock, resolution, false},
+		{"packet offset code", enhancedBlock, offset, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := ngBlocks{order: binary.LittleEndian}
+			option := []byte{tc.code, 0, 1, 0, 6, 0, 0, 0}
+			if tc.code == offset {
+				option = []byte{offset, 0, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0}
+			}
+			if _, err := b.validateOptions(append(option, option...), tc.kind); (err != nil) != tc.reject {
+				t.Fatalf("reject=%t, got %v", tc.reject, err)
+			}
+		})
 	}
 }
