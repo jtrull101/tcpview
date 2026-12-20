@@ -3,8 +3,10 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
@@ -31,15 +33,52 @@ func NewOfflineModel(label string, file *capture.Offline) Model {
 // indexMatches applies the active filter to every record, including those outside the page.
 func (m *Model) indexMatches() {
 	o := &m.offline
-	o.matches = nil
+	o.matches = matchingOffsets(o.file, m.filterBar.active)
 	o.flow = nil
-	for i := range o.file.Len() {
-		if m.filterBar.active.Matches(o.file.Metadata(i)) {
-			o.matches = append(o.matches, i)
-		}
-	}
 	o.position = 0
 	m.loadPage()
+}
+
+const maxFilterWorkers = 4
+
+// filterWorkers limits concurrency for small selections and caps CPU use on large files.
+func filterWorkers(count int) int {
+	const recordsPerWorker = 1 << 16
+	return min(maxFilterWorkers, 1+count/recordsPerWorker)
+}
+
+// matchingOffsets scans disjoint ranges and compacts their matches in file order.
+func matchingOffsets(file *capture.Offline, active filter.Filter) []int {
+	count := file.Len()
+	offsets := make([]int, count)
+	if active.IsZero() {
+		for i := range offsets {
+			offsets[i] = i
+		}
+		return offsets
+	}
+	workers := filterWorkers(count)
+	var parts [maxFilterWorkers][]int
+	var group sync.WaitGroup
+	for worker := range workers {
+		start, end := worker*count/workers, (worker+1)*count/workers
+		group.Go(func() {
+			matches := offsets[start:start:end]
+			for i := start; i < end; i++ {
+				if active.Matches(file.Metadata(i)) {
+					matches = append(matches, i)
+				}
+			}
+			parts[worker] = matches
+		})
+	}
+	group.Wait()
+	// Each range contributes at most its length, so compacting cannot overwrite a later range.
+	matches := offsets[:0]
+	for _, part := range parts[:workers] {
+		matches = append(matches, part...)
+	}
+	return matches
 }
 
 // loadPage limits table rendering to a fixed number of records.

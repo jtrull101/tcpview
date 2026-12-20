@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
@@ -118,6 +120,22 @@ func TestOfflineNavigation(t *testing.T) {
 	if !strings.Contains(m.View(), "0 of 0 matches") || len(m.displayed) != 0 {
 		t.Fatal(m.View())
 	}
+	// Clearing uses the metadata index even when a payload is no longer readable.
+	press("/")
+	m.filterBar.input.SetValue("")
+	press("enter")
+	if len(m.offline.matches) != count || m.offline.position != 0 {
+		t.Fatalf("cleared filter has %d matches at %d", len(m.offline.matches), m.offline.position)
+	}
+	for i, index := range m.offline.matches {
+		if index != i {
+			t.Fatalf("restored index %d at position %d", index, i)
+		}
+	}
+	press("enter")
+	if m.state != viewLiveTail || !strings.Contains(m.View(), "capture changed") {
+		t.Fatal("clearing a filter bypassed payload verification")
+	}
 }
 
 // TestOfflineUntimed distinguishes missing timestamps from midnight and skips them in both directions.
@@ -220,5 +238,74 @@ func TestOfflineUntimedLoad(t *testing.T) {
 	}
 	if time.Since(start) > budget {
 		t.Fatal("untimed navigation exceeded load budget")
+	}
+}
+
+// TestOfflinePartitionOrder compares concurrent selections with a serial scan across uneven ranges.
+func TestOfflinePartitionOrder(t *testing.T) {
+	t.Parallel()
+	const count = 200003
+	frames := make([]store.Packet, count)
+	raw := []byte{1, 2, 3, 4}
+	for i := range frames {
+		label := "common"
+		if i%97 == 0 || i == count-1 {
+			label = "rare"
+		}
+		frames[i] = store.Packet{Time: time.Unix(1, int64(i)), Iface: label, Raw: raw}
+	}
+	path := filepath.Join(t.TempDir(), "uneven.pcapng")
+	if _, err := export.WritePcapNG(path, frames); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, tc := range []struct{ name, iface string }{
+		{"all", ""}, {"dense", "common"}, {"sparse", "rare"}, {"empty", "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var want []int
+			for i, frame := range frames {
+				if tc.iface == "" || tc.iface == frame.Iface {
+					want = append(want, i)
+				}
+			}
+			got := matchingOffsets(file, filter.Filter{Iface: tc.iface})
+			if !slices.Equal(got, want) {
+				t.Fatalf("selection differs from file order: got %d positions, want %d", len(got), len(want))
+			}
+		})
+	}
+}
+
+// TestOfflineFilterWorkers checks the CPU budget independently of selection correctness.
+func TestOfflineFilterWorkers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		records, workers int
+	}{
+		{"empty", 0, 1},
+		{"one page", 256, 1},
+		{"below threshold", 65535, 1},
+		{"second worker", 65536, 2},
+		{"third worker", 131072, 3},
+		{"fourth worker", 196608, 4},
+		{"capped", 3000000, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := filterWorkers(tc.records); got != tc.workers {
+				t.Fatalf("%d records: got %d workers, want %d", tc.records, got, tc.workers)
+			}
+		})
 	}
 }

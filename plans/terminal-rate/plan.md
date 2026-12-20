@@ -1143,3 +1143,16 @@ With a canceled context and a completed result, the old helper sometimes returne
 Under default settings the six-million-frame shared HDD test reported history query 15 and 118,539 queue rejections. It acknowledged 5,881,461 frames at 102,816/s, with 16.34 ms worst p95 and zero sampled libpcap drops. Load coverage remains incomplete.
 
 Linux make check passed with 96.7% aggregate coverage. The pinned mutation target selected no production changes for this test-only batch.
+
+### Storage trials and offline model response at fcc3624
+
+Six-million-frame shared HDD probes kept the queue, close and retention limits. Linux KEEP_SIZE preallocation rejected 198,573 frames. A private synthetic-only reuse probe synchronized same-process readers and recycled truncated files. A one-file pool also failed 9,234 writes and dropped 402,876 frames. Two vacant files removed write failures but still dropped 574,274 frames. Reuse cannot protect existing external readers. Early writeback via sync_file_range at rotation lost 3,237,611 and broke retained continuity. The unchanged build subsequently lost 98,103. Shared load varied. None of these experimental changes were adopted.
+
+A temporary overlay sampled the writer and close threads' Linux wait channels on the first rejection and every 10,000 after that. All 29,017 rejections coincided with three close waits. Five close samples showed folio_wait_bit_common, one showed do_get_write_access and the writer waited on a futex in all three samples.
+
+- [x] Measure filter application, clear and seek through model rendering on one, two and three million indexed 1 KiB TCP frames. Keep this independent of live PTY verification.
+- [x] Verify unit, real-file integration, positive and negative filters, large selections, input corruption and recovery, latency and mutation coverage.
+
+The one-million and two-million runs passed. With three million indexed PCAPNG frames, the original broad filter and clear exceeded 100 ms p95 at 101.99 and 107.17 ms. Preallocating positions brought those down to 80.76 and 14.17 ms. A repeat approached the limit at 97.24 ms for an empty result. Up to four workers now scan disjoint ranges, then compact offsets in file order. Clearing omits the packet metadata scan. Each selection reserves one integer per indexed frame even for sparse results, about 24 MB for three million frames on 64-bit hosts.
+
+The final run measured 36.61 ms for all matches, 32.40 ms for no matches, 5.69 ms to clear and 29.23 ms to seek. These p95 values cover key handling through View after indexing. They exclude PTY delivery. Unit worker thresholds, parallel real-file order, positive and negative filters, stale input detection, restoration, race tests, compiled read-only PTY and model load passed. Worker-count assertions caught the surviving division mutation. Final mutation killed 10/10. Strict docs and make check passed at 96.7% aggregate coverage.

@@ -95,6 +95,10 @@ These short runs used temporary storage. Latency ends when the model finishes re
 
 For mixed directories, compare the [Linux listing strategy](adr/0002-linux-archive-listings.md) with full scan costs. The workspace tests write temporary files under the checkout. Verify the checkout is on the intended disk. A small rotating archive can expire files before writeback, so also run the live sustained tests.
 
+## Offline response
+
+Run `make performance-offline` with at least 4 GiB of free temporary storage and several GiB of available memory. It indexes a PCAPNG file containing 30 seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. Each action has 20 samples and must stay below 100 ms at p95. The test applies a filter matching all records, applies one matching none, clears the filter and seeks forward ten seconds. Timing covers the key event through model rendering. Initial indexing and terminal output are outside this measurement.
+
 ## Isolate a failure
 
 | Command | What it checks |

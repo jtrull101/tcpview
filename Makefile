@@ -315,3 +315,7 @@ docs: ## Build the locked user guide and fail on broken links
 
 docs-serve: ## Preview the locked user guide on localhost
 	uv run --isolated --locked mkdocs serve --strict
+
+.PHONY: performance-offline
+performance-offline: ## Measure filtering and seeking three million indexed PCAPNG frames through View
+	go test -count=1 -tags=performance -v ./internal/ui -run '^TestOfflineResponse$$'
