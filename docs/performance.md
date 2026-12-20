@@ -30,6 +30,8 @@ Acceptance requires lossless capture on a rotational HDD. SSD and memory-backed 
 
 Run `make performance-entropy` for a second pass with deterministic pseudorandom payloads. Each 1 KiB datagram contains 1,016 pseudorandom bytes and the same eight-byte sequence number used by the original workload. The reader regenerates each retained payload from its sequence and checks all 1,024 bytes. The two runs use identical limits. Run them separately to avoid competing for the same disk.
 
+Run `make performance-shared-hdd` separately on a Linux HDD with at least 2 GiB free in the workspace. This additional stress test uses the high-entropy history workload and a second temporary file on the same filesystem. A worker writes and syncs 16 MiB starting at frame zero and every 75,000 frames thereafter. All 80 syncs and capture shutdown must finish within the original deadline. The test checks the competing file's 1.25 GiB size, archive counts, live history, retained payloads and UI latency. Other applications sharing the drive can experience slower I/O during this test.
+
 Use the archive peaks to distinguish a quiet queue from a near miss after shutdown. The frame peak includes up to 50,000 waiting frames plus 128 in the current write. The payload peak counts the backing buffer capacities of accepted frames against the 64 MiB limit. These peaks can occur at different times. Rejected frames contribute to drop counters only. A zero final pending count means the writer drained.
 
 A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.

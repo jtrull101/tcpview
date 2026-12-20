@@ -464,6 +464,7 @@
       "make performance-detail-binary",
       "make performance-sustained",
       "make performance-entropy",
+      "make performance-shared-hdd",
       "internal/ui/retained_test.go",
       "internal/ui/pipeline_test.go",
       "make check",

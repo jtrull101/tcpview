@@ -991,3 +991,12 @@ Two temporary stress overlays added an independent file on the workspace HDD. Ea
 | Direct drop counter | 62.36% | 104,171 | 41,593 | 66 | 16.46 ms |
 
 In the first probe 191,126 drops fell in intervals containing a close capacity wait of at least 50 ms. The longest writer mutex acquisition was 2 ms. In the second probe an atomic count of rejections immediately before and after each retirement.collect(1) showed 41,453 drops during five waits. The longest wait took 524 ms and accounted for 28,049 drops. With approximately 4 MiB segments, two outstanding closes fill the file allowance well before the 64 MiB limit. Both probes reopened contiguous retained suffixes despite loss. Neither safety limit changed.
+
+### Repeatable shared HDD stress test
+
+- [x] Add an opt-in Linux target for the separate synced writer, keyed to verified source frames. Check all writes and syncs, join before shutdown and verify the exact file size independently. Preserve original workloads.
+- [x] Check event counts, failure handling and recovery, concurrent capture and real shared disk load. Run mutation and standard checks. Document the extra space requirement and record any failed gates.
+
+Two Linux runs of make performance-shared-hdd passed with 104,838 and 104,757 acknowledgments/s, all 12 million records, peak pending counts of 1,135 and 780 and worst UI p95 below 17 ms. Earlier instrumented losses remain unresolved. The test changes no production behavior. Unlike the temporary probe it joins the competing worker inside the deadline.
+
+The real file integration and positive, stress and load gates passed. Race-enabled negative and chaos checks surfaced closed writes and pipe sync failures, then drained remaining events on a healthy file. The isolated queue assertions passed. Linux make check passed at 96.5% and strict documentation built with the existing Material lifecycle warning. Gremlins selected no production mutants on this test-only change. Two temporary overlays independently removed the write and sync and both failed the focused test.

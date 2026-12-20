@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ type measuredLoopback struct {
 	*capture.Live
 	verified chan store.Packet
 	samples  chan store.Packet
+	pressure chan struct{}
 }
 
 // Packets returns only packets observed by the sequence checker.
@@ -83,6 +85,12 @@ func TestEntropyHistoryTargetRate(t *testing.T) {
 // runLoopback confines the producer and capture handle to a private network namespace.
 func (pattern udpPattern) runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool) {
 	t.Helper()
+	pattern.runWithDiskLoad(t, overlay, opts, history, nil)
+}
+
+// runWithDiskLoad optionally drives an independent file on the archive filesystem.
+func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool, competing *os.File) {
+	t.Helper()
 	interfaces, err := net.Interfaces()
 	if err != nil || len(interfaces) != 1 || interfaces[0].Name != "lo" || interfaces[0].Flags&net.FlagLoopback == 0 {
 		t.Fatalf("requires private loopback: %v", err)
@@ -137,10 +145,21 @@ func (pattern udpPattern) runLoopback(t *testing.T, overlay viewState, opts stor
 			checked = make(chan error, 1)
 			go func() { checked <- checkHistory(writer, source.samples) }()
 		}
+		var synced chan error
+		if competing != nil {
+			// A whole run fits even when the first sync fails or blocks.
+			source.pressure = make(chan struct{}, historySamples)
+			synced = make(chan error, 1)
+			go func() { synced <- syncTraffic(competing, source.pressure, make([]byte, trafficBlock)) }()
+		}
 		go func() { sent <- pattern.sendLoopback(ctx, sender, start) }()
 		go func() {
 			defer close(source.verified)
 			err := source.verify(ctx, dest.Port, sent)
+			if competing != nil {
+				close(source.pressure)
+				err = errors.Join(err, <-synced)
+			}
 			if history {
 				close(source.samples)
 				err = errors.Join(err, <-checked)
@@ -206,6 +225,9 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 				return ctx.Err()
 			}
 			if m.samples != nil && i%historyStride == 0 {
+				if m.pressure != nil {
+					m.pressure <- struct{}{}
+				}
 				m.samples <- p
 			}
 			i++

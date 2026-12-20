@@ -1,0 +1,101 @@
+package ui
+
+import (
+	"errors"
+	"os"
+	"syscall"
+	"testing"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// syncTraffic issues one write and persistence barrier per source milestone.
+func syncTraffic(file *os.File, events <-chan struct{}, block []byte) error {
+	for range events {
+		if _, err := file.Write(block); err != nil {
+			return err
+		}
+		if err := file.Sync(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TestSyncTraffic verifies that both failed writes and failed barriers stop the worker.
+func TestSyncTraffic(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"closed writer", os.ErrClosed},
+		{"unsyncable pipe", syscall.EINVAL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := os.CreateTemp(t.TempDir(), "recovery")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := file.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := reader.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			const count = 3
+			block := []byte("test")
+			events := make(chan struct{}, count)
+			for range count {
+				events <- struct{}{}
+			}
+			close(events)
+			target := file
+			scenario := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{Inject: func() {
+					target = writer
+					if tc.want == os.ErrClosed {
+						if err := writer.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}, Remediate: func() {
+					target = file
+					if tc.want != os.ErrClosed {
+						if err := writer.Close(); err != nil {
+							t.Error(err)
+						}
+					}
+				}}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if err := syncTraffic(target, events, block); !errors.Is(err, tc.want) || len(events) != count-1 {
+						t.Fatalf("failure %v, remaining %d", err, len(events))
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if err := syncTraffic(target, events, block); err != nil {
+						t.Fatal(err)
+					}
+					info, err := file.Stat()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if info.Size() != int64((count-1)*len(block)) {
+						t.Errorf("unexpected recovered bytes %d", info.Size())
+					}
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}
