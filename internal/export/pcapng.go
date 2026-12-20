@@ -101,8 +101,16 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		if p.Time.IsZero() {
 			plan.untimed = k
 			plan.reserve = true
-		} else if plan.earliest.IsZero() || p.Time.Before(plan.earliest) {
-			plan.earliest = p.Time
+		} else {
+			if plan.clocks == nil {
+				plan.clocks = make(map[ifaceKey]clockRange)
+			}
+			clock := plan.clocks[k]
+			if clock.earliest.IsZero() || p.Time.Before(clock.earliest) {
+				clock.earliest = p.Time
+			}
+			clock.latest = max(clock.latest, p.Time.Unix())
+			plan.clocks[k] = clock
 		}
 		plans[p.SectionOffset] = plan
 	}
@@ -190,22 +198,28 @@ func ngInterface(k ifaceKey) pcapgo.NgInterface {
 	return intf
 }
 
-// sectionPlan preserves interface zero for simple blocks and locates the earliest timed frame.
+// sectionPlan reserves interface zero and keeps unrelated capture clocks independent.
 type sectionPlan struct {
+	clocks  map[ifaceKey]clockRange
+	untimed ifaceKey
+	reserve bool
+}
+
+// clockRange determines whether a source interface needs a nonzero timestamp origin.
+type clockRange struct {
 	earliest time.Time
-	untimed  ifaceKey
-	reserve  bool
+	latest   int64
 }
 
 // clock returns a signed interface offset and a packet time safe for the writer's UnixNano conversion.
-func (plan sectionPlan) clock(stamp time.Time) (int64, time.Time) {
+func (plan clockRange) clock(stamp time.Time) (int64, time.Time) {
 	// Each window fits 33 whole bits of seconds plus a full fractional second.
 	const windowMask = 1<<33 - 1
 	base := plan.earliest.Unix()
 	if plan.earliest.IsZero() {
 		return 0, stamp
 	}
-	if base <= windowMask {
+	if plan.latest <= windowMask {
 		base = min(base, 0)
 	}
 	if stamp.IsZero() {
@@ -242,12 +256,12 @@ func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 		s.writer = nil
 	}
 	key := keyOf(p)
-	key.epoch, p.Time = plan.clock(p.Time)
+	key.epoch, p.Time = plan.clocks[key].clock(p.Time)
 	if s.writer == nil {
 		first := key
 		if plan.reserve {
 			first = plan.untimed
-			first.epoch, _ = plan.clock(time.Time{})
+			first.epoch, _ = plan.clocks[first].clock(time.Time{})
 		}
 		if err := s.begin(first); err != nil {
 			return err

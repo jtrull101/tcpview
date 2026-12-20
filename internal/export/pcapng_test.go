@@ -862,6 +862,8 @@ func TestExportClockRange(t *testing.T) {
 		stamps     []time.Time
 		interfaces int
 	}{
+		{"adjacent window ticks", []time.Time{time.Unix(1<<33-1, 999999999), time.Unix(1<<33, 0)}, 1},
+		{"backward window ticks", []time.Time{time.Unix(1<<33, 0), time.Unix(1<<33-1, 999999999)}, 1},
 		{"epoch crossing", []time.Time{time.Unix(0, 1), time.Unix(-1, 999999999), time.Time{}}, 1},
 		{"future then untimed", []time.Time{time.Unix(20000000000, 42), time.Time{}}, 1},
 		{"far future", []time.Time{time.Unix(20000000000, 42), time.Unix(20000000001, 43)}, 1},
@@ -920,10 +922,53 @@ func TestExportClockWindow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			epoch, relative := (sectionPlan{earliest: tc.earliest}).clock(tc.stamp)
+			epoch, relative := (clockRange{earliest: tc.earliest, latest: tc.stamp.Unix()}).clock(tc.stamp)
 			offset := ngInterface(ifaceKey{epoch: epoch}).TimestampOffset
 			if offset != tc.offset || !relative.Equal(tc.relative) {
 				t.Fatalf("offset %d relative %v want %d %v", offset, relative, tc.offset, tc.relative)
+			}
+		})
+	}
+}
+
+// TestExportIndependentClocks checks a separate interface's earlier clock cannot split an adjacent pair.
+func TestExportIndependentClocks(t *testing.T) {
+	t.Parallel()
+	const window = 1 << 33
+	for _, tc := range []struct {
+		name   string
+		origin int64
+	}{
+		{"unix origin", 0}, {"negative origin", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			boundary := tc.origin + window
+			packets := []store.Packet{
+				exportPacket(time.Unix(tc.origin, 0), "other"),
+				exportPacket(time.Unix(boundary-1, 999999999), "first"),
+				exportPacket(time.Unix(boundary, 0), "second"),
+				exportPacket(time.Time{}, "untimed"),
+			}
+			packets[0].InterfaceOffset = 1
+			path := filepath.Join(t.TempDir(), "independent.pcapng")
+			if _, err := WritePcapNG(path, packets); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range []int{1, 0, 0, 0} {
+				data, ci, err := reader.ReadPacketData()
+				if err != nil || ci.InterfaceIndex != want || !ci.Timestamp.Equal(packets[i].Time) || !bytes.Equal(data, packets[i].Raw) {
+					t.Fatalf("packet %d got interface %d time %v want interface %d time %v: %v", i, ci.InterfaceIndex, ci.Timestamp, want, packets[i].Time, err)
+				}
 			}
 		})
 	}

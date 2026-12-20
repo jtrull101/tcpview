@@ -58,3 +58,11 @@ Keep packet order, labels, link types and source bytes unchanged. Separate inter
 At ccb96e8 a packet just before 1970 reopened in 2554 and a packet from 2603 reopened in 2019. Plan the timestamp origin per section. Use signed interface offsets with 33-bit windows of whole seconds to keep the writer's relative nanoseconds representable. Frames spanning multiple windows may require more than one interface description with the same label. Reserve interface zero for untimed packets. Untimed-only sections carry no offset.
 
 On Linux, boundary tests, both packet formats in both byte orders, selection and direct export, source integrity, malformed-file recovery, interrupted writes, contention, 100,000-frame load and offline terminal tests passed. All 11 selected mutants were killed. make check passed with 96.6% aggregate coverage. Windows amd64 and macOS arm64 export tests cross-compiled. Native execution is still outstanding.
+
+### Clock windows and interface identity
+
+- [x] Reproduce splitting adjacent ticks at a 33-bit clock boundary, including reordered input and another interface with a different origin.
+- [x] Select the origin using the entire selected range of each interface. Keep ordinary timestamps on the Unix epoch and reserve untimed interface zero.
+- [x] Check clock math, mixed files and ordering, invalid input, stress, write fault recovery, export load, mutation and make check.
+
+At 545edc5 two adjacent timestamps across the 33-bit boundary produced two interfaces in both packet orders. An unrelated interface could also shift the boundary. The writer now plans each interface from its selected time range, retaining the Unix origin for ordinary dates. All four regressions passed along with the existing export, offline, recovery, contention, load and terminal checks. The Linux mutation gate against 510c6a0 killed 68 of 68 selected mutants. Strict docs and make check passed (96.6% aggregate). The documentation theme printed its May 2027 end-of-life notice. Windows amd64 and macOS arm64 export tests cross-compiled. Native execution is pending.
