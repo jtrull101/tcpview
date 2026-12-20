@@ -261,10 +261,10 @@ func TestOfflineMetadataOptions(t *testing.T) {
 				block := bytes.Clone(prefix[tc.offset : tc.offset+tc.size-trailerSize])
 				size := uint32(tc.size + optionSize)
 				order.PutUint32(block[4:], size)
-				block = order.AppendUint16(block, comment)
-				write := func(length uint16) func() {
+				write := func(code, length uint16) func() {
 					return func() {
-						tail := order.AppendUint16(block, length)
+						tail := order.AppendUint16(block, code)
+						tail = order.AppendUint16(tail, length)
 						tail = append(tail, 'a', 'b', 'c', 0)
 						tail = order.AppendUint32(tail, size)
 						if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
@@ -272,7 +272,7 @@ func TestOfflineMetadataOptions(t *testing.T) {
 						}
 					}
 				}
-				restore := write(3)
+				restore := write(comment, 3)
 				restore()
 				check := func(t *testing.T) {
 					file, err := OpenOffline(path)
@@ -286,19 +286,28 @@ func TestOfflineMetadataOptions(t *testing.T) {
 					checkOfflineExport(t, file, []int{0})
 				}
 				check(t)
-				run := chaos.Builder{Name: "comment includes trailer", Faults: []chaos.Fault{{
-					Inject: write(8), Remediate: restore,
-				}}, During: []func(*testing.T){func(t *testing.T) {
-					file, err := OpenOffline(path)
-					if file != nil {
-						file.Close()
-						t.Fatal("published an index despite an overlong metadata option")
-					}
-					if err == nil {
-						t.Fatal("missing option error")
-					}
-				}}, After: []func(*testing.T){check}}.Build()
-				run(t)
+				for _, fault := range []struct {
+					name         string
+					code, length uint16
+				}{
+					{"comment includes trailer", comment, 8},
+					{"bytes after terminator", 0, 0},
+					{"nonempty terminator", 0, 4},
+				} {
+					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{
+						Inject: write(fault.code, fault.length), Remediate: restore,
+					}}, During: []func(*testing.T){func(t *testing.T) {
+						file, err := OpenOffline(path)
+						if file != nil {
+							file.Close()
+							t.Fatal("published an index despite malformed metadata options")
+						}
+						if err == nil {
+							t.Fatal("missing option error")
+						}
+					}}, After: []func(*testing.T){check}}.Build()
+					run(t)
+				}
 			})
 		}
 	}

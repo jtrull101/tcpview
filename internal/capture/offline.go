@@ -302,11 +302,15 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 		}
 		switch b.order.Uint32(b.block) {
 		case sectionType:
-			b.interfaces = b.interfaces[:0]
-			b.section = indexHeader(b.offset, b.block, nil)
-			if size < packetPrefix {
+			const sectionPrefix = 24
+			if size < sectionPrefix+trailerSize {
 				return 0, io.ErrUnexpectedEOF
 			}
+			if _, err := b.validateOptions(b.block[sectionPrefix:len(b.block)-trailerSize], sectionType); err != nil {
+				return 0, err
+			}
+			b.interfaces = b.interfaces[:0]
+			b.section = indexHeader(b.offset, b.block, nil)
 		case interfaceBlock:
 			const interfacePrefix = 16
 			if size < interfacePrefix+trailerSize {

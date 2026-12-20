@@ -185,3 +185,10 @@ Linux unit and integration tests passed for short reads, original capture browsi
 At 4b1bf5b edits to the PCAP link type, PCAPNG section and interface returned both packets and allowed export. Packet reads now verify the global header or the corresponding section and interface blocks using fingerprints taken before clock normalization. Index-only metadata remains a snapshot. Verification rereads the shared blocks per packet with at most 32 KiB of scratch per block. Large option blocks may increase export time.
 
 Linux unit and terminal integration passed, including valid reads in both byte orders, closed descriptor errors, rejection of edited headers without partial exports and successful recovery after restoration. Offline stress and reverse-read load passed. The interface-loss mutation now targets the header field directly. All eight selected Gremlins mutations were killed. make check passed with 96.6% aggregate coverage.
+
+### Section option boundaries
+
+- [x] Exercise invalid section option endings after a valid packet in both byte orders and verify recovery without a partial index.
+- [x] Apply the existing option checks to section metadata where needed. Check unit, integration, positive, negative, chaos, stress, offline load, mutation and the repository suite.
+
+At 52575c1 both byte orders published a partial index when a final section contained bytes after the option terminator. Section options now pass through the existing aligned length and terminator checks before state changes. The unit and real-file suites passed valid comments, oversized comments, nonempty terminators, trailing bytes and successful export after each restoration for sections and interfaces. Race, stress, reverse-read load and three read-only Linux terminal cases passed. Gremlins killed all five selected mutants. make check passed at 96.6% aggregate coverage.
