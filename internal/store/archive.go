@@ -76,6 +76,7 @@ func (o ArchiveOptions) withDefaults() ArchiveOptions {
 }
 
 const (
+	writerMarker      = "-writer-"
 	rotationSeparator = "~"
 	archivePrefix     = "tcpview-"
 	archiveSuffix     = ".jsonl"
@@ -95,23 +96,24 @@ const (
 // needing to track link-type per packet (a real concern once a user
 // switches interfaces, or uses the "any" pseudo-device, mid-session).
 type Archive struct {
-	retired      retirement
-	closeEvicted func(*os.File) error
-	mu           sync.Mutex
-	opts         ArchiveOptions
-	cur          *os.File
-	curPath      string
-	curBuf       *bufio.Writer
-	curOpenedAt  time.Time
-	curBytes     int64
-	rotation     uint64
-	latest       time.Time
-	hasLatest    bool
-	acknowledged uint64
-	scratch      []byte
-	line         bytes.Buffer
-	encoder      *json.Encoder
-	jsonInput    Packet
+	retired        retirement
+	closeEvicted   func(*os.File) error
+	mu             sync.Mutex
+	opts           ArchiveOptions
+	filenameSuffix string
+	cur            *os.File
+	curPath        string
+	curBuf         *bufio.Writer
+	curOpenedAt    time.Time
+	curBytes       int64
+	rotation       uint64
+	latest         time.Time
+	hasLatest      bool
+	acknowledged   uint64
+	scratch        []byte
+	line           bytes.Buffer
+	encoder        *json.Encoder
+	jsonInput      Packet
 }
 
 // NewArchive prepares the archive directory and scans retained rotation numbers.
@@ -129,6 +131,10 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 		return nil, err
 	}
 	a := &Archive{retired: newRetirement(), closeEvicted: (*os.File).Close, opts: opts, rotation: lastRotation(files)}
+	a.filenameSuffix = opts.Session.suffix
+	if a.filenameSuffix == "" {
+		a.filenameSuffix = writerMarker + rand.Text()
+	}
 	a.encoder = json.NewEncoder(&a.line)
 	return a, nil
 }
@@ -252,7 +258,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	if err != nil {
 		return fmt.Errorf("store: open archive directory: %w", err)
 	}
-	// Unscoped readers use the next filename to skip older segments.
+	// Keep the writer’s filename upper bound for older readers.
 	if a.hasLatest && a.latest.After(startTime) {
 		startTime = a.latest
 	}
@@ -293,7 +299,7 @@ func (a *Archive) createSegment(dir *os.Root, start time.Time, suffix string) (*
 	stem := archivePrefix + start.UTC().Format(archiveTimeLayout)
 	for {
 		a.rotation++
-		name := fmt.Sprintf("%s%s%020d%s%s", stem, rotationSeparator, a.rotation, a.opts.Session.suffix, suffix)
+		name := fmt.Sprintf("%s%s%020d%s%s", stem, rotationSeparator, a.rotation, a.filenameSuffix, suffix)
 		file, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, privateSegment)
 		if !errors.Is(err, fs.ErrExist) {
 			return file, err
@@ -546,18 +552,13 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
-		if unscopedSegment(f.name) {
-			start, ok := parseArchiveFileStart(f.name)
-			if ok && start.After(to) && rotationDigits(f.name) == "" {
-				// A later session may contain timestamps preceding its filename.
+		if legacySegment(f.name) {
+			if start, ok := parseArchiveFileStart(f.name); ok && start.After(to) {
 				continue
 			}
-			// Preserve the unscoped fast path only for advancing segment clocks.
-			if i+1 < len(files) && unscopedSegment(files[i+1].name) {
-				if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.After(start) && next.Before(from) {
-					continue
-				}
-			}
+		}
+		if i+1 < len(files) && endsBefore(f.name, files[i+1].name, from) {
+			continue
 		}
 		pkts, skipped, err := f.readRange(from, to)
 		var damaged *CorruptLinesError
@@ -582,10 +583,23 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	return out, nil
 }
 
-// unscopedSegment identifies files written without a capture session.
-func unscopedSegment(name string) bool {
+// endsBefore trusts an advancing upper bound only within one writer or a legacy pair.
+func endsBefore(name, next string, from time.Time) bool {
+	if !legacySegment(name) || !legacySegment(next) {
+		_, id, found := strings.Cut(segmentStem(name), writerMarker)
+		if !found || !strings.HasSuffix(segmentStem(next), writerMarker+id) {
+			return false
+		}
+	}
+	start, _ := parseArchiveFileStart(name)
+	bound, ok := parseArchiveFileStart(next)
+	return ok && bound.After(start) && bound.Before(from)
+}
+
+// legacySegment identifies timestamp-only files whose neighbors bound the window.
+func legacySegment(name string) bool {
 	stem := segmentStem(strings.TrimPrefix(name, archivePrefix))
-	return !strings.Contains(stem, "-")
+	return !strings.ContainsAny(stem, "-"+rotationSeparator)
 }
 
 // rotationDigits returns the fixed-width rotation number without the optional session ID.

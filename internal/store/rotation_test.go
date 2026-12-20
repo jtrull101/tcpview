@@ -361,3 +361,75 @@ func TestRotationUpperBound(t *testing.T) {
 		})
 	}
 }
+
+// TestRestartWindow keeps earlier packets visible when a restarted writer's clock regresses.
+func TestRestartWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{
+		{"JSONL", false}, {"binary", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			opts := ArchiveOptions{Dir: t.TempDir(), Binary: tc.binary}
+			base := time.Unix(1700000000, 0)
+			peak := base.Add(10 * time.Second)
+			for _, times := range [][]time.Time{{base, peak}, {base.Add(5 * time.Second)}} {
+				writer, err := NewArchive(opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, at := range times {
+					if err := writer.Write(archivePacket(at, "restart")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := writer.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reader := NewArchiveReader(opts.Dir)
+			for pass := range 2 {
+				got, err := reader.Range(peak, peak)
+				if err != nil || len(got) != 1 || !got[0].Time.Equal(peak) {
+					t.Errorf("pass %d got %v, %v", pass, got, err)
+				}
+			}
+			if got, err := reader.Range(base, peak); err != nil || len(got) != 3 {
+				t.Errorf("all packets %v, %v", got, err)
+			}
+		})
+	}
+}
+
+// TestSegmentUpperBounds permits pruning only for a strictly advancing, trusted neighbor.
+func TestSegmentUpperBounds(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1700000000, 0).UTC()
+	first := archivePrefix + base.Format(archiveTimeLayout)
+	next := archivePrefix + base.Add(time.Second).Format(archiveTimeLayout)
+	const ordinal = rotationSeparator + "00000000000000000001"
+	const writer = ordinal + writerMarker + "one"
+	for _, tc := range []struct {
+		name, first, next string
+		want              bool
+	}{
+		{"same writer", first + writer, next + writer, true},
+		{"rollback", next + writer, first + writer, false},
+		{"same timestamp", first + writer, first + writer, false},
+		{"different writer", first + writer, next + ordinal + writerMarker + "two", false},
+		{"old numbered", first + ordinal, next + ordinal, false},
+		{"legacy pair", first, next, true},
+		{"mixed", first, next + writer, false},
+		{"invalid bound", first, archivePrefix + "invalid", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := endsBefore(tc.first+archiveSuffix, tc.next+binarySuffix, base.Add(2*time.Second)); got != tc.want {
+				t.Fatalf("endsBefore = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

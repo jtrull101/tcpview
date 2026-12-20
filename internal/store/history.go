@@ -36,14 +36,14 @@ func (h *historicalFile) current() bool {
 	return err == nil && h.matches(info)
 }
 
-// attachHistory keeps only current session-qualified entries without mutating older snapshots.
+// attachHistory keeps only current numbered or session-qualified entries without mutating older snapshots.
 func (r *ArchiveReader) attachHistory(files []archiveFileInfo) {
 	r.historyMu.Lock()
 	defer r.historyMu.Unlock()
 	retained := make(map[string]*historicalFile)
 	for i, f := range files {
 		// A lagging directory entry cannot identify the writer’s committed generation.
-		if unscopedSegment(f.name) || f.size != f.info.Size() {
+		if legacySegment(f.name) || f.size != f.info.Size() {
 			continue
 		}
 		entry := r.history[f.path]

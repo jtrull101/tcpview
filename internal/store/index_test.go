@@ -316,10 +316,27 @@ func TestIndexLiveLoad(t *testing.T) {
 // TestHistoricalLoad checks complete recovery across many rotated segments without a live index.
 func TestHistoricalLoad(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		session ArchiveSession
+	}{
+		{"numbered", ArchiveSession{}},
+		{"session", NewArchiveSession()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkHistoricalLoad(t, tc.session)
+		})
+	}
+}
+
+// checkHistoricalLoad verifies cold readback and concurrent indexed lookups within the same budget.
+func checkHistoricalLoad(t *testing.T, session ArchiveSession) {
+	t.Helper()
 	dir := t.TempDir()
 	const count = 32768
 	const deadline = 10 * time.Second
-	writer, err := NewArchive(ArchiveOptions{Dir: dir, Session: NewArchiveSession(), Binary: true, MaxFileBytes: 1 << 20})
+	writer, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: true, MaxFileBytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}

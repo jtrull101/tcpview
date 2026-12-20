@@ -514,3 +514,13 @@ At 8e844a2 a temporary Go overlay recorded whether MaxFileBytes was originally u
 | Binary detail | 104,890 | 0 | 16.32 ms | Passed |
 
 All trials drained with zero failed writes. History query 18 missed its sample on the first pass. Binary reopened sequences 5,141,988 through 5,999,999. JSONL readback expected sequence 5,490,315 and found 5,490,659. It failed to repeat its lossless result. The experiment does not justify shipping a rotation change alone. Keep the current behavior and require a repeatable persistent-storage run across all three workloads.
+
+### Historical queries across writer restarts
+
+- [x] Reproduce a lost exact-time lookup when a new writer starts before the previous writer's peak timestamp.
+- [x] Use decoded time bounds for numbered segments, retaining filename pruning for legacy pairs.
+- [x] Check unit bounds, real files in both formats, exact and broad reads, invalid data, restart recovery, stress and load, mutation and make check.
+
+The first fix passed the restart regression but took 6.59 s for the 100,000-record query (2 s limit). Add an opaque writer suffix to new directory-wide segments. Use a subsequent timestamp as an upper bound only within that writer or between legacy timestamp-only neighbors. Older numbered files lack writer provenance and need decoded bounds.
+
+At 0e8141f both JSONL and binary lost the first writer's 10-second packet on two consecutive queries after restart at second 5. The writer-specific fix passed both exact and broad reads, mixed and invalid bounds, eviction and recovery checks, the 100,000-record query under 2 s, and 64 concurrent windows over 32,768 packets in both naming modes. An initially surviving bound mutation led to explicit invalid and nonadvancing cases. All 13 selected mutations died. Linux make check passed at 96.6% aggregate coverage.
