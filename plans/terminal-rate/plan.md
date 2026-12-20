@@ -447,3 +447,19 @@ The focused probe acknowledged 5,997,255 at 103,556/s. All 2,745 losses coincide
 The bounds probe saw query 32 miss between the oldest and newest segment start times, with 154,002 of 158,621 losses during capacity waits. A sequence probe then matched the only rejected sampled frame (sequence 5,100,000) to the first missing history query (68, first pass). Its frozen segment starts ranged from 544 ms before to 228 ms after the sample. That miss was an ingestion loss. This does not explain the earlier second-pass miss. The sequence run acknowledged 5,973,343 records at 104,430/s, with 26,565 of 26,657 losses during capacity waits. All probes used temporary builds of 5641264 on the same rotational disk. No production policy changed.
 
 - [ ] Decide whether to adopt default-only pre-rotation. Validate again without instrumentation and keep explicit history limits in the acceptance run.
+
+### Backlog drain experiment
+
+- [x] Compare 128 and 512 records per write on six million history frames using temporary overlays. Enforce both the 50,000 channel capacity and the 50,128 total pending record limit. Keep 64 MiB of payload, the two-file and 64 MiB close limits, rotation, retention and timing gates unchanged.
+- [x] Compare batch count, scan cost, rejection phases, throughput and latency. Check the larger writer against the pipeline race suite before measuring.
+
+Only already-queued packets may join a batch. A larger batch temporarily copies extra metadata into the writer and increases how many records a failed write can affect. No production change until the tradeoff is measured.
+
+At 075a0e8 the pipeline race suite passed with the temporary 512-record writer. On the workspace ext4 HDD, both sequential trials received six million numbered frames, recorded 285 transitions per view, and ended with zero failed writes and zero pending packets.
+
+| Batch limit | Writes | Scan time | Wait for closes | Acknowledged/s | Queue losses | Losses during close waits | Worst p95 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 80,531 | 13.68 s | 10.79 s | 102,066 | 147,146 | 135,183 | 17.70 ms |
+| 512 | 71,767 | 11.78 s | 12.46 s | 100,893 | 219,175 | 144,968 | 16.81 ms |
+
+The larger batch reduced scan time but still failed lossless acceptance. Its slowest append phase took 1.055 s, over twice the nominal queue window. Disk contention varied, so the difference in losses cannot be attributed to batching alone. Keep 128 and the existing memory and error bounds. A persistent reference storage decision is outstanding. Volatile controls remain diagnostic only.
