@@ -6,6 +6,16 @@ import (
 	"time"
 )
 
+// packetWindow selects inclusive timestamps. A nil window requests the full segment.
+type packetWindow struct {
+	from, to time.Time
+}
+
+// contains filters decoded records only after their validation and indexing.
+func (w *packetWindow) contains(at time.Time) bool {
+	return w == nil || (!at.Before(w.from) && !at.After(w.to))
+}
+
 // historicalFile shares immutable offsets between snapshots of one file generation.
 type historicalFile struct {
 	path   string
@@ -57,9 +67,9 @@ func (r *ArchiveReader) attachHistory(files []archiveFileInfo) {
 }
 
 // readHistorical builds bounds only from a complete, undamaged first pass.
-func (h *historicalFile) readHistorical() ([]Packet, int, error) {
+func (h *historicalFile) readHistorical(window *packetWindow) ([]Packet, int, error) {
 	idx := &sessionIndex{files: make(map[string][]recordGroup)}
-	packets, skipped, err := readSection(h.path, 0, h.info.Size(), idx, nil)
+	packets, skipped, err := readSection(h.path, 0, h.info.Size(), idx, nil, window)
 	if err == nil && skipped == 0 && h.current() {
 		groups := idx.files[h.path]
 		h.groups.Store(&groups)
@@ -69,15 +79,16 @@ func (h *historicalFile) readHistorical() ([]Packet, int, error) {
 
 // readRange uses a local copy so simultaneous snapshot queries can choose different spans.
 func (f archiveFileInfo) readRange(from, to time.Time) ([]Packet, int, error) {
+	window := &packetWindow{from: from, to: to}
 	if f.history != nil {
 		f.groups = f.history.bounds()
 		if len(f.groups) == 0 {
-			return f.history.readHistorical()
+			return f.history.readHistorical(window)
 		}
 	}
 	start, end, found := f.span(from, to)
 	if !found {
 		return nil, 0, nil
 	}
-	return readSection(f.path, start, end-start, nil, f.expected)
+	return readSection(f.path, start, end-start, nil, f.expected, window)
 }

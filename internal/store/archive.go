@@ -573,11 +573,7 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 			return nil, err
 		}
 		corrupt += skipped
-		for _, p := range pkts {
-			if !p.Time.Before(from) && !p.Time.After(to) {
-				out = append(out, p)
-			}
-		}
+		out = append(out, pkts...)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	if corrupt > 0 {
@@ -646,11 +642,11 @@ func parseArchiveFileStart(name string) (time.Time, bool) {
 // readSegment decodes each record of the archive file at path,
 // counting invalid records and stopping at an uncertain binary boundary.
 func readSegment(path string, size int64) ([]Packet, int, error) {
-	return readSection(path, 0, size, nil, nil)
+	return readSection(path, 0, size, nil, nil, nil)
 }
 
 // readSection decodes complete records between the frozen snapshot boundaries.
-func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo) (pkts []Packet, skipped int, err error) {
+func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo, window *packetWindow) (pkts []Packet, skipped int, err error) {
 	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
@@ -667,7 +663,7 @@ func readSection(path string, start, size int64, idx *sessionIndex, expected os.
 		}
 	}
 	input := &io.LimitedReader{R: io.NewSectionReader(f, start, size), N: size}
-	pkts, skipped, err = decodeSection(path, input, idx)
+	pkts, skipped, err = decodeSection(path, input, idx, window)
 	if input.N != 0 && err == nil {
 		return nil, 0, io.ErrUnexpectedEOF
 	}
@@ -675,9 +671,9 @@ func readSection(path string, start, size int64, idx *sessionIndex, expected os.
 }
 
 // decodeSection dispatches one bounded byte range to its on-disk decoder.
-func decodeSection(path string, input io.Reader, idx *sessionIndex) (pkts []Packet, skipped int, err error) {
+func decodeSection(path string, input io.Reader, idx *sessionIndex, window *packetWindow) (pkts []Packet, skipped int, err error) {
 	if strings.HasSuffix(path, binarySuffix) {
-		return decodeBinarySection(input, path, idx)
+		return decodeBinarySection(input, path, idx, window)
 	}
 	scanner := bufio.NewScanner(input)
 	var start, end int64
@@ -699,7 +695,9 @@ func decodeSection(path string, input io.Reader, idx *sessionIndex) (pkts []Pack
 			continue
 		}
 		idx.add(path, p.Time, start, end)
-		pkts = append(pkts, p)
+		if window.contains(p.Time) {
+			pkts = append(pkts, p)
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, 0, fmt.Errorf("store: scan archive file %s: %w", path, err)

@@ -651,3 +651,34 @@ The second history trial missed query 38 on its second pass. Both builds reopene
 At 63e556a a foreign file renamed onto a session path returned a foreign packet for a broad query and silently missed an exact query in both encodings. A copied session suffix also admitted an unregistered record. The index now records file identity from the pinned handle before writing, checks ownership before pruning query ranges and drops ownership metadata with the corresponding index. Directory-wide history retains its existing behavior. File identity cannot detect in-place modification or guarantee detection of a reused inode.
 
 Linux tests passed for ownership accounting, real binary and JSONL files, valid reads, substituted and unregistered paths, injected replacement and restoration, rotation and concurrent queries over 65,536 records under ten seconds. All 3 selected mutations died. Make check passed at 96.6% aggregate coverage. Windows amd64 and macOS arm64 storage tests cross-compiled. Native execution remains pending. The directory-wide second-pass history miss is a separate open investigation.
+
+### Trace retained history samples
+
+- [x] In a temporary Linux overlay, associate sampled sequence numbers with actual segment names and compare them with the exact files selected at both passes. Record missing files, cache state and latency.
+- [x] Compare the live HDD result with the retention window. Keep all original gates and record any inconclusive result.
+
+At 25f98e8 the first eight sample pairs found the correct segment and packet. Query 8 missed on its first pass after 187 ms. The sampled timestamp had no logged append at the start of that read. The run rejected 517,042 records at the full queue and acknowledged 95,750/s. The last sampled kernel and device counters were zero. This run does not explain the separate second-pass miss.
+
+### Narrow history decoding
+
+- [x] Reproduce segment reads materializing out-of-window packets on both cold and warm queries. Measure time and allocation costs for one matching binary packet.
+- [x] Validate and index every record but retain only matching packets. Ensure raw frame bytes remain independent and full-segment reads are unchanged.
+- [x] Check inclusive boundaries, cold and warm lookups, corrupt records outside the window, repaired segments, concurrent history load, mutation, make check and live HDD history.
+- [ ] Achieve repeatable lossless HDD results and determine the cause of the earlier second-pass miss.
+
+At 25f98e8 an inclusive two-record query returned all four records from the internal segment decoder in both formats. The archive reader filtered them later. The decoder now validates and indexes records before filtering, and reuses the binary body buffer only for discarded records. On a cold exact lookup of one of 3,500 binary packets, make benchmark-history measured 7.165 ms and 7,289,927 allocated bytes before and 3.190 ms and 392,582 bytes after. This microbenchmark uses a fresh reader with an OS-cached file.
+
+Linux unit and integration tests passed for both formats, exact boundaries, out-of-window corruption and repair, concurrent queries and stress. Four selected Gremlins mutants died. A separate temporary mutation that reused the raw buffer after returning a packet failed TestSegmentWindow. Make check passed at 96.6% aggregate. The two isolated history trials and subsequent full suites each used six million frames per workload on the workspace HDD.
+
+| Trial | Acknowledged/s | Queue drops | Worst p95 |
+|---|---:|---:|---:|
+| Isolated history | 104,779 | 0 | 16.55 ms |
+| Isolated entropy history | 104,813 | 0 | 16.83 ms |
+| Sustained history | 104,749 | 0 | 20.96 ms |
+| Sustained JSONL | 72,929 | 1,785,543 | 17.31 ms |
+| Sustained binary | 104,880 | 0 | 16.19 ms |
+| Entropy history | 102,006 | 129,593 | 15.95 ms |
+| Entropy JSONL | 104,881 | 0 | 16.73 ms |
+| Entropy binary | 87,347 | 943,473 | 16.29 ms |
+
+All eight trials received every input and ended with no pending or failed writes. Last sampled kernel and device counters were zero. Both full suites failed the zero-loss gate. The repeated entropy history trial missed query 62 on pass zero. Neither these trials nor the diagnostic trace reproduced a second-pass miss. Disk contention varies, so the lookup microbenchmark is the direct evidence of the optimization.

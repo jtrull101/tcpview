@@ -781,3 +781,73 @@ func TestSessionForeignName(t *testing.T) {
 		t.Fatalf("foreign record accepted: %v, %v", got, err)
 	}
 }
+
+// TestSegmentWindow limits cold and indexed materialization without losing offsets or raw bytes.
+func TestSegmentWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"binary", true}, {"JSONL", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writer, err := NewArchive(ArchiveOptions{Dir: dir, Binary: tc.binary, Session: NewArchiveSession()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := time.Unix(1700000000, 0)
+			packets := []Packet{archivePacket(base, "before"), archivePacket(base.Add(time.Second), "first"), archivePacket(base.Add(2*time.Second), "second"), archivePacket(base.Add(3*time.Second), "after")}
+			if failed, err := writer.WriteBatch(packets); err != nil || failed != 0 {
+				t.Fatal(failed, err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			files, err := listArchiveFiles(dir)
+			if err != nil || len(files) != 1 {
+				t.Fatal(files, err)
+			}
+			NewArchiveReader(dir).attachHistory(files)
+			for pass := range 2 {
+				got, skipped, err := files[0].readRange(packets[1].Time, packets[2].Time)
+				if err != nil || skipped != 0 || len(got) != 2 || !bytes.Equal(got[0].Raw, packets[1].Raw) || !bytes.Equal(got[1].Raw, packets[2].Raw) {
+					t.Fatalf("pass %d materialized %d records, skipped %d: %v", pass, len(got), skipped, err)
+				}
+			}
+			bounds := files[0].history.bounds()
+			if len(bounds) != 1 || bounds[0].count != len(packets) {
+				t.Fatal("incomplete bounds", bounds)
+			}
+		})
+	}
+}
+
+// BenchmarkColdHistory measures one exact lookup that rebuilds a 4 MiB binary index.
+func BenchmarkColdHistory(b *testing.B) {
+	dir := b.TempDir()
+	writer, err := NewArchive(ArchiveOptions{Dir: dir, Binary: true, Session: NewArchiveSession()})
+	if err != nil {
+		b.Fatal(err)
+	}
+	const count = 3500
+	frames := make([]Packet, count)
+	base := time.Unix(1700000000, 0)
+	for i := range frames {
+		frames[i] = archivePacket(base.Add(time.Duration(i)), "payload")
+		frames[i].Raw = make([]byte, 1024)
+	}
+	if n, err := writer.WriteBatch(frames); err != nil || n != 0 {
+		b.Fatal(n, err)
+	}
+	if err := writer.Close(); err != nil {
+		b.Fatal(err)
+	}
+	at := frames[count/2].Time
+	for b.Loop() {
+		got, err := NewArchiveReader(dir).Range(at, at)
+		if err != nil || len(got) != 1 || !got[0].Time.Equal(at) {
+			b.Fatal(len(got), err)
+		}
+	}
+}

@@ -451,6 +451,7 @@
       "make benchmark-encoder",
       "make benchmark-archive-blocks",
       "make benchmark-retention",
+      "make benchmark-history",
       "internal/store/rotation_test.go",
       "make test-pipeline",
       "make performance-detail",
@@ -461,7 +462,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Session file identity and resize accounting passed on Linux. HDD history passed once. Binary lost records and JSONL reported kernel and queue drops."
+    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Narrow binary lookup allocations fell 95%. Three of four history trials passed. Both full HDD suites still lost records."
   },
   {
     "id": "windows-archive-scan",

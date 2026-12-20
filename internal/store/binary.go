@@ -8,6 +8,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net"
+	"slices"
 	"strings"
 )
 
@@ -131,14 +132,15 @@ func decodeBinary(data []byte) (Packet, error) {
 
 // readBinary reads only complete frames within a fixed snapshot.
 func readBinary(input io.Reader) ([]Packet, int, error) {
-	return decodeBinarySection(input, "", nil)
+	return decodeBinarySection(input, "", nil, nil)
 }
 
 // decodeBinarySection tracks complete frame boundaries during historical scans.
-func decodeBinarySection(input io.Reader, path string, idx *sessionIndex) ([]Packet, int, error) {
+func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window *packetWindow) ([]Packet, int, error) {
 	var start int64
 	r := bufio.NewReaderSize(input, 128<<10)
 	var frames []Packet
+	var body []byte
 	var header [binaryHeaderSize]byte
 	skipped := 0
 	corrupt := func() ([]Packet, int, error) { return frames, skipped + 1, &CorruptLinesError{Lines: skipped + 1} }
@@ -160,7 +162,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex) ([]Pac
 		if size > maxBinarySize {
 			return corrupt()
 		}
-		body := make([]byte, size)
+		body = slices.Grow(body[:0], int(size))[:size]
 		if _, err := io.ReadFull(r, body); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return corrupt()
 		} else if err != nil {
@@ -170,7 +172,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex) ([]Pac
 			skipped++
 			continue
 		}
-		frame, err := decodeBinary(body)
+		frame, err := decodeBinary(body[:size:size])
 		if err != nil {
 			skipped++
 			continue
@@ -178,6 +180,10 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex) ([]Pac
 		end := start + binaryHeaderSize + int64(size)
 		idx.add(path, frame.Time, start, end)
 		start = end
-		frames = append(frames, frame)
+		if window.contains(frame.Time) {
+			frames = append(frames, frame)
+			// Raw aliases this buffer. Reuse only bodies that never escape the decoder.
+			body = nil
+		}
 	}
 }
