@@ -975,3 +975,19 @@ All four binary detail runs at 7d41154 acknowledged six million records, dropped
 - [x] Repeat make performance-entropy without instrumentation, overriding only the two detail tests' MaxFileBytes to 31 MiB. Keep the explicit 4 MiB history workload.
 
 The uninstrumented comparison failed overall. The 4 MiB history workload missed query 73 and dropped 86,775 records because the queue filled, despite acknowledging 102,305/s. Both 31 MiB detail trials passed with all six million records and retained suffix checks. JSONL acknowledged 104,303/s and binary 104,217/s. Worst UI p95 across the three runs was below 17 ms. Keep the default unchanged while the smaller history workload still loses records and the 32 MiB controls also pass intermittently.
+
+### History writer contention
+
+- [x] Profile writer mutex acquisition, rotation, flush, retention and history reads during the original six-million-frame entropy history gate. Retain the full-stream, history and suffix checks.
+- [x] Compare against a separate temporary file on the same HDD receiving a 16 MiB synced write per 75,000 source frames via an independent worker. Keep this stress probe distinct from acceptance results.
+
+At f99ca0b the instrumented history test passed all 158 lookups and six million acknowledgments at 104,800/s. Device busy time was 53%. No writer mutex acquisition reached 1 ms. The slowest range read took 89.655 ms.
+
+Two temporary stress overlays added an independent file on the workspace HDD. Each of 80 frame milestones queued one 16 MiB write and sync. The worker drained on cleanup. These are stress results, separate from the baseline. Device busy time spans sampled writer checkpoints only.
+
+| Stress probe | Device busy | Acknowledged/s | Dropped | Missed query | Worst p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Phase sampling | 99.99% | 101,478 | 195,229 | 40 | 16.42 ms |
+| Direct drop counter | 62.36% | 104,171 | 41,593 | 66 | 16.46 ms |
+
+In the first probe 191,126 drops fell in intervals containing a close capacity wait of at least 50 ms. The longest writer mutex acquisition was 2 ms. In the second probe an atomic count of rejections immediately before and after each retirement.collect(1) showed 41,453 drops during five waits. The longest wait took 524 ms and accounted for 28,049 drops. With approximately 4 MiB segments, two outstanding closes fill the file allowance well before the 64 MiB limit. Both probes reopened contiguous retained suffixes despite loss. Neither safety limit changed.
