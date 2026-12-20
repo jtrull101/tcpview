@@ -291,6 +291,7 @@ func (b *ngBlocks) validatePacketOptions() error {
 // validateOptions checks aligned option bounds and adapts explicit seconds in the private decoder buffer.
 func (b *ngBlocks) validateOptions(options []byte, kind uint32) error {
 	const resolutionCode = 9
+	const offsetCode, offsetSize = 14, 8
 	const binarySeconds = 0x80
 	const word = 4
 	const lengthOffset = 2
@@ -304,6 +305,9 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) error {
 		options = options[word:]
 		if length > len(options) {
 			return errors.New("pcapng option exceeds block")
+		}
+		if kind == interfaceBlock && code == offsetCode && length != offsetSize {
+			return errors.New("invalid pcapng timestamp offset length")
 		}
 		if kind == interfaceBlock && code == resolutionCode {
 			if length != 1 {
@@ -325,7 +329,10 @@ func (b *ngBlocks) packetTime(iface pcapgo.NgInterface, decoded time.Time) (time
 	const microseconds, nanoseconds = 6, 9
 	switch iface.TimestampResolution {
 	case microseconds, nanoseconds:
-		return decoded, nil
+		// Offset addition in the decoder can wrap before conversion to signed seconds.
+		if iface.TimestampOffset == 0 {
+			return decoded, nil
+		}
 	}
 	if b.order.Uint32(b.block) == simpleBlock {
 		return time.Time{}, nil

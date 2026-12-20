@@ -139,3 +139,15 @@ Keep ordinary decimal microsecond and nanosecond files on the existing decoder p
 At 01d17b2 a 1.5-second timestamp decoded as 1.499999744 seconds at 2^-10 resolution and 1.536870912 seconds at 2^-32. At 10^-20 maximum ticks decoded as 2.375235627 seconds instead of 0.184467440. For nonstandard clocks the browser now scales the full fraction using standard-library integer arithmetic. Ordinary microsecond and nanosecond files retain the decoder path. The pinned decoder still limits exponents to 63.
 
 Signed offsets, missing timestamps, subnanosecond truncation, both byte orders and packet formats, source integrity, export and reopen, and recovery after malformed width or seconds overflow passed. Each combination indexed 10,000 fractional-clock sections within ten seconds under race instrumentation. The offline load suite and three terminal cases passed. Gremlins killed all four selected mutants. Five temporary overlays independently broke the high word, scale, offset, overflow guard and clock base. The isolated test rejected all five. make check passed with 97.0% capture and 96.5% aggregate coverage.
+
+### Interface timestamp offsets
+
+- [x] Reproduce short and long offsets and signed-second overflow on ordinary decimal clocks.
+- [x] Check the eight-byte offset width before decoding and use checked arithmetic for nonzero offsets.
+- [x] Verify isolated option scope, both byte orders and packet formats, valid negative offsets, damaged metadata and recovery, stress and load, mutation and make check.
+
+Keep the common zero-offset path and read-only file contract unchanged.
+
+At 4f4abcc both byte orders and both packet formats accepted seven- and nine-byte offsets and signed-second overflow at microsecond and nanosecond resolution. All four faults now reject the entire file. Signed offsets round-trip through selection export without changing source bytes. The packet option with the same code is untouched.
+
+The offline race suite passed including remediation after each fault, 10,000-frame load and 20,000 alternating binary and offset clock sections per format and byte order. The three terminal cases passed, Gremlins killed all six selected mutants and make check passed with 96.5% aggregate coverage.

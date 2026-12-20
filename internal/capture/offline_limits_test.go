@@ -338,11 +338,31 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					order.PutUint32(data[stamp+4:], low)
 					return data
 				}
+				withOffset := func(clock byte, ticks uint32, width uint16, seconds uint64) []byte {
+					const offsetCode = 14
+					const optionHeader = 4
+					const trailer = secondInterface + interfaceSize + optionSize - trailerSize
+					data := timed(clock, 0, ticks)
+					block := bytes.Clone(data[:trailer])
+					block = order.AppendUint16(block, offsetCode)
+					block = order.AppendUint16(block, width)
+					value := order.AppendUint64(nil, seconds)
+					value = append(value, 0, 0, 0, 0)
+					block = append(block, value[:paddedSize(int(width))]...)
+					size := uint32(interfaceSize + optionSize + optionHeader + ((width + 3) &^ 3))
+					order.PutUint32(block[secondInterface+4:], size)
+					block = order.AppendUint32(block, size)
+					return append(block, data[trailer+trailerSize:]...)
+				}
+				const negativeSecond = ^uint64(0)
+				const maxSeconds = negativeSecond >> 1
 				valid := append(bytes.Clone(original), section(1, 0)...)
 				valid = append(valid, section(1, 9)...)
 				valid = append(valid, timed(0x8a, 0, 1536)...)
 				valid = append(valid, timed(0xa0, 1, 1<<31)...)
 				valid = append(valid, timed(20, ^uint32(0), ^uint32(0))...)
+				valid = append(valid, withOffset(6, 1500000, 8, negativeSecond)...)
+				valid = append(valid, withOffset(9, 1, 8, 1)...)
 				write := func(data []byte) func() {
 					return func() {
 						if err := os.WriteFile(path, data, 0600); err != nil {
@@ -356,16 +376,16 @@ func TestOfflineWholeSeconds(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer file.Close()
-					if file.Len() != 6 {
+					if file.Len() != 8 {
 						t.Fatalf("records %d", file.Len())
 					}
-					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond, 1500 * time.Millisecond, 1500 * time.Millisecond, 184467440 * time.Nanosecond} {
+					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond, 1500 * time.Millisecond, 1500 * time.Millisecond, 184467440 * time.Nanosecond, 500 * time.Millisecond, time.Second + time.Nanosecond} {
 						p, err := file.Packet(i)
 						if err != nil || p.Time.UnixNano() != int64(want) {
 							t.Errorf("packet %d got %v err %v want %v after epoch", i, p.Time, err, want)
 						}
 					}
-					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5})
+					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5, 6, 7})
 					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
 						t.Fatalf("source changed: %v", err)
 					}
@@ -378,22 +398,28 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					data []byte
 				}{
 					{"invalid resolution width", section(2, 0)},
+					{"short offset", withOffset(6, 1, 7, 1)},
+					{"long offset", withOffset(9, 1, 9, 1)},
+					{"microsecond overflow", withOffset(6, 1000000, 8, maxSeconds)},
+					{"nanosecond overflow", withOffset(9, 1000000000, 8, maxSeconds)},
 					{"unrepresentable seconds", timed(0x80, 1<<31, 0)},
 				} {
 					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(original), fault.data...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
 						file, err := OpenOffline(path)
 						if file != nil {
 							file.Close()
-							t.Fatal("indexed malformed resolution")
+							t.Fatalf("indexed malformed clock: %s", fault.name)
 						}
 						if err == nil {
-							t.Fatal("missing resolution error")
+							t.Fatalf("missing clock error: %s", fault.name)
 						}
 					}}, After: []func(*testing.T){check}}.Build()
 					run(t)
 				}
-				const sections = 10000
-				write(bytes.Repeat(timed(0xa0, 1, 1<<31), sections))()
+				const pairs = 10000
+				const sections = 2 * pairs
+				pair := append(timed(0xa0, 1, 1<<31), withOffset(6, 2500000, 8, negativeSecond)...)
+				write(bytes.Repeat(pair, pairs))()
 				start := time.Now()
 				file, err := OpenOffline(path)
 				if err != nil {
@@ -420,7 +446,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 // TestOfflineResolutionScope checks that only the interface resolution option changes in memory.
 func TestOfflineResolutionScope(t *testing.T) {
 	t.Parallel()
-	const resolution, comment = 9, 1
+	const resolution, comment, offset = 9, 1, 14
 	for _, tc := range []struct {
 		name              string
 		kind              uint32
@@ -431,6 +457,7 @@ func TestOfflineResolutionScope(t *testing.T) {
 		{"decimal milliseconds", interfaceBlock, resolution, 3, 3},
 		{"comment", interfaceBlock, comment, 0, 0},
 		{"packet option", enhancedBlock, resolution, 0, 0},
+		{"packet option matching offset code", enhancedBlock, offset, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
