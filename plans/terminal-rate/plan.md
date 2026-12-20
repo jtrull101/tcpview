@@ -935,3 +935,18 @@ Linux make check passed at 96.5% aggregate coverage. Strict documentation built 
 - [x] Verify real ingestion and drain, unarchived help, boundary values, fault handling, load and mutation coverage.
 
 Both tests failed before rendering was added. Live archive help now shows pending frames and the separate maxima after drain. The Linux suite passed including ingestion, source errors, existing queue stress and writer fault tests. Coverage was 96.5% overall and the changed-line mutation gate killed 1/1. The binary terminal test acknowledged one million frames at 104,857/s through shutdown with zero drops or failures and p95 below 17 ms in both views. This short test does not establish sustained lossless HDD performance.
+
+### High-entropy HDD repeat at e9de713
+
+- [x] Repeat make performance-entropy on the shared rotational workspace drive. Compare whole-stream acknowledgments with reopened suffixes and terminal latency.
+- [ ] Correlate writer stalls with device activity and writeback during the same run before changing storage defaults.
+
+Each Linux loopback trial received six million frames. All three failed. Each reached 50,128 pending frames and 53,436,448 payload bytes. Queue slots accounted for every rejection. No write failures occurred and the last sampled kernel and device drops were zero.
+
+| Trial | Acknowledged/s through shutdown | Rejected | Worse UI p95 (ms) | Reopened suffix |
+| --- | ---: | ---: | ---: | --- |
+| Binary history | 100,946 | 224,096 | 16.69 | Contiguous from 5,893,011 |
+| JSONL detail | 16,487 | 4,909,463 | 16.78 | Expected 884,097 and got 895,406 |
+| Binary detail | 44,026 | 3,448,413 | 16.63 | Contiguous from 5,144,237 |
+
+A contiguous retained suffix and even an average above 100,000 acknowledgments/s can coexist with earlier loss. Keep independent full-stream counts, sequence checks and the zero-loss gate. The trials ran sequentially under uncontrolled shared disk load, so their differences cannot isolate format overhead.
