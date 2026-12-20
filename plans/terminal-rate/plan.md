@@ -714,3 +714,22 @@ A temporary Go control preallocated a private file with as many complete 128-rec
 | Shared mapping | 1,156 | 57.163 s | 301.75 ms | 301.96 ms | 0 |
 
 The order was sequential and contention changed. This does not rank the methods. Three of four exceeded the nominal queue interval even with a single preallocated file. Neither mapping nor a larger queue alone establishes sufficient sustained bandwidth. Retain current production defaults and acceptance gates pending a storage or memory decision. Any larger queue trial must still include shutdown, retain the historical query stride, and report unavailable samples as failures.
+
+### HDD queue sensitivity
+
+- [x] Compare the production queue with a temporary fourfold queue overlay on high-entropy history and binary inspection. Keep all six million frames, historical reads, latency and drain assertions. Leave shipped settings and the independent retired-file limits unchanged.
+
+At bb099c5 on rotational sda4, the Go overlay changed only ArchiveQueueCapacity (50,000 to 200,000) and pendingPayloadLimit (64 to 256 MiB) in internal/capture/pipeline.go. At the offered 105,000/s this extends nominal buffering from 476 ms to 1.905 s. The payload cap excludes metadata and queue storage. Both builds retain 128 records per batch, two pending closes and the 64 MiB retired-file ceiling. The high-entropy Linux loopback tests ran sequentially with workspace temporary files, in table order. Each offered six million frames. Rates include shutdown. History checks both reads every 75,000 frames even when a larger queue could still hold the packet.
+
+| Workload | Slots | Acknowledged/s | Dropped | Worst UI p95 ms | Result |
+|---|---:|---:|---:|---:|---|
+| History | 50,000 | 104,011 | 48,594 | 17.10 | Failed, query 27 missed |
+| History | 200,000 | 104,601 | 0 | 17.13 | Passed |
+| Binary inspection | 50,000 | 101,467 | 7,873 | 19.68 | Failed |
+| Binary inspection | 200,000 | 104,878 | 0 | 20.12 | Passed |
+| Binary inspection | 200,000 | 104,879 | 0 | 16.65 | Passed |
+| Binary inspection | 50,000 | 104,885 | 0 | 15.80 | Passed |
+| History | 200,000 | 104,828 | 0 | 15.36 | Passed |
+| History | 50,000 | 104,782 | 0 | 16.15 | Passed |
+
+All four overlay trials passed, as did both default repeats. Both initial default failures were full queue rejections with zero payload limit rejections. These samples cannot isolate the contribution of extra capacity from varying shared disk contention. Measure peak outstanding records and queue age under contention before changing the default. A backlog exceeding one history stride risks unavailable reads. This experiment does not qualify JSONL, numbered payloads or physical NIC capture.
