@@ -159,12 +159,15 @@ func TestSummaryExecutable(t *testing.T) {
 	for _, tc := range []struct {
 		name, fixture, filter string
 		code, frames          int
+		archive               bool
 	}{
-		{"classic outbound", classic, "proto=tcp dport=80", 0, 5},
-		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1},
-		{"empty selection", classic, "proto=udp", 0, 0},
-		{"malformed capture", "", "proto=tcp", 1, 0},
-		{"invalid filter", classic, "invalid", 2, 0},
+		{"classic outbound", classic, "proto=tcp dport=80", 0, 5, false},
+		{"explicit archive ignored", classic, "proto=tcp dport=80", 0, 5, true},
+		{"explicit archive invalid input", "", "proto=tcp", 1, 0, true},
+		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1, false},
+		{"empty selection", classic, "proto=udp", 0, 0, false},
+		{"malformed capture", "", "proto=tcp", 1, 0, false},
+		{"invalid filter", classic, "invalid", 2, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -181,17 +184,50 @@ func TestSummaryExecutable(t *testing.T) {
 			if err := os.WriteFile(path, input, 0600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.CommandContext(t.Context(), binary, "-read", path, "-summary", "-filter", tc.filter)
+			// Windows may resolve path-based file IDs lazily. Snapshot the
+			// handle identity now, then let the child open the file freely.
+			source, err := os.OpenInRoot(dir, filepath.Base(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := source.Stat()
+			if closeErr := source.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-read", path, "-summary", "-filter", tc.filter}
+			if tc.archive {
+				args = append(args, "-archive-dir", filepath.Join(dir, "explicit archive"))
+			}
+			cmd := exec.CommandContext(t.Context(), binary, args...)
 			cmd.Dir = dir
+			// Route platform-specific default archive locations into the inspected directory.
+			cmd.Env = append(cmd.Environ(), "HOME="+dir, "XDG_CACHE_HOME="+dir, "LOCALAPPDATA="+dir, "USERPROFILE="+dir, "TMPDIR="+dir, "TEMP="+dir, "TMP="+dir)
 			var out, diagnostic bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &diagnostic
-			err := cmd.Run()
+			err = cmd.Run()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code || (err == nil) != (tc.code == 0) {
 				t.Fatalf("expected exit %d, got %v, stderr %q", tc.code, err, diagnostic.String())
 			}
 			after, err := os.ReadFile(path)
 			if err != nil || !bytes.Equal(input, after) {
 				t.Fatalf("capture changed or unavailable: %v", err)
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(before, info) {
+				t.Fatal("capture file replaced")
+			}
+			if before.Mode() != info.Mode() || !before.ModTime().Equal(info.ModTime()) {
+				t.Fatalf("capture metadata changed from %v %v to %v %v", before.Mode(), before.ModTime(), info.Mode(), info.ModTime())
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+				t.Fatalf("unexpected summary directory contents %v: %v", entries, err)
 			}
 			if tc.code != 0 {
 				if out.Len() != 0 || diagnostic.Len() == 0 {

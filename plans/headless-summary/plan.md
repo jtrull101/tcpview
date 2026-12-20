@@ -20,3 +20,13 @@ The Windows amd64 executable and CLI tests cross-compiled. Native Windows and ma
 Integration and positive cases compare compiled output with known fixture counts. Negative cases validate process exits and diagnostic streams. Unit, stress, chaos and load reuse the summary suite. No production code changes require additional mutation testing.
 
 All five executable cases and make check passed on Linux. Windows amd64 tests cross-compiled. Native Windows and macOS verification awaits CI.
+
+## Read-only executable audit
+
+[macOS](https://github.com/jtrull101/tcpview/actions/runs/50553471395/job/155987533343) and [Windows](https://github.com/jtrull101/tcpview/actions/runs/50553471395/job/155987533765) ran the full root package successfully on merge b9978be of 510c6a0 into cc189b0. Both included the untagged five-case compiled summary test from 531c39a. This evidence predates the extended timestamp work.
+
+- [x] Demonstrate whether a new archive, a byte-identical file replacement and a changed modification time escape the existing compiled CLI checks.
+- [x] Assert file identity, mode, modification time, source bytes and directory contents across success and error paths. Use an isolated archive destination and verify the existing default invocation too.
+- [x] Run compiled integration, positive and negative cases, output recovery, load and stress, direct mutation controls, cross-compilation and make check. Native CI remains separate.
+
+The original CLI test accepted all three faulty builds. The strengthened test identified each side effect independently. The child process uses private cache, home and temporary locations. A handle snapshot records source identity before launch because Windows can resolve path-based identities lazily. All seven executable cases, output failure and recovery, repeated 10,000-frame reports, and make check passed on Linux (96.6% aggregate). Gremlins selected no test-only mutants. Direct overlays detected added directories, identical-content replacement and changed modification times. The Windows amd64 suite cross-compiled. Updated native Windows and macOS runs await CI.
