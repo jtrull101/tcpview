@@ -854,3 +854,22 @@ At 4bcd976 a 32-segment directory with 4,096 other entries allocated a metadata 
 An HDD overlay generated 4,096 empty PCAPNG outputs beside the 32 MiB rotating archive before the portable million-frame entropy workload. Both versions failed. The original acknowledged 55,076/s with 425,214 drops. The filtered version acknowledged 72,769/s with 262,653 drops. Both detected gaps on readback. Separate trials on a shared disk cannot isolate time savings. The mixed-directory load gap remains open. Race checks for candidate ordering, mixed extensions, invalid paths, disappearing directories and replacement recovery passed. Both selected mutations were killed.
 
 Ordinary workspace HDD retention passed both million-frame workloads with 104,993 and 104,979 acknowledgments/s and zero drops. make check passed at 96.7% aggregate coverage.
+
+### Linux directory enumeration control
+
+- [x] Compare the existing directory reader with a temporary Linux overlay that filters raw directory entries before allocating candidate strings. Preserve all candidate metadata, sort, rotation, queue and retention checks.
+- [x] Measure ordinary and mixed-directory costs and repeat the mixed live workload before deciding whether platform-specific parsing is justified.
+
+At 2927b44 a Linux amd64 Go overlay read directory records into a 32 KiB buffer, bounded each record and name, and converted only candidate filenames to strings. It kept rooted enumeration, sorted candidate order, fresh Lstat checks and the existing eviction logic. Linux race checks passed for candidate filtering, invalid handles, moved directories and replacement recovery. The mixed stress run still failed, so the platform-specific reader remains outside production.
+
+| Workspace ext4 directory | Portable µs/scan | Overlay µs/scan | Portable bytes/scan | Overlay bytes/scan |
+|---|---:|---:|---:|---:|
+| 32 segments | 128.69 | 111.78 | 21974 | 21874 |
+| 1024 segments | 3331.59 | 3747.54 | 701114 | 699513 |
+| 32 segments and 4096 unrelated files | 1912.98 | 1664.27 | 351068 | 21570 |
+
+On tmpfs the mixed benchmark measured 703.00 µs and 145 allocations per scan with the overlay. The workspace ext4 scan alone exceeded both 1.219 ms between full batches at 105,000/s and 1.280 ms at 100,000/s. The workspace HDD million-frame high-entropy TCP overlay with 4,096 unrelated PCAPNG files acknowledged 840,271 records at 83,111/s with 159,729 queue drops and 3.96 ms model p95. Reopened frames disagreed at sequence 974289. These sequential trials are sensitive to contention. Reducing allocation alone does not address the cost of visiting every unrelated entry. Keep the portable implementation and fresh per-batch checks. Run make benchmark-retention on the intended filesystem when estimating the scan budget.
+
+- [x] Expose a workspace-backed retention benchmark next to the default temporary directory control and verify both.
+
+Both benchmark targets passed candidate checks. The portable mixed scan measured 1.318 ms with make benchmark-retention on tmpfs and 2.349 ms with make benchmark-retention-workspace on ext4. make check passed at 96.7% coverage. No production code changed.

@@ -135,9 +135,12 @@ test-pipeline: ## Exercise archive backpressure, rewind ordering and memory boun
 benchmark-history: ## Measure cold binary history lookup time and allocation cost
 	go test -count=1 ./internal/store -run "^$$" -bench "^BenchmarkColdHistory$$" -benchmem
 
-.PHONY: benchmark-retention
-benchmark-retention: ## Measure sorted archive enumeration under ordinary and large retention sets
-	go test -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed)$$" -benchmem
+.PHONY: benchmark-retention benchmark-retention-workspace
+benchmark-retention: ## Measure archive scans using the default temporary directory
+benchmark-retention-workspace: ## Measure the same archive scans on the workspace filesystem
+benchmark-retention-workspace: retention_exec := -exec '$(WORKSPACE_EXEC)'
+benchmark-retention benchmark-retention-workspace:
+	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed)$$" -benchmem
 
 .PHONY: benchmark-archive-blocks
 benchmark-archive-blocks: ## Compare plain and compressed archive blocks with numbered and high-entropy payloads

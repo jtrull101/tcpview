@@ -455,6 +455,7 @@
       "make benchmark-archive-blocks",
       "make benchmark-archive-partial",
       "make benchmark-retention",
+      "make benchmark-retention-workspace",
       "make benchmark-history",
       "internal/store/rotation_test.go",
       "make test-pipeline",
