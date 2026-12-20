@@ -682,3 +682,15 @@ Linux unit and integration tests passed for both formats, exact boundaries, out-
 | Entropy binary | 87,347 | 943,473 | 16.29 ms |
 
 All eight trials received every input and ended with no pending or failed writes. Last sampled kernel and device counters were zero. Both full suites failed the zero-loss gate. The repeated entropy history trial missed query 62 on pass zero. Neither these trials nor the diagnostic trace reproduced a second-pass miss. Disk contention varies, so the lookup microbenchmark is the direct evidence of the optimization.
+
+### Binary codec allocations
+
+- [x] Profile cold reads and benchmark the encoder at 85e207d.
+- [x] Reduce measured allocations without changing serialized bytes. Check invalid and truncated fields, exact wire layout, large records, disk recovery, concurrent load, mutation and make check.
+- [ ] Resolve the separate sustained archive queue losses.
+
+At 85e207d both encoder microbenchmarks reported zero allocations per record. A cold query profile attributed allocations to the bytes buffer, fixed field decoding and conversion of interface, protocol and summary to strings. Decode the ports directly from the input slice, check the signed length and required flags byte, then copy text only for matching packets. An unmatched valid packet still supplies its timestamp to the index. No change to encoding.
+
+For the same cold exact query of 3,500 records, make benchmark-history changed from 3.190 ms, 392,582 bytes and 17,554 allocations to 2.190 ms, 140,018 bytes and 57 allocations. Linux tests passed for unit wire layout, integrated readback, matching and nonmatching timestamps, malformed trailers, large records, corruption recovery and concurrent reads. All 5 selected mutations died. Make check passed at 96.6% aggregate coverage.
+
+Both six-million-frame live HDD history trials failed load acceptance. Numbered input acknowledged 52,242/s with 2,988,403 queue drops and 16.90 ms worst p95. High-entropy input acknowledged 92,540/s with 705,265 queue drops and 16.20 ms worst p95. Both reported first-pass history misses and retained sequence gaps. No failed or pending writes remained and the last sampled kernel and device counters were zero. The decoder optimization does not establish lossless capture.

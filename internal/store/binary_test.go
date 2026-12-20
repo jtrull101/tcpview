@@ -169,7 +169,7 @@ func TestBinaryFieldBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := decodeBinary(tc.data); err == nil || errors.Is(err, io.ErrUnexpectedEOF) != tc.unexpected {
+			if _, _, err := decodeBinary(tc.data, nil); err == nil || errors.Is(err, io.ErrUnexpectedEOF) != tc.unexpected {
 				t.Fatalf("unexpected error %v", err)
 			} else if !tc.unexpected && err.Error() != "invalid field length" {
 				t.Fatalf("unexpected error %v", err)
@@ -184,7 +184,7 @@ func TestBinaryFieldBounds(t *testing.T) {
 	}
 	data := encoded[binaryHeaderSize:]
 	for i := range len(data) {
-		if _, err := decodeBinary(data[:i]); err == nil {
+		if _, _, err := decodeBinary(data[:i], nil); err == nil {
 			t.Fatalf("accepted prefix %d", i)
 		}
 	}
@@ -241,6 +241,57 @@ func TestBinaryRetention(t *testing.T) {
 				if p.MetadataOnly != redact || (p.Raw == nil) != redact || !p.HasLinkType || p.LinkType != 113 || p.SrcIP.Zone() != "eth0" {
 					t.Fatal("record metadata changed")
 				}
+			}
+		})
+	}
+}
+
+// TestBinaryTrailer checks fixed fields, varint boundaries and flags independently of the checksum.
+func TestBinaryTrailer(t *testing.T) {
+	t.Parallel()
+	p := archivePacket(time.Unix(1700000000, 0).UTC(), "trailer")
+	p.SrcPort, p.DstPort, p.LinkType = 0x1234, 0x5678, 0x9abc
+	p.HasLinkType = true
+	p.Length = 0
+	p.Raw = nil
+	encoded, err := encodeBinary(nil, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := encoded[binaryHeaderSize:]
+	trailer := []byte{0x34, 0x12, 0x78, 0x56, 0xbc, 0x9a, 0, linkKnown}
+	if !bytes.HasSuffix(body, trailer) {
+		t.Fatalf("incorrect trailer %x", body)
+	}
+	prefix := body[:len(body)-2]
+	for _, tc := range []struct {
+		name  string
+		tail  []byte
+		valid bool
+	}{
+		{"zero", []byte{0, linkKnown}, true},
+		{"missing flags", []byte{0}, false},
+		{"unterminated", []byte{0x80}, false},
+		{"overflow", bytes.Repeat([]byte{0xff}, binary.MaxVarintLen64+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			record := append(bytes.Clone(prefix), tc.tail...)
+			later := p.Time.Add(time.Second)
+			outside, matched, decodeErr := decodeBinary(record, &packetWindow{from: later, to: later})
+			if matched || (decodeErr == nil) != tc.valid {
+				t.Fatalf("out-of-window match=%v error=%v", matched, decodeErr)
+			}
+			if tc.valid && !reflect.DeepEqual(outside, Packet{Time: p.Time}) {
+				t.Fatalf("expected only index timestamp, got %+v", outside)
+			}
+			got, matched, err := decodeBinary(record, nil)
+			if tc.valid {
+				if err != nil || !matched || !reflect.DeepEqual(got, p) {
+					t.Fatalf("decoded %+v, %v", got, err)
+				}
+			} else if err == nil {
+				t.Fatal("accepted malformed trailer")
 			}
 		})
 	}

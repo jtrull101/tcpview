@@ -462,7 +462,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Narrow binary lookup allocations fell 95%. Three of four history trials passed. Both full HDD suites still lost records."
+    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. Both live HDD history trials still lost records at the queue."
   },
   {
     "id": "windows-archive-scan",

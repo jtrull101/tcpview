@@ -2,7 +2,6 @@ package store
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
@@ -82,52 +81,57 @@ func encodeBinary(dst []byte, p Packet) ([]byte, error) {
 	return out, nil
 }
 
-// decodeBinary reconstructs a single fully checked frame.
-func decodeBinary(data []byte) (Packet, error) {
+// decodeBinary validates the full record and returns only its timestamp for unmatched frames.
+func decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
 	var p Packet
 	var values [6][]byte
 	for i := range values {
 		size, n := binary.Uvarint(data)
 		if n <= 0 {
-			return Packet{}, errors.New("invalid field length")
+			return Packet{}, false, errors.New("invalid field length")
 		}
 		data = data[n:]
 		if size > uint64(len(data)) {
-			return Packet{}, io.ErrUnexpectedEOF
+			return Packet{}, false, io.ErrUnexpectedEOF
 		}
 		values[i] = data[:size]
 		data = data[size:]
 	}
 	if err := p.Time.UnmarshalText(values[0]); err != nil {
-		return Packet{}, err
+		return Packet{}, false, err
 	}
 	if err := p.SrcIP.UnmarshalBinary(values[1]); err != nil {
-		return Packet{}, err
+		return Packet{}, false, err
 	}
 	if err := p.DstIP.UnmarshalBinary(values[2]); err != nil {
-		return Packet{}, err
+		return Packet{}, false, err
+	}
+	var ports [3]uint16
+	consumed, err := binary.Decode(data, binary.LittleEndian, &ports)
+	if err != nil {
+		return Packet{}, false, err
+	}
+	data = data[consumed:]
+	length, n := binary.Varint(data)
+	if n <= 0 {
+		return Packet{}, false, errors.New("invalid packet length")
+	}
+	if n == len(data) {
+		return Packet{}, false, io.ErrUnexpectedEOF
+	}
+	if !window.contains(p.Time) {
+		return Packet{Time: p.Time}, false, nil
 	}
 	p.Iface, p.Proto, p.Summary = string(values[3]), Proto(values[4]), string(values[5])
-	remaining := bytes.NewBuffer(data)
-	var ports [3]uint16
-	if err := binary.Read(remaining, binary.LittleEndian, &ports); err != nil {
-		return Packet{}, err
-	}
 	p.SrcPort, p.DstPort, p.LinkType = ports[0], ports[1], ports[2]
-	length, err := binary.ReadVarint(remaining)
-	if err != nil {
-		return Packet{}, err
-	}
 	p.Length = int(length)
-	flags, err := remaining.ReadByte()
-	if err != nil {
-		return Packet{}, err
-	}
+	flags := data[n]
 	p.HasLinkType, p.MetadataOnly = flags&linkKnown != 0, flags&metadataRecord != 0
-	if remaining.Len() != 0 {
-		p.Raw = remaining.Bytes()
+	raw := data[n+1:]
+	if len(raw) != 0 {
+		p.Raw = raw
 	}
-	return p, nil
+	return p, true, nil
 }
 
 // readBinary reads only complete frames within a fixed snapshot.
@@ -172,7 +176,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 			skipped++
 			continue
 		}
-		frame, err := decodeBinary(body[:size:size])
+		frame, match, err := decodeBinary(body[:size:size], window)
 		if err != nil {
 			skipped++
 			continue
@@ -180,7 +184,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 		end := start + binaryHeaderSize + int64(size)
 		idx.add(path, frame.Time, start, end)
 		start = end
-		if window.contains(frame.Time) {
+		if match {
 			frames = append(frames, frame)
 			// Raw aliases this buffer. Reuse only bodies that never escape the decoder.
 			body = nil
