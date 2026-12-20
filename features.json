@@ -454,6 +454,7 @@
       "make test-detail",
       "make benchmark",
       "make benchmark-encoder",
+      "make benchmark-summary",
       "make benchmark-archive-blocks",
       "make benchmark-archive-partial",
       "make benchmark-retention",

@@ -5,8 +5,8 @@
 package store
 
 import (
-	"fmt"
 	"net/netip"
+	"strconv"
 	"time"
 )
 
@@ -73,22 +73,31 @@ func (p Packet) Valid() bool {
 // String renders a single-line, tcpdump-ish summary, used as a fallback
 // display and in tests/log output.
 func (p Packet) String() string {
-	src, dst := "?", "?"
-	if p.SrcIP.IsValid() {
-		src = p.SrcIP.String()
-		if p.SrcPort != 0 {
-			src = fmt.Sprintf("%s:%d", src, p.SrcPort)
-		}
-	}
-	if p.DstIP.IsValid() {
-		dst = p.DstIP.String()
-		if p.DstPort != 0 {
-			dst = fmt.Sprintf("%s:%d", dst, p.DstPort)
-		}
-	}
+	// Keep ordinary summaries on the stack until the final string copy.
+	// Long zone names can grow the slice without truncation.
+	const summaryCapacity = 192
+	var scratch [summaryCapacity]byte
+	text := p.Time.AppendFormat(scratch[:0], time.RFC3339Nano)
 	proto := p.Proto
 	if proto == "" {
 		proto = ProtoOther
 	}
-	return fmt.Sprintf("%s %s %s > %s len=%d", p.Time.Format(time.RFC3339Nano), proto, src, dst, p.Length)
+	text = append(text, ' ')
+	text = append(text, proto...)
+	text = appendEndpoint(append(text, ' '), p.SrcIP, p.SrcPort)
+	text = appendEndpoint(append(text, " > "...), p.DstIP, p.DstPort)
+	text = append(text, " len="...)
+	return string(strconv.AppendInt(text, int64(p.Length), 10))
+}
+
+// appendEndpoint preserves unbracketed IPv6 and omits ports for missing addresses.
+func appendEndpoint(dst []byte, addr netip.Addr, port uint16) []byte {
+	if !addr.IsValid() {
+		return append(dst, '?')
+	}
+	dst = addr.AppendTo(dst)
+	if port == 0 {
+		return dst
+	}
+	return strconv.AppendUint(append(dst, ':'), uint64(port), 10)
 }

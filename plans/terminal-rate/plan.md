@@ -1025,3 +1025,14 @@ Each run received six million ordered inputs with zero sampled kernel and device
 | EntropyHistory | 93,580 | 50,128 | 597,997 | 17.41 |
 | EntropyDetail | 57,878 | 50,128 | 2,610,576 | 16.26 |
 | EntropyBinaryDetail | 104,592 | 41,117 | 0 | 16.18 |
+
+### Packet summary allocation
+
+- [x] Benchmark summary formatting during decode, checking exact output across missing endpoints, zero ports, scoped and mapped addresses, long zones, timestamp offsets and negative lengths.
+- [x] Reduce intermediate allocations without changing stored or displayed text. Check unit, integration, negative, positive, stress, chaos, load, mutation and repository gates.
+
+Compared with 3679bee, make benchmark-summary reduced ordinary IPv4 formatting from 1,330 ns and 288 bytes to 305 ns and 80 bytes. Scoped IPv6 went from 1,457 ns and 296 bytes to 590 ns and 80 bytes. Both fell from 15 allocations to one. Long zones can grow beyond the stack buffer. Exact-output tests passed before and after, including missing addresses and maximum port values.
+
+Linux unit, integration, positive, negative, concurrent decode, malformed traffic, stress and load checks passed. make check reached 96.6%. Gremlins killed the zero-port mutation and temporary overlays independently substituting the wrong address, port, timestamp and address validity all failed the exact-output test.
+
+One make performance-entropy run acknowledged all 18 million records including shutdown. History, JSONL detail and binary detail reached 104,201, 104,886 and 104,821 records/s, with peaks of 4,535, 7,438 and 659 pending frames. Worst PTY p95 was below 16.26 ms. The shared HDD load varies, so repeatability and the effect on storage stalls remain open.
