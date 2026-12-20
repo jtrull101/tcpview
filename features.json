@@ -468,7 +468,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. Linux directory notifications passed mixed-directory stress and five of six live HDD trials. High-entropy JSONL dropped 31,494 records."
+    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. Linux directory notifications passed mixed-directory stress and five of six live HDD trials. High-entropy JSONL dropped 31,494 records and a subsequent run reached 50,128 pending frames with 2,611,391 drops."
   },
   {
     "id": "windows-archive-scan",

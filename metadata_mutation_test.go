@@ -33,6 +33,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"phantom legacy eviction", ring, "r.AppendEvictions(p, nil)", "r.AppendEvictions(p, []Packet{{}})", "TestRing_AddAndSnapshot_Order", "unexpected eviction"},
 		{"lost age eviction", ring, "\t\t\tdst = append(dst, r.evictOldestLocked())", "\t\t\tr.evictOldestLocked()", "TestRingAppendEvictions", "want"},
 		{"discard eviction buffer", ring, "if r.count == r.cap {", "if r.count == r.cap { dst = dst[:len(dst):len(dst)]", "TestRingAppendEvictions", "capacity eviction allocated"},
+		{"forget frame peak", "internal/capture/pipeline.go", "max(p.progress.PeakPending, p.progress.Pending)", "p.progress.Pending", "TestPendingPeaks", "unexpected peaks"},
+		{"forget payload peak", "internal/capture/pipeline.go", "max(p.progress.PeakPayloadBytes, p.pendingBytes)", "p.pendingBytes", "TestPendingPeaks", "unexpected peaks"},
 		{"spurious eviction", "internal/capture/pipeline.go", "scratch[:0]", "scratch[:1]", "TestPendingWrap", "window"},
 		{"missing time shown as midnight", "internal/ui/detail.go", "if at.IsZero()", "if !at.IsZero()", navigation, "row "},
 		{"untimed table row", "internal/ui/model.go", `packetTime(p.Time, "15:04:05.000")`, `p.Time.Format("15:04:05.000")`, navigation, "row "},

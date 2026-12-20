@@ -89,7 +89,7 @@ func TestPipelineBackpressure(t *testing.T) {
 			if tc.fail {
 				failed = 1
 			}
-			if stats.Received != uint64(total) || stats.Dropped != uint64(tc.overflow) || stats.Failed != uint64(failed) || stats.Pending != 0 || errors.Is(stats.LastError, fault) != tc.fail {
+			if stats.Received != uint64(total) || stats.Dropped != uint64(tc.overflow) || stats.Failed != uint64(failed) || stats.PeakPending != accepted || stats.Pending != 0 || errors.Is(stats.LastError, fault) != tc.fail {
 				t.Fatalf("progress %+v", stats)
 			}
 			if tc.overflow > 0 {
@@ -455,9 +455,50 @@ func TestPipelineCombinedPressure(t *testing.T) {
 		p.Run(input)
 		stats := p.Progress()
 		checkDropCauses(t, stats, 2, 2)
+		if stats.PeakPending != ArchiveQueueCapacity || stats.PeakPayloadBytes != pendingPayloadLimit {
+			t.Fatalf("lost peaks after recovery: %+v", stats)
+		}
 		if stats.Pending != 0 || p.pendingBytes != 0 {
 			t.Fatalf("incomplete drain: %+v, %d bytes", stats, p.pendingBytes)
 		}
 	}}}.Build()
 	run(t)
+}
+
+// TestPendingPeaks checks independent maxima when one large buffer precedes several tiny frames.
+func TestPendingPeaks(t *testing.T) {
+	t.Parallel()
+	const capacity = 4096
+	for _, tc := range []struct {
+		name          string
+		archive       bool
+		frames, bytes int
+	}{
+		{"live only", false, 0, 0}, {"backing capacity", true, 3, capacity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var write func([]store.Packet) (uint64, error)
+			if tc.archive {
+				write = func([]store.Packet) (uint64, error) { return 0, nil }
+			}
+			p := NewPipeline(store.NewRing(1, 0), write)
+			p.accept(store.Packet{Raw: make([]byte, 1, capacity)})
+			p.accept(store.Packet{Raw: []byte{1}})
+			if tc.archive {
+				p.persist([]store.Packet{queuedFrame(t, p)})
+			}
+			for range 3 {
+				p.accept(store.Packet{Raw: []byte{2}})
+			}
+			if tc.archive {
+				p.persist([]store.Packet{queuedFrame(t, p), queuedFrame(t, p), queuedFrame(t, p)})
+			}
+			p.accept(store.Packet{})
+			stats := p.Progress()
+			if stats.PeakPending != tc.frames || stats.PeakPayloadBytes != tc.bytes {
+				t.Fatalf("unexpected peaks: %+v", stats)
+			}
+		})
+	}
 }

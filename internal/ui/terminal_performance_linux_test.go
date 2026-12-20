@@ -115,6 +115,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		t.Fatalf("missing capture pipeline: %v", failure)
 	}
 	stats := result.model.pipeline.Progress()
+	t.Logf("archive peaks: %d pending frames, %d payload bytes", stats.PeakPending, stats.PeakPayloadBytes)
 	received := stats.Received + result.model.received
 	slices.Sort(opened[:])
 	slices.Sort(live[:])

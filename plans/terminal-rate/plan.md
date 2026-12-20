@@ -904,3 +904,27 @@ The production queue and unmodified six-million-frame live loopback workloads on
 Only entropy JSONL failed in these runs. All rejections were full slots despite a contiguous retained suffix. Variable shared HDD contention prevents attributing the live rates to one change. Lossless load qualification remains incomplete.
 
 Final make check passed at 96.6% aggregate coverage and the tagged UI linter passed. Strict documentation built with the existing Material for MkDocs lifecycle notice.
+
+### JSONL staging cost
+
+- [x] Compare current append and a direct JSONL writer using the same real encoder and buffered output. Measure ordinary, batch-sized and large frames. Compare counts and decide whether to pursue byte and recovery testing before changing production.
+
+At 6d7c927 a temporary append microbenchmark compared the existing encoder and buffer copy against a JSON encoder writing directly to a counted 256 KiB buffered discard sink. It checked encoded lengths each iteration. Median ns/frame across three samples for staged versus direct paths were 1840 versus 1849 for 1,066 bytes, 13215 versus 12825 for 16 KiB, and 193118 versus 178217 for 256 KiB. All six cases reported zero allocations per frame. No benefit for the target payload warrants changing encoder ownership and error handling.
+
+### Retirement waits after directory changes
+
+- [x] Measure close-capacity wait duration and coincident queue rejections with the event-invalidated directory listing in high-entropy JSONL inspection.
+- [x] Compare a default-only pre-rotation overlay with unchanged storage, queue, readback and terminal gates before recommending a policy.
+
+At 6d7c927 temporary Go overlays measured close capacity waits and simultaneous pipeline drops on six million high-entropy JSONL frames each. The current threshold reached 104,863 acknowledgments/s at 15.86 ms worst terminal p95, and the default-only early rotation reached 104,896/s at 16.52 ms. Neither waited for close capacity or rejected frames. Early rotation reached two outstanding closes compared to one. These trials cannot attribute prior losses to retirement. Keep the current policy.
+
+### Peak queue usage
+
+- [x] Preserve separate maximum pending frames and payload capacity across drain and failed writes. Measure only accepted evictions including batches in flight. Report both in the portable and terminal tests.
+- [x] Check unit, real archive integration, positive, negative, stress, chaos recovery, load and mutation. Verify the counters require no extra allocation.
+
+The new progress fields initially reported zero in the independent maximum test. Accepted evictions now update the two maxima under the existing pipeline mutex. Fixed tests verify raw capacity rather than slice length, separate peak times, no archive, a blocked in-flight record, excess submissions, failed writes and recovery. make test-pipeline passed under the race detector. make benchmark measured zero allocations for acceptance and half-full backlog. Two explicit make mutation controls that forgot earlier peaks failed as intended. Gremlins selected no mutations for the max expressions.
+
+A high-entropy live JSONL run on the workspace HDD with the new measurements received six million frames at 102,112/s through shutdown. It acknowledged 3,388,609 records at 57,670/s. Peak pending was 50,128 frames, including 128 in flight, and peak payload capacity was 53,436,448 bytes. All 2,611,391 drops were full-slot rejections. Retained readback found a gap. No failed or pending writes remained. Worst UI p95 was 16.20 ms. The last sampled kernel and device counters were zero. This trial failed load acceptance. Different host contention between sequential runs prevents isolating a performance effect from the counters.
+
+Linux make check passed at 96.5% aggregate coverage. Strict documentation built with the existing Material for MkDocs lifecycle notice.

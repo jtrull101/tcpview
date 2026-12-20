@@ -21,6 +21,8 @@ const pendingPayloadLimit = 64 << 20
 type Progress struct {
 	Received, Dropped, Failed uint64
 	Pending                   int
+	PeakPending               int // Most accepted frames awaiting completion, including the in-flight batch.
+	PeakPayloadBytes          int // Largest sum of backing buffer capacities held by pending frames.
 	LastError                 error
 	payloadDrops              uint64 // Subset of Dropped rejected while a queue slot was available.
 }
@@ -111,6 +113,8 @@ func (p *Pipeline) accept(frame store.Packet) {
 		*slot = old
 		p.progress.Pending++
 		p.pendingBytes += cap(old.Raw)
+		p.progress.PeakPending = max(p.progress.PeakPending, p.progress.Pending)
+		p.progress.PeakPayloadBytes = max(p.progress.PeakPayloadBytes, p.pendingBytes)
 		p.queue <- slot
 	}
 }
