@@ -154,6 +154,9 @@ benchmark-archive-blocks: ## Compare plain and compressed archive blocks with nu
 benchmark-archive-partial: ## Compare independent archive flushes at 1, 32 and 64 frames
 	go test -count=1 ./internal/store -run "^TestArchiveEncoderBlockInputs$$" -bench "^BenchmarkArchivePartialBlocks$$" -benchmem
 
+.PHONY: benchmark-rewind
+benchmark-rewind: ## Measure model updates during capture with a fixed 50,000-row rewind window
+	go test -count=1 ./internal/ui -run "^$$" -bench "^BenchmarkRewindRefresh$$" -benchmem
 .PHONY: benchmark-summary
 benchmark-summary: ## Measure summary formatting on the capture path
 	go test -count=1 ./internal/store -run "^TestPacket" -bench "^BenchmarkPacketSummary$$" -benchmem

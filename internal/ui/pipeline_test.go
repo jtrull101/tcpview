@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -320,5 +321,137 @@ func TestArchiveHelp(t *testing.T) {
 	m.archive = nil
 	if m.View() != helpText {
 		t.Error("archive pressure visible without an archive")
+	}
+}
+
+// BenchmarkRewindRefresh isolates capture ticks after the first historical table has rendered.
+func BenchmarkRewindRefresh(b *testing.B) {
+	m := NewModelWithSource("eth0", nil)
+	frame := samplePacket(0)
+	m.timeline = timelineState{active: true, at: frame.Time}
+	m.snapshot = true
+	m.rewindArchiveAt = frame.Time
+	m.rewindArchive = make([]store.Packet, capture.ArchiveQueueCapacity)
+	for i := range m.rewindArchive {
+		m.rewindArchive[i] = frame
+	}
+	m.refreshRows()
+	for b.Loop() {
+		m.dirty = true
+		next, _ := m.Update(tickMsg(frame.Time))
+		m = next.(Model)
+	}
+}
+
+// TestPipelineRewindRefresh checks that new frames update counters without rebuilding fixed rows.
+func TestPipelineRewindRefresh(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, tc.binary)
+			source := m.source.(*fakeSource)
+			first, second := samplePacket(1), samplePacket(2)
+			second.Time = first.Time
+			source.packets = make(chan store.Packet, 2)
+			source.packets <- first
+			source.packets <- second
+			if err := source.Close(); err != nil {
+				t.Fatal(err)
+			}
+			m, consume := update(t, m, waitForPacket(source)())
+			m.timeline = timelineState{active: true, at: first.Time}
+			m = loadRewindWindow(t, m)
+			if !m.snapshot || len(m.displayed) != 1 {
+				t.Fatal("missing pipeline snapshot")
+			}
+			original := &m.displayed[0]
+			m, _ = update(t, m, consume())
+			m, next := update(t, m, tickMsg(first.Time))
+			if next == nil || m.dirty || m.progress.Received != 1 || len(m.displayed) != 1 || &m.displayed[0] != original {
+				t.Fatal("live arrival rebuilt a fixed rewind window or lost progress")
+			}
+			m, _ = update(t, m, keyMsg("/"))
+			m.filterBar.input.SetValue("dport=9999")
+			m, _ = update(t, m, keyMsg("enter"))
+			if len(m.displayed) != 0 {
+				t.Fatal("filter did not refresh historical rows")
+			}
+			m, _ = update(t, m, keyMsg("/"))
+			m.filterBar.input.SetValue("")
+			m, _ = update(t, m, keyMsg("enter"))
+			if len(m.displayed) != 1 {
+				t.Fatal("clearing filter lost historical rows")
+			}
+			m, _ = update(t, m, keyMsg("L"))
+			if len(m.displayed) != 2 {
+				t.Fatal("return to live lost an arrival")
+			}
+		})
+	}
+}
+
+// TestRewindRefreshScope checks stale snapshots cannot suppress ring updates.
+func TestRewindRefreshScope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                      string
+		active, snapshot, current bool
+	}{
+		{"returned live", false, true, true},
+		{"pending scrub", true, true, false},
+		{"ring and archive merge", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", nil)
+			frame := samplePacket(1)
+			m.timeline = timelineState{active: tc.active, at: frame.Time}
+			if tc.current {
+				m.rewindArchiveAt = frame.Time
+			}
+			m.snapshot = tc.snapshot
+			m, _ = update(t, m, packetMsg(frame))
+			m, _ = update(t, m, tickMsg(frame.Time))
+			if len(m.displayed) != 1 || m.displayed[0].SrcPort != frame.SrcPort {
+				t.Fatal("stale snapshot blocked current rows")
+			}
+		})
+	}
+}
+
+// TestRewindRefreshLoad measures navigation through a loaded window while capture ticks continue.
+func TestRewindRefreshLoad(t *testing.T) {
+	t.Parallel()
+	const steps = 100
+	m := NewModelWithSource("eth0", nil)
+	frame := samplePacket(0)
+	m.timeline = timelineState{active: true, at: frame.Time}
+	m.pendingRewind = &frame.Time
+	frames := make([]store.Packet, capture.ArchiveQueueCapacity)
+	for i := range frames {
+		frames[i] = frame
+	}
+	m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, snapshot: true, pkts: frames})
+	var durations [steps]time.Duration
+	for i := range steps {
+		m, _ = update(t, m, packetMsg(frame))
+		start := time.Now()
+		m, _ = update(t, m, tickMsg(frame.Time))
+		m, _ = update(t, m, keyMsg("down"))
+		view := m.View()
+		durations[i] = time.Since(start)
+		if m.table.Cursor() != i+1 || !strings.Contains(view, "50000 packets shown") {
+			t.Fatalf("navigation failed at step %d", i)
+		}
+	}
+	slices.Sort(durations[:])
+	const rank = (steps*95 - 1) / 100
+	t.Logf("rewind tick, down and view p95 %v", durations[rank])
+	if durations[rank] >= renderInterval {
+		t.Fatal("rewind navigation exceeded the render budget")
 	}
 }

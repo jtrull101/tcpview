@@ -717,7 +717,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.refreshProgress()
 		if m.dirty {
-			m.refreshRows()
+			// Live arrivals cannot change an already rendered pipeline snapshot.
+			if !m.showingSnapshot() {
+				m.refreshRows()
+			}
 			m.dirty = false
 		}
 		// Keep ticking through detail/help too: those overlays return to
@@ -949,6 +952,11 @@ func (m *Model) keepEvictedInRewindWindow(evicted []store.Packet) {
 	}
 }
 
+// showingSnapshot excludes pending scrubs and the live tail after leaving rewind.
+func (m Model) showingSnapshot() bool {
+	return m.timeline.active && m.snapshot && m.rewindArchiveAt.Equal(m.timeline.at)
+}
+
 // packetsForDisplay returns the packets refreshRows should render: the
 // full live ring when not rewound, or a merged, time-sorted view of
 // whatever the ring and the cached archive window (once loaded) hold
@@ -958,7 +966,7 @@ func (m Model) packetsForDisplay() []store.Packet {
 		return m.ring.Snapshot()
 	}
 
-	if m.snapshot && m.rewindArchiveAt.Equal(m.timeline.at) {
+	if m.showingSnapshot() {
 		return m.rewindArchive
 	}
 	from, to := m.timeline.window()

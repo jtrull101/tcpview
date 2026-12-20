@@ -1071,3 +1071,12 @@ At 97dafc8 a saturated 50,000-frame pending queue took 21.65 ms and 62.36 MB all
 Unit, real archive integration, inclusive ranges, concurrent acceptance, wraparound, equal timestamps, a backward clock jump, unavailable directory and recovery passed under the race detector. The ordering fault and all 3 Gremlins mutations were killed. Linux make check passed with 96.6% coverage.
 
 - [ ] Resolve the shared disk load failure. The six-million-frame run acknowledged 5,981,921 at 101,700/s and dropped 18,079 at full queue capacity. Worst PTY p95 was 16.20 ms. Reopened data was contiguous from 5,892,114 onward and last sampled libpcap counters were zero. This workload uses direct historical queries and help transitions. It does not measure the changed interactive rewind path.
+
+### Fixed rewind rendering under ingestion
+
+- [x] Reproduce redundant table formatting when a completed pipeline snapshot receives new live traffic. Measure 50,000-row refresh costs separately from initial query time.
+- [x] Preserve progress, filtering, loading and live updates. Check valid, stale and failed reads, unit, integration, stress, chaos, latency and mutation coverage.
+
+At a87e518 both archive formats rebuilt unchanged historical rows on a new arrival. A 50,000-row tick took 25.56 ms and allocated 17.67 MB. A completed pipeline snapshot at the current rewind point now keeps its rendered rows on capture ticks while counters update. Filters, pending scrubs, non-snapshot windows and return to live still update the table. The revised benchmark measured 4.52 µs and 13,840 bytes per tick.
+
+Linux unit, integration, positive, negative, stress, rapid scrub and archive outage recovery tests passed. A 100-step race-enabled model load test measured 5.55 ms p95 from capture tick through cursor movement and View. This excludes initial load and actual terminal delivery. Mutation killed 2/2 selected changes. make check passed at 96.6% overall and 99.0% UI coverage.

@@ -455,6 +455,7 @@
       "make benchmark",
       "make benchmark-encoder",
       "make benchmark-summary",
+      "make benchmark-rewind",
       "make benchmark-archive-blocks",
       "make benchmark-archive-partial",
       "make benchmark-retention",
