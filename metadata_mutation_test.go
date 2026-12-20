@@ -42,7 +42,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"lost seek fallback", browser, "lastTimed = i", "", navigation, "moved to"},
 		{"reverse seek direction", browser, "at.Sub(candidate)", "candidate.Sub(at)", navigation, "moved to"},
 		{"clamped classic snapshot", offline, "SnapLength: reader.Snaplen()", "SnapLength: min(reader.Snaplen(), maxRecordSize)", "TestOfflineClassicSnapLength", "snapshot length"},
-		{"lost file interface", offline, "packet.InterfaceOffset = interfaceOffset", "", "TestOfflineSections", "interface offset"},
+		{"lost file interface", offline, "packet.InterfaceOffset = header.offset", "", "TestOfflineSections", "interface offset"},
 		{"stale section interfaces", offline, "b.interfaces = b.interfaces[:0]", "", "TestOfflineSections", "interface offset"},
 		{"wrong interface description", offline, "blocks.interfaces[ci.InterfaceIndex]", "blocks.interfaces[0]", "TestOfflineSections", "interface offset"},
 		{"publish unflushed capture", "internal/export/pcapng.go", "flushed := false", "flushed := true", "TestExportPanic", "panic left output"},

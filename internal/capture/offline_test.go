@@ -184,7 +184,7 @@ func TestOfflineRecordLimits(t *testing.T) {
 		valid      bool
 	}{{0, 1, false}, {2, 1, false}, {1, 1, true}, {maxRecordSize, maxRecordSize, true}, {maxRecordSize + 1, maxRecordSize + 1, false}} {
 		var file Offline
-		err := file.add(nil, make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: "test"}, 0, 0, 0)
+		err := file.add(nil, make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: "test"}, 0, &captureHeader{})
 		if (err == nil) != tc.valid {
 			t.Errorf("size %d wire %d: %v", tc.size, tc.wire, err)
 		}
@@ -521,10 +521,14 @@ func TestOfflineFrameReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		name, format string
 		relative     int64
+		shared       bool
 	}{
-		{"pcap payload", "pcap", size - 1}, {"pcapng payload", "pcapng", size - 1},
-		{"pcap seconds", "pcap", -16}, {"pcapng timestamp", "pcapng", -12},
-		{"pcap wire length", "pcap", -4}, {"pcapng wire length", "pcapng", -4},
+		{"pcap payload", "pcap", size - 1, false}, {"pcapng payload", "pcapng", size - 1, false},
+		{"pcap seconds", "pcap", -16, false}, {"pcapng timestamp", "pcapng", -12, false},
+		{"pcap wire length", "pcap", -4, false}, {"pcapng wire length", "pcapng", -4, false},
+		{"pcap link", "pcap", 20, true},
+		{"pcapng section", "pcapng", 8, true},
+		{"pcapng interface", "pcapng", -1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			format := tc.format
@@ -549,11 +553,22 @@ func TestOfflineFrameReplacement(t *testing.T) {
 			}
 			defer source.Close()
 			edited := bytes.Clone(data)
-			edited[source.records[1].offset+tc.relative] ^= 1
+			offset := source.records[1].offset + tc.relative
+			if tc.shared {
+				offset = tc.relative
+				if offset < 0 {
+					offset = source.records[1].packet.InterfaceOffset + 8
+				}
+			}
+			edited[offset] ^= 1
 			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
 				Inject: func() { replace(edited) }, Remediate: restore,
 			}}, During: []func(*testing.T){func(t *testing.T) {
-				if _, err := source.Packet(0); err != nil {
+				if p, err := source.Packet(0); tc.shared {
+					if err == nil || !strings.Contains(err.Error(), "capture changed") || p.Raw != nil {
+						t.Errorf("changed header returned %d bytes and %v", len(p.Raw), err)
+					}
+				} else if err != nil {
 					t.Fatal(err)
 				}
 				if p, err := source.Packet(1); err == nil || !strings.Contains(err.Error(), "capture changed") || p.Raw != nil {
@@ -744,5 +759,20 @@ func TestOfflineFractionalClock(t *testing.T) {
 				t.Fatalf("got %v, %v want %v invalid %t", got, err, tc.want, tc.invalid)
 			}
 		})
+	}
+}
+
+// TestOfflineHeaderReadError preserves descriptor errors during header verification.
+func TestOfflineHeaderReadError(t *testing.T) {
+	t.Parallel()
+	file, err := os.CreateTemp(t.TempDir(), "capture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := indexHeader(0, []byte("header"), nil).verify(file); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("closed header read: %v", err)
 	}
 }

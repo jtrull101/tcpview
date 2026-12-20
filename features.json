@@ -230,7 +230,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed."
+    "notes": "Shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed."
   },
   {
     "id": "offline-dashboard",

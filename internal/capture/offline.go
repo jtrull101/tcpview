@@ -31,8 +31,38 @@ type Offline struct {
 	records []record
 }
 
+// captureHeader binds packets to a shared global header or an interface and its section.
+type captureHeader struct {
+	section *captureHeader
+	offset  int64
+	size    int64
+	digest  [sha256.Size]byte
+}
+
+// indexHeader fingerprints the decoder buffer before it is reused.
+func indexHeader(offset int64, data []byte, section *captureHeader) *captureHeader {
+	return &captureHeader{section: section, offset: offset, size: int64(len(data)), digest: sha256.Sum256(data)}
+}
+
+// verify checks only the headers governing this packet, bounding scratch space for large options.
+func (h *captureHeader) verify(file *os.File) error {
+	const maxScratch = 32 << 10
+	for ; h != nil; h = h.section {
+		hash := sha256.New()
+		reader := io.NewSectionReader(file, h.offset, h.size)
+		if _, err := io.CopyBuffer(hash, reader, make([]byte, min(h.size, maxScratch))); err != nil {
+			return err
+		}
+		if !bytes.Equal(hash.Sum(nil), h.digest[:]) {
+			return errCaptureChanged
+		}
+	}
+	return nil
+}
+
 // record locates a single captured frame without retaining the decoder's reusable buffer.
 type record struct {
+	header  *captureHeader
 	digest  [sha256.Size]byte
 	signals frameSignals
 	packet  store.Packet
@@ -92,6 +122,9 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 	if sha256.Sum256(data) != r.digest {
 		return store.Packet{}, errCaptureChanged
 	}
+	if err := r.header.verify(o.file); err != nil {
+		return store.Packet{}, err
+	}
 	p.Raw = data[r.prefix:]
 	return p, nil
 }
@@ -131,13 +164,19 @@ func (o *Offline) scan() error {
 	if magic[0] == bigEndianPrefix {
 		order = binary.BigEndian
 	}
+	const globalHeader = 24
+	global, err := input.Peek(globalHeader)
+	if err != nil {
+		return io.ErrUnexpectedEOF
+	}
+	globalRef := indexHeader(0, global, nil)
 	reader, err := pcapgo.NewReader(input)
 	if err != nil {
 		return err
 	}
 	iface := pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap", SnapLength: reader.Snaplen()}
 	reader.SetSnaplen(min(iface.SnapLength, maxRecordSize))
-	const globalHeader, packetHeader, fractionOffset = 24, 16, 4
+	const packetHeader, fractionOffset = 16, 4
 	ticksPerSecond := int64(time.Second / reader.Resolution().ToDuration())
 	offset := int64(globalHeader)
 	for offset < o.initial.Size() {
@@ -158,7 +197,7 @@ func (o *Offline) scan() error {
 			return err
 		}
 		offset += packetHeader
-		if err := o.add(prefix[:], data, ci, iface, offset, 0, 0); err != nil {
+		if err := o.add(prefix[:], data, ci, iface, offset, globalRef); err != nil {
 			return err
 		}
 		offset += int64(len(data))
@@ -167,7 +206,7 @@ func (o *Offline) scan() error {
 }
 
 // add copies decoded metadata only. A timestamp-less simple packet must not inherit the wall clock.
-func (o *Offline) add(prefix, data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset, interfaceOffset, sectionOffset int64) error {
+func (o *Offline) add(prefix, data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset int64, header *captureHeader) error {
 	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
 		return errors.New("invalid captured frame length")
 	}
@@ -182,8 +221,11 @@ func (o *Offline) add(prefix, data []byte, ci gopacket.CaptureInfo, iface pcapgo
 		return err
 	}
 	packet.Time = ci.Timestamp
-	packet.InterfaceOffset = interfaceOffset
-	packet.SectionOffset, packet.SnapLength = sectionOffset, iface.SnapLength
+	packet.InterfaceOffset = header.offset
+	if header.section != nil {
+		packet.SectionOffset = header.section.offset
+	}
+	packet.SnapLength = iface.SnapLength
 	packet.Raw = nil
 	packet.Summary = ""
 	packet.LinkType, packet.HasLinkType = uint16(iface.LinkType), true
@@ -195,7 +237,7 @@ func (o *Offline) add(prefix, data []byte, ci gopacket.CaptureInfo, iface pcapgo
 	h.Sum(digest[:0])
 	o.records = append(o.records, record{
 		packet: packet, offset: offset, size: len(data), prefix: len(prefix),
-		signals: observeSignals(raw), digest: digest,
+		signals: observeSignals(raw), digest: digest, header: header,
 	})
 	return nil
 }
@@ -215,19 +257,19 @@ const (
 
 // ngInterfaceRef keeps the source clock and file position local to one section.
 type ngInterfaceRef struct {
-	offset     int64
+	header     *captureHeader
 	resolution pcapgo.NgResolution
 }
 
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
-	input         *bufio.Reader
-	order         binary.ByteOrder
-	block         []byte
-	remaining     bytes.Reader
-	interfaces    []ngInterfaceRef
-	sectionOffset int64
-	offset        int64
+	input      *bufio.Reader
+	order      binary.ByteOrder
+	block      []byte
+	remaining  bytes.Reader
+	interfaces []ngInterfaceRef
+	section    *captureHeader
+	offset     int64
 }
 
 // Read bounds each allocation and validates both block lengths before decoding options or data.
@@ -261,7 +303,7 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 		switch b.order.Uint32(b.block) {
 		case sectionType:
 			b.interfaces = b.interfaces[:0]
-			b.sectionOffset = b.offset
+			b.section = indexHeader(b.offset, b.block, nil)
 			if size < packetPrefix {
 				return 0, io.ErrUnexpectedEOF
 			}
@@ -270,11 +312,12 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 			if size < interfacePrefix+trailerSize {
 				return 0, io.ErrUnexpectedEOF
 			}
+			header := indexHeader(b.offset, b.block, b.section)
 			resolution, err := b.validateOptions(b.block[interfacePrefix:len(b.block)-trailerSize], interfaceBlock)
 			if err != nil {
 				return 0, err
 			}
-			b.interfaces = append(b.interfaces, ngInterfaceRef{offset: b.offset, resolution: resolution})
+			b.interfaces = append(b.interfaces, ngInterfaceRef{header: header, resolution: resolution})
 		case simpleBlock:
 			if size < blockHeader+trailerSize || b.order.Uint32(b.block[8:]) > maxRecordSize {
 				return 0, errors.New("invalid simple packet")
@@ -422,7 +465,7 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 			return err
 		}
 		iface.Name = name
-		if err := o.add(blocks.block[:offset-blocks.offset], data, ci, iface, offset, ref.offset, blocks.sectionOffset); err != nil {
+		if err := o.add(blocks.block[:offset-blocks.offset], data, ci, iface, offset, ref.header); err != nil {
 			return err
 		}
 	}

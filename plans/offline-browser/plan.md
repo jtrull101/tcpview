@@ -175,3 +175,13 @@ Boundary and terminator unit tests, alternating interface IDs, section resets, e
 At 5699230 same-size timestamp and wire-length changes with the original mtime returned stale metadata and allowed export in both formats. Packet reads now verify the packet prefix together with the captured bytes in one read and expose only the frame. The digest excludes file-level headers, interface descriptions, padding and trailing options. Index-only metadata remains a snapshot.
 
 Linux unit and integration tests passed for short reads, original capture browsing, correct exports and refusal of modified packets without leaving partial files. The chaos suite restored the originals and exported them successfully. Stress and load passed including 10,000 reverse-order reads per format within ten seconds. The initial terminal run observed a delayed writable close. Holding a duplicate fixture descriptor reproduced that exact event without a browser. Waiting for the fixture close before installing the original mutation watch passed eight parallel-case repetitions (24 cases). A temporary post-setup write failed all three cases. Gremlins killed all seven selected mutants. make check passed with 96.6% aggregate coverage.
+
+### Shared capture headers
+
+- [x] Reproduce undetected global, section and interface edits with matching size and mtime.
+- [x] Verify the headers used by each packet before display or export.
+- [x] Check unit and integration behavior, positive reads, negative edits, chaos recovery, stress, load and mutation coverage.
+
+At 4b1bf5b edits to the PCAP link type, PCAPNG section and interface returned both packets and allowed export. Packet reads now verify the global header or the corresponding section and interface blocks using fingerprints taken before clock normalization. Index-only metadata remains a snapshot. Verification rereads the shared blocks per packet with at most 32 KiB of scratch per block. Large option blocks may increase export time.
+
+Linux unit and terminal integration passed, including valid reads in both byte orders, closed descriptor errors, rejection of edited headers without partial exports and successful recovery after restoration. Offline stress and reverse-read load passed. The interface-loss mutation now targets the header field directly. All eight selected Gremlins mutations were killed. make check passed with 96.6% aggregate coverage.
