@@ -143,7 +143,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Seven synthetic release cases and four shell mutations passed on Linux. Releases without SHA256SUMS are rejected."
+    "notes": "Seven synthetic release cases and four mutations passed ten race-enabled repetitions using shell functions. Releases without SHA256SUMS are rejected."
   },
   {
     "id": "live-history",

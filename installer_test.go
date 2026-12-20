@@ -53,18 +53,31 @@ func TestInstallerChecksum(t *testing.T) {
 				t.Fatal(err)
 			}
 			write("SHA256SUMS", strings.ReplaceAll(tc.manifest, "DIGEST", fmt.Sprintf("%x", sha256.Sum256(data))))
-			write("uname", "#!/bin/sh\ncase $1 in -s) echo Linux;; -m) echo x86_64;; esac\n")
-			write("curl", `#!/bin/sh
-set -eu
-name=${2##*/}
-cp "$INSTALL_DIR/$name" "$4"
-if [ "$name" = SHA256SUMS ] && [ "$INTERRUPTED" = true ]; then exit 18; fi
-`)
-			cmd := exec.Command("sh", "install.sh")
-			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "VERSION=v1.2.3", "INSTALL_DIR=" + dir, fmt.Sprintf("INTERRUPTED=%t", tc.interrupted)}
+			// Execute doubles in the child shell. Concurrent forks can inherit a
+			// fixture's writable descriptor until exec and cause ETXTBSY.
+			const harness = `
+uname() { case "$1" in -s) echo Linux;; -m) echo x86_64;; esac; }
+curl() (
+ name=${2##*/}
+ cp "$INSTALL_DIR/$name" "$4" || exit 1
+ if [ "$name" = SHA256SUMS ] && [ "$INTERRUPTED" = true ]; then exit 18; fi
+)
+. ./install.sh
+`
+			cmd := exec.Command("sh", "-c", harness)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "VERSION=v1.2.3", "INSTALL_DIR=" + dir, fmt.Sprintf("INTERRUPTED=%t", tc.interrupted)}
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.success {
 				t.Errorf("installer exit %v: %s", err, out)
+			}
+			if !tc.success {
+				reason := "expected one matching checksum"
+				if tc.interrupted {
+					reason = "cannot download SHA256SUMS"
+				}
+				if !strings.Contains(string(out), reason) {
+					t.Errorf("missing %q in %s", reason, out)
+				}
 			}
 			want := "original"
 			if tc.success {
