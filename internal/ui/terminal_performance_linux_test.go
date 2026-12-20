@@ -47,7 +47,7 @@ func TestTerminalTargetRate(t *testing.T) {
 }
 
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
-func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, verify func(*testing.T, *store.ArchiveReader, time.Time), offer func(time.Time, *store.Archive) <-chan error) {
+func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, verify func(*testing.T, *store.ArchiveReader, time.Time, time.Duration), offer func(time.Time, *store.Archive) <-chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
@@ -106,7 +106,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	// Run independent disk checks after shutdown, even if a live gate fails.
 	defer checkTerminalArchive(t, writer, opts)
 	if verify != nil {
-		defer verify(t, store.NewArchiveReader(dir), start)
+		defer verify(t, store.NewArchiveReader(dir), start, elapsed)
 	}
 	failure := errors.Join(verificationErr, result.err)
 	if result.model.pipeline == nil {

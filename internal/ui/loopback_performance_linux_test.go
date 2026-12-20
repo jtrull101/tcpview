@@ -152,8 +152,8 @@ func (pattern udpPattern) runLoopback(t *testing.T, overlay viewState, opts stor
 }
 
 // checkLoopbackArchive validates the retained suffix independently of full-stream acknowledgment.
-func (pattern udpPattern) checkLoopbackArchive(t *testing.T, reader *store.ArchiveReader, started time.Time) {
-	count, err := pattern.verifyRetainedUDP(reader, started, started.Add(captureDuration), uint64(workloadFrames))
+func (pattern udpPattern) checkLoopbackArchive(t *testing.T, reader *store.ArchiveReader, started time.Time, elapsed time.Duration) {
+	count, err := pattern.verifyRetainedUDP(reader, started, retainedEnd(started, captureDuration, elapsed), uint64(workloadFrames))
 	if err != nil || count <= ringCapacity || count >= workloadFrames {
 		t.Fatalf("retained %d datagrams: %v", count, err)
 	}

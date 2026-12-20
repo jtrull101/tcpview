@@ -733,3 +733,26 @@ At bb099c5 on rotational sda4, the Go overlay changed only ArchiveQueueCapacity 
 | History | 50,000 | 104,782 | 0 | 16.15 | Passed |
 
 All four overlay trials passed, as did both default repeats. Both initial default failures were full queue rejections with zero payload limit rejections. These samples cannot isolate the contribution of extra capacity from varying shared disk contention. Measure peak outstanding records and queue age under contention before changing the default. A backlog exceeding one history stride risks unavailable reads. This experiment does not qualify JSONL, numbered payloads or physical NIC capture.
+
+### Time in the archive queue
+
+- [x] Measure peak pending frames, payload capacity and elapsed time from acceptance through batch completion with a diagnostic fourfold queue overlay. Run both sustained suites unchanged against the workspace HDD and check historical availability.
+
+- [x] Reproduce the retained suffix verifier cutting off late frames on an overrun. Check through actual terminal completion while preserving the full planned window and independent deadline failure. Test valid, missing and damaged late frames against a real archive.
+
+At 799687f a temporary Go overlay kept the previous 200,000 slots and 256 MiB pending payload budget. It timestamped each admitted eviction with the monotonic clock and measured the oldest slot at batch completion under the pipeline mutex. The maxima include in-flight writes. Instrumentation adds overhead. The private Linux loopback suites ran on rotational sda4 with six million 1 KiB payloads per row in the order below. The final sampled kernel and device counters were zero. Acknowledgment rates include shutdown.
+
+| Payload and workload | Peak frames | Peak payload bytes | Max age ms | Acknowledged/s | Drops | Worst UI p95 ms | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Entropy history | 632 | 673712 | 3.47 | 104726 | 0 | 15.83 | Passed |
+| Entropy JSONL | 5345 | 5697770 | 88.54 | 99173 | 0 | 17.70 | Deadline and suffix failed |
+| Entropy binary | 45973 | 49007218 | 438.05 | 104850 | 0 | 16.63 | Passed |
+| Numbered history | 111181 | 118518946 | 1058.26 | 104897 | 0 | 16.68 | Query 68 missed |
+| Numbered JSONL | 200128 | 213336448 | 11257.03 | 57857 | 2531554 | 16.57 | Full queue and retained gap |
+| Numbered binary | 200128 | 213336448 | 6295.34 | 60113 | 2243219 | 15.96 | Full queue |
+
+Both successful trials fit the existing queue. Numbered history reopened the full retained suffix but missed a disk sample during capture. The history test reads the archive directly, whereas interactive rewind also reads pending records. Preserve the disk gate. Contention varied across runs and the comparison cannot attribute stalls to the payload pattern. Extra buffering alone failed qualification. Keep the production limits unchanged.
+
+The entropy JSONL input ran for 60.424 seconds. The verifier stopped reading at 60 seconds. The original temporary files are gone so the specific tail cannot be rechecked. A real archive fixture reproduced the same missing-tail error for intact and corrupted final packets one nanosecond after the planned cutoff. Readback now spans the longer of the planned window and actual elapsed time. The independent deadline remains unchanged. The normal binary inspection run at 95,096/s failed its ten-second gate after 10.516 seconds with no loss and successfully reopened sequences 136760 through 999999.
+
+Retained unit, real archive integration, valid, corrupt, missing and fault recovery tests passed under the race detector. Live HDD stress and load qualification remains failed. make check passed with 96.6% aggregate coverage. make mutation passed its metadata checks and selected no Gremlins mutants for test-only changes. Three additional Go overlays using planned duration alone, elapsed duration alone and the shorter duration all failed the expected boundary assertions.

@@ -41,6 +41,11 @@ func (pattern udpPattern) fill(payload *[frameBytes]byte, sequence uint64) {
 	binary.BigEndian.PutUint64(payload[bodyBytes:], sequence)
 }
 
+// retainedEnd determines the inclusive end of the archive verification window.
+func retainedEnd(start time.Time, planned, elapsed time.Duration) time.Time {
+	return start.Add(max(planned, elapsed))
+}
+
 // verifyRetainedUDP checks a contiguous suffix of the fixture in small inclusive time windows.
 func (pattern udpPattern) verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total uint64) (int, error) {
 	read := reader.Snapshot()
@@ -234,5 +239,76 @@ func TestUDPPatterns(t *testing.T) {
 	numberedUDP.fill(&second, 0)
 	if second != [frameBytes]byte{} || second == first {
 		t.Fatal("zero fixture contaminated or random body missing")
+	}
+}
+
+// TestRetainedUDPOverrun distinguishes a delayed final frame from a missing or damaged one.
+func TestRetainedUDPOverrun(t *testing.T) {
+	t.Parallel()
+	const planned = retainedWindow
+	const elapsed = planned + time.Nanosecond
+	for _, tc := range []struct {
+		name             string
+		missing, corrupt bool
+		want             string
+	}{
+		{"late intact", false, false, ""},
+		{"late corrupt", false, true, "unexpected retained payload"},
+		{"missing", true, false, "ends before"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: store.NewArchiveSession()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Unix(42, 0)
+			for id, at := range []time.Duration{planned, elapsed} {
+				if id == 1 && tc.missing {
+					break
+				}
+				var raw [frameBytes]byte
+				entropyUDP.fill(&raw, uint64(id))
+				if id == 1 && tc.corrupt {
+					raw[0]++
+				}
+				if err := writer.Write(store.Packet{Time: start.Add(at), Proto: store.ProtoUDP, Raw: raw[:]}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			count, err := entropyUDP.verifyRetainedUDP(store.NewArchiveReader(dir), start, retainedEnd(start, planned, elapsed), 2)
+			if tc.want == "" {
+				if err != nil || count != 2 {
+					t.Fatalf("read %d: %v", count, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %s, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// TestRetainedEnd preserves the planned inspection window even when capture finishes early.
+func TestRetainedEnd(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(42, 0)
+	for _, tc := range []struct {
+		name          string
+		elapsed, want time.Duration
+	}{
+		{"early", retainedWindow - time.Nanosecond, retainedWindow},
+		{"exact", retainedWindow, retainedWindow},
+		{"late", retainedWindow + time.Nanosecond, retainedWindow + time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := retainedEnd(start, retainedWindow, tc.elapsed).Sub(start); got != tc.want {
+				t.Fatalf("window %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
