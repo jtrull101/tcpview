@@ -449,6 +449,7 @@
       "make performance-terminal",
       "make performance-retention",
       "make performance-retention-entropy",
+      "make performance-retention-mixed",
       "make test-detail",
       "make benchmark",
       "make benchmark-encoder",
@@ -467,7 +468,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. A reusable 256 KiB buffer passed both live HDD history and binary inspection trials. JSONL, a portable TCP repeat and a mixed-directory stress run lost records at the queue."
+    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. Linux directory notifications passed mixed-directory stress and five of six live HDD trials. High-entropy JSONL dropped 31,494 records."
   },
   {
     "id": "windows-archive-scan",

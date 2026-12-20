@@ -873,3 +873,34 @@ On tmpfs the mixed benchmark measured 703.00 µs and 145 allocations per scan wi
 - [x] Expose a workspace-backed retention benchmark next to the default temporary directory control and verify both.
 
 Both benchmark targets passed candidate checks. The portable mixed scan measured 1.318 ms with make benchmark-retention on tmpfs and 2.349 ms with make benchmark-retention-workspace on ext4. make check passed at 96.7% coverage. No production code changed.
+
+### Event-invalidated Linux retention listings
+
+- [x] Prototype per-writer reuse of sorted names on local ext4 between directory events. Verify current directory identity and fresh metadata on each scan. Fall back on watch errors and discard the list on any event, including overflow.
+- [x] Compare the mixed HDD workload and ordinary retention. Exercise competing writers, external growth, create, rename, replacement, removal and close before considering production use.
+
+- [x] Verify stable batches do not enumerate the directory anew using Linux directory access events. Require identity checks, fresh file sizes, exact eviction order, notification loss recovery, read failures, clean shutdown, unsupported filesystem fallback, stress, race, load and mutation checks before shipping.
+
+- [x] Retain the temporary mixed-directory workload as an explicit workspace performance target, including a check that unrelated PCAPNG outputs survive archive rotation.
+- [x] Document notification scope, resource limits, fallback behavior and reproducible measurements in the performance guide and decision record.
+
+At 93b2ce5 an independent Linux IN_ACCESS observer detected a new directory enumeration even for an unchanged batch. An ext4-only temporary overlay passed the workspace mixed-directory workload at 104,972/s. The implementation uses a nonblocking inotify descriptor per active Linux writer on the ext filesystem family and tmpfs. The writer checks current directory identity and opens the directory every time. A notification of any kind, including queue overflow, invalidates the list. The watch attaches to the descriptor before enumeration. Every batch rechecks file metadata. The existing full enumeration path handles unsupported platforms and filesystems. No queue, batch, file cap, retention ordering or acknowledgment changes.
+
+The same 4,096-file stress fixture passed twice with the new implementation, acknowledging 104,991 and 103,076 records/s. The permanent make performance-retention-mixed target verified all neighboring files were still present as empty regular files, checked the retained suffix and passed at 104,977/s and 4.34 ms model p95. Ordinary workspace make performance-retention-entropy passed at 104,994/s with six million frames. These workloads use a 32 MiB rotating archive.
+
+Linux race tests passed stable listing reuse, real competing writers, creation, growth, rename, removal, directory replacement, fresh metadata, readback, a 256-event burst, watch removal, injected descriptor failure, recovery and procfs fallback. Store tests cross-compiled for Windows amd64 and macOS arm64. Gremlins killed all 12 selected mutations. These checks do not establish native non-Linux behavior.
+
+The production queue and unmodified six-million-frame live loopback workloads on the shared ext4 HDD yielded the following results. All sampled final kernel and device counters were zero. No failed writes or pending records remained.
+
+| Workload | Acknowledged/s including shutdown | Dropped | Worst terminal p95 ms |
+|---|---:|---:|---:|
+| Numbered history | 104726 | 0 | 16.37 |
+| Numbered JSONL | 104870 | 0 | 17.49 |
+| Numbered binary | 104885 | 0 | 16.19 |
+| Entropy history | 104719 | 0 | 16.28 |
+| Entropy JSONL | 104284 | 31494 | 16.06 |
+| Entropy binary | 104833 | 0 | 15.89 |
+
+Only entropy JSONL failed in these runs. All rejections were full slots despite a contiguous retained suffix. Variable shared HDD contention prevents attributing the live rates to one change. Lossless load qualification remains incomplete.
+
+Final make check passed at 96.6% aggregate coverage and the tagged UI linter passed. Strict documentation built with the existing Material for MkDocs lifecycle notice.

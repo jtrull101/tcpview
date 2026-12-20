@@ -185,6 +185,10 @@ performance-retention: ## Reopen and verify retained TCP frames under sustained 
 	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRetentionTargetRate$$'
 	go test -tags=performance -count=1 -v ./internal/ui -run '^(TestTCPFrameSource|TestEntropyRetentionTargetRate)$$'
 
+.PHONY: performance-retention-mixed
+performance-retention-mixed: ## Verify TCP retention beside 4096 unrelated files on workspace storage
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestMixedRetentionTargetRate$$'
+
 .PHONY: performance-retention-entropy
 performance-retention-entropy: ## Verify six million distinct TCP frames using workspace storage
 	go test -exec '$(WORKSPACE_EXEC)' -tags=performance,sustained -count=1 -v ./internal/ui -run '^TestEntropyRetentionTargetRate$$'

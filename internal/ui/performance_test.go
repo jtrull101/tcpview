@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -172,29 +174,52 @@ func tcpFrames(t *testing.T, entropy bool) tcpFrameSource {
 // TestTargetRate schedules input independently of storage, with a separate UI event every render interval.
 func TestTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, false, store.ArchiveOptions{})
+	measureTargetRate(t, t.TempDir(), false, store.ArchiveOptions{})
 }
 
 // TestBinaryTargetRate applies the unchanged throughput and UI budgets to binary archives.
 func TestBinaryTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, false, store.ArchiveOptions{Binary: true})
+	measureTargetRate(t, t.TempDir(), false, store.ArchiveOptions{Binary: true})
 }
 
 // TestRetentionTargetRate requires a gapless retained suffix after sustained rotation.
 func TestRetentionTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, false, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
+	measureTargetRate(t, t.TempDir(), false, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
 }
 
 // TestEntropyRetentionTargetRate detects stale payloads even when every timestamp survives.
 func TestEntropyRetentionTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, true, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
+	measureTargetRate(t, t.TempDir(), true, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
+}
+
+// TestMixedRetentionTargetRate preserves neighboring exports during high-entropy rotation.
+func TestMixedRetentionTargetRate(t *testing.T) {
+	t.Parallel()
+	const exports = 4096
+	dir := t.TempDir()
+	paths := make([]string, exports)
+	for i := range paths {
+		paths[i] = filepath.Join(dir, fmt.Sprintf("tcpview-%06d.pcapng", i))
+		if err := os.WriteFile(paths[i], nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, path := range paths {
+			info, err := os.Lstat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+				t.Fatalf("unrelated file changed %s: %v", path, err)
+			}
+		}
+	})
+	measureTargetRate(t, dir, true, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
 }
 
 // measureTargetRate includes decoding, archive drain and scheduled UI events.
-func measureTargetRate(t *testing.T, entropy bool, opts store.ArchiveOptions) {
+func measureTargetRate(t *testing.T, dir string, entropy bool, opts store.ArchiveOptions) {
 	t.Helper()
 	const count = workloadFrames
 	const duration = captureDuration
@@ -203,7 +228,6 @@ func measureTargetRate(t *testing.T, entropy bool, opts store.ArchiveOptions) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
 	session := store.NewArchiveSession()
 	opts.Dir, opts.Session = dir, session
 	writer, err := store.NewArchive(opts)

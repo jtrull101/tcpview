@@ -44,7 +44,7 @@ A repeat at `50fc385` on the shared HDD recorded all six million frames in histo
 
 ## Cross-platform retention
 
-`make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. It verifies that the retained sequence has no gaps. The [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.
+`make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. The fixed and high-entropy trials check timestamps and compare every reopened frame with its expected bytes. The earlier fixed-payload [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.
 
 | Runner | Frames/s including drain | Model p95 |
 | --- | ---: | ---: |
@@ -54,11 +54,16 @@ A repeat at `50fc385` on the shared HDD recorded all six million frames in histo
 
 These short runs used temporary storage. Latency ends when the model finishes rendering. Use the Linux terminal tests to include terminal I/O and live loopback capture.
 
+For mixed directories, compare the [Linux listing strategy](adr/0002-linux-archive-listings.md) with full scan costs. The workspace tests write temporary files under the checkout. Verify the checkout is on the intended disk. A small rotating archive can expire files before writeback, so also run the live sustained tests.
+
 ## Isolate a failure
 
 | Command | What it checks |
 | --- | --- |
 | `make performance-retention` | TCP model response and recovery of all retained frames after rotation |
+| `make performance-retention-entropy` | Six million distinct TCP frames through a 32 MiB rotating archive on workspace storage |
+| `make performance-retention-mixed` | One million distinct TCP frames beside 4,096 unrelated files on workspace storage |
+| `make benchmark-retention-workspace` | Full directory scan costs on workspace storage, including unrelated files |
 | `make performance-detail` | Live UDP capture with default JSONL storage, Enter through first hex row and back to the live table |
 | `make performance-terminal` | Synthetic Ethernet TCP decoding, binary archive and terminal response |
 | `make performance-rate` | Synthetic TCP workload with JSONL and model rendering |

@@ -12,6 +12,7 @@ nav:
   - Performance checks: performance.md
   - Decisions:
       - Binary rewind segments: adr/0001-opt-in-binary-archive.md
+      - Linux archive listings: adr/0002-linux-archive-listings.md
 validation:
   nav:
     omitted_files: warn

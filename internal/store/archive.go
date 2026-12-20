@@ -96,6 +96,7 @@ const (
 // needing to track link-type per packet (a real concern once a user
 // switches interfaces, or uses the "any" pseudo-device, mid-session).
 type Archive struct {
+	listing        directoryListing
 	retired        retirement
 	closeEvicted   func(*os.File) error
 	mu             sync.Mutex
@@ -364,7 +365,11 @@ type archiveFileInfo struct {
 }
 
 func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
-	files, err := listArchiveFiles(a.opts.Dir)
+	names := archiveNames
+	if a.cur != nil {
+		names = a.listing.names
+	}
+	files, err := listWithNames(a.opts.Dir, names)
 	// Windows directory metadata can lag writes until the file handle closes.
 	for i, f := range files {
 		if f.path == a.curPath {
@@ -376,6 +381,11 @@ func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
 
 // listArchiveFiles accepts absent history but rejects a file in place of a directory.
 func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
+	return listWithNames(dir, archiveNames)
+}
+
+// listWithNames refreshes candidate metadata even when a writer can reuse directory names.
+func listWithNames(dir string, names func(string) ([]string, error)) ([]archiveFileInfo, error) {
 	// Windows can report an empty enumeration when asked to list a regular file.
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -388,7 +398,7 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 	if !info.IsDir() {
 		return nil, &os.PathError{Op: "list archive directory", Path: dir, Err: os.ErrInvalid}
 	}
-	entries, err := archiveNames(dir)
+	entries, err := names(dir)
 	if err != nil {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
@@ -461,7 +471,7 @@ func (a *Archive) Close() (err error) {
 	defer a.mu.Unlock()
 	defer func() {
 		a.retired.collect(a.retired.count)
-		err = errors.Join(err, a.retired.report())
+		err = errors.Join(err, a.retired.report(), a.listing.close())
 	}()
 	if a.cur == nil {
 		return nil
