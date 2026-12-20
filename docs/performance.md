@@ -34,6 +34,8 @@ Run `make performance-shared-hdd` separately on a Linux HDD with at least 2 GiB 
 
 Run `make performance-soak-hdd` for 30 million high-entropy frames in a single capture with a five-minute deadline. Allow 8 GiB free on the workspace drive. The competing file grows to 6.25 GiB over 400 syncs. This workload can cause significant I/O contention. The test limits the wait for worker results to the capture deadline. A filesystem call already in progress can still take longer to return.
 
+During live recording press `?` to inspect archive losses. The queue drop total includes both full-queue and payload-limit rejections. Failed writes count separately. These counters remain visible after the queue drains. Check the live screen for kernel and interface drops.
+
 Use the archive peaks to distinguish a quiet queue from a near miss after shutdown. The frame peak includes up to 50,000 waiting frames plus 128 in the current write. The payload peak counts the backing buffer capacities of accepted frames against the 64 MiB limit. These peaks can occur at different times. Rejected frames contribute to drop counters only. A zero final pending count means the writer drained.
 
 A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.

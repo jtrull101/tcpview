@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // TestSourceIngestion verifies a single command drains queued packets without per-frame UI work.
@@ -318,6 +320,9 @@ func TestArchiveHelp(t *testing.T) {
 	if !strings.Contains(m.View(), "Archive pending 17 frames | peaks 50128 frames, 67108864 payload bytes") {
 		t.Error("missing archive pressure at capacity")
 	}
+	if !strings.Contains(m.View(), "queue full 0, payload limit 0") {
+		t.Fatal("missing zero loss counts")
+	}
 	m.archive = nil
 	if m.View() != helpText {
 		t.Error("archive pressure visible without an archive")
@@ -453,5 +458,68 @@ func TestRewindRefreshLoad(t *testing.T) {
 	t.Logf("rewind tick, down and view p95 %v", durations[rank])
 	if durations[rank] >= renderInterval {
 		t.Fatal("rewind navigation exceeded the render budget")
+	}
+}
+
+// TestArchiveHelpStall keeps loss causes visible through a blocked batch and recovery.
+func TestArchiveHelpStall(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		queued, overflow int
+		payload          int
+		want             string
+	}{
+		{"queue overflow", capture.ArchiveQueueCapacity, 3, 1024, "queue full 3, payload limit 0"},
+		{"payload overflow", 0, 2, 64 << 20, "queue full 0, payload limit 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			m.state = viewHelp
+			m.ring = store.NewRing(1, 0)
+			synctest.Test(t, func(t *testing.T) {
+				input := make(chan store.Packet)
+				release := make(chan struct{})
+				entered := make(chan struct{})
+				first := true
+				m.pipeline = capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
+					if first {
+						first = false
+						close(entered)
+						<-release
+						return uint64(len(batch)), errors.New("private storage detail")
+					}
+					return 0, nil
+				})
+				go m.pipeline.Run(input)
+				frame := samplePacket(1)
+				frame.Raw = make([]byte, tc.payload)
+				check := func(t *testing.T, pending int, failed uint64) {
+					m, _ = update(t, m, tickMsg(time.Now()))
+					view := m.View()
+					want := fmt.Sprintf("%s), writes failed %d", tc.want, failed)
+					if m.progress.Pending != pending || m.progress.Dropped != uint64(tc.overflow) || !strings.Contains(view, want) || strings.Contains(view, "private storage detail") {
+						t.Fatalf("expected %q at pending %d, progress %+v, help %s", want, pending, m.progress, view)
+					}
+				}
+				scenario := chaos.Builder{
+					Name: tc.name,
+					Faults: []chaos.Fault{{Inject: func() {
+						input <- frame
+						input <- frame
+						<-entered
+						for range tc.queued + tc.overflow {
+							input <- frame
+						}
+						close(input)
+						synctest.Wait()
+					}, Remediate: func() { close(release); synctest.Wait() }}},
+					During: []func(*testing.T){func(t *testing.T) { check(t, tc.queued+1, 0) }},
+					After:  []func(*testing.T){func(t *testing.T) { check(t, 0, 1) }},
+				}
+				scenario.Build()(t)
+			})
+		})
 	}
 }

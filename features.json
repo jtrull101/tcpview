@@ -447,6 +447,7 @@
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/store -run TestRetirement",
+      "go test -race ./internal/ui -run TestArchiveHelp",
       "make performance-terminal",
       "make performance-retention",
       "make performance-retention-entropy",
@@ -477,7 +478,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At 2cb6550 two of four experimental 250,000-slot HDD soaks passed. One missed history despite full acknowledgments and one dropped 1,079,256 frames. The default queue remains unchanged. Concurrent deadline reporting is covered. Lossless endurance remains open. Three-million-frame offline selection reached 36.61 ms p95 through View. Preallocation, inode reuse and early writeback failed shared HDD trials."
+    "notes": "At 2cb6550 two of four experimental 250,000-slot HDD soaks passed. One missed history despite full acknowledgments and one dropped 1,079,256 frames. The default queue remains unchanged. Concurrent deadline reporting is covered. Lossless endurance remains open. Three-million-frame offline selection reached 36.61 ms p95 through View. Preallocation, inode reuse and early writeback failed shared HDD trials. Help now distinguishes archive losses. A separate 30-million-record HDD control accumulated 12.14 s of lag without capture or rotation."
   },
   {
     "id": "windows-archive-scan",

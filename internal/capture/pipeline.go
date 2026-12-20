@@ -145,13 +145,18 @@ func (p *Pipeline) Progress() Progress {
 	return p.progress
 }
 
+// LossCounts separates capacity rejections from failed writes without exposing storage errors.
+func (s Progress) LossCounts() string {
+	return fmt.Sprintf("archive queue dropped %d (queue full %d, payload limit %d), writes failed %d",
+		s.Dropped, s.Dropped-s.payloadDrops, s.payloadDrops, s.Failed)
+}
+
 // Loss reports missing archive frames after a drain, preserving the latest storage error.
 func (s Progress) Loss() error {
 	if s.Dropped == 0 && s.Failed == 0 {
 		return nil
 	}
-	return fmt.Errorf("archive queue dropped %d (queue full %d, payload limit %d), writes failed %d: %v",
-		s.Dropped, s.Dropped-s.payloadDrops, s.payloadDrops, s.Failed, s.LastError)
+	return fmt.Errorf("%s: %v", s.LossCounts(), s.LastError)
 }
 
 // Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.
