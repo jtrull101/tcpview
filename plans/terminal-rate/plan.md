@@ -1009,3 +1009,19 @@ The real file integration and positive, stress and load gates passed. Race-enabl
 The writer reuses 33 entries under its mutex for a default rotation window. Matching names reuse the joined path. Every candidate is inspected again and snapshots own their metadata. Larger scans allocate independently. Retiring earlier would discard visible history before the cap was reached, so eviction timing is unchanged.
 
 At 448b444 make benchmark-retention-workspace measured 116,819 ns, 20,434 bytes and 108 allocations per 32-file writer scan. With reuse it measured 94,052 ns, 12,274 bytes and 75 allocations. The 1,024-file case kept 3,084 allocations. Linux unit and real-file tests passed for exact capacity, overflow, resized files, independent snapshots, scan faults and recovery. Mutation killed 6/6 changes. make check passed at 96.6%. A shared HDD stress run acknowledged six million records at 104,806/s with no loss, 9,333 peak pending and worst p95 16.59 ms. Intermittent stalls during close remain unproven under heavier contention.
+
+### Full HDD gate after writer scan reuse
+
+- [x] Run both sustained suites sequentially at af7c6b3 on the rotational workspace filesystem with release defaults and no instrumentation.
+- [ ] Resolve full-queue losses in history and JSONL before claiming lossless capture.
+
+Each run received six million ordered inputs with zero sampled kernel and device drops. Numbered and high-entropy runs shared a host with varying competing I/O, so payload content alone cannot explain the different results. Only four of six trials passed. Both failures filled the queue with 53,436,448 payload bytes. Neither reported a failed write. History query 14 missed its sample. Both failed trials also had sequence gaps on retained readback.
+
+| Trial | Acknowledged/s | Peak pending | Queue drops | Worst UI p95 (ms, rounded up) |
+| --- | ---: | ---: | ---: | ---: |
+| History | 104,825 | 2,329 | 0 | 16.83 |
+| Detail | 104,853 | 3,330 | 0 | 16.03 |
+| BinaryDetail | 104,861 | 12,839 | 0 | 16.72 |
+| EntropyHistory | 93,580 | 50,128 | 597,997 | 17.41 |
+| EntropyDetail | 57,878 | 50,128 | 2,610,576 | 16.26 |
+| EntropyBinaryDetail | 104,592 | 41,117 | 0 | 16.18 |

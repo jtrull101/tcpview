@@ -46,6 +46,17 @@ The ext4 HDD trials recorded at `67845d6` failed all three workloads. The worst 
 
 A repeat at `50fc385` on the shared HDD recorded all six million frames in history and JSONL inspection at 104,614 and 104,689 records/s. Binary inspection acknowledged 84,622 records/s and dropped 1,121,959 records. Worst p95 across the three trials was 23.22 ms. Larger binary segments passed once and lost records on repeat. Check the results on the intended storage under representative contention before relying on lossless capture.
 
+On the same shared HDD at `af7c6b3`, all three numbered trials passed. Two high-entropy trials filled the queue and had gaps in the retained data. Each trial received six million frames. The drive also served other applications, so the results do not isolate the effect of payload content.
+
+| Trial | Acknowledged/s | Peak pending | Queue drops | Worst UI p95 (ms, rounded up) |
+| --- | ---: | ---: | ---: | ---: |
+| Numbered, binary history | 104,825 | 2,329 | 0 | 16.83 |
+| Numbered, JSONL detail | 104,853 | 3,330 | 0 | 16.03 |
+| Numbered, binary detail | 104,861 | 12,839 | 0 | 16.72 |
+| High entropy, binary history | 93,580 | 50,128 | 597,997 | 17.41 |
+| High entropy, JSONL detail | 57,878 | 50,128 | 2,610,576 | 16.26 |
+| High entropy, binary detail | 104,592 | 41,117 | 0 | 16.18 |
+
 ## Cross-platform retention
 
 `make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. The fixed and high-entropy trials check timestamps and compare every reopened frame with its expected bytes. The earlier fixed-payload [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.
