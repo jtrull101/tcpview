@@ -134,6 +134,10 @@ test-pipeline: ## Exercise archive backpressure, rewind ordering and memory boun
 benchmark-retention: ## Measure sorted archive enumeration under ordinary and large retention sets
 	go test -count=1 ./internal/store -run "^TestRetentionDirectory$$" -bench "^BenchmarkRetentionDirectory$$" -benchmem
 
+.PHONY: benchmark-archive-blocks
+benchmark-archive-blocks: ## Compare plain and compressed archive blocks with numbered and high-entropy payloads
+	go test -count=1 ./internal/store -run "^TestArchiveEncoderBlockInputs$$" -bench "^BenchmarkArchiveBlocks$$" -benchmem
+
 .PHONY: benchmark-encoder
 benchmark-encoder: ## Measure per-record encoding time and allocations without file I/O
 	go test -count=1 ./internal/store -run "^TestArchiveEncoder$$" -bench "^BenchmarkArchiveEncoder$$" -benchmem

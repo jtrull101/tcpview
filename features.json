@@ -449,6 +449,7 @@
       "make test-detail",
       "make benchmark",
       "make benchmark-encoder",
+      "make benchmark-archive-blocks",
       "make benchmark-retention",
       "internal/store/rotation_test.go",
       "make test-pipeline",

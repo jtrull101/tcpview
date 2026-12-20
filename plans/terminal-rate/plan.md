@@ -553,3 +553,23 @@ The second overlay sampled /proc/self/io and /sys/block/sda/stat at pipeline ent
 | Binary | 4.961 | 1.196 | 24.1% | 4.192 | 55.980 | 36.549 s | 1,955,491 | 69,118 | 16.09 ms |
 
 All three sustained trials failed. The low cancellation fraction for JSONL and long pressure periods in both detail modes justify measuring sustained encoded byte volume independently of close delays. History needs a separate check of eviction cost under contention. Both diagnostic overlays were temporary. Strict docs and make check passed on the normal build (96.6% aggregate). Material for MkDocs reported its May 2027 end of life.
+
+### Encoding cost and payload entropy
+
+- [x] Measure both real archive encoders with 1 KiB numbered zero-filled and deterministic high-entropy payloads plus 42 header bytes. Compare plain output to independent 128-record DEFLATE blocks and verify decompression byte for byte.
+- [x] Separate codec throughput from disk and capture measurements. Keep the file formats and the live acceptance workloads unchanged.
+
+- [x] Keep the original encoder microbenchmark and add a reproducible block comparison. Verify both formats and payload distributions, equal sizes, distinct sequences, decompression, bounded 128-record blocks and sustained encoding. Test-only benchmark code has no external service, time-dependent behavior or production mutation target.
+
+At e8675c5 the temporary prototype passed byte comparisons. The reproducible make benchmark-archive-blocks fixture uses fixed endpoints, 42 placeholder header bytes, changing timestamps and the same 1,024-byte UDP payload shape as the live sender. Its random variant replaces the first 1,016 payload bytes with deterministic pseudorandom data. Each rate includes encoding, excludes disk operations and uses one writer. Values below are bytes per frame and frames/s on the workspace Ryzen 7 3800X.
+
+| Format | Payload | Plain | Fast DEFLATE | Huffman only |
+|---|---|---:|---:|---:|
+| JSONL | Numbered | 1,644 / 509,423 | 22.57 / 381,950 | 345 / 157,961 |
+| JSONL | Random | 1,644 / 518,100 | 1,039 / 119,371 | 1,250 / 226,927 |
+| Binary | Numbered | 1,156 / 4,305,190 | 25.55 / 955,086 | 203.7 / 240,041 |
+| Binary | Random | 1,156 / 4,493,406 | 1,047 / 181,219 | 1,139 / 310,579 |
+
+Unit fixture and positive encoder comparisons passed. Two temporary mutations removed entropy and damaged a decoded block. Both failed as expected. The 128-frame block and repeated encoding tests passed. Service chaos and external integration are inapplicable to this isolated in-memory measurement. No production changes. Strict docs and make check passed at 96.6% aggregate coverage. Material for MkDocs announced its May 2027 end of life.
+
+Fast DEFLATE still requires about 104 MB/s at target for either random fixture. A compressed run with the numbered payload alone would underestimate write demand by over 40 times. Keep production encodings unchanged. Future storage prototypes should verify high-entropy readback alongside the original workloads.

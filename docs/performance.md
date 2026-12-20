@@ -65,3 +65,9 @@ These short runs used temporary storage. Latency ends when the model finishes re
 | `make test-ssh-live` | SSH half-close, silent replies and isolated link loss |
 
 The Linux SSH test also requires OpenSSH client and server tools, tcpdump and `nsenter`. It uses ephemeral keys and synthetic traffic. The link-loss case connects two private network namespaces with a virtual Ethernet pair. It takes one end down and restores it after the client reports a timeout.
+
+## Archive encoding and payload entropy
+
+Run `make benchmark-archive-blocks` to compare JSONL and binary encoding with independent 128-record blocks. Each synthetic frame has 42 placeholder header bytes and a 1 KiB payload ending in an eight-byte sequence. The remaining payload bytes are either zeros or deterministic pseudorandom data. The test resets the DEFLATE dictionary between blocks and verifies the final compressed block against the original encoded bytes.
+
+Use bytes/frame to estimate the output rate for each distribution. For example, 1,156 bytes/frame at 100,000 frames/s requires 115.6 MB/s before filesystem overhead. The frames/s column measures encoding and optional compression in memory. Compression is an experiment only. The live HDD gate still exercises the original archive formats.
