@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // retentionDirectory creates interleaved formats in reverse order to exercise chronological enumeration.
@@ -104,5 +105,93 @@ func BenchmarkRetentionMixed(b *testing.B) {
 		if err != nil || len(files) != count {
 			b.Fatalf("got %d files: %v", len(files), err)
 		}
+	}
+}
+
+// BenchmarkRetentionWriter measures the scan on each batch after the first write.
+func BenchmarkRetentionWriter(b *testing.B) {
+	for _, count := range []int{32, 1024} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			dir := retentionDirectory(b, count-1)
+			writer, err := NewArchive(ArchiveOptions{Dir: dir})
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer writer.Close()
+			if err := writer.Write(archivePacket(time.Unix(1, 0), "active")); err != nil {
+				b.Fatal(err)
+			}
+			writer.mu.Lock()
+			defer writer.mu.Unlock()
+			for b.Loop() {
+				if err := writer.enforceTotalCapLocked(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// TestRetentionStorage bounds reuse to the writer's storage and refreshes sizes even on a path hit.
+func TestRetentionStorage(t *testing.T) {
+	t.Parallel()
+	const slots = 2
+	for _, tc := range []struct {
+		name  string
+		count int
+		reuse bool
+	}{
+		{"spare", slots - 1, true}, {"exact", slots, true}, {"overflow", slots + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := retentionDirectory(t, tc.count)
+			names, err := archiveNames(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var scratch [slots]archiveFileInfo
+			for i := range scratch {
+				scratch[i] = archiveFileInfo{name: "stale", path: filepath.Join(dir, "stale")}
+			}
+			for _, size := range []int64{7, 100, 0} {
+				path := filepath.Join(dir, names[0])
+				if err := os.Truncate(path, size); err != nil {
+					t.Fatal(err)
+				}
+				files, err := inspectArchiveEntries(dir, names, scratch[:])
+				if err != nil || len(files) != tc.count {
+					t.Fatalf("got %d entries: %v", len(files), err)
+				}
+				if (&files[0] == &scratch[0]) != tc.reuse || files[0].path != path || files[0].size != size || files[0].info.Size() != size {
+					t.Fatalf("unexpected retention entry %+v", files[0])
+				}
+			}
+		})
+	}
+}
+
+// TestRetentionSnapshotStorage keeps a committed reader's metadata stable across later batches.
+func TestRetentionSnapshotStorage(t *testing.T) {
+	t.Parallel()
+	writer, err := NewArchive(ArchiveOptions{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	packet := archivePacket(time.Unix(1, 0), "first")
+	if err := writer.Write(packet); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := writer.HistoricalReader().listCommitted()
+	if err != nil || len(snapshot) != 1 {
+		t.Fatalf("snapshot: %v, %d files", err, len(snapshot))
+	}
+	before := snapshot[0].size
+	if err := writer.Write(packet); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot[0].size != before || writer.retention[0].size <= before {
+		t.Fatalf("before %d, snapshot %d, current %d", before, snapshot[0].size, writer.retention[0].size)
 	}
 }

@@ -230,7 +230,7 @@ func TestRotationWorkingDirectory(t *testing.T) {
 	}
 	const logicalSize = 4096
 	writer.curBytes = logicalSize
-	files, err := writer.listFilesLocked()
+	files, err := writer.listFilesLocked(nil)
 	if err != nil || len(files) != 1 {
 		t.Fatalf("expected one segment: %v", err)
 	}

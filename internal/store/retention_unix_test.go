@@ -79,12 +79,12 @@ func TestRetentionMetadataRace(t *testing.T) {
 					rename(moved, dir)
 				},
 			}}, During: []func(*testing.T){func(t *testing.T) {
-				files, err := inspectArchiveEntries(dir, entries)
+				files, err := inspectArchiveEntries(dir, entries, nil)
 				if !errors.Is(err, tc.want) || len(files) != 0 {
 					t.Fatalf("metadata error %v want %v, files %d", err, tc.want, len(files))
 				}
 			}}, After: []func(*testing.T){func(t *testing.T) {
-				files, err := inspectArchiveEntries(dir, entries)
+				files, err := inspectArchiveEntries(dir, entries, nil)
 				if err != nil || len(files) != len(entries) {
 					t.Fatalf("restored %d files: %v", len(files), err)
 				}

@@ -1000,3 +1000,12 @@ In the first probe 191,126 drops fell in intervals containing a close capacity w
 Two Linux runs of make performance-shared-hdd passed with 104,838 and 104,757 acknowledgments/s, all 12 million records, peak pending counts of 1,135 and 780 and worst UI p95 below 17 ms. Earlier instrumented losses remain unresolved. The test changes no production behavior. Unlike the temporary probe it joins the competing worker inside the deadline.
 
 The real file integration and positive, stress and load gates passed. Race-enabled negative and chaos checks surfaced closed writes and pipe sync failures, then drained remaining events on a healthy file. The isolated queue assertions passed. Linux make check passed at 96.5% and strict documentation built with the existing Material lifecycle warning. Gremlins selected no production mutants on this test-only change. Two temporary overlays independently removed the write and sync and both failed the focused test.
+
+### Retention scan storage
+
+- [x] Measure repeated writer retention checks with the default segment count and an oversized directory. Bound reusable storage to a normal rotation window and retain fresh metadata checks.
+- [x] Keep reader snapshots independent. Check real file changes, scan failures, recovery, stress, live shared disk load, mutation and repository checks.
+
+The writer reuses 33 entries under its mutex for a default rotation window. Matching names reuse the joined path. Every candidate is inspected again and snapshots own their metadata. Larger scans allocate independently. Retiring earlier would discard visible history before the cap was reached, so eviction timing is unchanged.
+
+At 448b444 make benchmark-retention-workspace measured 116,819 ns, 20,434 bytes and 108 allocations per 32-file writer scan. With reuse it measured 94,052 ns, 12,274 bytes and 75 allocations. The 1,024-file case kept 3,084 allocations. Linux unit and real-file tests passed for exact capacity, overflow, resized files, independent snapshots, scan faults and recovery. Mutation killed 6/6 changes. make check passed at 96.6%. A shared HDD stress run acknowledged six million records at 104,806/s with no loss, 9,333 peak pending and worst p95 16.59 ms. Intermittent stalls during close remain unproven under heavier contention.

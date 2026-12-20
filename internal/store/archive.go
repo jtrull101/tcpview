@@ -96,6 +96,8 @@ const (
 // needing to track link-type per packet (a real concern once a user
 // switches interfaces, or uses the "any" pseudo-device, mid-session).
 type Archive struct {
+	// Default 1 GiB retention holds 32 full segments plus the new active one.
+	retention      [33]archiveFileInfo
 	listing        directoryListing
 	retired        retirement
 	closeEvicted   func(*os.File) error
@@ -323,7 +325,7 @@ func (a *Archive) createSegment(dir *os.Root, start time.Time, suffix string) (*
 // deleted, even if that means briefly exceeding the cap - that's safer
 // than truncating or corrupting an in-flight write. Caller must hold a.mu.
 func (a *Archive) enforceTotalCapLocked() error {
-	files, err := a.listFilesLocked()
+	files, err := a.listFilesLocked(a.retention[:])
 	if err != nil {
 		return err
 	}
@@ -364,12 +366,13 @@ type archiveFileInfo struct {
 	size     int64
 }
 
-func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
+// listFilesLocked borrows storage only for writer-local scans. Snapshots pass nil.
+func (a *Archive) listFilesLocked(reuse []archiveFileInfo) ([]archiveFileInfo, error) {
 	names := archiveNames
 	if a.cur != nil {
 		names = a.listing.names
 	}
-	files, err := listWithNames(a.opts.Dir, names)
+	files, err := listWithNames(a.opts.Dir, names, reuse)
 	// Windows directory metadata can lag writes until the file handle closes.
 	for i, f := range files {
 		if f.path == a.curPath {
@@ -381,11 +384,11 @@ func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
 
 // listArchiveFiles accepts absent history but rejects a file in place of a directory.
 func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
-	return listWithNames(dir, archiveNames)
+	return listWithNames(dir, archiveNames, nil)
 }
 
 // listWithNames refreshes candidate metadata even when a writer can reuse directory names.
-func listWithNames(dir string, names func(string) ([]string, error)) ([]archiveFileInfo, error) {
+func listWithNames(dir string, names func(string) ([]string, error), reuse []archiveFileInfo) ([]archiveFileInfo, error) {
 	// Windows can report an empty enumeration when asked to list a regular file.
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -402,7 +405,7 @@ func listWithNames(dir string, names func(string) ([]string, error)) ([]archiveF
 	if err != nil {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
-	return inspectArchiveEntries(dir, entries)
+	return inspectArchiveEntries(dir, entries, reuse)
 }
 
 // archiveNames sorts bare names because retention needs fresh metadata after enumeration.
@@ -429,10 +432,19 @@ func readArchiveNames(f *os.File) ([]string, error) {
 }
 
 // inspectArchiveEntries preserves filename order while checking each candidate's current metadata.
-func inspectArchiveEntries(dir string, entries []string) ([]archiveFileInfo, error) {
-	out := make([]archiveFileInfo, 0, len(entries))
-	for _, name := range entries {
-		path := filepath.Join(dir, name)
+// Reuse belongs to one archive directory. Only matching paths are reused. All metadata is read again.
+func inspectArchiveEntries(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	out := reuse[:0]
+	if len(entries) > len(reuse) {
+		out = make([]archiveFileInfo, 0, len(entries))
+	}
+	for i, name := range entries {
+		var path string
+		if i < len(reuse) && reuse[i].name == name {
+			path = reuse[i].path
+		} else {
+			path = filepath.Join(dir, name)
+		}
 		info, err := os.Lstat(path)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -453,7 +465,7 @@ func inspectArchiveEntries(dir string, entries []string) ([]archiveFileInfo, err
 func (a *Archive) TotalBytes() (int64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	files, err := a.listFilesLocked()
+	files, err := a.listFilesLocked(nil)
 	if err != nil {
 		return 0, err
 	}
@@ -518,7 +530,7 @@ func (r *ArchiveReader) listCommitted() ([]archiveFileInfo, error) {
 	}
 	r.writer.mu.Lock()
 	defer r.writer.mu.Unlock()
-	return r.writer.listFilesLocked()
+	return r.writer.listFilesLocked(nil)
 }
 
 // NewArchiveReader reads all sessions for directory-wide offline inspection.

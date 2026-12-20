@@ -144,7 +144,7 @@ benchmark-retention: ## Measure archive scans using the default temporary direct
 benchmark-retention-workspace: ## Measure the same archive scans on the workspace filesystem
 benchmark-retention-workspace: retention_exec := -exec '$(WORKSPACE_EXEC)'
 benchmark-retention benchmark-retention-workspace:
-	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed)$$" -benchmem
+	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed|Writer)$$" -benchmem
 
 .PHONY: benchmark-archive-blocks
 benchmark-archive-blocks: ## Compare plain and compressed archive blocks with numbered and high-entropy payloads
