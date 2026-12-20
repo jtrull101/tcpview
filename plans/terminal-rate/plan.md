@@ -837,3 +837,20 @@ At f69ff40 a temporary overlay reported one queue rejection and substituted stal
 The performance-tagged linter passed. On the workspace HDD the original and entropy million-frame TCP runs acknowledged 105,000 and 102,394 frames/s with zero drops and reopened sequences 974078 through 999999. The six-million-frame entropy test acknowledged 104,993/s with 4.64 ms model p95 and zero drops. It reopened sequences 5975200 through 5999999. This test-only change does not resolve earlier queue loss or qualify sustained live capture.
 
 Linux make check passed at 96.7% aggregate coverage including rotation and fault recovery. make mutation passed metadata checks with no Gremlins targets in test-only code. The combined overlay served as a negative control.
+
+### Mixed archive directory scans
+
+- [x] Measure a 32-segment archive alongside 4,096 unrelated files. Reproduce needless retention metadata capacity for unrelated names.
+- [x] Filter before sorting and allocating file metadata while retaining fresh checks for every candidate. Validate unit, integration, positive, negative, stress, directory fault recovery, load, mutation and repository checks.
+
+At 4bcd976 a 32-segment directory with 4,096 other entries allocated a metadata slice for 4,128 files. Filtering the bare names before sorting reduced capacity to 32. The selection predicate is unchanged and every candidate still receives a fresh Lstat. This avoids sorting unrelated outputs and reserving file metadata for them, but directory enumeration still creates their names.
+
+| Entries | Before µs/scan | After µs/scan | Before bytes/scan | After bytes/scan |
+|---|---:|---:|---:|---:|
+| 32 archives | 92.12 | 88.39 | 17662 | 17658 |
+| 1024 archives | 2792.08 | 2737.78 | 569515 | 569555 |
+| 32 archives and 4096 unrelated files | 1975.86 | 1282.71 | 777933 | 345936 |
+
+An HDD overlay generated 4,096 empty PCAPNG outputs beside the 32 MiB rotating archive before the portable million-frame entropy workload. Both versions failed. The original acknowledged 55,076/s with 425,214 drops. The filtered version acknowledged 72,769/s with 262,653 drops. Both detected gaps on readback. Separate trials on a shared disk cannot isolate time savings. The mixed-directory load gap remains open. Race checks for candidate ordering, mixed extensions, invalid paths, disappearing directories and replacement recovery passed. Both selected mutations were killed.
+
+Ordinary workspace HDD retention passed both million-frame workloads with 104,993 and 104,979 acknowledgments/s and zero drops. make check passed at 96.7% aggregate coverage.

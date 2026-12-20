@@ -58,3 +58,51 @@ func TestRetentionDirectory(t *testing.T) {
 		}
 	}
 }
+
+// mixedRetentionDirectory interleaves session files with other outputs that share a prefix or suffix.
+func mixedRetentionDirectory(t testing.TB, count int) string {
+	t.Helper()
+	dir := retentionDirectory(t, count)
+	const unrelated = 4096
+	formats := [...]string{"tcpview-%06d.pcapng", "other-%06d.jsonl", "other-%06d.tv1", "tcpview-%06d.jsonl.tmp"}
+	for i := range unrelated {
+		name := fmt.Sprintf(formats[i%len(formats)], i)
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// TestRetentionCandidates limits metadata allocation to names eligible for inspection.
+func TestRetentionCandidates(t *testing.T) {
+	t.Parallel()
+	const count = 32
+	dir := mixedRetentionDirectory(t, count)
+	files, err := listArchiveFiles(dir)
+	if err != nil || len(files) != count || cap(files) != count {
+		t.Fatalf("length %d capacity %d want %d: %v", len(files), cap(files), count, err)
+	}
+	names, err := archiveNames(dir)
+	if err != nil || len(names) != count {
+		t.Fatalf("sorted %d names want %d: %v", len(names), count, err)
+	}
+	for i, file := range files {
+		if file.name != names[i] || file.size != int64(len("record")) {
+			t.Fatalf("unexpected candidate %d: %s", i, file.name)
+		}
+	}
+}
+
+// BenchmarkRetentionMixed measures repeated scans when the directory also holds unrelated outputs.
+func BenchmarkRetentionMixed(b *testing.B) {
+	const count = 32
+	dir := mixedRetentionDirectory(b, count)
+	b.ReportAllocs()
+	for b.Loop() {
+		files, err := listArchiveFiles(dir)
+		if err != nil || len(files) != count {
+			b.Fatalf("got %d files: %v", len(files), err)
+		}
+	}
+}

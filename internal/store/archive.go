@@ -410,6 +410,10 @@ func readArchiveNames(f *os.File) ([]string, error) {
 	if err := errors.Join(readErr, f.Close()); err != nil {
 		return nil, err
 	}
+	// Other outputs must not inflate the sort or the segment metadata allocation.
+	names = slices.DeleteFunc(names, func(name string) bool {
+		return !strings.HasPrefix(name, archivePrefix) || (!strings.HasSuffix(name, archiveSuffix) && !strings.HasSuffix(name, binarySuffix))
+	})
 	slices.Sort(names)
 	return names, nil
 }
@@ -418,9 +422,6 @@ func readArchiveNames(f *os.File) ([]string, error) {
 func inspectArchiveEntries(dir string, entries []string) ([]archiveFileInfo, error) {
 	out := make([]archiveFileInfo, 0, len(entries))
 	for _, name := range entries {
-		if !strings.HasPrefix(name, archivePrefix) || (!strings.HasSuffix(name, archiveSuffix) && !strings.HasSuffix(name, binarySuffix)) {
-			continue
-		}
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
 		if err != nil {
