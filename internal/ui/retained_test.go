@@ -41,6 +41,13 @@ func (pattern udpPattern) fill(payload *[frameBytes]byte, sequence uint64) {
 	binary.BigEndian.PutUint64(payload[bodyBytes:], sequence)
 }
 
+// matches regenerates a complete fixture, including the bytes preceding its sequence.
+func (pattern udpPattern) matches(payload []byte, sequence uint64) bool {
+	var expected [frameBytes]byte
+	pattern.fill(&expected, sequence)
+	return bytes.Equal(payload, expected[:])
+}
+
 // retainedEnd determines the inclusive end of the archive verification window.
 func retainedEnd(start time.Time, planned, elapsed time.Duration) time.Time {
 	return start.Add(max(planned, elapsed))
@@ -49,7 +56,6 @@ func retainedEnd(start time.Time, planned, elapsed time.Duration) time.Time {
 // verifyRetainedUDP checks a contiguous suffix of the fixture in small inclusive time windows.
 func (pattern udpPattern) verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total uint64) (int, error) {
 	read := reader.Snapshot()
-	var expected [frameBytes]byte
 	var next uint64
 	count := 0
 	for from := start; !from.After(end); {
@@ -73,8 +79,7 @@ func (pattern udpPattern) verifyRetainedUDP(reader *store.ArchiveReader, start, 
 			if observed != next {
 				return count, fmt.Errorf("unexpected retained sequence %d, want %d", observed, next)
 			}
-			pattern.fill(&expected, next)
-			if next >= total || !bytes.Equal(payload, expected[:]) {
+			if next >= total || !pattern.matches(payload, next) {
 				return count, fmt.Errorf("unexpected retained payload at sequence %d", next)
 			}
 			next++
@@ -308,6 +313,36 @@ func TestRetainedEnd(t *testing.T) {
 			t.Parallel()
 			if got := retainedEnd(start, retainedWindow, tc.elapsed).Sub(start); got != tc.want {
 				t.Fatalf("window %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLivePayload checks expired-prefix corruption independently of archive readback.
+func TestLivePayload(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		pattern udpPattern
+	}{
+		{"numbered", numberedUDP}, {"entropy", entropyUDP},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var frame [frameBytes]byte
+			tc.pattern.fill(&frame, 0)
+			if !tc.pattern.matches(frame[:], 0) || tc.pattern.matches(frame[1:], 0) || tc.pattern.matches(frame[:], 1) {
+				t.Fatal("incorrect payload length or sequence validation")
+			}
+			for i := range frame {
+				frame[i] ^= 1
+				if tc.pattern.matches(frame[:], 0) {
+					t.Fatalf("missed corruption at byte %d", i)
+				}
+				frame[i] ^= 1
+			}
+			if !tc.pattern.matches(frame[:], 0) {
+				t.Fatal("restored frame was rejected")
 			}
 		})
 	}

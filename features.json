@@ -472,7 +472,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Writer scan reuse cut allocations from 108 to 75 at 32 segments and passed shared HDD stress once. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. Linux directory notifications passed mixed-directory stress and five of six live HDD trials. At af7c6b3 four of six sustained HDD trials passed. High-entropy history and JSONL filled the queue. Worst UI p95 was below 18 ms."
+    "notes": "Writer scan reuse cut allocations from 108 to 75 at 32 segments and passed shared HDD stress once. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. Linux directory notifications passed mixed-directory stress and five of six live HDD trials. At b472225 the high-entropy binary detail repeat lost 2,706 records. The other six live trials passed. Live verification now covers expired payloads."
   },
   {
     "id": "windows-archive-scan",

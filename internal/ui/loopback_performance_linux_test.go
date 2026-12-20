@@ -155,7 +155,7 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 		go func() { sent <- pattern.sendLoopback(ctx, sender, start) }()
 		go func() {
 			defer close(source.verified)
-			err := source.verify(ctx, dest.Port, sent)
+			err := source.verify(ctx, dest.Port, sent, pattern)
 			if competing != nil {
 				close(source.pressure)
 				err = errors.Join(err, <-synced)
@@ -200,7 +200,8 @@ func (pattern udpPattern) sendLoopback(ctx context.Context, sender *net.UDPConn,
 }
 
 // verify requires one frame per datagram, preserving order from the first to the last.
-func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan error) error {
+func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan error, pattern udpPattern) error {
+	var payloadErr error
 	for i := 0; i < workloadFrames; {
 		select {
 		case <-ctx.Done():
@@ -214,10 +215,15 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 			if !ok || p.Proto != store.ProtoUDP || int(p.DstPort) != port || len(p.Raw) < frameBytes {
 				return fmt.Errorf("unexpected capture at %d", i)
 			}
-			seq := binary.BigEndian.Uint64(p.Raw[len(p.Raw)-8:])
+			payload := p.Raw[len(p.Raw)-frameBytes:]
+			seq := binary.BigEndian.Uint64(payload[frameBytes-sequenceBytes:])
 			if seq != uint64(i) {
 				kernel, device, available := m.CaptureDrops()
 				return fmt.Errorf("expected sequence %d got %d, kernel %d device %d available %t", i, seq, kernel, device, available)
+			}
+			// Continue draining after a mismatch so the archive and PTY still see the full load.
+			if !pattern.matches(payload, seq) && payloadErr == nil {
+				payloadErr = fmt.Errorf("unexpected live payload at sequence %d", seq)
 			}
 			select {
 			case m.verified <- p:
@@ -234,9 +240,9 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 		}
 	}
 	if sent != nil {
-		return <-sent
+		return errors.Join(payloadErr, <-sent)
 	}
-	return nil
+	return payloadErr
 }
 
 // checkHistory reads one stride behind capture so the target has passed the ring and archive queue.

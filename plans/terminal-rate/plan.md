@@ -1036,3 +1036,27 @@ Compared with 3679bee, make benchmark-summary reduced ordinary IPv4 formatting f
 Linux unit, integration, positive, negative, concurrent decode, malformed traffic, stress and load checks passed. make check reached 96.6%. Gremlins killed the zero-port mutation and temporary overlays independently substituting the wrong address, port, timestamp and address validity all failed the exact-output test.
 
 One make performance-entropy run acknowledged all 18 million records including shutdown. History, JSONL detail and binary detail reached 104,201, 104,886 and 104,821 records/s, with peaks of 4,535, 7,438 and 659 pending frames. Worst PTY p95 was below 16.26 ms. The shared HDD load varies, so repeatability and the effect on storage stalls remain open.
+
+### Live source payload coverage
+
+- [x] Record the shared disk, numbered and high-entropy suites at b472225 before changing the workload verifier.
+- [x] Verify the full body of every incoming live datagram, including frames that expire before suffix validation. Preserve separate sequence, drop and retained-data checks.
+- [x] Exercise numbered and high-entropy patterns, damaged bodies with unchanged sequence numbers, malformed lengths, real capture, load, stress, recovery and mutation controls.
+
+At b472225 the unmodified suite received 42 million frames in seven separate private-loopback workloads on the rotational workspace drive. The table includes whole-device busy time over the test through retained readback. This includes unrelated activity and does not measure the writer alone.
+
+| Workload | Acknowledged/s | Peak pending | Queue drops | Worst p95 ms, rounded up | Drive busy % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shared HDD history | 104,817 | 3,767 | 0 | 16.12 | 23.6 |
+| Numbered history | 104,776 | 6,374 | 0 | 16.54 | 6.1 |
+| Numbered JSONL | 104,879 | 1,369 | 0 | 16.68 | 3.5 |
+| Numbered binary | 104,889 | 1,938 | 0 | 16.16 | 7.4 |
+| Entropy history | 104,784 | 1,702 | 0 | 16.30 | 4.5 |
+| Entropy JSONL | 104,867 | 2,517 | 0 | 16.13 | 15.7 |
+| Entropy binary | 104,426 | 50,066 | 2,706 | 16.00 | 79.2 |
+
+The final run failed despite a contiguous suffix from sequence 5,144,882 onward. The previous high-entropy suite passed all three trials. Keep the lossless HDD goal open.
+
+A temporary sender overlay flipped the first byte of sequence zero in make performance-loopback. The old test passed because the sequence was intact and the suffix started at 136,760. The new verifier reported the damaged payload at sequence zero after processing all one million frames. This additional check verifies the live input. Only the retained suffix and historical samples can be read back from the rotating archive.
+
+With full input checks, make performance-loopback and make performance-shared-hdd passed at 104,212 and 104,832 acknowledgments/s respectively with zero loss and worst p95 below 16.16 ms. Unit checks damaged each of the 1,024 bytes independently for both patterns and checked restoration, wrong sequences and short input. Real capture, independent archive readback and fault recovery passed. Both targeted payload mutations were caught after updating the moved comparison site. Gremlins selected no production changes. make check passed at 96.6% and strict docs built with the existing Material lifecycle warning.
