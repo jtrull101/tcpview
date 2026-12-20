@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -56,6 +57,18 @@ func TestArchiveEncoderBlockInputs(t *testing.T) {
 
 // BenchmarkArchiveBlocks measures encoding and optional independent compression, excluding all disk I/O.
 func BenchmarkArchiveBlocks(b *testing.B) {
+	benchmarkArchiveBatch(b, blockRecords)
+}
+
+// BenchmarkArchivePartialBlocks compares independent flushes without waiting for a full batch.
+func BenchmarkArchivePartialBlocks(b *testing.B) {
+	for _, count := range []int{1, blockRecords / 4, blockRecords / 2} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) { benchmarkArchiveBatch(b, count) })
+	}
+}
+
+// benchmarkArchiveBatch holds the fixture and codec matrix constant across submission sizes.
+func benchmarkArchiveBatch(b *testing.B, count int) {
 	for _, format := range []struct {
 		name   string
 		binary bool
@@ -74,7 +87,7 @@ func BenchmarkArchiveBlocks(b *testing.B) {
 						b.Fatal(err)
 					}
 					defer writer.Close()
-					benchmarkBlock(b, writer, blockFrames(fixture.random), codec.level)
+					benchmarkBlock(b, writer, blockFrames(fixture.random)[:count], codec.level)
 				})
 			}
 		}
@@ -88,7 +101,7 @@ func benchmarkBlock(b *testing.B, writer *Archive, frames []Packet, level int) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.SetBytes(blockRecords * payloadBytes)
+	b.SetBytes(int64(len(frames) * payloadBytes))
 	for b.Loop() {
 		plain.Reset()
 		for _, frame := range frames {
@@ -124,6 +137,6 @@ func benchmarkBlock(b *testing.B, writer *Archive, frames []Packet, level int) {
 			b.Fatal("compressed block changed archive bytes")
 		}
 	}
-	b.ReportMetric(float64(size)/blockRecords, "bytes/frame")
-	b.ReportMetric(float64(b.N)*blockRecords/b.Elapsed().Seconds(), "frames/s")
+	b.ReportMetric(float64(size)/float64(len(frames)), "bytes/frame")
+	b.ReportMetric(float64(b.N)*float64(len(frames))/b.Elapsed().Seconds(), "frames/s")
 }

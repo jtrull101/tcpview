@@ -756,3 +756,24 @@ Both successful trials fit the existing queue. Numbered history reopened the ful
 The entropy JSONL input ran for 60.424 seconds. The verifier stopped reading at 60 seconds. The original temporary files are gone so the specific tail cannot be rechecked. A real archive fixture reproduced the same missing-tail error for intact and corrupted final packets one nanosecond after the planned cutoff. Readback now spans the longer of the planned window and actual elapsed time. The independent deadline remains unchanged. The normal binary inspection run at 95,096/s failed its ten-second gate after 10.516 seconds with no loss and successfully reopened sequences 136760 through 999999.
 
 Retained unit, real archive integration, valid, corrupt, missing and fault recovery tests passed under the race detector. Live HDD stress and load qualification remains failed. make check passed with 96.6% aggregate coverage. make mutation passed its metadata checks and selected no Gremlins mutants for test-only changes. Three additional Go overlays using planned duration alone, elapsed duration alone and the shorter duration all failed the expected boundary assertions.
+
+### Compression at actual flush boundaries
+
+- [x] Measure submission sizes in the live writer without delaying any flush. Assess whether full-block results represent normal operation.
+- [x] Replay the observed distribution with independent lossless compression, count expansion and verify decoded bytes. Keep existing on-disk formats and all acceptance gates.
+- [x] Add a repeatable partial-batch benchmark for 1, 32 and 64 frames with correct per-frame accounting, bounded inputs and byte-for-byte readback. Keep the original 128-frame benchmark for comparison.
+
+At c5fccd7 a temporary counter recorded submissions by size before pipeline persistence. The one-million-frame numbered loopback JSONL inspection failed with 73,442 drops and 83,180 acknowledgments/s. Its 10,825 submissions carried 925,558 evictions, averaging 85.50 frames with 37.24% of frames in full batches. Binary passed at 104,197/s with 21,795 submissions carrying 999,000 evictions, averaging 45.84 frames and 2.34% in full batches. Each run also retained 1,000 live frames for shutdown.
+
+A temporary replay shuffled each histogram with a fixed seed and cycled through the existing 128-frame fixture. It used the corresponding real encoder and reset fast DEFLATE at each eligible submission. Stored size used the smaller of plain and compressed data, before any new container framing. One block of each eligible size was decoded and compared byte for byte during timing. All matched. The same observed numbered batch sizes were used for both payload distributions. These are in-memory rates, excluding disk, index, rotation and capture. They cannot predict the changed submission distribution of a slower writer.
+
+| Format and body | Plain bytes/frame | All compressed bytes/frame and frames/s | Compress 32+ | Compress 64+ |
+|---|---:|---:|---:|---:|
+| JSONL numbered | 1643.59 | 23.38 / 363118 | 65.37 / 379546 | 265.98 / 390194 |
+| JSONL random | 1643.59 | 1038.74 / 120682 | 1054.33 / 120579 | 1129.15 / 135765 |
+| Binary numbered | 1155.59 | 27.39 / 770089 | 187.08 / 823832 | 678.27 / 1423319 |
+| Binary random | 1155.59 | 1048.94 / 161105 | 1063.60 / 193156 | 1110.02 / 371104 |
+
+Only random binary expanded on some submissions (69 when compressing every batch). Independent compression still needs about 104 to 105 MB/s for random payloads at the target rate. Compression would require a distinct format, bounded decompression and index ranges aligned to blocks. Existing JSONL and binary files remain unchanged.
+
+The new make benchmark-archive-partial target and original benchmark passed all 48 cases. Fast DEFLATE on random single frames reached 56,084/s JSONL and 34,984/s binary. At 32 frames the corresponding rates were 125,277/s and 159,615/s. Fixture tests and positive byte comparisons passed. An independent check reconciled reported rates with batch sizes and input bytes for every row. Temporary overlays damaged decoded bytes and substituted 128 frames for 32. Readback rejected the first and the external rate check detected the second. Integration and chaos are inapplicable to this isolated encoder benchmark. Sustained in-memory encoding passed through the 128-frame bound. Live HDD JSONL load remains failed. make check passed at 96.6% aggregate coverage. make mutation passed metadata checks with no Gremlins targets in test-only code.

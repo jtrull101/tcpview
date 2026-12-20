@@ -142,6 +142,10 @@ benchmark-retention: ## Measure sorted archive enumeration under ordinary and la
 benchmark-archive-blocks: ## Compare plain and compressed archive blocks with numbered and high-entropy payloads
 	go test -count=1 ./internal/store -run "^TestArchiveEncoderBlockInputs$$" -bench "^BenchmarkArchiveBlocks$$" -benchmem
 
+.PHONY: benchmark-archive-partial
+benchmark-archive-partial: ## Compare independent archive flushes at 1, 32 and 64 frames
+	go test -count=1 ./internal/store -run "^TestArchiveEncoderBlockInputs$$" -bench "^BenchmarkArchivePartialBlocks$$" -benchmem
+
 .PHONY: benchmark-encoder
 benchmark-encoder: ## Measure per-record encoding time and allocations without file I/O
 	go test -count=1 ./internal/store -run "^TestArchiveEncoder$$" -bench "^BenchmarkArchiveEncoder$$" -benchmem
