@@ -81,6 +81,7 @@ For mixed directories, compare the [Linux listing strategy](adr/0002-linux-archi
 | `make benchmark-retention-workspace` | Full directory scan costs on workspace storage, including unrelated files |
 | `make performance-detail` | Live UDP capture with default JSONL storage, Enter through first hex row and back to the live table |
 | `make performance-terminal` | Synthetic Ethernet TCP decoding, binary archive and terminal response |
+| `make performance-rewind` | Open 50,000 indexed binary frames during one million synthetic TCP arrivals. Measure the scheduled key through the completed terminal frame for 20 rewind and live pairs. Recently written history may be in the filesystem cache. |
 | `make performance-rate` | Synthetic TCP workload with JSONL and model rendering |
 | `make performance-binary` | The same model workload with compact archive segments |
 | `make test-loopback` | Deliberate kernel overflow, drop reporting and recovery |

@@ -5,6 +5,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,13 +38,55 @@ func (s scheduledSource) Close() error { s.cancel(); return nil }
 // TestTerminalTargetRate measures scheduled input through the complete PTY response and final drain.
 func TestTerminalTargetRate(t *testing.T) {
 	t.Parallel()
+	measureTCP(t, viewHelp)
+}
+
+// TestRewindTargetRate includes archive loading and row formatting in keyboard latency.
+func TestRewindTargetRate(t *testing.T) {
+	t.Parallel()
+	measureTCP(t, rewindTrial)
+}
+
+const (
+	rewindTrial  viewState = -1
+	rewindFrames           = 50_000
+	rewindPairs            = 20
+)
+
+// seedRewind uses a separate writer so historical packets cannot inflate capture counts.
+func seedRewind(t *testing.T, opts store.ArchiveOptions) {
+	t.Helper()
+	raw, err := tcpFrames(t, false)(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.NewArchive(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet := samplePacket(234)
+	packet.Raw, packet.Length = raw, len(raw)
+	packet.Time = time.Now().Add(-rewindStep)
+	frames := make([]store.Packet, rewindFrames)
+	for i := range frames {
+		frames[i] = packet
+	}
+	failed, err := writer.WriteBatch(frames)
+	if err = errors.Join(err, writer.Close()); err != nil || failed != 0 || writer.Acknowledged() != rewindFrames {
+		t.Fatalf("seed history: %d failures: %v", failed, err)
+	}
+}
+
+// measureTCP offers the same TCP workload to both PTY scenarios.
+func measureTCP(t *testing.T, overlay viewState) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), workloadTimeout)
 	defer cancel()
 	errs := make(chan error)
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	frames := tcpFrames(t, false)
-	measureTerminal(t, source, viewHelp, store.ArchiveOptions{Binary: true}, nil, func(start time.Time, _ *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, store.ArchiveOptions{Binary: true}, nil, func(start time.Time, _ *store.Archive) <-chan error {
 		return offerTCP(ctx, start, frames, source.frames)
 	})
 }
@@ -54,6 +97,9 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
 	opts.Dir, opts.Session = dir, session
+	if overlay == rewindTrial {
+		seedRewind(t, opts)
+	}
 	writer, err := store.NewArchive(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -75,13 +121,23 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		first += renderInterval
 		key, marker, name = "\r", "00000000  ", "detail"
 	}
+	if overlay == rewindTrial {
+		first += renderInterval
+		name = "rewind/help"
+	}
 	start := time.Now()
 	decoded := offer(start, writer)
 	for i := range pairs {
-		for direction, response := range []string{marker, liveMarker} {
+		keys, markers := [2]string{key, key}, [2]string{marker, liveMarker}
+		if overlay == rewindTrial && i < rewindPairs {
+			// Finish before the live stream enters the ten-second historical window.
+			keys = [2]string{"\x1b[D", "L"}
+			markers[0] = fmt.Sprintf("tcpview - rewound: eth0  (%d packets shown)", rewindFrames)
+		}
+		for direction, response := range markers {
 			arrival := start.Add(time.Duration(2*i+direction)*renderInterval + first)
 			<-time.After(time.Until(arrival))
-			if _, err := controller.WriteString(key); err != nil {
+			if _, err := controller.WriteString(keys[direction]); err != nil {
 				t.Fatal(err)
 			}
 			if err := awaitTerminalFrame(reader, response); err != nil {
@@ -117,6 +173,15 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	stats := result.model.pipeline.Progress()
 	t.Logf("archive peaks: %d pending frames, %d payload bytes", stats.PeakPending, stats.PeakPayloadBytes)
 	received := stats.Received + result.model.received
+	if overlay == rewindTrial {
+		const rewindRank = (rewindPairs*95 - 1) / 100
+		slices.Sort(opened[:rewindPairs])
+		slices.Sort(live[:rewindPairs])
+		t.Logf("%d archived rows, %d pairs, p95 rewind %v return %v", rewindFrames, rewindPairs, opened[rewindRank], live[rewindRank])
+		if opened[rewindRank] >= renderInterval || live[rewindRank] >= renderInterval {
+			t.Error("rewind terminal latency target missed")
+		}
+	}
 	slices.Sort(opened[:])
 	slices.Sort(live[:])
 	const rank = (pairs*95 - 1) / 100

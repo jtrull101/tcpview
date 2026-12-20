@@ -208,6 +208,11 @@ performance-retention-entropy: ## Verify six million distinct TCP frames using w
 performance-binary: ## Verify the same sustained rate and UI latency with opt-in binary archives
 	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestBinaryTargetRate$$'
 
+.PHONY: performance-rewind
+performance-rewind: ## Measure scheduled rewind and live keys through complete PTY frames under TCP capture
+	@test "$$(go env GOOS)" = linux || { echo "performance-rewind requires Linux and /dev/ptmx" >&2; exit 1; }
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestRewindTargetRate$$'
+
 .PHONY: performance-terminal
 performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary capture on Linux
 	@test "$$(go env GOOS)" = linux || { echo "performance-terminal requires Linux and /dev/ptmx" >&2; exit 1; }

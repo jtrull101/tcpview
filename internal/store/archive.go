@@ -602,7 +602,11 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 			return nil, err
 		}
 		corrupt += skipped
-		out = append(out, pkts...)
+		if out == nil {
+			out = pkts
+		} else {
+			out = append(out, pkts...)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	if corrupt > 0 {

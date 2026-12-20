@@ -1080,3 +1080,12 @@ Unit, real archive integration, inclusive ranges, concurrent acceptance, wraparo
 At a87e518 both archive formats rebuilt unchanged historical rows on a new arrival. A 50,000-row tick took 25.56 ms and allocated 17.67 MB. A completed pipeline snapshot at the current rewind point now keeps its rendered rows on capture ticks while counters update. Filters, pending scrubs, non-snapshot windows and return to live still update the table. The revised benchmark measured 4.52 µs and 13,840 bytes per tick.
 
 Linux unit, integration, positive, negative, stress, rapid scrub and archive outage recovery tests passed. A 100-step race-enabled model load test measured 5.55 ms p95 from capture tick through cursor movement and View. This excludes initial load and actual terminal delivery. Mutation killed 2/2 selected changes. make check passed at 96.6% overall and 99.0% UI coverage.
+
+### Rewind keyboard latency
+
+- [x] Seed an indexed binary session with 50,000 1 KiB historical frames before starting the measured writer. Drive 20 scheduled left and live key pairs in the first four seconds of a million-frame TCP workload. Require the complete PTY frame with the historical count, independent acknowledgment of new input and the original latency and drain budgets.
+- [x] Check marker handling, failures, scheduling, real archive integration, stress, recovery, mutation and repository gates. Keep the existing live workloads intact.
+
+At 2195789 opening rewind measured 166.92 ms p95. The indexed reader now reserves space for fully contained groups, packs records into reusable blocks and decodes fixed fields directly. Rewind formats the table viewport on demand while retaining packet positions for selection. On rotational /dev/sda4 two runs measured 83.84 and 83.26 ms p95 opening 50,000 recently written frames and about 17.1 ms returning to live. Both acknowledged one million packets. The cache may hold recent history. Cold reads and larger windows remain unverified.
+
+Linux unit, integration, positive, negative, stress and chaos tests passed, including malformed records, marker boundaries, archive failures and navigation. Mutation killed 15/15 selected changes. make check passed with 96.7% aggregate coverage. The live shared HDD load test acknowledged six million records at 104,775 frames/s with no reported drops and 16.12 ms live p95. Rotation retained the final 108,867 records. This trial does not establish sustained reliability across disks or physical interfaces.

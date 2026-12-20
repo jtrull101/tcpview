@@ -264,6 +264,10 @@ func TestBinaryTrailer(t *testing.T) {
 		t.Fatalf("incorrect trailer %x", body)
 	}
 	prefix := body[:len(body)-2]
+	// All three fixed fields are complete. The missing varint must fail at the length decoder.
+	if _, _, err := decodeBinary(prefix, nil); err == nil || err.Error() != "invalid packet length" {
+		t.Fatalf("missing length: %v", err)
+	}
 	for _, tc := range []struct {
 		name  string
 		tail  []byte
@@ -294,5 +298,45 @@ func TestBinaryTrailer(t *testing.T) {
 				t.Fatal("accepted malformed trailer")
 			}
 		})
+	}
+}
+
+// TestRecordBuffer verifies exact fits, block rollover and oversized records.
+func TestRecordBuffer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		size  int
+		reuse bool
+	}{
+		{"smaller", 7, true},
+		{"exact", 8, true},
+		{"rollover", 9, false},
+		{"large", 100000, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tail := make([]byte, 8)
+			got := recordBuffer(tail[:0], tc.size)
+			if len(got) != tc.size || (&got[0] == &tail[0]) != tc.reuse {
+				t.Fatalf("size %d, reused %v", len(got), &got[0] == &tail[0])
+			}
+		})
+	}
+}
+
+// TestWindowReservation excludes partial groups on both sides of the inclusive window.
+func TestWindowReservation(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1, 0)
+	w := packetWindow{from: at, to: at}
+	w.reserve([]recordGroup{
+		{first: at.Add(-time.Second), last: at, count: 7},
+		{first: at, last: at.Add(time.Second), count: 11},
+		{first: at, last: at, count: 2},
+		{first: at, last: at, count: 3},
+	})
+	if w.reserved != 5 {
+		t.Fatalf("reserved %d, want 5", w.reserved)
 	}
 }

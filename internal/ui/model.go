@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -613,6 +614,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if h := msg.Height - 8; h > 0 {
 			m.table.SetHeight(h)
 		}
+		m.formatSnapshot()
 		return m, nil
 
 	case tea.KeyMsg:
@@ -874,6 +876,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	var cmd tea.Cmd
 	m.table, cmd = m.table.Update(msg)
+	m.formatSnapshot()
 	return m, cmd
 }
 
@@ -915,24 +918,55 @@ func (m *Model) refreshRows() {
 
 // setRows formats the visible packet window for the table.
 func (m *Model) setRows(pkts []store.Packet) {
-	rows := make([]table.Row, 0, len(pkts))
-	displayed := make([]store.Packet, 0, len(pkts))
-	for _, p := range pkts {
-		if !m.filterBar.active.Matches(p) {
-			continue
+	displayed := pkts
+	if !m.filterBar.active.IsZero() {
+		displayed = make([]store.Packet, 0, len(pkts))
+		for _, p := range pkts {
+			if m.filterBar.active.Matches(p) {
+				displayed = append(displayed, p)
+			}
 		}
-		rows = append(rows, table.Row{
-			packetTime(p.Time, "15:04:05.000"),
-			string(p.Proto),
-			endpoint(p.SrcIP, p.SrcPort),
-			endpoint(p.DstIP, p.DstPort),
-			fmt.Sprintf("%d", p.Length),
-		})
-		displayed = append(displayed, p)
+	}
+	rows := make([]table.Row, len(displayed))
+	m.displayed = displayed
+	if m.showingSnapshot() {
+		m.table.SetRows(rows)
+		m.formatSnapshot()
+		return
+	}
+	for i, p := range displayed {
+		rows[i] = packetRow(p)
 	}
 	m.table.SetRows(rows)
-	m.displayed = displayed
+}
 
+// formatSnapshot fills the cursor neighborhood rendered by Bubbles UpdateViewport.
+// Keep all packet positions for navigation, filtering and selection.
+func (m *Model) formatSnapshot() {
+	if !m.showingSnapshot() {
+		return
+	}
+	rows := m.table.Rows()
+	cursor, height := max(0, m.table.Cursor()), m.table.Height()
+	start := max(0, cursor-height)
+	end := min(len(rows), cursor+height)
+	for i := start; i < end; i++ {
+		if rows[i] == nil {
+			rows[i] = packetRow(m.displayed[i])
+		}
+	}
+	m.table.UpdateViewport()
+}
+
+// packetRow formats one frame for the five table columns.
+func packetRow(p store.Packet) table.Row {
+	return table.Row{
+		packetTime(p.Time, "15:04:05.000"),
+		string(p.Proto),
+		endpoint(p.SrcIP, p.SrcPort),
+		endpoint(p.DstIP, p.DstPort),
+		strconv.Itoa(p.Length),
+	}
 }
 
 // keepEvictedInRewindWindow adds packets the ring just evicted into the

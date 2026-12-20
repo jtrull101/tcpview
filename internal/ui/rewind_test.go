@@ -1204,3 +1204,37 @@ func TestRewindRevisitLoad(t *testing.T) {
 		t.Fatalf("%d revisits took %v", visits, elapsed)
 	}
 }
+
+// TestSnapshotViewport checks lazy formatting across navigation, resizing and selection.
+func TestSnapshotViewport(t *testing.T) {
+	t.Parallel()
+	m := NewModelWithSource("eth0", nil)
+	frames := make([]store.Packet, 200)
+	for i := range frames {
+		frames[i] = samplePacket(i)
+	}
+	m.timeline = timelineState{active: true, at: frames[0].Time}
+	m.pendingRewind = &m.timeline.at
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
+	m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, snapshot: true, pkts: frames})
+	height := m.table.Height()
+	rows := m.table.Rows()
+	if rows[height-1] == nil || rows[height] != nil {
+		t.Fatal("initial rows exceed or miss the viewport")
+	}
+	first := &rows[0][0]
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	if rows[height] == nil || first != &rows[0][0] {
+		t.Fatal("resize failed to extend and reuse formatted rows")
+	}
+	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+	last := len(frames) - 1
+	start := last - m.table.Height()
+	if rows[start-1] != nil || rows[start] == nil || !strings.Contains(m.View(), "10.0.0.1:1199") {
+		t.Fatal("end did not render the final viewport")
+	}
+	m, _ = update(t, m, keyMsg("enter"))
+	if m.selected.SrcPort != frames[last].SrcPort {
+		t.Fatal("selected the wrong packet")
+	}
+}

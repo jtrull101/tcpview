@@ -57,3 +57,26 @@ func TestTerminalMarker(t *testing.T) {
 		})
 	}
 }
+
+// TestRewindMarker rejects a completed loading screen and a partial final screen.
+func TestRewindMarker(t *testing.T) {
+	t.Parallel()
+	const loading = "tcpview - rewound: eth0  (0 packets shown)"
+	const loaded = "tcpview - rewound: eth0  (50000 packets shown)"
+	for _, tc := range []struct {
+		name, suffix string
+		want         error
+	}{
+		{"loading only", "", io.EOF},
+		{"partial rows", loaded, io.EOF},
+		{"complete rows", loaded + frameEnd, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			input := strings.NewReader(loading + frameEnd + tc.suffix)
+			if err := awaitTerminalFrame(bufio.NewReader(input), loaded); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v want %v", err, tc.want)
+			}
+		})
+	}
+}

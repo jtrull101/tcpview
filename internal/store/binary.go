@@ -106,12 +106,14 @@ func decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
 	if err := p.DstIP.UnmarshalBinary(values[2]); err != nil {
 		return Packet{}, false, err
 	}
-	var ports [3]uint16
-	consumed, err := binary.Decode(data, binary.LittleEndian, &ports)
-	if err != nil {
-		return Packet{}, false, err
+	const portBytes = 6 // Source, destination and link type are consecutive uint16 fields.
+	if len(data) < portBytes {
+		return Packet{}, false, io.ErrUnexpectedEOF
 	}
-	data = data[consumed:]
+	p.SrcPort = binary.LittleEndian.Uint16(data)
+	p.DstPort = binary.LittleEndian.Uint16(data[2:])
+	p.LinkType = binary.LittleEndian.Uint16(data[4:])
+	data = data[portBytes:]
 	length, n := binary.Varint(data)
 	if n <= 0 {
 		return Packet{}, false, errors.New("invalid packet length")
@@ -123,7 +125,6 @@ func decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
 		return Packet{Time: p.Time}, false, nil
 	}
 	p.Iface, p.Proto, p.Summary = string(values[3]), Proto(values[4]), string(values[5])
-	p.SrcPort, p.DstPort, p.LinkType = ports[0], ports[1], ports[2]
 	p.Length = int(length)
 	flags := data[n]
 	p.HasLinkType, p.MetadataOnly = flags&linkKnown != 0, flags&metadataRecord != 0
@@ -144,6 +145,11 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 	var start int64
 	r := bufio.NewReaderSize(input, 128<<10)
 	var frames []Packet
+	if window != nil {
+		frames = slices.Grow(frames, window.reserved)
+	}
+	// Pack consecutive matches together. A retained frame pins at most one
+	// extra block, even when only a small part of the segment matches.
 	var body []byte
 	var header [binaryHeaderSize]byte
 	skipped := 0
@@ -166,7 +172,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 		if size > maxBinarySize {
 			return corrupt()
 		}
-		body = slices.Grow(body[:0], int(size))[:size]
+		body = recordBuffer(body, int(size))
 		if _, err := io.ReadFull(r, body); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return corrupt()
 		} else if err != nil {
@@ -187,7 +193,16 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 		if match {
 			frames = append(frames, frame)
 			// Raw aliases this buffer. Reuse only bodies that never escape the decoder.
-			body = nil
+			body = body[size:]
 		}
 	}
+}
+
+// recordBuffer reuses the unclaimed tail, allocating a fresh block only when necessary.
+func recordBuffer(tail []byte, size int) []byte {
+	const blockSize = 64 << 10
+	if cap(tail) < size {
+		tail = make([]byte, max(blockSize, size))
+	}
+	return tail[:size]
 }

@@ -9,6 +9,7 @@ import (
 // packetWindow selects inclusive timestamps. A nil window requests the full segment.
 type packetWindow struct {
 	from, to time.Time
+	reserved int
 }
 
 // contains filters decoded records only after their validation and indexing.
@@ -90,5 +91,15 @@ func (f archiveFileInfo) readRange(from, to time.Time) ([]Packet, int, error) {
 	if !found {
 		return nil, 0, nil
 	}
+	window.reserve(f.groups)
 	return readSection(f.path, start, end-start, nil, f.expected, window)
+}
+
+// reserve counts guaranteed matches only. Partially overlapping groups can span clock jumps.
+func (w *packetWindow) reserve(groups []recordGroup) {
+	for _, group := range groups {
+		if w.contains(group.first) && w.contains(group.last) {
+			w.reserved += group.count
+		}
+	}
 }
