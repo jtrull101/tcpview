@@ -42,8 +42,10 @@ func TestTerminalTargetRate(t *testing.T) {
 	errs := make(chan error)
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
-	raw := payloadFrame(t)
-	measureTerminal(t, source, viewHelp, store.ArchiveOptions{Binary: true}, nil, func(start time.Time, _ *store.Archive) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
+	frames := tcpFrames(t, false)
+	measureTerminal(t, source, viewHelp, store.ArchiveOptions{Binary: true}, nil, func(start time.Time, _ *store.Archive) <-chan error {
+		return offerTCP(ctx, start, frames, source.frames)
+	})
 }
 
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.

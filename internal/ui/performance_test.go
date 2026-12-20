@@ -5,6 +5,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"net"
 	"os"
 	"runtime"
@@ -136,8 +137,11 @@ func measureArchive(t *testing.T, paced bool) {
 	}
 }
 
-// payloadFrame serializes a valid Ethernet/IPv4/TCP frame carrying exactly one KiB of application data.
-func payloadFrame(t *testing.T) []byte {
+// tcpFrameSource returns a frame valid until the next call on the same source.
+type tcpFrameSource func(uint64) ([]byte, error)
+
+// tcpFrames serializes a fixed TCP fixture or independently reproducible bodies with fresh checksums.
+func tcpFrames(t *testing.T, entropy bool) tcpFrameSource {
 	t.Helper()
 	eth := &layers.Ethernet{SrcMAC: net.HardwareAddr{2, 0, 0, 0, 0, 1}, DstMAC: net.HardwareAddr{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
 	ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: net.IPv4(10, 0, 0, 1), DstIP: net.IPv4(10, 0, 0, 2)}
@@ -147,36 +151,58 @@ func payloadFrame(t *testing.T) []byte {
 	}
 	buf := gopacket.NewSerializeBuffer()
 	opts := gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}
-	if err := gopacket.SerializeLayers(buf, opts, eth, ip, tcp, gopacket.Payload(make([]byte, frameBytes))); err != nil {
+	var body [frameBytes]byte
+	serialize := func(sequence uint64) ([]byte, error) {
+		if entropy {
+			entropyUDP.fill(&body, sequence)
+		}
+		err := gopacket.SerializeLayers(buf, opts, eth, ip, tcp, gopacket.Payload(body[:]))
+		return buf.Bytes(), err
+	}
+	if entropy {
+		return serialize
+	}
+	raw, err := serialize(0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return buf.Bytes()
+	return func(uint64) ([]byte, error) { return raw, nil }
 }
 
 // TestTargetRate schedules input independently of storage, with a separate UI event every render interval.
 func TestTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, store.ArchiveOptions{})
+	measureTargetRate(t, false, store.ArchiveOptions{})
 }
 
 // TestBinaryTargetRate applies the unchanged throughput and UI budgets to binary archives.
 func TestBinaryTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, store.ArchiveOptions{Binary: true})
+	measureTargetRate(t, false, store.ArchiveOptions{Binary: true})
 }
 
 // TestRetentionTargetRate requires a gapless retained suffix after sustained rotation.
 func TestRetentionTargetRate(t *testing.T) {
 	t.Parallel()
-	measureTargetRate(t, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
+	measureTargetRate(t, false, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
+}
+
+// TestEntropyRetentionTargetRate detects stale payloads even when every timestamp survives.
+func TestEntropyRetentionTargetRate(t *testing.T) {
+	t.Parallel()
+	measureTargetRate(t, true, store.ArchiveOptions{Binary: true, MaxFileBytes: segmentBudget, MaxTotalBytes: archiveBudget})
 }
 
 // measureTargetRate includes decoding, archive drain and scheduled UI events.
-func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
+func measureTargetRate(t *testing.T, entropy bool, opts store.ArchiveOptions) {
 	t.Helper()
 	const count = workloadFrames
 	const duration = captureDuration
-	raw := payloadFrame(t)
+	source := tcpFrames(t, entropy)
+	raw, err := source(0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
 	opts.Dir, opts.Session = dir, session
@@ -213,7 +239,7 @@ func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
 	done := make(chan struct{})
 	go func(p *capture.Pipeline) { defer close(done); p.Run(input) }(m.pipeline)
 	start := time.Now()
-	decodeErr := offerTCP(t.Context(), start, raw, input)
+	decodeErr := offerTCP(t.Context(), start, source, input)
 	var responses [refreshes]time.Duration
 	for i := range refreshes {
 		arrival := start.Add(time.Duration(i)*renderInterval + renderInterval/2)
@@ -253,7 +279,7 @@ func measureTargetRate(t *testing.T, opts store.ArchiveOptions) {
 		t.Fatal("capture target missed")
 	}
 	if opts.MaxTotalBytes != 0 {
-		checkRetainedTCP(t, writer, session.Reader(dir), start, raw)
+		checkRetainedTCP(t, writer, session.Reader(dir), start, tcpFrames(t, entropy))
 	}
 }
 
@@ -268,7 +294,7 @@ func checkAcknowledged(t *testing.T, writer *store.Archive, elapsed time.Duratio
 }
 
 // checkRetainedTCP verifies disk usage and every frame recovered by a fresh session reader.
-func checkRetainedTCP(t *testing.T, writer *store.Archive, reader *store.ArchiveReader, start time.Time, raw []byte) {
+func checkRetainedTCP(t *testing.T, writer *store.Archive, reader *store.ArchiveReader, start time.Time, source tcpFrameSource) {
 	t.Helper()
 	size, err := writer.TotalBytes()
 	if err != nil || size > archiveBudget || size < archiveBudget-segmentBudget {
@@ -280,6 +306,10 @@ func checkRetainedTCP(t *testing.T, writer *store.Archive, reader *store.Archive
 	}
 	first := workloadFrames - len(packets)
 	for i, p := range packets {
+		raw, err := source(uint64(first + i))
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !p.Time.Equal(frameTimestamp(start, first+i)) || !bytes.Equal(p.Raw, raw) {
 			t.Fatalf("unexpected retained frame at sequence %d", first+i)
 		}
@@ -300,7 +330,7 @@ const groupCadence = frameGroup * time.Second / offeredRate
 const refreshes = int(time.Duration(workloadFrames/frameGroup) * groupCadence / renderInterval)
 
 // offerTCP sends a fixed-rate sequence to a receiver that owns the input until EOF.
-func offerTCP(ctx context.Context, start time.Time, raw []byte, input chan<- store.Packet) <-chan error {
+func offerTCP(ctx context.Context, start time.Time, source tcpFrameSource, input chan<- store.Packet) <-chan error {
 	decodeErr := make(chan error, 1)
 	go func() {
 		defer close(input)
@@ -310,6 +340,11 @@ func offerTCP(ctx context.Context, start time.Time, raw []byte, input chan<- sto
 			release := start.Add(time.Duration(i) * groupCadence)
 			<-time.After(time.Until(release))
 			for j := range frameGroup {
+				raw, err := source(uint64(i*frameGroup + j))
+				if err != nil {
+					decodeErr <- err
+					return
+				}
 				frame := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
 				frame.Metadata().Timestamp = frameTimestamp(start, i*frameGroup+j)
 				packet, err := capture.Decode(frame, "eth0")
@@ -328,4 +363,47 @@ func offerTCP(ctx context.Context, start time.Time, raw []byte, input chan<- sto
 		}
 	}()
 	return decodeErr
+}
+
+// TestTCPFrameSource checks independent sequence identity and valid checksums after buffer reuse.
+func TestTCPFrameSource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		entropy bool
+	}{{"zero", false}, {"entropy", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			source := tcpFrames(t, tc.entropy)
+			var previous []byte
+			for _, sequence := range []uint64{0, 1, uint64(workloadFrames - 1)} {
+				raw, err := source(sequence)
+				if err != nil {
+					t.Fatal(err)
+				}
+				packet := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
+				ip := packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
+				tcp := packet.Layer(layers.LayerTypeTCP).(*layers.TCP)
+				if err := tcp.SetNetworkLayerForChecksum(ip); err != nil {
+					t.Fatal(err)
+				}
+				if err, result := tcp.VerifyChecksum(); err != nil || !result.Valid {
+					t.Fatalf("checksum at %d: %+v %v", sequence, result, err)
+				}
+				if len(tcp.Payload) != frameBytes {
+					t.Fatal(len(tcp.Payload))
+				}
+				if tc.entropy {
+					const end = frameBytes - sequenceBytes
+					body := tcp.Payload[:end]
+					if binary.BigEndian.Uint64(tcp.Payload[end:]) != sequence || bytes.Equal(previous, body) {
+						t.Fatalf("wrong payload at %d", sequence)
+					}
+					previous = body
+				} else if !bytes.Equal(tcp.Payload, make([]byte, frameBytes)) {
+					t.Fatal("fixed payload changed")
+				}
+			}
+		})
+	}
 }

@@ -180,6 +180,10 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go test -tags=performance -count=1 -v ./internal/ui -run '^TestRetentionTargetRate$'
+      - name: Verify high-entropy TCP retention under load
+        env:
+          CGO_ENABLED: "0"
+        run: go test -tags=performance -count=1 -v ./internal/ui -run '^(TestTCPFrameSource|TestEntropyRetentionTargetRate)$'
 
   static-build:
     # Exercises the release's Linux build path (static libpcap, see

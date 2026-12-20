@@ -180,6 +180,11 @@ performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloa
 .PHONY: performance-retention
 performance-retention: ## Reopen and verify retained TCP frames under sustained capture load
 	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRetentionTargetRate$$'
+	go test -tags=performance -count=1 -v ./internal/ui -run '^(TestTCPFrameSource|TestEntropyRetentionTargetRate)$$'
+
+.PHONY: performance-retention-entropy
+performance-retention-entropy: ## Verify six million distinct TCP frames using workspace storage
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance,sustained -count=1 -v ./internal/ui -run '^TestEntropyRetentionTargetRate$$'
 
 .PHONY: performance-binary
 performance-binary: ## Verify the same sustained rate and UI latency with opt-in binary archives
