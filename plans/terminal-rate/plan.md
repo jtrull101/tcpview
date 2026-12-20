@@ -777,3 +777,25 @@ A temporary replay shuffled each histogram with a fixed seed and cycled through 
 Only random binary expanded on some submissions (69 when compressing every batch). Independent compression still needs about 104 to 105 MB/s for random payloads at the target rate. Compression would require a distinct format, bounded decompression and index ranges aligned to blocks. Existing JSONL and binary files remain unchanged.
 
 The new make benchmark-archive-partial target and original benchmark passed all 48 cases. Fast DEFLATE on random single frames reached 56,084/s JSONL and 34,984/s binary. At 32 frames the corresponding rates were 125,277/s and 159,615/s. Fixture tests and positive byte comparisons passed. An independent check reconciled reported rates with batch sizes and input bytes for every row. Temporary overlays damaged decoded bytes and substituted 128 frames for 32. Readback rejected the first and the external rate check detected the second. Integration and chaos are inapplicable to this isolated encoder benchmark. Sustained in-memory encoding passed through the 128-frame bound. Live HDD JSONL load remains failed. make check passed at 96.6% aggregate coverage. make mutation passed metadata checks with no Gremlins targets in test-only code.
+
+### Archive batch writes
+
+- [x] Count underlying file writes for a full 128-frame UDP fixture in each format. Check reuse across rotation and read back both segments.
+- [x] Keep flush, retention and error handling intact. Check unit, integration, positive, negative, stress, chaos, live load and mutation coverage.
+
+At 0a578ee a counted file writer observed two writes per 128-frame fixture and a new buffer after rotation in both formats. A reusable 256 KiB buffer now handles each fixture in one file write with 128 KiB extra capacity per initialized writer. This changes neither encoded size nor flush frequency. Larger batches or rotation can still cause multiple writes. The race suite passed real two-segment readback, timestamp and payload comparisons, retention stress and rotation fault recovery. The selected Gremlins mutation died.
+
+Both Linux private loopback suites ran on the shared workspace HDD with unchanged queue limits. Six million inputs per trial. Rates include shutdown.
+
+| Trial | Acknowledged/s | Queue drops | Worst UI p95 ms | Result |
+|---|---:|---:|---:|---|
+| Numbered history | 104835 | 0 | 16.06 | Passed |
+| Numbered JSONL | 97180 | 440146 | 16.51 | Failed |
+| Numbered binary | 104861 | 0 | 16.10 | Passed |
+| Entropy history | 104788 | 0 | 16.14 | Passed |
+| Entropy JSONL | 86708 | 1007361 | 15.79 | Failed |
+| Entropy binary | 104849 | 0 | 16.70 | Passed |
+
+Both JSONL trials hit the slot ceiling with zero payload-limit rejections. Numbered JSONL reopened an intact suffix despite earlier losses. Entropy JSONL also had a retained gap. No failed or pending writes remained. Load coverage remains incomplete. Contention varied and a single pass per binary workload cannot establish a sustained speedup or repeatability.
+
+make check passed with 96.6% aggregate coverage.

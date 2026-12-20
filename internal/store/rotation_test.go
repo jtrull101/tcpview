@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -429,6 +430,74 @@ func TestSegmentUpperBounds(t *testing.T) {
 			t.Parallel()
 			if got := endsBefore(tc.first+archiveSuffix, tc.next+binarySuffix, base.Add(2*time.Second)); got != tc.want {
 				t.Fatalf("endsBefore = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+// countedSegment records buffer flushes while writing the actual archive file.
+type countedSegment struct {
+	file   *os.File
+	writes int
+}
+
+// Write counts attempts, preserving the segment's byte count and errors.
+func (s *countedSegment) Write(data []byte) (int, error) {
+	s.writes++
+	return s.file.Write(data)
+}
+
+// TestArchiveBatchFlush checks full UDP batches and reuse across a real segment change.
+func TestArchiveBatchFlush(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writer, err := NewArchive(ArchiveOptions{Dir: dir, Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			frames := blockFrames(true)
+			start := frames[0].Time
+			if err := writer.rotateLocked(start); err != nil {
+				t.Fatal(err)
+			}
+			buf := writer.curBuf
+			segment := &countedSegment{file: writer.cur}
+			buf.Reset(segment)
+			if failed, err := writer.WriteBatch(frames); err != nil || failed != 0 {
+				t.Fatalf("batch failed %d: %v", failed, err)
+			}
+			if segment.writes != 1 {
+				t.Errorf("full batch used %d file writes, want one", segment.writes)
+			}
+			last := frames[0]
+			last.Time = start.Add(time.Second)
+			if err := writer.rotateLocked(last.Time); err != nil {
+				t.Fatal(err)
+			}
+			if writer.curBuf != buf {
+				t.Error("rotation replaced the flushed buffer")
+			}
+			if err := writer.Write(last); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := NewArchiveReader(dir).Range(start, last.Time)
+			if err != nil || len(got) != len(frames)+1 {
+				t.Fatalf("read %d frames: %v", len(got), err)
+			}
+			for i, want := range append(frames, last) {
+				if !got[i].Time.Equal(want.Time) || !bytes.Equal(got[i].Raw, want.Raw) {
+					t.Fatalf("frame %d changed", i)
+				}
 			}
 		})
 	}

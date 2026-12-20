@@ -275,8 +275,14 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	a.cur = f
 	// Root.OpenFile preserves a leading "./" while directory scans use filepath.Join.
 	a.curPath = filepath.Clean(f.Name())
-	const bufferSize = 128 << 10
-	a.curBuf = bufio.NewWriterSize(f, bufferSize)
+	// Keep a typical 128-frame batch of 1 KiB payloads in one write, including JSONL expansion.
+	const bufferSize = 256 << 10
+	if a.curBuf == nil {
+		a.curBuf = bufio.NewWriterSize(f, bufferSize)
+	} else {
+		// The previous segment has already been flushed and closed.
+		a.curBuf.Reset(f)
+	}
 	a.curOpenedAt = time.Now()
 	a.curBytes = 0
 	return nil
