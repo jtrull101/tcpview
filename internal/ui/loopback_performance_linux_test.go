@@ -156,13 +156,16 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 		go func() {
 			defer close(source.verified)
 			err := source.verify(ctx, dest.Port, sent, pattern)
+			// Leave the teardown margin for terminal shutdown even if Sync stalls.
+			deadline, stop := context.WithDeadline(ctx, start.Add(captureDuration))
+			defer stop()
 			if competing != nil {
 				close(source.pressure)
-				err = errors.Join(err, <-synced)
+				err = errors.Join(err, awaitLoadWorker(deadline, synced))
 			}
 			if history {
 				close(source.samples)
-				err = errors.Join(err, <-checked)
+				err = errors.Join(err, awaitLoadWorker(deadline, checked))
 			}
 			result <- err
 		}()

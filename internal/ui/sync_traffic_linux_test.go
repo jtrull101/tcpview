@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"os"
 	"syscall"
@@ -92,6 +93,52 @@ func TestSyncTraffic(t *testing.T) {
 					}
 					if info.Size() != int64((count-1)*len(block)) {
 						t.Errorf("unexpected recovered bytes %d", info.Size())
+					}
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}
+
+// awaitLoadWorker collects a benchmark worker's final status.
+func awaitLoadWorker(ctx context.Context, result <-chan error) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-result:
+		return err
+	}
+}
+
+// TestLoadWorkerDeadline checks cancellation without relying on physical disk timing.
+func TestLoadWorkerDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		result error
+	}{
+		{"success", nil},
+		{"write failed", os.ErrClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan error, 1)
+			scenario := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{Inject: cancel, Remediate: func() {
+					result <- tc.result
+				}}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if err := awaitLoadWorker(ctx, result); !errors.Is(err, context.Canceled) {
+						t.Fatalf("blocked worker: %v", err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if err := awaitLoadWorker(t.Context(), result); !errors.Is(err, tc.result) {
+						t.Fatalf("completed worker: %v", err)
 					}
 				}},
 			}

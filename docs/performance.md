@@ -32,6 +32,8 @@ Run `make performance-entropy` for a second pass with deterministic pseudorandom
 
 Run `make performance-shared-hdd` separately on a Linux HDD with at least 2 GiB free in the workspace. This additional stress test uses the high-entropy history workload and a second temporary file on the same filesystem. A worker writes and syncs 16 MiB starting at frame zero and every 75,000 frames thereafter. All 80 syncs and capture shutdown must finish within the original deadline. The test checks the competing file's 1.25 GiB size, archive counts, live history, retained payloads and UI latency. Other applications sharing the drive can experience slower I/O during this test.
 
+Run `make performance-soak-hdd` for 30 million high-entropy frames in a single capture with a five-minute deadline. Allow 8 GiB free on the workspace drive. The competing file grows to 6.25 GiB over 400 syncs. This workload can cause significant I/O contention. The test limits the wait for worker results to the capture deadline. A filesystem call already in progress can still take longer to return.
+
 Use the archive peaks to distinguish a quiet queue from a near miss after shutdown. The frame peak includes up to 50,000 waiting frames plus 128 in the current write. The payload peak counts the backing buffer capacities of accepted frames against the 64 MiB limit. These peaks can occur at different times. Rejected frames contribute to drop counters only. A zero final pending count means the writer drained.
 
 A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.
@@ -56,6 +58,22 @@ On the same shared HDD at `af7c6b3`, all three numbered trials passed. Two high-
 | High entropy, binary history | 93,580 | 50,128 | 597,997 | 17.41 |
 | High entropy, JSONL detail | 57,878 | 50,128 | 2,610,576 | 16.26 |
 | High entropy, binary detail | 104,592 | 41,117 | 0 | 16.18 |
+
+### Seven HDD trials at `9d18bbd`
+
+On Linux with a rotational workspace drive, each private-loopback trial acknowledged all six million 1 KiB datagrams. Every trial drained the archive queue, verified the retained payloads after rotation and reported zero archive failures, queue drops and sampled libpcap drops. Rates include shutdown. The latency column takes the slower p95 of opening help or packet detail and returning to live.
+
+| Trial | Acknowledged/s | Peak pending | Worst UI p95 (ms, rounded up) |
+| --- | ---: | ---: | ---: |
+| High entropy, binary history | 104,822 | 6,148 | 16.26 |
+| High entropy, JSONL detail | 104,829 | 3,989 | 15.94 |
+| High entropy, binary detail | 104,895 | 15,066 | 16.04 |
+| Numbered, binary history | 104,832 | 2,420 | 16.61 |
+| Numbered, JSONL detail | 104,836 | 1,050 | 16.74 |
+| Numbered, binary detail | 104,867 | 1,309 | 16.30 |
+| High entropy, binary history with competing synced writes | 104,813 | 1,331 | 15.94 |
+
+Each run covered about 57 seconds of input. History trials read records while the drive rotated segments. The separate `make performance-rewind` test measured 83.27 ms p95 opening 50,000 recently written rows during synthetic TCP capture. Cold reads, longer uninterrupted capture and physical network interfaces remain unverified.
 
 ## Cross-platform retention
 

@@ -469,12 +469,13 @@
       "make performance-sustained",
       "make performance-entropy",
       "make performance-shared-hdd",
+      "make performance-soak-hdd",
       "internal/ui/retained_test.go",
       "internal/ui/pipeline_test.go",
       "make check",
       "make mutation"
     ],
-    "notes": "Writer scan reuse cut allocations from 108 to 75 at 32 segments and passed shared HDD stress once. Lossless HDD is mandatory. SSD is supplemental. Cold binary lookup now uses 57 allocations. Linux directory notifications passed mixed-directory stress and five of six live HDD trials. At b472225 the high-entropy binary detail repeat lost 2,706 records. The other six live trials passed. Full pending rewind fell from 21.65 to 5.50 ms. Shared HDD stress dropped 18,079 records."
+    "notes": "At 9d18bbd all seven live HDD trials passed with 42 million acknowledgments, 104,813 frames/s minimum and 16.74 ms worst UI p95. Warm rewind reached 83.27 ms p95. The first 30-million-frame run timed out waiting for the competing sync worker. The deadline regression passes. Long load remains unverified."
   },
   {
     "id": "windows-archive-scan",

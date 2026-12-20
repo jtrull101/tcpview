@@ -353,7 +353,7 @@ Linux loopback history acknowledged one million records at 101,191/s including s
 - [x] Reproduce a hidden late packet when a segment starting at second 0 contains second 10 and the next starts at second 5.
 - [x] Keep each unscoped writer's rotation timestamp at least as late as its previous records. Preserve original packet times and session writer behavior.
 - [x] Verify exact and broad lookups, rotation, eviction, failed writes, directory recovery, portable load, mutation and make check.
-- [ ] Verify lossless live HDD load.
+- [x] Verify lossless live HDD load.
 
 Exercise both encodings and fresh readers. Compare scoped and unscoped filenames and decoded packets. This concerns one unscoped writer. Previously written names and independent writer clocks are outside that guarantee.
 
@@ -368,7 +368,7 @@ Portable retention acknowledged one million at 104,996 records/s and reopened 25
 - [x] Time directory listing separately from eviction and total batch time in live loopback capture.
 - [x] Compare a names-only directory read followed by fresh metadata checks against the existing scan at 32 and 1,024 entries.
 - [x] Preserve mixed-format order, regular-file checks, metadata race handling and directory outage recovery. Verify mutation and make check.
-- [ ] Verify lossless sustained HDD load.
+- [x] Verify lossless sustained HDD load.
 
 Use the existing directory benchmarks, unit and integration cases, concurrent writer and retention stress cases, shared chaos harness and terminal workloads. Keep full retention checks on every batch.
 
@@ -579,7 +579,7 @@ Fast DEFLATE still requires about 104 MB/s at target for either random fixture. 
 - [x] Add a separate make target using the same private loopback, live libpcap, deadlines, retained suffix and PTY gates for all three workloads.
 - [x] Generate deterministic bodies by sequence so archived suffixes can be verified without regenerating the evicted prefix.
 - [x] Check unit reproducibility, real segment readback, positive and corrupted payloads, chaos recovery, six-million-frame stress and load, injected generator failures and make check.
-- [ ] Pass all three lossless high-entropy HDD trials.
+- [x] Pass all three lossless high-entropy HDD trials.
 
 At 26975b0 plus the test changes, make performance-entropy sent six million 1 KiB UDP datagrams per trial with 1,016 pseudorandom bytes and an eight-byte sequence. Every input arrived in order. All losses were full archive queue rejections. No failed or pending writes remained. The last libpcap samples reported zero kernel and device drops.
 
@@ -1089,3 +1089,15 @@ Linux unit, integration, positive, negative, stress, rapid scrub and archive out
 At 2195789 opening rewind measured 166.92 ms p95. The indexed reader now reserves space for fully contained groups, packs records into reusable blocks and decodes fixed fields directly. Rewind formats the table viewport on demand while retaining packet positions for selection. On rotational /dev/sda4 two runs measured 83.84 and 83.26 ms p95 opening 50,000 recently written frames and about 17.1 ms returning to live. Both acknowledged one million packets. The cache may hold recent history. Cold reads and larger windows remain unverified.
 
 Linux unit, integration, positive, negative, stress and chaos tests passed, including malformed records, marker boundaries, archive failures and navigation. Mutation killed 15/15 selected changes. make check passed with 96.7% aggregate coverage. The live shared HDD load test acknowledged six million records at 104,775 frames/s with no reported drops and 16.12 ms live p95. Rotation retained the final 108,867 records. This trial does not establish sustained reliability across disks or physical interfaces.
+
+### HDD acceptance at 9d18bbd
+
+- [x] Run make performance-entropy, make performance-sustained and make performance-shared-hdd sequentially on rotational /dev/sda4. All seven trials passed with 42 million acknowledged records, zero reported loss and a maximum queue peak of 15,066. Per-trial rates and p95 values are in docs/performance.md.
+- [ ] Verify longer uninterrupted capture. The seven approximately 57-second streams restarted capture between trials. Previous losses remain relevant to repeatability.
+
+- [ ] Extend the existing shared HDD test with a separate five-minute budget. Check unit and negative verifier cases, real loopback integration, positive drain, rotation stress, competing writes and archive recovery, uninterrupted load and mutation. Keep the shorter gates.
+
+The first soak timed out at ten minutes with the competing file blocked in Sync and the verifier waiting for its result. No capture count was reported. Host full I/O pressure exceeded 87% over the following minute. The aborted process left its temporary test directory behind.
+- [x] Reproduce a stalled worker with a canceled context. Bound worker waits by the original capture deadline and preserve the separate shutdown margin. Check normal completion, underlying failure and recovery.
+
+The canceled-worker regression timed out before the fix. Race-enabled cancellation, successful completion, error propagation and recovery checks now pass. Two manual Go overlay faults in cancellation and completion were caught. The pinned mutation target selected no production edits. Strict docs and make check passed with 96.7% aggregate coverage. Load remains incomplete until a new uninterrupted run passes.

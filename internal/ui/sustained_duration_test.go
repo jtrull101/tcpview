@@ -1,4 +1,4 @@
-//go:build performance && sustained
+//go:build performance && sustained && !soak
 
 package ui
 

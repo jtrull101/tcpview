@@ -258,6 +258,11 @@ performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB o
 	@test "$$(go env GOOS)" = linux || { echo "performance-shared-hdd requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
 
+.PHONY: performance-soak-hdd
+performance-soak-hdd: ## Stress sustained history capture alongside 6.25 GiB of synced workspace writes
+	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
+
 .PHONY: performance-entropy
 performance-entropy: ## Repeat the sustained Linux workloads with deterministic high-entropy UDP bodies
 	@test "$$(go env GOOS)" = linux || { echo "performance-entropy requires Linux" >&2; exit 1; }
