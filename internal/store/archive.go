@@ -28,7 +28,7 @@ type ArchiveSession struct {
 
 // NewArchiveSession generates an opaque ID without recording SSH usernames or hostnames.
 func NewArchiveSession() ArchiveSession {
-	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{files: make(map[string][]recordGroup)}}
+	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{files: make(map[string][]recordGroup), owners: make(map[string]os.FileInfo)}}
 }
 
 // Reader limits history to files belonging to this session before time-based pruning.
@@ -268,6 +268,9 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	}
 	if err := errors.Join(pinSegment(f), dir.Close()); err != nil {
 		return errors.Join(err, f.Close())
+	}
+	if err := a.opts.Session.index.bind(f); err != nil {
+		return errors.Join(err, closeSegment(f))
 	}
 	a.cur = f
 	// Root.OpenFile preserves a leading "./" while directory scans use filepath.Join.
@@ -534,7 +537,7 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) {
 	files, err := r.listCommitted()
 	if r.session.index != nil {
-		r.session.index.snapshot(files)
+		err = errors.Join(err, r.session.index.snapshot(files))
 	} else {
 		r.attachHistory(files)
 	}

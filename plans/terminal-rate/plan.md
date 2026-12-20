@@ -641,3 +641,13 @@ Both encodings passed race tests with four 8 KiB slots, 1,000 varying records, m
 Reject both designs for production. A reader holding an open descriptor can observe new data in an old generation. Shared directories and external hard links make in-place rewriting unsafe. Empty private trial directories avoid these hazards. Reusing a live inode would need generation isolation and a crash-safe committed length before public use. The live trials did not test power loss or high-entropy bodies.
 
 The second history trial missed query 38 on its second pass. Both builds reopened intact retained suffixes across all three workloads and reported zero kernel and device drops in the last samples. The normal build passed make check at 96.6% aggregate coverage.
+
+### Session index ownership before snapshot
+
+- [x] Reproduce replacement of a closed segment before a fresh query, including identical lengths and timestamps outside cached bounds.
+- [x] Bind offsets to the writer's file identity. Reject substitutions before timestamp pruning. Preserve directory-wide historical reads and release ownership metadata on eviction.
+- [x] Verify index lifecycle, real JSONL and binary substitutions, repair, eviction, corruption and recovery, concurrent queries, load, mutation and make check.
+
+At 63e556a a foreign file renamed onto a session path returned a foreign packet for a broad query and silently missed an exact query in both encodings. A copied session suffix also admitted an unregistered record. The index now records file identity from the pinned handle before writing, checks ownership before pruning query ranges and drops ownership metadata with the corresponding index. Directory-wide history retains its existing behavior. File identity cannot detect in-place modification or guarantee detection of a reused inode.
+
+Linux tests passed for ownership accounting, real binary and JSONL files, valid reads, substituted and unregistered paths, injected replacement and restoration, rotation and concurrent queries over 65,536 records under ten seconds. All 3 selected mutations died. Make check passed at 96.6% aggregate coverage. Windows amd64 and macOS arm64 storage tests cross-compiled. Native execution remains pending. The directory-wide second-pass history miss is a separate open investigation.

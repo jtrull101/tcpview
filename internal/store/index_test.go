@@ -72,21 +72,44 @@ func TestSessionClockJumps(t *testing.T) {
 	}
 }
 
+// indexedFile assigns a real file identity to a synthetic range without changing its byte bounds.
+func indexedFile(t *testing.T, idx *sessionIndex, path string, size int64) archiveFileInfo {
+	t.Helper()
+	info := idx.owners[path]
+	if info == nil {
+		f, err := os.CreateTemp(t.TempDir(), "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err = f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx.owners[path] = info
+	}
+	return archiveFileInfo{path: path, size: size, info: info}
+}
+
 // TestIndexSnapshotIsolation models rotation after the directory scan and before copying bounds.
 func TestIndexSnapshotIsolation(t *testing.T) {
 	t.Parallel()
 	idx := NewArchiveSession().index
 	at := time.Unix(1700000000, 0)
 	idx.add("first", at, 0, 10)
-	files := []archiveFileInfo{{path: "first", size: 10}}
+	files := []archiveFileInfo{indexedFile(t, idx, "first", 10)}
 	idx.add("second", at, 0, 20)
-	idx.snapshot(files)
+	if err := idx.snapshot(files); err != nil {
+		t.Fatal(err)
+	}
 	idx.add("first", at.Add(time.Second), 10, 30)
 	if len(files[0].groups) != 1 || files[0].groups[0].end != 10 {
 		t.Fatal("deferred query followed append")
 	}
-	later := []archiveFileInfo{{path: "second", size: 20}}
-	idx.snapshot(later)
+	later := []archiveFileInfo{indexedFile(t, idx, "second", 20)}
+	if err := idx.snapshot(later); err != nil {
+		t.Fatal(err)
+	}
 	if len(later[0].groups) != 1 {
 		t.Fatal("stale snapshot discarded the subsequent rotation")
 	}
@@ -102,8 +125,10 @@ func TestIndexBounds(t *testing.T) {
 	for i := range recordsPerGroup * groups {
 		idx.add("segment", timeFor(i), int64(i), int64(i+1))
 	}
-	files := []archiveFileInfo{{path: "segment", size: recordsPerGroup * groups}, {path: "segment", size: 1}, {path: "unknown", size: 1}}
-	idx.snapshot(files)
+	files := []archiveFileInfo{indexedFile(t, idx, "segment", recordsPerGroup*groups), indexedFile(t, idx, "segment", 1), indexedFile(t, idx, "unknown", 1)}
+	if err := idx.snapshot(files); err != nil {
+		t.Fatal(err)
+	}
 	if len(files[0].groups) != groups || len(files[1].groups) != 0 || len(files[2].groups) != 0 {
 		t.Fatal("unexpected index coverage")
 	}
@@ -641,5 +666,118 @@ func TestCommittedRetention(t *testing.T) {
 				t.Fatalf("retention workload took %v", elapsed)
 			}
 		})
+	}
+}
+
+// TestSessionPreSnapshotReplacement keeps a substituted file out of exports even before range pruning.
+func TestSessionPreSnapshotReplacement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			at := time.Unix(1700000000, 0).UTC()
+			later := at.Add(time.Minute)
+			write := func(s ArchiveSession, when time.Time, summary string) string {
+				a, err := NewArchive(ArchiveOptions{Dir: dir, Session: s, Binary: tc.binary})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := a.Write(archivePacket(when, summary)); err != nil {
+					t.Fatal(err)
+				}
+				path := a.curPath
+				if err := a.Close(); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			path := write(session, at, "old")
+			foreign := write(NewArchiveSession(), later, "new")
+			saved := filepath.Join(dir, "saved")
+			move := func(src, dst string) {
+				if err := os.Rename(src, dst); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reader := session.Reader(dir)
+			run := chaos.Builder{Name: "substituted segment", Faults: []chaos.Fault{{
+				Inject:    func() { move(path, saved); move(foreign, path) },
+				Remediate: func() { move(path, foreign); move(saved, path) },
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				for _, start := range []time.Time{at, later} {
+					if got, err := reader.Range(start, later); err == nil || got != nil {
+						t.Errorf("substitution returned %d packets and %v", len(got), err)
+					}
+				}
+				if got, err := NewArchiveReader(dir).Range(at, later); err != nil || len(got) != 1 || got[0].Summary != "new" {
+					t.Fatalf("directory read %v %v", got, err)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				if got, err := reader.Range(at, later); err != nil || len(got) != 1 || got[0].Summary != "old" {
+					t.Fatalf("restored read %v %v", got, err)
+				}
+			}}}.Build()
+			run(t)
+		})
+	}
+}
+
+// TestSessionOwners checks failed registration, external eviction and local retirement.
+func TestSessionOwners(t *testing.T) {
+	t.Parallel()
+	idx := NewArchiveSession().index
+	f, err := os.CreateTemp(t.TempDir(), "segment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.bind(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.bind(f); err == nil {
+		t.Fatal("accepted closed handle")
+	}
+	idx.prune([]archiveFileInfo{{path: f.Name()}})
+	if len(idx.owners) != 1 {
+		t.Fatal("lost owner before first append")
+	}
+	idx.add(f.Name(), time.Now(), 0, 1)
+	idx.prune(nil)
+	if len(idx.owners) != 0 {
+		t.Fatal("owner outlived external eviction")
+	}
+	other, err := os.CreateTemp(t.TempDir(), "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := idx.bind(other); err != nil {
+		t.Fatal(err)
+	}
+	idx.forget(other.Name())
+	if len(idx.owners) != 0 {
+		t.Fatal("owner outlived local eviction")
+	}
+}
+
+// TestSessionForeignName rejects a file that copies the session suffix without a writer handle.
+func TestSessionForeignName(t *testing.T) {
+	t.Parallel()
+	session := NewArchiveSession()
+	dir := t.TempDir()
+	at := time.Unix(1700000000, 0).UTC()
+	path := filepath.Join(dir, archivePrefix+at.Format(archiveTimeLayout)+session.suffix+archiveSuffix)
+	if err := os.WriteFile(path, []byte(packetLine(t, at, "foreign")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := session.Reader(dir).Range(at, at); err == nil || got != nil {
+		t.Fatalf("foreign record accepted: %v, %v", got, err)
 	}
 }

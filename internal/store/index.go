@@ -1,6 +1,9 @@
 package store
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -20,7 +23,26 @@ type recordGroup struct {
 type sessionIndex struct {
 	mu      sync.Mutex
 	files   map[string][]recordGroup
+	owners  map[string]os.FileInfo
 	rotated bool
+}
+
+// bind records the writer handle identity before the first indexed append.
+func (idx *sessionIndex) bind(file *os.File) error {
+	if idx == nil {
+		return nil
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	path := filepath.Clean(file.Name())
+	idx.owners[path] = info
+	delete(idx.files, path)
+	idx.rotated = true
+	return nil
 }
 
 // add tracks actual timestamps because the capture clock can jump within a segment.
@@ -58,6 +80,7 @@ func (idx *sessionIndex) forget(path string) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	delete(idx.files, path)
+	delete(idx.owners, path)
 }
 
 // prune bounds memory after other capture processes have removed segments.
@@ -72,27 +95,36 @@ func (idx *sessionIndex) prune(files []archiveFileInfo) {
 		return
 	}
 	retained := make(map[string][]recordGroup, len(files))
+	owners := make(map[string]os.FileInfo, len(files))
 	for _, f := range files {
+		if info, ok := idx.owners[f.path]; ok {
+			owners[f.path] = info
+		}
 		if groups, ok := idx.files[f.path]; ok {
 			retained[f.path] = groups
 		}
 	}
 	idx.files = retained
+	idx.owners = owners
 	idx.rotated = false
 }
 
 // snapshot freezes record boundaries for deferred reads without altering the writer's index.
-func (idx *sessionIndex) snapshot(files []archiveFileInfo) {
+func (idx *sessionIndex) snapshot(files []archiveFileInfo) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
 	for i, f := range files {
+		if !os.SameFile(idx.owners[f.path], f.info) {
+			return fmt.Errorf("store: session segment replaced: %s", f.path)
+		}
 		files[i].expected = f.info
 		groups := idx.files[f.path]
 		if len(groups) != 0 && groups[len(groups)-1].end == f.size {
 			files[i].groups = slices.Clone(groups)
 		}
 	}
+	return nil
 }
 
 // span returns a contiguous section spanning every overlapping group in capture order.
