@@ -602,3 +602,19 @@ At 5b66244 a one-byte file enlarged to 64 MiB or 64 MiB plus one byte during a b
 Linux unit accounting, real file integration, exact boundaries, replacement, resize, saturated close slots, injected close errors and recovery passed under race detection. Both selected mutants were killed. Make check passed with 96.6% aggregate coverage. The synthetic retention control on tmpfs acknowledged one million frames at 104,983/s with model p95 4.27 ms.
 
 The live HDD load gate remains failed. The workspace ext4 disk reported 21% utilization by space at the start of the run. History passed all six million at 104,728/s, worst terminal p95 17.51 ms. Binary acknowledged 5,968,862 at 103,741/s with 31,138 full queue rejections and p95 17.08 ms. JSONL verified 5,455,197 inputs before observing sequence 5,455,208 instead of 5,455,197. It acknowledged 4,623,867 at 80,980/s with 831,330 queue rejections and p95 17.48 ms. The final libpcap sample reported 2,650 kernel drops for JSONL and zero for the other workloads. The sender runs independently, so the number transmitted after verification stopped is unknown. No causal speedup can be inferred from these trials.
+
+### Live sender and capture timing
+
+- [x] Measure sender lateness, longest consecutive groups starting behind schedule, capture delivery stalls and capture timestamp lag in the JSONL workload with a temporary overlay.
+- [x] Compare these with kernel and queue counters, keeping all timing and readback checks intact. No production change.
+
+- [x] Compare sender timing with a temporary Linux sendmmsg overlay, preserving groups of 250, all datagrams, deadlines, queues and retention.
+
+At 90ca01c the two temporary Linux overlays measured time from each scheduled release to starting its group, consecutive groups already overdue before scheduling, interarrival at the verifier and capture timestamp to verifier delay. The second overlay submitted the same 250 datagrams per group through the pinned ipv4.WriteBatch, advancing by the number actually sent. Both trials generated and received six million frames, with zero kernel and device drops in the last sample and zero failed or pending writes.
+
+| JSONL sender | Max delay | Consecutive overdue groups | Max interarrival | Max capture lag | Queue rejections | Acknowledged/s | Worst p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Individual | 1,794 ms | 10,099 | 17.81 ms | 42.70 ms | 1,377,020 | 79,809 | 22.70 ms |
+| Batched | 240 ms | 844 | 16.15 ms | 27.34 ms | 1,495,334 | 76,679 | 15.87 ms |
+
+Both failed retention readback and lossless acceptance. Neither reproduced the earlier libpcap drops. A smaller observed scheduling delay coincided with substantial archive losses. The trials did not control shared disk activity and cannot identify the cause of the previous kernel drops. Keep the existing sender. No production or benchmark code changed.
