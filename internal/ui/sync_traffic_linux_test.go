@@ -105,7 +105,14 @@ func TestSyncTraffic(t *testing.T) {
 func awaitLoadWorker(ctx context.Context, result <-chan error) error {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		// A sibling may have exhausted the shared budget while this result
+		// was buffered. The terminal gate independently checks elapsed time.
+		select {
+		case err := <-result:
+			return err
+		default:
+			return ctx.Err()
+		}
 	case err := <-result:
 		return err
 	}
@@ -137,6 +144,14 @@ func TestLoadWorkerDeadline(t *testing.T) {
 					}
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
+					// A slow sibling can consume the budget after this worker finishes.
+					const simultaneousCompletions = 128
+					for range simultaneousCompletions {
+						if err := awaitLoadWorker(ctx, result); !errors.Is(err, tc.result) {
+							t.Fatalf("ready result masked by deadline: %v", err)
+						}
+						result <- tc.result
+					}
 					if err := awaitLoadWorker(t.Context(), result); !errors.Is(err, tc.result) {
 						t.Fatalf("completed worker: %v", err)
 					}

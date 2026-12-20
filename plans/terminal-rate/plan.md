@@ -1120,3 +1120,26 @@ Both subsequent runs received all 30 million frames with zero sampled libpcap dr
 The overlay incremented an atomic counter at pipeline rejection and sampled its change around each retirement.collect(1) and batch write. Sixty waits overlapped 652,218 rejections (88.6%). The longest lasted 889.79 ms. There were 66,919 rejections during that wait. These observations measure overlap on a shared drive. They cannot attribute all loss to a single cause. Both acceptance runs failed even though average acknowledgment rates exceeded 100,000/s.
 
 At the same commit make test-offline and make test-offline-terminal passed. The compiled Linux browser left the PCAP and both PCAPNG byte-order fixtures unchanged and created no siblings.
+
+### Queue sizing and simultaneous worker completion
+
+- [x] Compare temporary builds with 250,000 slots and 256 MiB pending payloads and 62,500 slots with 64 MiB. Keep every disk, latency, history, loss and close constraint.
+- [x] Reproduce a worker failure masked by a simultaneous deadline. Signal both workers before collecting either status, identify each failure and retain completed results. Verify unit, integration, success, error, concurrent deadline stress, fault recovery, HDD load and mutation cases.
+
+At 2cb6550 temporary Go overlays changed queue slots and pending payload bytes only for these comparisons. Each row includes 30 million frames, 400 competing sync requests and the unchanged history, terminal and shutdown gates. The diagnostic variants additionally recorded the number of acknowledged records at the history snapshot. The last row used the revised worker reporting.
+
+| Slots | Pending payload limit | Peak frames pending | Acknowledged/s | Drops | Worst UI p95 (ms, rounded up) | Result |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 250,000 | 256 MiB | 50,187 | 104,958 | 0 | 16.08 | Passed |
+| 62,500 | 64 MiB | 62,628 | 102,160 | 637,260 | 16.30 | History query 30 missed |
+| 250,000 | 256 MiB | 126,200 | 102,809 | 0 | 15.89 | History query 156 missed |
+| 250,000 | 256 MiB | 250,128 | 96,380 | 1,079,256 | 15.94 | Diagnostic run exceeded deadline |
+| 250,000 | 256 MiB | 90,508 | 104,964 | 0 | 7.71 | Diagnostic run passed |
+
+The first three runs reported maximum child RSS of 323,172, 259,724 and 461,120 KiB respectively across the build and test command. A 75,000-frame stride can be shorter than a backlog with the larger queue. The diagnostics did not conclusively locate query 156 at the time of its miss. Neither of the two diagnostic trials supplied that failure. Retain the existing defaults and the disk-only history requirement.
+
+With a canceled context and a completed result, the old helper sometimes returned cancellation for success and disk failure alike. The new test reproduced both. Workers now receive end-of-input before either wait. A completed result takes precedence over cancellation. Ten race-enabled repetitions passed, including the blocked worker, normal completion, error and recovery cases. Temporary mutations removing cancellation, adding cancellation to a ready result and swallowing a ready error all failed the focused test.
+
+Under default settings the six-million-frame shared HDD test reported history query 15 and 118,539 queue rejections. It acknowledged 5,881,461 frames at 102,816/s, with 16.34 ms worst p95 and zero sampled libpcap drops. Load coverage remains incomplete.
+
+Linux make check passed with 96.7% aggregate coverage. The pinned mutation target selected no production changes for this test-only batch.

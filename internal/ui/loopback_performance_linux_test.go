@@ -159,13 +159,20 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 			// Leave the teardown margin for terminal shutdown even if Sync stalls.
 			deadline, stop := context.WithDeadline(ctx, start.Add(captureDuration))
 			defer stop()
+			// Both workers need end-of-input before either can finish.
 			if competing != nil {
 				close(source.pressure)
-				err = errors.Join(err, awaitLoadWorker(deadline, synced))
 			}
 			if history {
 				close(source.samples)
-				err = errors.Join(err, awaitLoadWorker(deadline, checked))
+				if failure := awaitLoadWorker(deadline, checked); failure != nil {
+					err = errors.Join(err, fmt.Errorf("history verification: %w", failure))
+				}
+			}
+			if competing != nil {
+				if failure := awaitLoadWorker(deadline, synced); failure != nil {
+					err = errors.Join(err, fmt.Errorf("competing disk sync: %w", failure))
+				}
 			}
 			result <- err
 		}()
