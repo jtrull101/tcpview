@@ -622,14 +622,14 @@ func TestExportUntimedOutage(t *testing.T) {
 		Remediate: func() { sink = io.Discard },
 	}}, During: []func(*testing.T){func(t *testing.T) {
 		stream := sectionWriter{output: sink}
-		if err := stream.write(packet, keyOf(packet)); !errors.Is(err, io.ErrClosedPipe) {
+		if err := stream.write(packet, sectionPlan{reserve: true, untimed: keyOf(packet)}); !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("expected closed pipe, got %v", err)
 		}
 	}}, After: []func(*testing.T){func(t *testing.T) {
 		stream := sectionWriter{output: sink}
 		start := time.Now()
 		for range count {
-			if err := stream.write(packet, keyOf(packet)); err != nil {
+			if err := stream.write(packet, sectionPlan{reserve: true, untimed: keyOf(packet)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -852,4 +852,79 @@ func TestExportUnavailablePublication(t *testing.T) {
 		}},
 	}.Build()
 	scenario(t)
+}
+
+// TestExportClockRange checks neighboring times share an interface and large jumps preserve every tick.
+func TestExportClockRange(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		stamps     []time.Time
+		interfaces int
+	}{
+		{"epoch crossing", []time.Time{time.Unix(0, 1), time.Unix(-1, 999999999), time.Time{}}, 1},
+		{"future then untimed", []time.Time{time.Unix(20000000000, 42), time.Time{}}, 1},
+		{"far future", []time.Time{time.Unix(20000000000, 42), time.Unix(20000000001, 43)}, 1},
+		{"wide span", []time.Time{time.Unix(-1, 42), time.Unix(20000000000, 43), time.Unix(-1, 44)}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			packets := make([]store.Packet, len(tc.stamps))
+			for i, stamp := range tc.stamps {
+				packets[i] = exportPacket(stamp, "payload")
+			}
+			path := filepath.Join(t.TempDir(), "clocks.pcapng")
+			if _, err := WritePcapNG(path, packets); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range tc.stamps {
+				data, ci, err := reader.ReadPacketData()
+				if err != nil || !ci.Timestamp.Equal(want) || !bytes.Equal(data, packets[i].Raw) {
+					t.Fatalf("packet %d got %v want %v: %v", i, ci.Timestamp, want, err)
+				}
+			}
+			if reader.NInterfaces() != tc.interfaces {
+				t.Fatalf("interfaces %d want %d", reader.NInterfaces(), tc.interfaces)
+			}
+		})
+	}
+}
+
+// TestExportClockWindow checks the relative timestamp and the signed bits exposed by pcapgo.
+func TestExportClockWindow(t *testing.T) {
+	t.Parallel()
+	const window = 1 << 33
+	for _, tc := range []struct {
+		name            string
+		earliest, stamp time.Time
+		offset          uint64
+		relative        time.Time
+	}{
+		{"untimed section", time.Time{}, time.Time{}, 0, time.Time{}},
+		{"epoch", time.Unix(0, 0), time.Unix(0, 7), 0, time.Unix(0, 7)},
+		{"ordinary", time.Unix(1, 0), time.Unix(2, 3), 0, time.Unix(2, 3)},
+		{"last tick", time.Unix(window-1, 0), time.Unix(window-1, 999999999), 0, time.Unix(window-1, 999999999)},
+		{"next window", time.Unix(window, 0), time.Unix(window+1, 42), window, time.Unix(1, 42)},
+		{"future origin", time.Unix(window+3, 0), time.Unix(window+4, 5), window + 3, time.Unix(1, 5)},
+		{"negative origin", time.Unix(-2, 0), time.Unix(-1, 1), math.MaxUint64 - 1, time.Unix(1, 1)},
+		{"negative rollover", time.Unix(-1, 0), time.Unix(window+3, 5), window - 1, time.Unix(4, 5)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			epoch, relative := (sectionPlan{earliest: tc.earliest}).clock(tc.stamp)
+			offset := ngInterface(ifaceKey{epoch: epoch}).TimestampOffset
+			if offset != tc.offset || !relative.Equal(tc.relative) {
+				t.Fatalf("offset %d relative %v want %d %v", offset, relative, tc.offset, tc.relative)
+			}
+		})
+	}
 }

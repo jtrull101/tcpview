@@ -363,6 +363,9 @@ func TestOfflineWholeSeconds(t *testing.T) {
 				valid = append(valid, timed(20, ^uint32(0), ^uint32(0))...)
 				valid = append(valid, withOffset(6, 1500000, 8, negativeSecond)...)
 				valid = append(valid, withOffset(9, 1, 8, 1)...)
+				valid = append(valid, withOffset(9, 42, 8, negativeSecond)...)
+				const futureSeconds = 20000000000
+				valid = append(valid, withOffset(9, 43, 8, futureSeconds)...)
 				write := func(data []byte) func() {
 					return func() {
 						if err := os.WriteFile(path, data, 0600); err != nil {
@@ -376,7 +379,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer file.Close()
-					if file.Len() != 8 {
+					if file.Len() != 10 {
 						t.Fatalf("records %d", file.Len())
 					}
 					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond, 1500 * time.Millisecond, 1500 * time.Millisecond, 184467440 * time.Nanosecond, 500 * time.Millisecond, time.Second + time.Nanosecond} {
@@ -385,7 +388,13 @@ func TestOfflineWholeSeconds(t *testing.T) {
 							t.Errorf("packet %d got %v err %v want %v after epoch", i, p.Time, err, want)
 						}
 					}
-					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5, 6, 7})
+					for i, want := range []time.Time{time.Unix(-1, 42), time.Unix(futureSeconds, 43)} {
+						if got := file.Metadata(8 + i).Time; !got.Equal(want) {
+							t.Fatalf("extended time %v want %v", got, want)
+						}
+						checkOfflineExport(t, file, []int{8 + i})
+					}
+					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
 					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
 						t.Fatalf("source changed: %v", err)
 					}

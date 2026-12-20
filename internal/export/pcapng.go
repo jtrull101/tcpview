@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
@@ -30,14 +31,16 @@ const fallbackLinkType = layers.LinkTypeEthernet
 
 // ifaceKey identifies one pcapng Interface Description Block: a pcapng
 // file can hold frames of several link types, but each IDB has exactly
-// one, so packets get an IDB per distinct (interface, link type) pair.
+// one. Distinct interface, link type and clock windows require separate IDBs.
 type ifaceKey struct {
+	epoch           int64
 	interfaceOffset int64
 	snapLength      uint32
 	name            string
 	linkType        layers.LinkType
 }
 
+// keyOf identifies the source interface before choosing a timestamp offset.
 func keyOf(p store.Packet) ifaceKey {
 	lt := fallbackLinkType
 	if p.HasLinkType {
@@ -85,7 +88,7 @@ func WriteSelection(path string, file IndexedFrames, matches []int) (Result, err
 func writeFrames(path string, count int, metadata func(int) (store.Packet, bool), load func(int) (store.Packet, error)) (res Result, err error) {
 	// Simple Packet Blocks always refer to interface zero. Reserve it even
 	// when a timed packet from another interface is selected first.
-	first := map[int64]ifaceKey{}
+	plans := map[int64]sectionPlan{}
 	linkTypes := map[layers.LinkType]bool{}
 	for i := range count {
 		p, ok := metadata(i)
@@ -94,9 +97,14 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		}
 		k := keyOf(p)
 		linkTypes[k.linkType] = true
-		if _, seen := first[p.SectionOffset]; !seen || p.Time.IsZero() {
-			first[p.SectionOffset] = k
+		plan := plans[p.SectionOffset]
+		if p.Time.IsZero() {
+			plan.untimed = k
+			plan.reserve = true
+		} else if plan.earliest.IsZero() || p.Time.Before(plan.earliest) {
+			plan.earliest = p.Time
 		}
+		plans[p.SectionOffset] = plan
 	}
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
@@ -133,7 +141,7 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		if len(p.Raw) == 0 {
 			continue
 		}
-		if err := stream.write(p, first[p.SectionOffset]); err != nil {
+		if err := stream.write(p, plans[p.SectionOffset]); err != nil {
 			return res, fmt.Errorf("export: write packet %d: %w", res.Packets, err)
 		}
 		res.Packets++
@@ -168,12 +176,43 @@ func finishPublication(dir *os.Root, stage, target string, err error, link func(
 	return errors.Join(err, dir.Remove(stage))
 }
 
+// ngInterface encodes link metadata and the signed timestamp origin for one clock window.
 func ngInterface(k ifaceKey) pcapgo.NgInterface {
 	intf := pcapgo.DefaultNgInterface
 	intf.Name = k.name
+	// PCAPNG specifies signed seconds. pcapgo exposes their bits as uint64.
+	intf.TimestampOffset = uint64(k.epoch & math.MaxInt64)
+	if k.epoch < 0 {
+		intf.TimestampOffset |= 1 << 63
+	}
 	intf.SnapLength = k.snapLength
 	intf.LinkType = k.linkType
 	return intf
+}
+
+// sectionPlan preserves interface zero for simple blocks and locates the earliest timed frame.
+type sectionPlan struct {
+	earliest time.Time
+	untimed  ifaceKey
+	reserve  bool
+}
+
+// clock returns a signed interface offset and a packet time safe for the writer's UnixNano conversion.
+func (plan sectionPlan) clock(stamp time.Time) (int64, time.Time) {
+	// Each window fits 33 whole bits of seconds plus a full fractional second.
+	const windowMask = 1<<33 - 1
+	base := plan.earliest.Unix()
+	if plan.earliest.IsZero() {
+		return 0, stamp
+	}
+	if base <= windowMask {
+		base = min(base, 0)
+	}
+	if stamp.IsZero() {
+		return base, stamp
+	}
+	relative := (stamp.Unix() - base) & windowMask
+	return stamp.Unix() - relative, time.Unix(relative, int64(stamp.Nanosecond()))
 }
 
 // sectionWriter keeps PCAPNG interface numbers local to each source section.
@@ -195,20 +234,26 @@ func (s *sectionWriter) begin(first ifaceKey) error {
 }
 
 // write preserves selection order, flushing before direct block writes and section changes.
-func (s *sectionWriter) write(p store.Packet, first ifaceKey) error {
+func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 	if s.writer != nil && s.section != p.SectionOffset {
 		if err := s.writer.Flush(); err != nil {
 			return err
 		}
 		s.writer = nil
 	}
+	key := keyOf(p)
+	key.epoch, p.Time = plan.clock(p.Time)
 	if s.writer == nil {
+		first := key
+		if plan.reserve {
+			first = plan.untimed
+			first.epoch, _ = plan.clock(time.Time{})
+		}
 		if err := s.begin(first); err != nil {
 			return err
 		}
 		s.section = p.SectionOffset
 	}
-	key := keyOf(p)
 	index, ok := s.index[key]
 	if !ok {
 		added, err := s.writer.AddInterface(ngInterface(key))

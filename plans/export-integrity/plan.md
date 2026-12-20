@@ -46,3 +46,15 @@ Use a real filesystem for closure and path reuse. Verify the Windows adapter wit
 At 510c6a0 a temporary Linux overlay preserved the Windows pathname construction and replaced the move syscall with Linux no-replace rename. TestExportReusedDirectory failed because the adapter moved the unrelated stage under the retired pathname. The Windows adapter now opens staging and renames it relative to the same directory handle. UTF-16 lengths come from the native counted string.
 
 Linux make test-export and make check passed, including 32 publishers, interrupted input, failed linking, recovery and the 100,000-frame export load. Aggregate coverage was 96.5%. The explicit mutation for dropping link errors was killed. Gremlins selected no changed mutants on Linux. Windows amd64 compilation, vet and export lint passed. Native directory reuse, Unicode, replacement, status mapping and three Windows overlay mutations await CI approval. Physical removable media remain untested.
+
+### Export timestamp range
+
+- [x] Reproduce signed and large second offsets changing during selection export and reopen.
+- [x] Preserve exact nanoseconds using PCAPNG interface offsets when epochs cannot be represented directly by the packet writer.
+- [x] Verify conversion boundaries, timed and untimed records, malformed sources and repair, load, stress, mutation, terminal and repository checks.
+
+Keep packet order, labels, link types and source bytes unchanged. Separate interface descriptions are necessary when a single nanosecond timestamp range cannot cover the selection.
+
+At ccb96e8 a packet just before 1970 reopened in 2554 and a packet from 2603 reopened in 2019. Plan the timestamp origin per section. Use signed interface offsets with 33-bit windows of whole seconds to keep the writer's relative nanoseconds representable. Frames spanning multiple windows may require more than one interface description with the same label. Reserve interface zero for untimed packets. Untimed-only sections carry no offset.
+
+On Linux, boundary tests, both packet formats in both byte orders, selection and direct export, source integrity, malformed-file recovery, interrupted writes, contention, 100,000-frame load and offline terminal tests passed. All 11 selected mutants were killed. make check passed with 96.6% aggregate coverage. Windows amd64 and macOS arm64 export tests cross-compiled. Native execution is still outstanding.

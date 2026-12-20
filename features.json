@@ -92,7 +92,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Windows handle-relative publication and mutation tests await native CI approval."
+    "notes": "Extended timestamp export passed Linux checks. Windows handle-relative publication and mutation tests await native CI approval."
   },
   {
     "id": "headless-summary",
