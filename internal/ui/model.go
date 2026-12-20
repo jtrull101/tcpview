@@ -113,6 +113,7 @@ type Model struct {
 	// for; any other value means "not loaded (yet)".
 	rewindArchive    []store.Packet
 	rewindArchiveAt  time.Time
+	pendingRewind    *time.Time // Each visit owns a distinct timestamp pointer, even on a return trip.
 	rewindReadFailed bool
 
 	shutdownErr   error
@@ -315,24 +316,24 @@ type openErrMsg struct {
 }
 
 // archiveWindowMsg carries the archive's contents for the rewind window
-// around at, read in the background by loadArchiveWindow.
+// around the requested time, read in the background by loadArchiveWindow.
 type archiveWindowMsg struct {
 	snapshot bool
-	at       time.Time
+	request  *time.Time
 	pkts     []store.Packet
 	err      error
 }
 
 // loadArchiveWindow includes packets waiting for disk when ingestion is running.
-func loadArchiveWindow(r *store.ArchiveReader, pipeline *capture.Pipeline, at, from, to time.Time) tea.Cmd {
+func loadArchiveWindow(r *store.ArchiveReader, pipeline *capture.Pipeline, request *time.Time, from, to time.Time) tea.Cmd {
 	return func() tea.Msg {
 		if pipeline != nil {
 			pkts, err := pipeline.Window(r, from, to)
 			sort.SliceStable(pkts, func(i, j int) bool { return pkts[i].Time.Before(pkts[j].Time) })
-			return archiveWindowMsg{at: at, pkts: pkts, err: err, snapshot: true}
+			return archiveWindowMsg{request: request, pkts: pkts, err: err, snapshot: true}
 		}
 		pkts, err := r.Range(from, to)
-		return archiveWindowMsg{at: at, pkts: pkts, err: err}
+		return archiveWindowMsg{request: request, pkts: pkts, err: err}
 	}
 }
 
@@ -340,6 +341,7 @@ func loadArchiveWindow(r *store.ArchiveReader, pipeline *capture.Pipeline, at, f
 // the archive's part of the new window if it isn't cached already. Until
 // that arrives the view shows what the in-memory ring has for the window.
 func (m *Model) rewindMoved() tea.Cmd {
+	m.pendingRewind = nil
 	if !m.timeline.active {
 		m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}
 	}
@@ -348,7 +350,9 @@ func (m *Model) rewindMoved() tea.Cmd {
 		return nil
 	}
 	from, to := m.timeline.window()
-	return loadArchiveWindow(m.archiveReader, m.pipeline, m.timeline.at, from, to)
+	at := m.timeline.at
+	m.pendingRewind = &at
+	return loadArchiveWindow(m.archiveReader, m.pipeline, m.pendingRewind, from, to)
 }
 
 // fromSourceMsg tags a message read off one specific source's channels.
@@ -656,9 +660,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case archiveWindowMsg:
-		if !m.timeline.active || !msg.at.Equal(m.timeline.at) {
+		if m.pendingRewind == nil || msg.request != m.pendingRewind {
 			return m, nil // scrubbed elsewhere (or back to live) since this load started
 		}
+		m.pendingRewind = nil
 		m.snapshot = msg.snapshot
 		m.rewindReadFailed = msg.err != nil
 		var corrupt *store.CorruptLinesError
@@ -668,7 +673,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case msg.err != nil:
 			m.err = fmt.Errorf("rewind: read archive: %w", msg.err)
 		}
-		m.rewindArchive, m.rewindArchiveAt = msg.pkts, msg.at
+		m.rewindArchive, m.rewindArchiveAt = msg.pkts, *msg.request
 		m.refreshRows()
 		return m, nil
 

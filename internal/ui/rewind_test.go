@@ -669,7 +669,7 @@ func TestRewind_ArchiveReadErrorSurfaced(t *testing.T) {
 	// Deliver a failed load directly: how the store's errors arise is
 	// platform-specific (and tested in store); this is about the UI
 	// surfacing one rather than dropping it.
-	m, _ = update(t, m, archiveWindowMsg{at: m.timeline.at, err: errors.New("disk on fire")})
+	m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, err: errors.New("disk on fire")})
 	if m.err == nil || !strings.Contains(m.err.Error(), "rewind: read archive: disk on fire") {
 		t.Fatalf("err = %v, want the archive read failure surfaced", m.err)
 	}
@@ -738,7 +738,7 @@ func TestRewindExportAvailability(t *testing.T) {
 			m.SetExportDir(t.TempDir())
 			m, load := update(t, m, keyMsg("left"))
 			if tc.failure != nil {
-				m, _ = update(t, m, archiveWindowMsg{at: m.timeline.at, err: tc.failure})
+				m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, err: tc.failure})
 			}
 			m, _ = update(t, m, keyMsg("e"))
 			files, err := os.ReadDir(m.exportDir)
@@ -1038,9 +1038,14 @@ func TestBinaryRewindRecovery(t *testing.T) {
 	m.timeline = timelineState{active: true, at: at}
 	output := t.TempDir()
 	m.SetExportDir(output)
+	prior := m.rewindMoved()()
 	load := func(t *testing.T) Model {
 		t.Helper()
-		view := loadRewindWindow(t, m)
+		cmd := m.rewindMoved()
+		latest := cmd()
+		view, _ := update(t, m, latest)
+		view, _ = update(t, view, prior)
+		prior = latest
 		view, _ = update(t, view, keyMsg("e"))
 		return view
 	}
@@ -1118,5 +1123,84 @@ func TestQuitPartialBatch(t *testing.T) {
 				t.Fatalf("missing failure count: %v", err)
 			}
 		})
+	}
+}
+
+// TestRewindRevisitedWindow delivers the first read before and after its replacement.
+func TestRewindRevisitedWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{
+		{"jsonl", false}, {"binary", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, tc.binary)
+			m.SetExportDir(t.TempDir())
+			m, first := update(t, m, keyMsg("left"))
+			stale := first().(archiveWindowMsg)
+			p := samplePacket(1)
+			p.Time = m.timeline.at
+			if err := m.archive.Write(p); err != nil {
+				t.Fatal(err)
+			}
+			m, _ = update(t, m, keyMsg("left"))
+			m, current := update(t, m, keyMsg("right"))
+			m, _ = update(t, m, stale)
+			if !strings.Contains(m.exportBlockReason(), "loading history") {
+				t.Fatal("old read unlocked pending export")
+			}
+			latest := current().(archiveWindowMsg)
+			m, _ = update(t, m, latest)
+			stale.err = errors.New("late disk failure")
+			m, _ = update(t, m, stale)
+			if m.err != nil || len(m.rewindArchive) != 1 || m.exportBlockReason() != "" {
+				t.Fatal("late read replaced current window")
+			}
+			latest.err = stale.err
+			m, _ = update(t, m, latest)
+			if m.err != nil {
+				t.Fatal("duplicate result accepted")
+			}
+		})
+	}
+}
+
+// TestRewindUnrequestedResult rejects unsolicited replies even before the first read.
+func TestRewindUnrequestedResult(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	m, _ = update(t, m, archiveWindowMsg{err: errors.New("unsolicited")})
+	if m.err != nil {
+		t.Fatal(m.err)
+	}
+}
+
+// TestRewindRevisitLoad checks that repeated navigation never admits a delayed read.
+func TestRewindRevisitLoad(t *testing.T) {
+	t.Parallel()
+	const visits = 1000
+	const budget = 10 * time.Second
+	m, _ := newArchivedModel(t)
+	m, first := update(t, m, keyMsg("left"))
+	stale := first()
+	start := time.Now()
+	var latest tea.Cmd
+	for range visits {
+		m, _ = update(t, m, keyMsg("left"))
+		m, latest = update(t, m, keyMsg("right"))
+		m, _ = update(t, m, stale)
+		if !m.rewindArchiveAt.IsZero() {
+			t.Fatal("unexpected archive result")
+		}
+	}
+	m, _ = update(t, m, latest())
+	if !m.rewindArchiveAt.Equal(m.timeline.at) || m.err != nil {
+		t.Fatal("current window unavailable")
+	}
+	if elapsed := time.Since(start); elapsed > budget {
+		t.Fatalf("%d revisits took %v", visits, elapsed)
 	}
 }

@@ -66,3 +66,11 @@ On Linux, boundary tests, both packet formats in both byte orders, selection and
 - [x] Check clock math, mixed files and ordering, invalid input, stress, write fault recovery, export load, mutation and make check.
 
 At 545edc5 two adjacent timestamps across the 33-bit boundary produced two interfaces in both packet orders. An unrelated interface could also shift the boundary. The writer now plans each interface from its selected time range, retaining the Unix origin for ordinary dates. All four regressions passed along with the existing export, offline, recovery, contention, load and terminal checks. The Linux mutation gate against 510c6a0 killed 68 of 68 selected mutants. Strict docs and make check passed (96.6% aggregate). The documentation theme printed its May 2027 end-of-life notice. Windows amd64 and macOS arm64 export tests cross-compiled. Native execution is pending.
+
+### Revisited rewind windows
+
+- [x] Reproduce old replies unlocking exports after navigating away and back.
+- [x] Match each result to its pending request and consume it once.
+- [x] Verify unit ownership, real JSONL and binary reads, successful and failed exports, delayed errors, rapid navigation, sustained response and mutation coverage.
+
+At 5dc35e9 both archive formats let a superseded read unlock export. Each visit now owns a distinct timestamp pointer, consumed on the first matching reply. Linux tests passed for unsolicited and duplicate messages, both file formats, delayed success and error during binary tail corruption and repair, and 1,000 revisits under ten seconds. The navigation test measures model updates only. make check passed with 96.6% aggregate coverage and mutation killed 3/3 selected changes against 5dc35e9.
