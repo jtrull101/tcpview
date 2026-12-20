@@ -499,3 +499,18 @@ At 3236349 the temporary build counted each synthetic payload ID at queue reject
 | Binary detail | 100,462 | 95,596 | 5,087,724 | 871,636 | 40,640 | 0 | 16.93 ms |
 
 A negative control on tmpfs omitted only ID 999,998 from the independent verifier after a million successful acknowledgments. It failed with one missing accepted record while the unmodified reader verified the intact suffix. These results identify queue rejection as the source of all observed gaps in these runs. They do not establish power-loss durability or rule out other failure modes. Production code and benchmark limits are unchanged.
+
+### Repeat default rotation experiment without instrumentation
+
+- [x] Use a temporary overlay to rotate before crossing default segment sizes. Retain the explicit history threshold, every queue and close bound, and all acceptance checks.
+- [x] Compare the three sustained HDD trials with the instrumented results before deciding whether a production change is justified.
+
+At 8e844a2 a temporary Go overlay recorded whether MaxFileBytes was originally unset or nonpositive. After encoding, it rotated a nonempty default segment if the record would exceed the remaining bytes. Explicit limits kept their original behavior. No timing probes were added. Each workspace HDD trial received six million 1 KiB payloads with 285 transitions per view.
+
+| Trial | Acknowledged/s | Full queue losses | Worst p95 | Gate |
+|---|---:|---:|---:|---|
+| History | 95,408 | 542,385 | 21.47 ms | Failed |
+| JSONL detail | 104,105 | 43,862 | 19.71 ms | Failed |
+| Binary detail | 104,890 | 0 | 16.32 ms | Passed |
+
+All trials drained with zero failed writes. History query 18 missed its sample on the first pass. Binary reopened sequences 5,141,988 through 5,999,999. JSONL readback expected sequence 5,490,315 and found 5,490,659. It failed to repeat its lossless result. The experiment does not justify shipping a rotation change alone. Keep the current behavior and require a repeatable persistent-storage run across all three workloads.
