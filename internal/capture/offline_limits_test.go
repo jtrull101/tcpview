@@ -670,3 +670,21 @@ func TestOfflineRepeatedOptions(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineDisplayName checks terminal-safe labels before the first frame is indexed.
+func TestOfflineDisplayName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, raw, want string }{
+		{"missing", "", "interface-7"},
+		{"terminal controls", "a\nb\x1b", "a?b?"},
+		{"printable Unicode", "東京", "東京"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var ref ngInterfaceRef
+			if got := ref.displayName(tc.raw, 7); got != tc.want {
+				t.Fatalf("label %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

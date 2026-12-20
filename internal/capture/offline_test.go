@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -774,5 +775,66 @@ func TestOfflineHeaderReadError(t *testing.T) {
 	}
 	if err := indexHeader(0, []byte("header"), nil).verify(file); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("closed header read: %v", err)
+	}
+}
+
+// TestOfflineSharedLabels requires one backing string per interface even after sanitization.
+func TestOfflineSharedLabels(t *testing.T) {
+	t.Parallel()
+	const frames = 512
+	const maxName = 65535
+	suffix := strings.Repeat("a", maxName-1)
+	for _, tc := range []struct{ name, raw, want string }{
+		{"maximum control name", "\x1b" + suffix, "?" + suffix},
+		{"unnamed", "", "interface-0"},
+		{"printable", "uplink", "uplink"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var data bytes.Buffer
+			const next = "next section"
+			for _, name := range []string{tc.raw, next} {
+				iface := pcapgo.DefaultNgInterface
+				iface.Name = name
+				w, err := pcapgo.NewNgWriterInterface(&data, iface, pcapgo.DefaultNgWriterOptions)
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload := []byte("test")
+				ci := gopacket.CaptureInfo{Timestamp: time.Unix(1, 0), Length: len(payload), CaptureLength: len(payload)}
+				for range frames {
+					if err := w.WritePacket(ci, payload); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := w.Flush(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(t.TempDir(), "labels.pcapng")
+			if err := os.WriteFile(path, data.Bytes(), 0400); err != nil {
+				t.Fatal(err)
+			}
+			file, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if file.Len() != 2*frames {
+				t.Fatalf("indexed %d frames", file.Len())
+			}
+			for section, want := range []string{tc.want, next} {
+				first := file.Metadata(section * frames).Iface
+				if first != want {
+					t.Fatalf("unexpected label in section %d", section)
+				}
+				for i := range frames {
+					got := file.Metadata(section*frames + i).Iface
+					if len(got) != len(first) || reflect.ValueOf(got).Pointer() != reflect.ValueOf(first).Pointer() {
+						t.Fatalf("section %d frame %d retained another label", section, i)
+					}
+				}
+			}
+		})
 	}
 }

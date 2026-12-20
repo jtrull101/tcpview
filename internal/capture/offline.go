@@ -255,8 +255,9 @@ const (
 	trailerSize    = 4
 )
 
-// ngInterfaceRef keeps the source clock and file position local to one section.
+// ngInterfaceRef keeps the display label, source clock and file position local to one section.
 type ngInterfaceRef struct {
+	label      string
 	header     *captureHeader
 	resolution pcapgo.NgResolution
 }
@@ -490,25 +491,32 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 		if err != nil {
 			return err
 		}
-		name := strings.Map(printable, iface.Name)
-		if name == "" {
-			name = fmt.Sprintf("interface-%d", ci.InterfaceIndex)
-		}
 		offset, err := blocks.frameOffset(len(data))
 		if err != nil {
 			return err
 		}
-		ref := blocks.interfaces[ci.InterfaceIndex]
+		ref := &blocks.interfaces[ci.InterfaceIndex]
 		iface.TimestampResolution = ref.resolution
 		ci.Timestamp, err = blocks.packetTime(iface, ci.Timestamp)
 		if err != nil {
 			return err
 		}
-		iface.Name = name
+		iface.Name = ref.displayName(iface.Name, ci.InterfaceIndex)
 		if err := o.add(blocks.block[:offset-blocks.offset], data, ci, iface, offset, ref.header); err != nil {
 			return err
 		}
 	}
+}
+
+// displayName sanitizes a label once so every indexed frame shares its storage.
+func (ref *ngInterfaceRef) displayName(name string, index int) string {
+	if ref.label == "" {
+		ref.label = strings.Map(printable, name)
+		if ref.label == "" {
+			ref.label = fmt.Sprintf("interface-%d", index)
+		}
+	}
+	return ref.label
 }
 
 // printable keeps untrusted capture labels from emitting terminal control sequences.

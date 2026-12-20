@@ -217,3 +217,12 @@ Linux unit, real-file integration, positive, malformed input, stress, restoratio
 - [x] Check unit, real-file integration, valid and malformed blocks, repeated sections under load, chaos restoration, UI and mutation checks.
 
 At 0a104a1 direct option tests accepted both duplicated clock fields and the real-file test indexed a second resolution for both packet formats in both byte orders. Each interface now accepts at most one offset and one resolution, including when values repeat. The check resets for each block and ignores matching codes on packet blocks. Unit, real-file, positive, negative, 30,000-section stress and load, chaos restoration, Linux terminal and four changed-line mutation checks passed.
+
+### Shared interface labels
+
+- [x] Reproduce repeated allocation of sanitized interface labels per frame. Reuse one immutable label per interface description and reset it at each section boundary.
+- [x] Check missing, printable and control-containing names, section reuse, exact-limit names, offline load, recovery, malformed inputs and mutations.
+
+At e16c3aa both unnamed and control-containing labels retained a second backing string on frame 1. Labels now share one immutable string per interface. A temporary Linux benchmark opened and closed two sections of 512 frames each, the first with a 65,535-byte label starting with ESC and the second with a short name. Two five-iteration runs measured 39.60 MB allocated and 195–199 ms per index before, 1.92 MB and 2.43–2.63 ms after. This measures a worst-case label fixture and excludes file generation.
+
+Linux label unit, real-file indexing, positive, negative, repeated sections, stress, chaos restoration, load and offline terminal tests passed. Mutation killed 2/2 selected changes. make check passed at 96.6% aggregate coverage.
