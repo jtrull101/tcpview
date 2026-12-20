@@ -38,6 +38,7 @@ type record struct {
 	packet  store.Packet
 	offset  int64
 	size    int
+	prefix  int
 }
 
 var errCaptureChanged = errors.New("capture changed while browsing, reopen the file")
@@ -83,14 +84,15 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 	}
 	r := o.records[i]
 	p := r.packet
-	p.Raw = make([]byte, r.size)
-	if _, err := o.file.ReadAt(p.Raw, r.offset); err != nil {
+	data := make([]byte, r.prefix+r.size)
+	if _, err := o.file.ReadAt(data, r.offset-int64(r.prefix)); err != nil {
 		return store.Packet{}, err
 	}
 	// An in-place edit can preserve size and modification time.
-	if sha256.Sum256(p.Raw) != r.digest {
+	if sha256.Sum256(data) != r.digest {
 		return store.Packet{}, errCaptureChanged
 	}
+	p.Raw = data[r.prefix:]
 	return p, nil
 }
 
@@ -148,12 +150,15 @@ func (o *Offline) scan() error {
 		if int64(order.Uint32(header[fractionOffset:])) >= ticksPerSecond {
 			return errors.New("invalid pcap timestamp fraction")
 		}
+		// Peek aliases the reader buffer, which may refill while reading the payload.
+		var prefix [packetHeader]byte
+		copy(prefix[:], header)
 		data, ci, err := reader.ZeroCopyReadPacketData()
 		if err != nil {
 			return err
 		}
 		offset += packetHeader
-		if err := o.add(data, ci, iface, offset, 0, 0); err != nil {
+		if err := o.add(prefix[:], data, ci, iface, offset, 0, 0); err != nil {
 			return err
 		}
 		offset += int64(len(data))
@@ -162,7 +167,7 @@ func (o *Offline) scan() error {
 }
 
 // add copies decoded metadata only. A timestamp-less simple packet must not inherit the wall clock.
-func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset, interfaceOffset, sectionOffset int64) error {
+func (o *Offline) add(prefix, data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset, interfaceOffset, sectionOffset int64) error {
 	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
 		return errors.New("invalid captured frame length")
 	}
@@ -182,9 +187,15 @@ func (o *Offline) add(data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInter
 	packet.Raw = nil
 	packet.Summary = ""
 	packet.LinkType, packet.HasLinkType = uint16(iface.LinkType), true
+	// Hash the original wire representation, including lengths and timestamp fields.
+	h := sha256.New()
+	h.Write(prefix)
+	h.Write(data)
+	var digest [sha256.Size]byte
+	h.Sum(digest[:0])
 	o.records = append(o.records, record{
-		packet: packet, offset: offset, size: len(data),
-		signals: observeSignals(raw), digest: sha256.Sum256(data),
+		packet: packet, offset: offset, size: len(data), prefix: len(prefix),
+		signals: observeSignals(raw), digest: digest,
 	})
 	return nil
 }
@@ -411,7 +422,7 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 			return err
 		}
 		iface.Name = name
-		if err := o.add(data, ci, iface, offset, ref.offset, blocks.sectionOffset); err != nil {
+		if err := o.add(blocks.block[:offset-blocks.offset], data, ci, iface, offset, ref.offset, blocks.sectionOffset); err != nil {
 			return err
 		}
 	}

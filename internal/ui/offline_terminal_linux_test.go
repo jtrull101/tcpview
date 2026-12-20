@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,9 +41,7 @@ func TestOfflineTerminal(t *testing.T) {
 			}
 			dir := t.TempDir()
 			path := filepath.Join(dir, "saved traffic")
-			if err := os.WriteFile(path, original, 0400); err != nil {
-				t.Fatal(err)
-			}
+			writeOfflineFixture(t, path, original)
 			watchReadOnlyDirectory(t, dir)
 			driveOfflineTerminal(t, binary, path, tc.query, tc.total, tc.matches)
 			after, err := os.ReadFile(path)
@@ -107,6 +106,36 @@ func driveOfflineTerminal(t *testing.T, binary, path, query, total, matches stri
 		t.Fatal(err)
 	}
 
+}
+
+// writeOfflineFixture waits for the final writable close before the read-only watch starts.
+// A concurrent fork can retain the writer until exec, even after WriteFile returns.
+func writeOfflineFixture(t *testing.T, path string, data []byte) {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := os.NewFile(uintptr(fd), "fixture-close")
+	defer events.Close()
+	if _, err := unix.InotifyAddWatch(fd, filepath.Dir(path), unix.IN_CLOSE_WRITE); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := events.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	var event [unix.SizeofInotifyEvent + unix.NAME_MAX + 1]byte
+	n, err := events.Read(event[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maskOffset = 4
+	if n < unix.SizeofInotifyEvent || binary.NativeEndian.Uint32(event[maskOffset:]) != unix.IN_CLOSE_WRITE || string(bytes.TrimRight(event[unix.SizeofInotifyEvent:n], "\x00")) != filepath.Base(path) {
+		t.Fatalf("unexpected fixture close %x", event[:n])
+	}
 }
 
 // watchReadOnlyDirectory detects transient writes that a final directory listing misses.

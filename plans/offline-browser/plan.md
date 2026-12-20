@@ -163,3 +163,15 @@ The resolution option stores a seven-bit exponent and a base bit. The browser ex
 At 1c373b9 the eleventh packet failed with a decoder error for 2^-64 in all four combinations of byte order and packet format. Each interface now retains its clock separately. Only the private decoder buffer substitutes nanoseconds above the library limit. An explicit terminator followed by another option could override the clock, so reject trailing options and repeated terminators. An implicit end at the block boundary remains valid under the [PCAPNG option rules](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-3.5).
 
 Boundary and terminator unit tests, alternating interface IDs, section resets, export and reopen, source integrity, fault and repair, 10,000-frame load and 30,000-section stress passed under the Linux race detector. Three terminal cases passed. Gremlins killed all 11 selected mutants. make check passed at 96.6% aggregate coverage and 97.1% capture coverage.
+
+### Verify packet headers on deferred reads
+
+- [x] Reproduce edited packet timestamps and lengths with unchanged frame bytes, size and mtime.
+- [x] Bind the per-frame digest to its on-disk packet prefix and verify both in one read without retaining the original bytes.
+- [x] Check unit boundaries, real PCAP and PCAPNG exports, valid and damaged records, large files, fault repair, load, mutation and make check.
+
+- [x] Isolate the fixture writer's final close from the read-only terminal watch. A duplicated descriptor reproduced the same unexpected IN_CLOSE_WRITE event without launching the CLI. Keep all watched mutation events and exercise the negative control.
+
+At 5699230 same-size timestamp and wire-length changes with the original mtime returned stale metadata and allowed export in both formats. Packet reads now verify the packet prefix together with the captured bytes in one read and expose only the frame. The digest excludes file-level headers, interface descriptions, padding and trailing options. Index-only metadata remains a snapshot.
+
+Linux unit and integration tests passed for short reads, original capture browsing, correct exports and refusal of modified packets without leaving partial files. The chaos suite restored the originals and exported them successfully. Stress and load passed including 10,000 reverse-order reads per format within ten seconds. The initial terminal run observed a delayed writable close. Holding a duplicate fixture descriptor reproduced that exact event without a browser. Waiting for the fixture close before installing the original mutation watch passed eight parallel-case repetitions (24 cases). A temporary post-setup write failed all three cases. Gremlins killed all seven selected mutants. make check passed with 96.6% aggregate coverage.

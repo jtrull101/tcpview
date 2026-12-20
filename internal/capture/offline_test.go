@@ -184,7 +184,7 @@ func TestOfflineRecordLimits(t *testing.T) {
 		valid      bool
 	}{{0, 1, false}, {2, 1, false}, {1, 1, true}, {maxRecordSize, maxRecordSize, true}, {maxRecordSize + 1, maxRecordSize + 1, false}} {
 		var file Offline
-		err := file.add(make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: "test"}, 0, 0, 0)
+		err := file.add(nil, make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: "test"}, 0, 0, 0)
 		if (err == nil) != tc.valid {
 			t.Errorf("size %d wire %d: %v", tc.size, tc.wire, err)
 		}
@@ -517,10 +517,18 @@ func TestOfflineClassicRecovery(t *testing.T) {
 // TestOfflineFrameReplacement rejects a same-size edit even on filesystems with coarse timestamps.
 func TestOfflineFrameReplacement(t *testing.T) {
 	t.Parallel()
-	for _, format := range []string{"pcap", "pcapng"} {
-		t.Run(format, func(t *testing.T) {
+	const size = 64
+	for _, tc := range []struct {
+		name, format string
+		relative     int64
+	}{
+		{"pcap payload", "pcap", size - 1}, {"pcapng payload", "pcapng", size - 1},
+		{"pcap seconds", "pcap", -16}, {"pcapng timestamp", "pcapng", -12},
+		{"pcap wire length", "pcap", -4}, {"pcapng wire length", "pcapng", -4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			format := tc.format
 			t.Parallel()
-			const size = 64
 			data := replacementFixture(t, format, size)
 			dir := t.TempDir()
 			path, output := filepath.Join(dir, format), filepath.Join(dir, "selection.pcapng")
@@ -541,8 +549,8 @@ func TestOfflineFrameReplacement(t *testing.T) {
 			}
 			defer source.Close()
 			edited := bytes.Clone(data)
-			edited[source.records[1].offset+size-1] ^= 1
-			run := chaos.Builder{Name: "same-size payload change", Faults: []chaos.Fault{{
+			edited[source.records[1].offset+tc.relative] ^= 1
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
 				Inject: func() { replace(edited) }, Remediate: restore,
 			}}, During: []func(*testing.T){func(t *testing.T) {
 				if _, err := source.Packet(0); err != nil {
