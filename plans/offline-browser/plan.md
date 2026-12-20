@@ -103,3 +103,15 @@ Four malformed legacy cases in both byte orders produced an index before validat
 Keep the existing section and interface fixtures. Compare identical files with only the declared comment length changed and use the existing chaos recovery harness for tail damage.
 
 At e3f6642 the existing decoder rejected all four damaged tails. Valid padded comments passed before and after remediation, including selection export and reopen. No reader change was necessary. A temporary Go overlay that treated every packet read error as clean EOF failed all four cases. Gremlins selected no production mutants for the test-only change. The race suite including 10,000-frame load, 10,000-section recovery, compiled terminal tests and make check passed (96.5% aggregate).
+
+### Classic timestamp fraction validation
+
+- [x] Reproduce out-of-range timestamp fractions in each byte order and resolution, including a valid first record.
+- [x] Validate raw subsecond fields before conversion and preserve the last valid tick.
+- [x] Test truncated input, real files and read-only recovery, offline race, load and stress, terminal navigation, mutation and make check.
+
+A timestamp fraction that reaches the next second can roll forward or overflow during conversion. Use the existing decoder and bounded buffered input. Keep the existing zero snapshot compatibility policy and PCAPNG behavior unchanged.
+
+At 4895722 all four byte-order and resolution combinations accepted a second record whose subsecond field reached one full second. The reader now checks the original field before decoding. Valid last ticks, truncated headers, full-second and maximum integers, unchanged files and recovery after repair passed. See the [classic PCAP record layout](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcap-08.html#section-5) for timestamp units.
+
+The Linux race suite covered real files, record limits, 10,000 frames in each format with timestamps and bytes verified in reverse, and injected damage followed by recovery. All three compiled terminal cases and strict docs passed. The initial lint run rejected a narrowing conversion. Comparing in int64 passed make check with 96.4% aggregate coverage. Gremlins killed all five selected mutations, skipped 808 and reported no uncovered mutants.

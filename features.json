@@ -230,7 +230,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Packet option bounds and metadata tail rejection verified in both byte orders, including recovery and export."
+    "notes": "Classic timestamp boundaries and PCAPNG metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed."
   },
   {
     "id": "offline-dashboard",

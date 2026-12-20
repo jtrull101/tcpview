@@ -194,40 +194,54 @@ func TestOfflineRecordLimits(t *testing.T) {
 // TestOfflineLoad checks sustained random reads without retaining earlier frames.
 func TestOfflineLoad(t *testing.T) {
 	t.Parallel()
-	const frames = 10000
-	var buf bytes.Buffer
-	w, err := pcapgo.NewNgWriter(&buf, layers.LinkTypeEthernet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := make([]byte, 1024)
-	for i := range frames {
-		binary.BigEndian.PutUint64(data, uint64(i))
-		if err := w.WritePacket(gopacket.CaptureInfo{Timestamp: time.Unix(int64(i), 0), Length: 1024, CaptureLength: 1024}, data); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := w.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "load")
-	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	file, err := OpenOffline(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	for i := range frames {
-		p, err := file.Packet(frames - i - 1)
-		if err != nil || binary.BigEndian.Uint64(p.Raw) != uint64(frames-i-1) {
-			t.Fatalf("frame %d: %v", i, err)
-		}
-	}
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatal(elapsed)
+	for _, format := range []string{"pcap", "pcapng"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			const frames = 10000
+			var buf bytes.Buffer
+			classic := pcapgo.NewWriterNanos(&buf)
+			write := classic.WritePacket
+			flush := func() error { return nil }
+			if format == "pcapng" {
+				w, err := pcapgo.NewNgWriter(&buf, layers.LinkTypeEthernet)
+				if err != nil {
+					t.Fatal(err)
+				}
+				write, flush = w.WritePacket, w.Flush
+			} else if err := classic.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+				t.Fatal(err)
+			}
+			stamp := func(i int) time.Time { return time.Unix(int64(i), int64(i)) }
+			data := make([]byte, 1024)
+			for i := range frames {
+				binary.BigEndian.PutUint64(data, uint64(i))
+				if err := write(gopacket.CaptureInfo{Timestamp: stamp(i), Length: 1024, CaptureLength: 1024}, data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := flush(); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "load")
+			if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			file, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			for i := range frames {
+				p, err := file.Packet(frames - i - 1)
+				if err != nil || !p.Time.Equal(stamp(frames-i-1)) || binary.BigEndian.Uint64(p.Raw) != uint64(frames-i-1) {
+					t.Fatalf("frame %d: %v", i, err)
+				}
+			}
+			if elapsed := time.Since(start); elapsed > 10*time.Second {
+				t.Fatal(elapsed)
+			}
+		})
 	}
 }
 
@@ -597,5 +611,96 @@ func TestOfflineShortRead(t *testing.T) {
 	source := Offline{file: f, initial: info, records: []record{{size: 2}}}
 	if p, err := source.Packet(0); !errors.Is(err, io.EOF) || p.Raw != nil {
 		t.Fatalf("short read returned %d bytes and %v", len(p.Raw), err)
+	}
+}
+
+// TestOfflineClassicFraction checks raw subsecond boundaries before timestamp normalization.
+func TestOfflineClassicFraction(t *testing.T) {
+	t.Parallel()
+	const micros, nanos = 1000000, 1000000000
+	for _, format := range []struct {
+		name         string
+		order        binary.ByteOrder
+		magic, limit uint32
+	}{
+		{"little micros", binary.LittleEndian, 0xa1b2c3d4, micros},
+		{"big micros", binary.BigEndian, 0xa1b2c3d4, micros},
+		{"little nanos", binary.LittleEndian, 0xa1b23c4d, nanos},
+		{"big nanos", binary.BigEndian, 0xa1b23c4d, nanos},
+	} {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+			const header, record, frame = 24, 16, 64
+			const second = header + record + frame
+			path := filepath.Join(t.TempDir(), "clock.pcap")
+			data := make([]byte, second+record+frame)
+			order := format.order
+			order.PutUint32(data, format.magic)
+			order.PutUint16(data[4:], 2)
+			order.PutUint16(data[6:], 4)
+			order.PutUint32(data[16:], frame)
+			order.PutUint32(data[20:], uint32(layers.LinkTypeEthernet))
+			for _, offset := range []int{header, second} {
+				order.PutUint32(data[offset:], 42)
+				order.PutUint32(data[offset+8:], frame)
+				order.PutUint32(data[offset+12:], frame)
+			}
+			write := func(fraction uint32) {
+				order.PutUint32(data[second+4:], fraction)
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			valid := func(t *testing.T) {
+				file, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer file.Close()
+				want := time.Unix(43, -int64(nanos/format.limit))
+				if file.Len() != 2 || !file.Metadata(1).Time.Equal(want) {
+					t.Fatalf("last tick: want %v", want)
+				}
+			}
+			write(format.limit - 1)
+			valid(t)
+			for _, bad := range []uint32{format.limit, ^uint32(0)} {
+				run := chaos.Builder{Name: "invalid timestamp fraction", Faults: []chaos.Fault{{
+					Inject: func() { write(bad) }, Remediate: func() { write(format.limit - 1) },
+				}}, During: []func(*testing.T){func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if file != nil {
+						file.Close()
+						t.Fatalf("accepted invalid fraction %d", bad)
+					}
+					if err == nil || !strings.Contains(err.Error(), "index record 2: invalid pcap timestamp fraction") {
+						t.Fatalf("fraction %d: %v", bad, err)
+					}
+					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+						t.Fatalf("input changed: %v", err)
+					}
+				}}, After: []func(*testing.T){valid}}.Build()
+				run(t)
+			}
+		})
+	}
+}
+
+// TestOfflineClassicShortHeader rejects a partial record header after a valid frame.
+func TestOfflineClassicShortHeader(t *testing.T) {
+	t.Parallel()
+	const globalHeader, packetHeader, size = 24, 16, 64
+	data := replacementFixture(t, "pcap", size)
+	path := filepath.Join(t.TempDir(), "short.pcap")
+	if err := os.WriteFile(path, data[:globalHeader+packetHeader+size+packetHeader-1], 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenOffline(path)
+	if file != nil {
+		file.Close()
+		t.Fatal("published partial capture")
+	}
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "index record 2:") {
+		t.Fatalf("truncated header: %v", err)
 	}
 }

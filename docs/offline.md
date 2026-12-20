@@ -6,7 +6,7 @@ Open a regular, uncompressed PCAP or PCAPNG file. tcpview indexes packet metadat
 tcpview -read trace.pcapng
 ```
 
-File mode bypasses live interfaces, remote connections, configuration and automatic archives. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. Memory use grows with the frame count.
+File mode bypasses live interfaces, remote connections, configuration and automatic archives. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
 
 ## Find a conversation
 

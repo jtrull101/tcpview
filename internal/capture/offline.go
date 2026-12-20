@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/gopacket/gopacket"
@@ -120,15 +121,32 @@ func (o *Offline) scan() error {
 	if magic[0] == 0x1f && magic[1] == 0x8b {
 		return errors.New("decompress the capture before browsing")
 	}
+	// Both big-endian PCAP magic values start with the same byte. Peek's
+	// slice is only valid until the next read, so retain the order now.
+	const bigEndianPrefix = 0xa1
+	var order binary.ByteOrder = binary.LittleEndian
+	if magic[0] == bigEndianPrefix {
+		order = binary.BigEndian
+	}
 	reader, err := pcapgo.NewReader(input)
 	if err != nil {
 		return err
 	}
 	iface := pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap", SnapLength: reader.Snaplen()}
 	reader.SetSnaplen(min(iface.SnapLength, maxRecordSize))
-	const globalHeader, packetHeader = 24, 16
+	const globalHeader, packetHeader, fractionOffset = 24, 16, 4
+	ticksPerSecond := int64(time.Second / reader.Resolution().ToDuration())
 	offset := int64(globalHeader)
 	for offset < o.initial.Size() {
+		// pcapgo shares this buffered reader. Check the original fraction
+		// before time.Unix can normalize it or scaling can overflow.
+		header, err := input.Peek(packetHeader)
+		if err != nil {
+			return io.ErrUnexpectedEOF
+		}
+		if int64(order.Uint32(header[fractionOffset:])) >= ticksPerSecond {
+			return errors.New("invalid pcap timestamp fraction")
+		}
 		data, ci, err := reader.ZeroCopyReadPacketData()
 		if err != nil {
 			return err
