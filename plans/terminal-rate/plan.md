@@ -618,3 +618,26 @@ At 90ca01c the two temporary Linux overlays measured time from each scheduled re
 | Batched | 240 ms | 844 | 16.15 ms | 27.34 ms | 1,495,334 | 76,679 | 15.87 ms |
 
 Both failed retention readback and lossless acceptance. Neither reproduced the earlier libpcap drops. A smaller observed scheduling delay coincided with substantial archive losses. The trials did not control shared disk activity and cannot identify the cause of the previous kernel drops. Keep the existing sender. No production or benchmark code changed.
+
+### Circular segment experiment
+
+- [x] In a temporary Linux build, preallocate private segments on first use and cycle through the writer's own files. Rotate before exceeding the file size, preserve total disk limits, trim tails at rotation and shutdown, and expose the current logical length to history queries.
+- [x] Verify multiple wraps, current history and fresh readback in both encodings. Run the original live gate on the HDD and record failures without changing acceptance.
+- [x] Assess recovery, shared directories, stale readers and compatibility before considering production use.
+
+At 8e40a87 two temporary Go overlays used the same 32-slot budget and original JSONL and binary encoders on the workspace ext4 HDD. The private writer reserved each slot with FALLOC_FL_KEEP_SIZE on first use. It rotated before crossing the slot size and renamed the oldest slot with RENAME_NOREPLACE on wrap. It exposed the current logical length to the writer's history reader and trimmed the final tail on rotation and shutdown. The second overlay also truncated to zero and reserved space again before renaming. Both kept directory checks, acknowledgment, six million frames per workload, and all make performance-sustained gates. No production code changed.
+
+| Reuse | Trial | Acknowledged/s | Queue losses | Worst p95 | Result |
+|---|---|---:|---:|---:|---|
+| Overwrite | History | 103,876 | 44,925 | 16.27 ms | Failed |
+| Overwrite | JSONL | 104,833 | 0 | 16.11 ms | Passed |
+| Overwrite | Binary | 104,845 | 0 | 16.27 ms | Passed |
+| Truncate first | History | 104,305 | 30,741 | 15.94 ms | Failed |
+| Truncate first | JSONL | 99,332 | 317,158 | 16.45 ms | Failed |
+| Truncate first | Binary | 104,869 | 0 | 16.43 ms | Passed |
+
+Both encodings passed race tests with four 8 KiB slots, 1,000 varying records, more than 100 rotations, live reads every 17 records and cold suffix verification. Closing the descriptor without final trim after writing the first record on the third rotation of a two-slot pool exposed expired data in the overwrite prototype. JSONL returned 10 instead of 6 records and binary returned 14 instead of 8. Truncating before reuse fixed those two regressions but gives up extent reuse. Neither experiment establishes a causal speedup under variable contention.
+
+Reject both designs for production. A reader holding an open descriptor can observe new data in an old generation. Shared directories and external hard links make in-place rewriting unsafe. Empty private trial directories avoid these hazards. Reusing a live inode would need generation isolation and a crash-safe committed length before public use. The live trials did not test power loss or high-entropy bodies.
+
+The second history trial missed query 38 on its second pass. Both builds reopened intact retained suffixes across all three workloads and reported zero kernel and device drops in the last samples. The normal build passed make check at 96.6% aggregate coverage.
