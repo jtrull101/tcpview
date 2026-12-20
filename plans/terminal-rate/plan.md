@@ -377,3 +377,12 @@ At f388418 a temporary timing overlay measured 15,776 history batch listings tak
 The writer now sorts bare filenames and still checks current metadata for each candidate. A direct open triggered G304. Using OpenInRoot confines enumeration to the archive root. Tests separately cover a missing root and failure to read a regular file as a directory, including handle closure. The 32-entry benchmark fell from 173 to 146 allocations and 1,024 entries from 5,139 to 4,120. Baseline and final samples took 84.2 and 72.2 microseconds at 32 files, 2.14 and 1.86 ms at 1,024. Timings varied across runs. Retention, competing writer, directory replacement and recovery, race tests, five Gremlins mutants, an injected reversed order and make check passed at 96.6% aggregate coverage.
 
 Before switching to rooted enumeration the six-million-frame history test passed while JSONL and binary inspection lost 430,443 and 74,951 records. Final history, JSONL and binary trials acknowledged 103,135, 83,144 and 101,657 records/s. Full queues rejected 69,578, 1,222,797 and 183,989 records respectively. Peak p95 stayed below 16.81 ms. The lower allocation count does not establish lossless disk performance.
+
+### Publish the sustained acceptance evidence
+
+- [x] Compare the native one-million-frame retention check with the sustained private-loopback workload in the performance guide.
+- [x] Verify recorded measurements against CI logs and the HDD report, then run the strict documentation build.
+
+Documentation only. Integration covers the rendered site. Positive and negative examples show passing model runs and failed sustained runs. No production or test behavior changes.
+
+The strict guide build passed with the upstream Material lifecycle notice visible. Checked the rendered table against each native CI log at 510c6a0 and all three HDD rows recorded at 67845d6. Final make check passed at 96.5% aggregate. Storage selection for sustained acceptance remains open.

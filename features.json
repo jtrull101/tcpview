@@ -458,7 +458,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Retention enumeration allocations reduced. Full queues still lose records under sustained HDD load. Native platform coverage remains open."
+    "notes": "Native synthetic tests passed. Full queues still lose records on the shared HDD. Await reference storage selection."
   },
   {
     "id": "windows-archive-scan",

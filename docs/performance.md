@@ -1,6 +1,6 @@
 # Performance checks
 
-The high-volume target is one million frames carrying 1 KiB each in at most ten seconds including shutdown, with p95 key response below 100 ms. Run benchmarks separately on an idle host with enough free space for the temporary archive.
+The target is at least 100,000 frames/s with 1 KiB payloads, zero loss and p95 key response below 100 ms. Throughput includes shutdown. The short check allows ten seconds for one million frames. The sustained check allows sixty seconds for six million frames per workload. Run benchmarks separately on an idle host with enough free space for the temporary archive.
 
 ## Linux capture benchmark
 
@@ -24,6 +24,32 @@ The other two tests enable binary storage. The history variant rotates 4 MiB bin
 
 The history trials used the opt-in binary archive. They exclude physical NIC delivery, graphical painting and remote transport. History measurements were recorded for commit `2486082`.
 
+## Sustained recording on Linux
+
+Run `make performance-sustained` to test three private-loopback workloads in sequence on the workspace filesystem. A fast UI can coexist with archive loss. Check the acknowledged count as well as the input rate and latency. Each trial must acknowledge all six million records, finish with no pending writes and pass both terminal latency checks.
+
+A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.
+
+The ext4 HDD trials recorded at `67845d6` failed all three workloads. The worst terminal p95 was below 16.81 ms, but the archive queue filled in every trial.
+
+| Workload | Acknowledged records/s | Queue drops |
+| --- | ---: | ---: |
+| Binary history queries | 103,135 | 69,578 |
+| JSONL packet inspection | 83,144 | 1,222,797 |
+| Binary packet inspection | 101,657 | 183,989 |
+
+## Cross-platform retention
+
+`make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. It verifies that the retained sequence has no gaps. The [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.
+
+| Runner | Frames/s including drain | Model p95 |
+| --- | ---: | ---: |
+| Linux | 104,997 | 2.931 ms |
+| Windows | 104,957 | 3.090 ms |
+| macOS | 104,985 | 3.723 ms |
+
+These short runs used temporary storage. Latency ends when the model finishes rendering. Use the Linux terminal tests to include terminal I/O and live loopback capture.
+
 ## Isolate a failure
 
 | Command | What it checks |
@@ -34,6 +60,6 @@ The history trials used the opt-in binary archive. They exclude physical NIC del
 | `make performance-rate` | Synthetic TCP workload with JSONL and model rendering |
 | `make performance-binary` | The same model workload with compact archive segments |
 | `make test-loopback` | Deliberate kernel overflow, drop reporting and recovery |
-| `make test-ssh-live` | SSH transport interruption and recovery over localhost |
+| `make test-ssh-live` | SSH half-close, silent replies and isolated link loss |
 
-The SSH test also requires OpenSSH client and server tools and tcpdump. It uses ephemeral keys, a temporary loopback listener and synthetic capture traffic in an isolated namespace.
+The Linux SSH test also requires OpenSSH client and server tools, tcpdump and `nsenter`. It uses ephemeral keys and synthetic traffic. The link-loss case connects two private network namespaces with a virtual Ethernet pair. It takes one end down and restores it after the client reports a timeout.
