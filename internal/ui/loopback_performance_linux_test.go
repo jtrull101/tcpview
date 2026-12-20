@@ -29,25 +29,37 @@ func (m *measuredLoopback) Packets() <-chan store.Packet { return m.verified }
 // TestDetailTargetRate verifies live row inspection through the PTY with the default archive.
 func TestDetailTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, viewDetail, store.ArchiveOptions{}, false)
+	numberedUDP.runLoopback(t, viewDetail, store.ArchiveOptions{}, false)
+}
+
+// TestEntropyDetailTargetRate repeats the live workload with pseudorandom payloads.
+func TestEntropyDetailTargetRate(t *testing.T) {
+	t.Parallel()
+	entropyUDP.runLoopback(t, viewDetail, store.ArchiveOptions{}, false)
 }
 
 // TestBinaryDetailTargetRate compares the same inspection workload with compact retention.
 func TestBinaryDetailTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, viewDetail, store.ArchiveOptions{Binary: true}, false)
+	numberedUDP.runLoopback(t, viewDetail, store.ArchiveOptions{Binary: true}, false)
+}
+
+// TestEntropyBinaryDetailTargetRate repeats the live workload with pseudorandom payloads.
+func TestEntropyBinaryDetailTargetRate(t *testing.T) {
+	t.Parallel()
+	entropyUDP.runLoopback(t, viewDetail, store.ArchiveOptions{Binary: true}, false)
 }
 
 // TestDefaultTargetRate measures the same live workload with unmodified archive defaults.
 func TestDefaultTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, viewHelp, store.ArchiveOptions{}, false)
+	numberedUDP.runLoopback(t, viewHelp, store.ArchiveOptions{}, false)
 }
 
 // TestLoopbackTargetRate confines synthetic UDP traffic to the namespace created by the Make target.
 func TestLoopbackTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, false)
+	numberedUDP.runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, false)
 }
 
 const (
@@ -59,11 +71,17 @@ const (
 // TestHistoryTargetRate applies the same live budgets during repeated directory reads and eviction.
 func TestHistoryTargetRate(t *testing.T) {
 	t.Parallel()
-	runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, true)
+	numberedUDP.runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, true)
+}
+
+// TestEntropyHistoryTargetRate repeats the live workload with pseudorandom payloads.
+func TestEntropyHistoryTargetRate(t *testing.T) {
+	t.Parallel()
+	entropyUDP.runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, true)
 }
 
 // runLoopback confines the producer and capture handle to a private network namespace.
-func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool) {
+func (pattern udpPattern) runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool) {
 	t.Helper()
 	interfaces, err := net.Interfaces()
 	if err != nil || len(interfaces) != 1 || interfaces[0].Name != "lo" || interfaces[0].Flags&net.FlagLoopback == 0 {
@@ -111,7 +129,7 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 		opts.MaxFileBytes, opts.MaxTotalBytes = segmentLimit, historyLimit
 		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
 	}
-	measureTerminal(t, source, overlay, opts, checkLoopbackArchive, func(start time.Time, writer *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, opts, pattern.checkLoopbackArchive, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
 		sent := make(chan error, 1)
 		var checked chan error
@@ -119,7 +137,7 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 			checked = make(chan error, 1)
 			go func() { checked <- checkHistory(writer, source.samples) }()
 		}
-		go func() { sent <- sendLoopback(ctx, sender, start) }()
+		go func() { sent <- pattern.sendLoopback(ctx, sender, start) }()
 		go func() {
 			defer close(source.verified)
 			err := source.verify(ctx, dest.Port, sent)
@@ -134,8 +152,8 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 }
 
 // checkLoopbackArchive validates the retained suffix independently of full-stream acknowledgment.
-func checkLoopbackArchive(t *testing.T, reader *store.ArchiveReader, started time.Time) {
-	count, err := verifyRetainedUDP(reader, started, started.Add(captureDuration), uint64(workloadFrames))
+func (pattern udpPattern) checkLoopbackArchive(t *testing.T, reader *store.ArchiveReader, started time.Time) {
+	count, err := pattern.verifyRetainedUDP(reader, started, started.Add(captureDuration), uint64(workloadFrames))
 	if err != nil || count <= ringCapacity || count >= workloadFrames {
 		t.Fatalf("retained %d datagrams: %v", count, err)
 	}
@@ -143,7 +161,7 @@ func checkLoopbackArchive(t *testing.T, reader *store.ArchiveReader, started tim
 }
 
 // sendLoopback places each sequence number at the tail of the payload for link-independent validation.
-func sendLoopback(ctx context.Context, sender *net.UDPConn, start time.Time) error {
+func (pattern udpPattern) sendLoopback(ctx context.Context, sender *net.UDPConn, start time.Time) error {
 	var payload [frameBytes]byte
 	for group := range workloadFrames / frameGroup {
 		release := start.Add(time.Duration(group) * groupCadence)
@@ -153,7 +171,7 @@ func sendLoopback(ctx context.Context, sender *net.UDPConn, start time.Time) err
 		case <-time.After(time.Until(release)):
 		}
 		for i := range frameGroup {
-			binary.BigEndian.PutUint64(payload[len(payload)-8:], uint64(group*frameGroup+i))
+			pattern.fill(&payload, uint64(group*frameGroup+i))
 			if _, err := sender.Write(payload[:]); err != nil {
 				return err
 			}

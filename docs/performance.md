@@ -28,6 +28,8 @@ The history trials used the opt-in binary archive. They exclude physical NIC del
 
 Acceptance requires lossless capture on a rotational HDD. SSD and memory-backed runs provide additional comparisons only. Run `make performance-sustained` to test three private-loopback workloads in sequence on the workspace filesystem. A fast UI can coexist with archive loss. Check the acknowledged count as well as the input rate and latency. Each trial must acknowledge all six million records, finish with no pending writes and pass both terminal latency checks.
 
+Run `make performance-entropy` for a second pass with deterministic pseudorandom payloads. Each 1 KiB datagram contains 1,016 pseudorandom bytes and the same eight-byte sequence number used by the original workload. The reader regenerates each retained payload from its sequence and checks all 1,024 bytes. The two runs use identical limits. Run them separately to avoid competing for the same disk.
+
 A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.
 
 The ext4 HDD trials recorded at `67845d6` failed all three workloads. The worst terminal p95 was below 16.81 ms, but the archive queue filled in every trial.

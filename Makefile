@@ -216,6 +216,13 @@ performance-sustained: ## Exercise six million live frames per history, JSONL an
 		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
 	done; exit $$result
 
+.PHONY: performance-entropy
+performance-entropy: ## Repeat the sustained Linux workloads with deterministic high-entropy UDP bodies
+	@test "$$(go env GOOS)" = linux || { echo "performance-entropy requires Linux" >&2; exit 1; }
+	@result=0; for trial in EntropyHistory EntropyDetail EntropyBinaryDetail; do \
+		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+	done; exit $$result
+
 .PHONY: performance-history
 performance-history: ## Verify live loopback throughput and PTY latency during historical queries and eviction
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }

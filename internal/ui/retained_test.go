@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,8 +19,30 @@ import (
 const frameBytes = 1024
 const retainedWindow = 100 * time.Millisecond
 
+// udpPattern selects a reproducible UDP fixture.
+type udpPattern uint8
+
+const (
+	numberedUDP udpPattern = iota
+	entropyUDP
+	sequenceBytes = 8
+)
+
+// fill supports random access because retention removes the beginning of the stream.
+func (pattern udpPattern) fill(payload *[frameBytes]byte, sequence uint64) {
+	const bodyBytes = frameBytes - sequenceBytes
+	if pattern == entropyUDP {
+		var seed [32]byte
+		binary.BigEndian.PutUint64(seed[:], sequence)
+		rand.NewChaCha8(seed).Read(payload[:bodyBytes])
+	} else {
+		clear(payload[:bodyBytes])
+	}
+	binary.BigEndian.PutUint64(payload[bodyBytes:], sequence)
+}
+
 // verifyRetainedUDP checks a contiguous suffix of the fixture in small inclusive time windows.
-func verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total uint64) (int, error) {
+func (pattern udpPattern) verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total uint64) (int, error) {
 	read := reader.Snapshot()
 	var expected [frameBytes]byte
 	var next uint64
@@ -38,14 +61,14 @@ func verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total 
 				return count, fmt.Errorf("invalid retained datagram at %d", count)
 			}
 			payload := frame.Raw[len(frame.Raw)-frameBytes:]
-			observed := binary.BigEndian.Uint64(payload[frameBytes-8:])
+			observed := binary.BigEndian.Uint64(payload[frameBytes-sequenceBytes:])
 			if count == 0 {
 				next = observed
 			}
 			if observed != next {
 				return count, fmt.Errorf("unexpected retained sequence %d, want %d", observed, next)
 			}
-			binary.BigEndian.PutUint64(expected[frameBytes-8:], next)
+			pattern.fill(&expected, next)
 			if next >= total || !bytes.Equal(payload, expected[:]) {
 				return count, fmt.Errorf("unexpected retained payload at sequence %d", next)
 			}
@@ -63,6 +86,20 @@ func verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total 
 // TestRetainedUDP exercises actual segment reads across adjacent windows and equal timestamps.
 func TestRetainedUDP(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		pattern udpPattern
+	}{{"numbered", numberedUDP}, {"entropy", entropyUDP}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.pattern.checkRetainedUDP(t)
+		})
+	}
+}
+
+// checkRetainedUDP exercises the selected payload distribution against disk.
+func (pattern udpPattern) checkRetainedUDP(t *testing.T) {
+	t.Helper()
 	const total = 5
 	for _, tc := range []struct {
 		name   string
@@ -89,8 +126,9 @@ func TestRetainedUDP(t *testing.T) {
 			start := time.Unix(42, 0)
 			end := start.Add(retainedWindow)
 			for i, id := range tc.ids {
-				raw := make([]byte, frameBytes)
-				binary.BigEndian.PutUint64(raw[frameBytes-8:], id)
+				var payload [frameBytes]byte
+				pattern.fill(&payload, id)
+				raw := payload[:]
 				if tc.damage != nil {
 					raw = tc.damage(raw)
 				}
@@ -105,7 +143,7 @@ func TestRetainedUDP(t *testing.T) {
 			if err := writer.Close(); err != nil {
 				t.Fatal(err)
 			}
-			got, err := verifyRetainedUDP(store.NewArchiveReader(dir), start, end, total)
+			got, err := pattern.verifyRetainedUDP(store.NewArchiveReader(dir), start, end, total)
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("want %q got %v", tc.want, err)
@@ -120,13 +158,29 @@ func TestRetainedUDP(t *testing.T) {
 // TestRetainedUDPRecovery rejects an unreadable segment even if its remaining frames form a valid suffix.
 func TestRetainedUDPRecovery(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		pattern udpPattern
+	}{{"numbered", numberedUDP}, {"entropy", entropyUDP}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.pattern.checkRetainedUDPRecovery(t)
+		})
+	}
+}
+
+// checkRetainedUDPRecovery exercises the selected payload distribution against disk.
+func (pattern udpPattern) checkRetainedUDPRecovery(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	at := time.Unix(42, 0)
 	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: store.NewArchiveSession()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Write(store.Packet{Time: at, Proto: store.ProtoUDP, Raw: make([]byte, frameBytes)}); err != nil {
+	var payload [frameBytes]byte
+	pattern.fill(&payload, 0)
+	if err := writer.Write(store.Packet{Time: at, Proto: store.ProtoUDP, Raw: payload[:]}); err != nil {
 		t.Fatal(err)
 	}
 	if err := writer.Close(); err != nil {
@@ -152,15 +206,33 @@ func TestRetainedUDPRecovery(t *testing.T) {
 	run := chaos.Builder{Name: "corrupt line before intact suffix", Faults: []chaos.Fault{{
 		Inject: replace(append([]byte("{\n"), data...)), Remediate: replace(data),
 	}}, During: []func(*testing.T){func(t *testing.T) {
-		_, err := verifyRetainedUDP(reader, at, at, 1)
+		_, err := pattern.verifyRetainedUDP(reader, at, at, 1)
 		var damaged *store.CorruptLinesError
 		if !errors.As(err, &damaged) || damaged.Lines != 1 {
 			t.Fatalf("expected one corrupt line: %v", err)
 		}
 	}}, After: []func(*testing.T){func(t *testing.T) {
-		if count, err := verifyRetainedUDP(reader, at, at, 1); err != nil || count != 1 {
+		if count, err := pattern.verifyRetainedUDP(reader, at, at, 1); err != nil || count != 1 {
 			t.Fatalf("recovered %d frames: %v", count, err)
 		}
 	}}}.Build()
 	run(t)
+}
+
+// TestUDPPatterns checks body diversity, reproducible random access and buffer reuse.
+func TestUDPPatterns(t *testing.T) {
+	t.Parallel()
+	var first, second, again [frameBytes]byte
+	const last = 6_000_000 - 1
+	entropyUDP.fill(&first, 0)
+	entropyUDP.fill(&second, last)
+	entropyUDP.fill(&again, 0)
+	const body = frameBytes - sequenceBytes
+	if first != again || bytes.Equal(first[:body], second[:body]) || binary.BigEndian.Uint64(second[body:]) != last {
+		t.Fatal("sequence did not select a distinct reproducible payload")
+	}
+	numberedUDP.fill(&second, 0)
+	if second != [frameBytes]byte{} || second == first {
+		t.Fatal("zero fixture contaminated or random body missing")
+	}
 }

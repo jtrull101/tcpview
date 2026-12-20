@@ -456,11 +456,12 @@
       "make performance-detail",
       "make performance-detail-binary",
       "make performance-sustained",
+      "make performance-entropy",
       "internal/ui/retained_test.go",
       "make check",
       "make mutation"
     ],
-    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Repeat HDD pre-rotation passed binary only. Directory-wide writer restart queries passed Linux checks."
+    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. All three live high-entropy trials received six million frames but lost records at the archive queue."
   },
   {
     "id": "windows-archive-scan",

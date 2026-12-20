@@ -573,3 +573,20 @@ At e8675c5 the temporary prototype passed byte comparisons. The reproducible mak
 Unit fixture and positive encoder comparisons passed. Two temporary mutations removed entropy and damaged a decoded block. Both failed as expected. The 128-frame block and repeated encoding tests passed. Service chaos and external integration are inapplicable to this isolated in-memory measurement. No production changes. Strict docs and make check passed at 96.6% aggregate coverage. Material for MkDocs announced its May 2027 end of life.
 
 Fast DEFLATE still requires about 104 MB/s at target for either random fixture. A compressed run with the numbered payload alone would underestimate write demand by over 40 times. Keep production encodings unchanged. Future storage prototypes should verify high-entropy readback alongside the original workloads.
+
+### High-entropy live HDD control
+
+- [x] Add a separate make target using the same private loopback, live libpcap, deadlines, retained suffix and PTY gates for all three workloads.
+- [x] Generate deterministic bodies by sequence so archived suffixes can be verified without regenerating the evicted prefix.
+- [x] Check unit reproducibility, real segment readback, positive and corrupted payloads, chaos recovery, six-million-frame stress and load, injected generator failures and make check.
+- [ ] Pass all three lossless high-entropy HDD trials.
+
+At 26975b0 plus the test changes, make performance-entropy sent six million 1 KiB UDP datagrams per trial with 1,016 pseudorandom bytes and an eight-byte sequence. Every input arrived in order. All losses were full archive queue rejections. No failed or pending writes remained. The last libpcap samples reported zero kernel and device drops.
+
+| Workload | Acknowledged/s | Drops | Worst p95 | Readback |
+|---|---:|---:|---:|---|
+| History | 103,458 | 39,296 | 17.19 ms | Intact from 5,892,844. Live query 17 missed. |
+| JSONL | 75,888 | 1,604,097 | 15.84 ms | Expected 5,217,995 and found 5,220,872 |
+| Binary | 99,990 | 259,575 | 16.06 ms | Expected 5,101,163 and found 5,101,537 |
+
+Unit, segment integration, valid suffix, corrupt body, missing records and shared chaos repair checks passed with both distributions under the race detector. Three temporary test mutations were caught (constant seed, partial clearing, constant sequence). Production code was unchanged. Stress and sustained load failed all three live workloads. Strict docs and make check passed at 96.6% aggregate. Material for MkDocs announced its May 2027 end of life. HDD contention varies, so these trials alone cannot establish an entropy effect.
