@@ -44,16 +44,28 @@ func indexHeader(offset int64, data []byte, section *captureHeader) *captureHead
 	return &captureHeader{section: section, offset: offset, size: int64(len(data)), digest: sha256.Sum256(data)}
 }
 
+// headerChunkSize bounds per-read scratch space regardless of the PCAPNG option size.
+const headerChunkSize = 8 << 10
+
 // verify checks only the headers governing this packet, bounding scratch space for large options.
 func (h *captureHeader) verify(file *os.File) error {
-	const maxScratch = 32 << 10
+	var scratch [headerChunkSize]byte
+	var digest [sha256.Size]byte
+	hash := sha256.New()
 	for ; h != nil; h = h.section {
-		hash := sha256.New()
-		reader := io.NewSectionReader(file, h.offset, h.size)
-		if _, err := io.CopyBuffer(hash, reader, make([]byte, min(h.size, maxScratch))); err != nil {
-			return err
+		hash.Reset()
+		// Bound the number of reads by the indexed size, including a partial tail.
+		chunks := (h.size + headerChunkSize - 1) / headerChunkSize
+		for i := range chunks {
+			start := i * headerChunkSize
+			block := scratch[:min(h.size-start, headerChunkSize)]
+			if _, err := file.ReadAt(block, h.offset+start); err != nil {
+				return err
+			}
+			hash.Write(block)
 		}
-		if !bytes.Equal(hash.Sum(nil), h.digest[:]) {
+		hash.Sum(digest[:0])
+		if digest != h.digest {
 			return errCaptureChanged
 		}
 	}

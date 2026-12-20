@@ -838,3 +838,90 @@ func TestOfflineSharedLabels(t *testing.T) {
 		})
 	}
 }
+
+// BenchmarkOfflineHeaders isolates the shared metadata checks performed on every packet read.
+func BenchmarkOfflineHeaders(b *testing.B) {
+	for _, tc := range []struct {
+		name            string
+		section, header int
+	}{
+		{"classic", 0, 24},
+		{"interface", 28, 64},
+		{"large", 28, 65560},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			data := bytes.Repeat([]byte{42}, tc.section+tc.header)
+			path := filepath.Join(b.TempDir(), "headers")
+			if err := os.WriteFile(path, data, 0400); err != nil {
+				b.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer file.Close()
+			var section *captureHeader
+			if tc.section != 0 {
+				section = indexHeader(0, data[:tc.section], nil)
+			}
+			header := indexHeader(int64(tc.section), data[tc.section:], section)
+			for b.Loop() {
+				if err := header.verify(file); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// TestOfflineHeaderChunks checks the last byte of exact and partial verification chunks.
+func TestOfflineHeaderChunks(t *testing.T) {
+	t.Parallel()
+	const chunk = headerChunkSize
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{"one byte", 1}, {"just below", chunk - 1}, {"exact", chunk}, {"partial tail", chunk + 1}, {"multiple", 3 * chunk},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := os.CreateTemp(t.TempDir(), "header")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			const start = 7
+			data := bytes.Repeat([]byte{42}, tc.size)
+			header := indexHeader(start, data, nil)
+			write := func(value byte) func() {
+				return func() {
+					data[len(data)-1] = value
+					if _, err := file.WriteAt(data, start); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			check := func(t *testing.T) {
+				if err := header.verify(file); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore := write(42)
+			restore()
+			check(t)
+			scenario := chaos.Builder{Name: "edit last header byte", Faults: []chaos.Fault{{Inject: write(43), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
+				if err := header.verify(file); !errors.Is(err, errCaptureChanged) {
+					t.Fatalf("changed tail: %v", err)
+				}
+			}}, After: []func(*testing.T){check}}
+			scenario.Build()(t)
+			if err := file.Truncate(int64(start + tc.size - 1)); err != nil {
+				t.Fatal(err)
+			}
+			if err := header.verify(file); err == nil {
+				t.Fatal("accepted truncated header")
+			}
+		})
+	}
+}

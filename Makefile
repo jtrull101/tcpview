@@ -131,6 +131,10 @@ test-shutdown: ## Verify final archive flush, partial failures and packet orderi
 test-pipeline: ## Exercise archive backpressure, rewind ordering and memory bounds
 	go test -race -count=1 ./internal/capture -run 'Pipeline|Pending|CumulativeBatch'
 
+.PHONY: benchmark-offline-headers
+benchmark-offline-headers: ## Measure per-packet offline header verification and allocations
+	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOfflineHeaders$$" -benchmem
+
 .PHONY: benchmark-history
 benchmark-history: ## Measure cold binary history lookup time and allocation cost
 	go test -count=1 ./internal/store -run "^$$" -bench "^BenchmarkColdHistory$$" -benchmem

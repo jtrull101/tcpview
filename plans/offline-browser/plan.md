@@ -226,3 +226,12 @@ At 0a104a1 direct option tests accepted both duplicated clock fields and the rea
 At e16c3aa both unnamed and control-containing labels retained a second backing string on frame 1. Labels now share one immutable string per interface. A temporary Linux benchmark opened and closed two sections of 512 frames each, the first with a 65,535-byte label starting with ESC and the second with a short name. Two five-iteration runs measured 39.60 MB allocated and 195–199 ms per index before, 1.92 MB and 2.43–2.63 ms after. This measures a worst-case label fixture and excludes file generation.
 
 Linux label unit, real-file indexing, positive, negative, repeated sections, stress, chaos restoration, load and offline terminal tests passed. Mutation killed 2/2 selected changes. make check passed at 96.6% aggregate coverage.
+
+### Header verification cost
+
+- [x] Benchmark the classic and PCAPNG header checks on each packet read, including large options. Keep every content check independent of timestamps and prior reads.
+- [x] Reduce transient allocation with bounded scratch storage. Verify exact chunk boundaries, corruption in later chunks, truncation, restoration, concurrent access, load, terminal and mutation gates.
+
+Linux make benchmark-offline-headers compared f7517c9 with an 8 KiB per-call buffer and a fixed count of reads. Classic, two-header and large-option checks went from 232, 512 and 33,216 heap bytes to zero each. Times fell from 1,224 to 590 ns, 2,772 to 1,155 ns and 79,221 to 38,037 ns respectively. These checks isolate header verification, excluding packet bytes and file stat.
+
+Removing a manual read increment in the first implementation timed out mutation. The final implementation derives each offset from a bounded chunk index and killed 8/8 mutations. Linux unit, parallel real-file, valid and corrupt header, truncation, restoration, offline stress, load and terminal tests passed. make check passed at 96.6% aggregate coverage.
