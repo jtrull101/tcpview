@@ -62,6 +62,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	go test ./internal/filter/... -run=^$$ -fuzz=FuzzParseExpression -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/filter/... -run=^$$ -fuzz=FuzzFilterMatches -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/capture/... -run=^$$ -fuzz=FuzzDecode -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
+	go test ./internal/capture/... -run=^$$ -fuzz=FuzzOfflineRoundTrip -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/store/... -run=^$$ -fuzz=FuzzReadArchiveFile -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/remote/... -run=^$$ -fuzz=FuzzParseTcpdumpList -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test . -run=^$$ -fuzz=FuzzParseCapEff -fuzztime=$(FUZZTIME) -fuzzminimizetime=0

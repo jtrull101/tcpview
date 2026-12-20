@@ -201,3 +201,12 @@ At 52575c1 both byte orders published a partial index when a final section conta
 At 58ab578 all 20 invalid length cases returned an index. Following the [PCAPNG Section Header Block definition](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.1), the scanner now compares the declared span after the header with the byte count at the next header or EOF. The all-ones unspecified marker and empty sections remain valid.
 
 Unit and real-file checks passed all 32 combinations of length, byte order and boundary. The 10,000-section recovery test rejected the truncated final section, restored the file and read every packet. Stress, offline load, export and read-only terminal checks passed. The initial lint run flagged a signed conversion. A tested guard now rejects inverted spans. All 11 selected mutations died. make check passed at 96.7% aggregate coverage.
+
+### Portable round-trip properties
+
+- [x] Generate valid classic captures independently in both byte orders and timestamp units. Verify exact frame bytes, original wire lengths and timestamps through reverse selection, export and PCAPNG reopen. Compare the source after closing.
+- [x] Run fixed cases as ordinary tests across platform CI and exercise generated cases with the Linux fuzz suite. Check negative controls, offline stress, recovery, load, mutation and repository checks.
+
+At 95b6011 CI exercised arbitrary Ethernet decode inputs but lacked a generated full file round trip. Eight portable seeds now cover both classic byte orders, microsecond and nanosecond clocks, the first and last representable ticks, single-byte and 65,535-byte frames, truncation and reversed selection at identical timestamps. Each case checks the original file after closing. Linux make fuzz completed 181,237 executions of the new target in ten seconds. Native Windows and macOS seed runs await CI.
+
+Linux unit, real-file integration, positive, malformed input, stress, restoration, reverse-read load and terminal tests passed. A temporary selection-order mutation failed all eight seeds. Replacing wire length with capture length failed the four truncated seeds. make mutation passed metadata checks and selected no Gremlins targets for this test-only change. make check passed at 96.7% aggregate coverage.
