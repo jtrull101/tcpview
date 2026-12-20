@@ -958,3 +958,20 @@ At 3ea4414, a temporary overlay sampled after each 10,000 records or batch takin
 A second overlay timed WriteBatch phases. Among 115 slow batches the summed whole milliseconds were 82 for append including rotation, 496 for flush and 38,403 for retention including retirement reporting. Intervals ending with retention of at least 50 ms contained 1,772,650 of 1,780,014 drops. Both runs failed retained sequence verification. Intervals include earlier operations between samples, so the drop counts indicate association only.
 
 The third overlay timed capacity waits and unlink separately. All 14 waits concerned files larger than 32 MiB. Waits totaled 5,593 ms with a maximum of 774 ms. All 177 unlink calls individually took under 1 ms. Intervals containing a wait of at least 50 ms included 307,798 of 308,025 drops. The retained suffix passed but throughput was 99,463 acknowledgments/s. The two-file and 64 MiB limits remain unchanged. Next compare a segment threshold below half the byte limit under measured device contention, without changing release defaults.
+
+### Segment threshold comparison
+
+- [x] Compare 31, 32, 32 and 31 MiB thresholds in that order using the same six-million-frame binary detail workload and temporary phase instrumentation. Record device busy time, queue drops, close waits, UI latency and retained suffix integrity. Leave production defaults unchanged.
+
+All four binary detail runs at 7d41154 acknowledged six million records, dropped none and verified contiguous retained suffixes. The instrumentation recorded elapsed whole milliseconds per capacity wait and sampled device counters at writer checkpoints. Device busy time varied considerably. Lower wait times in this sample do not establish that reducing segment size fixes loss.
+
+| Threshold (MiB) | Busy % | Peak pending | Capacity waits | Longest wait (ms) | Acknowledged/s | Worst p95 (ms, rounded up) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 31 | 99.3 | 49,183 | 2 | 22 | 104,762 | 16.11 |
+| 32 | 27.3 | 2,181 | 1 | 6 | 104,879 | 16.19 |
+| 32 | 24.2 | 21,639 | 6 | 198 | 104,839 | 16.32 |
+| 31 | 16.3 | 20,618 | 0 | 0 | 104,890 | 17.05 |
+
+- [x] Repeat make performance-entropy without instrumentation, overriding only the two detail tests' MaxFileBytes to 31 MiB. Keep the explicit 4 MiB history workload.
+
+The uninstrumented comparison failed overall. The 4 MiB history workload missed query 73 and dropped 86,775 records because the queue filled, despite acknowledging 102,305/s. Both 31 MiB detail trials passed with all six million records and retained suffix checks. JSONL acknowledged 104,303/s and binary 104,217/s. Worst UI p95 across the three runs was below 17 ms. Keep the default unchanged while the smaller history workload still loses records and the 32 MiB controls also pass intermittently.
