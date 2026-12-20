@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -923,7 +924,11 @@ func TestExportClockWindow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			epoch, relative := (clockRange{earliest: tc.earliest, latest: tc.stamp.Unix()}).clock(tc.stamp)
-			offset := ngInterface(ifaceKey{epoch: epoch}).TimestampOffset
+			intf, err := ngInterface(ifaceKey{epoch: epoch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			offset := intf.TimestampOffset
 			if offset != tc.offset || !relative.Equal(tc.relative) {
 				t.Fatalf("offset %d relative %v want %d %v", offset, relative, tc.offset, tc.relative)
 			}
@@ -969,6 +974,102 @@ func TestExportIndependentClocks(t *testing.T) {
 				if err != nil || ci.InterfaceIndex != want || !ci.Timestamp.Equal(packets[i].Time) || !bytes.Equal(data, packets[i].Raw) {
 					t.Fatalf("packet %d got interface %d time %v want interface %d time %v: %v", i, ci.InterfaceIndex, ci.Timestamp, want, packets[i].Time, err)
 				}
+			}
+		})
+	}
+}
+
+// TestExportInterfaceNameLimit verifies byte lengths on each interface creation path.
+func TestExportInterfaceNameLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		prepend, untimed bool
+	}{
+		{"first", false, false},
+		{"additional", true, false},
+		{"reserved", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "result.pcapng")
+			frame := exportPacket(time.Unix(1, 0), "packet")
+			if tc.untimed {
+				frame.Time = time.Time{}
+			}
+			const glyph = "界"
+			frame.Iface = strings.Repeat(glyph, math.MaxUint16/len(glyph))
+			packets := []store.Packet{frame}
+			if tc.prepend {
+				packets = append([]store.Packet{exportPacket(time.Unix(2, 0), "prefix")}, frame)
+			}
+			last := &packets[len(packets)-1]
+			export := func() (Result, error) {
+				if tc.prepend {
+					return WriteSelection(path, selectionFixture{packets: packets}, []int{0, 1})
+				}
+				return WritePcapNG(path, packets)
+			}
+			scenario := chaos.Builder{
+				Name:   "interface name exceeds option width by one byte",
+				Faults: []chaos.Fault{{Inject: func() { last.Iface += "x" }, Remediate: func() { last.Iface = frame.Iface }}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if _, err := export(); err == nil {
+						t.Fatal("published oversized interface name")
+					}
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+						t.Fatalf("export leaked files %v: %v", files, err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if _, err := export(); err != nil {
+						t.Fatal(err)
+					}
+					file, err := os.Open(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, p := range packets {
+						data, ci, err := reader.ReadPacketData()
+						if err != nil || !bytes.Equal(data, p.Raw) {
+							t.Fatalf("packet readback: %v", err)
+						}
+						iface, err := reader.Interface(ci.InterfaceIndex)
+						if err != nil || iface.Name != p.Iface {
+							t.Fatalf("interface length %d, want %d: %v", len(iface.Name), len(p.Iface), err)
+						}
+					}
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}
+
+// TestExportNameWidth checks the encoder boundary independently of disk publication.
+func TestExportNameWidth(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		size   int
+		reject bool
+	}{
+		{"empty", 0, false},
+		{"maximum", math.MaxUint16, false},
+		{"overflow", math.MaxUint16 + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			key := ifaceKey{name: strings.Repeat("x", tc.size)}
+			got, err := ngInterface(key)
+			if (err != nil) != tc.reject || (err == nil && got.Name != key.name) {
+				t.Fatalf("encoded %d bytes: %v", len(got.Name), err)
 			}
 		})
 	}

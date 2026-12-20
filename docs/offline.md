@@ -21,7 +21,7 @@ Filters remain active inside a flow. For example, `dport=443` can hide replies. 
 
 In packet detail, scroll with ↑/↓ or Page Up/Down. Home and End jump to the first and last lines. Hex offsets start at the beginning of the original frame. Press Esc, Enter or `q` to return.
 
-Press `e` to export **all matches** to a new PCAPNG in the current directory. Untimed Simple Packet Blocks stay untimed. The exported capture preserves original wire lengths and the count of missing timestamps. Export reads the original frames and may include sensitive payloads. Press `q` in the table to quit.
+Press `e` to export **all matches** to a new PCAPNG in the current directory. Untimed Simple Packet Blocks stay untimed. The exported capture preserves original wire lengths and the count of missing timestamps. Interface names must fit the PCAPNG option limit of 65,535 bytes. Longer names stop export without publishing a file. Export reads the original frames and may include sensitive payloads. Press `q` in the table to quit.
 
 PCAPNG export keeps packet times to nanosecond precision. It uses a separate clock for each source interface, so two packets on the same interface can stay together even when their timestamps straddle 1970. If the selected times on one interface span about 272 years or more, the export may need multiple interface descriptions. Following a flow after reopening the file then shows only the packets in the selected description.
 

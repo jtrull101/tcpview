@@ -74,3 +74,10 @@ At 545edc5 two adjacent timestamps across the 33-bit boundary produced two inter
 - [x] Verify unit ownership, real JSONL and binary reads, successful and failed exports, delayed errors, rapid navigation, sustained response and mutation coverage.
 
 At 5dc35e9 both archive formats let a superseded read unlock export. Each visit now owns a distinct timestamp pointer, consumed on the first matching reply. Linux tests passed for unsolicited and duplicate messages, both file formats, delayed success and error during binary tail corruption and repair, and 1,000 revisits under ten seconds. The navigation test measures model updates only. make check passed with 96.6% aggregate coverage and mutation killed 3/3 selected changes against 5dc35e9.
+
+### Interface option width
+
+- [x] Reproduce silent option length wrap on initial, added and reserved untimed interfaces. Reject names exceeding the unsigned 16-bit byte length before encoding.
+- [x] Verify exact-limit UTF-8 round trips, temporary output cleanup, recovery, unit and integration cases, stress, load and mutation checks.
+
+At b57961c all three interface creation paths published a 65,536-byte name with a wrapped length. Linux encoder and real-file tests now reject it, check cleanup and retry the same path with an exact 65,535-byte UTF-8 name. Direct and indexed export, chaos restoration, stress, load, offline terminal and documentation checks passed. Mutation killed 4/4 selected changes. make check passed with 96.6% aggregate coverage. Native publication verification still awaits CI.

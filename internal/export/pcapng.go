@@ -185,7 +185,11 @@ func finishPublication(dir *os.Root, stage, target string, err error, link func(
 }
 
 // ngInterface encodes link metadata and the signed timestamp origin for one clock window.
-func ngInterface(k ifaceKey) pcapgo.NgInterface {
+func ngInterface(k ifaceKey) (pcapgo.NgInterface, error) {
+	// pcapgo narrows the option length to uint16 but writes the entire string.
+	if len(k.name) > math.MaxUint16 {
+		return pcapgo.NgInterface{}, fmt.Errorf("interface name exceeds %d bytes", math.MaxUint16)
+	}
 	intf := pcapgo.DefaultNgInterface
 	intf.Name = k.name
 	// PCAPNG specifies signed seconds. pcapgo exposes their bits as uint64.
@@ -195,7 +199,7 @@ func ngInterface(k ifaceKey) pcapgo.NgInterface {
 	}
 	intf.SnapLength = k.snapLength
 	intf.LinkType = k.linkType
-	return intf
+	return intf, nil
 }
 
 // sectionPlan reserves interface zero and keeps unrelated capture clocks independent.
@@ -242,7 +246,11 @@ func (s *sectionWriter) begin(first ifaceKey) error {
 	opts := pcapgo.DefaultNgWriterOptions
 	opts.SectionInfo.Application = "tcpview"
 	s.index = map[ifaceKey]int{first: 0}
-	w, err := pcapgo.NewNgWriterInterface(s.output, ngInterface(first), opts)
+	intf, err := ngInterface(first)
+	if err != nil {
+		return err
+	}
+	w, err := pcapgo.NewNgWriterInterface(s.output, intf, opts)
 	s.writer = w
 	return err
 }
@@ -270,7 +278,11 @@ func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 	}
 	index, ok := s.index[key]
 	if !ok {
-		added, err := s.writer.AddInterface(ngInterface(key))
+		intf, err := ngInterface(key)
+		if err != nil {
+			return err
+		}
+		added, err := s.writer.AddInterface(intf)
 		if err != nil {
 			return err
 		}
