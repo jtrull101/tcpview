@@ -704,3 +704,37 @@ func TestOfflineClassicShortHeader(t *testing.T) {
 		t.Fatalf("truncated header: %v", err)
 	}
 }
+
+// TestOfflineFractionalClock verifies tick precision, signed offsets and timestamp-less blocks.
+func TestOfflineFractionalClock(t *testing.T) {
+	t.Parallel()
+	const negativeOne = ^uint64(0)
+	for _, tc := range []struct {
+		name      string
+		kind      uint32
+		clock     pcapgo.NgResolution
+		high, low uint32
+		offset    uint64
+		want      time.Time
+		invalid   bool
+	}{
+		{"binary final tick", enhancedBlock, 0x8a, 0, 1023, 0, time.Unix(0, 999023437), false},
+		{"binary with negative offset", legacyBlock, 0xa0, 1, 1 << 31, negativeOne, time.Unix(0, 500000000), false},
+		{"binary with positive offset", enhancedBlock, 0x8a, 0, 512, 7, time.Unix(7, 500000000), false},
+		{"subnanosecond", enhancedBlock, 0xbf, 0, 1, 0, time.Unix(0, 0), false},
+		{"simple has no time", simpleBlock, 0x8a, 0, 0, 1, time.Time{}, false},
+		{"seconds overflow", enhancedBlock, 0x80, 1 << 31, 0, 0, time.Time{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := ngBlocks{block: make([]byte, packetPrefix), order: binary.BigEndian}
+			b.order.PutUint32(b.block, tc.kind)
+			b.order.PutUint32(b.block[12:], tc.high)
+			b.order.PutUint32(b.block[16:], tc.low)
+			got, err := b.packetTime(pcapgo.NgInterface{TimestampResolution: tc.clock, TimestampOffset: tc.offset}, time.Time{})
+			if (err != nil) != tc.invalid || !got.Equal(tc.want) {
+				t.Fatalf("got %v, %v want %v invalid %t", got, err, tc.want, tc.invalid)
+			}
+		})
+	}
+}

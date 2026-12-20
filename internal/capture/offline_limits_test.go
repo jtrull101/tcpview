@@ -330,8 +330,19 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					block = order.AppendUint32(block, interfaceSize+optionSize)
 					return append(block, original[secondInterface+interfaceSize:]...)
 				}
+				// Both packet formats store the timestamp as high and low 32-bit words.
+				timed := func(clock byte, high, low uint32) []byte {
+					data := section(1, clock)
+					const stamp = secondInterface + interfaceSize + optionSize + 12
+					order.PutUint32(data[stamp:], high)
+					order.PutUint32(data[stamp+4:], low)
+					return data
+				}
 				valid := append(bytes.Clone(original), section(1, 0)...)
 				valid = append(valid, section(1, 9)...)
+				valid = append(valid, timed(0x8a, 0, 1536)...)
+				valid = append(valid, timed(0xa0, 1, 1<<31)...)
+				valid = append(valid, timed(20, ^uint32(0), ^uint32(0))...)
 				write := func(data []byte) func() {
 					return func() {
 						if err := os.WriteFile(path, data, 0600); err != nil {
@@ -345,16 +356,16 @@ func TestOfflineWholeSeconds(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer file.Close()
-					if file.Len() != 3 {
+					if file.Len() != 6 {
 						t.Fatalf("records %d", file.Len())
 					}
-					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond} {
+					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond, 1500 * time.Millisecond, 1500 * time.Millisecond, 184467440 * time.Nanosecond} {
 						p, err := file.Packet(i)
 						if err != nil || p.Time.UnixNano() != int64(want) {
 							t.Errorf("packet %d got %v err %v want %v after epoch", i, p.Time, err, want)
 						}
 					}
-					checkOfflineExport(t, file, []int{0, 1, 2})
+					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5})
 					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
 						t.Fatalf("source changed: %v", err)
 					}
@@ -362,17 +373,45 @@ func TestOfflineWholeSeconds(t *testing.T) {
 				restore := write(valid)
 				restore()
 				check(t)
-				run := chaos.Builder{Name: "invalid resolution width", Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(original), section(2, 0)...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
-					file, err := OpenOffline(path)
-					if file != nil {
-						file.Close()
-						t.Fatal("indexed malformed resolution")
+				for _, fault := range []struct {
+					name string
+					data []byte
+				}{
+					{"invalid resolution width", section(2, 0)},
+					{"unrepresentable seconds", timed(0x80, 1<<31, 0)},
+				} {
+					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(original), fault.data...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
+						file, err := OpenOffline(path)
+						if file != nil {
+							file.Close()
+							t.Fatal("indexed malformed resolution")
+						}
+						if err == nil {
+							t.Fatal("missing resolution error")
+						}
+					}}, After: []func(*testing.T){check}}.Build()
+					run(t)
+				}
+				const sections = 10000
+				write(bytes.Repeat(timed(0xa0, 1, 1<<31), sections))()
+				start := time.Now()
+				file, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer file.Close()
+				if file.Len() != sections {
+					t.Fatalf("indexed %d sections", file.Len())
+				}
+				for i := range sections {
+					if got := file.Metadata(i).Time; !got.Equal(time.Unix(1, 500000000)) {
+						t.Fatalf("section %d: %v", i, got)
 					}
-					if err == nil {
-						t.Fatal("missing resolution error")
-					}
-				}}, After: []func(*testing.T){check}}.Build()
-				run(t)
+				}
+				if elapsed := time.Since(start); elapsed > 10*time.Second {
+					t.Fatal(elapsed)
+				}
+
 			})
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -318,6 +319,41 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) error {
 	return nil
 }
 
+// packetTime scales a full tick count before dropping subnanosecond precision.
+// The decoder's integer scale factors are exact for the usual decimal clocks.
+func (b *ngBlocks) packetTime(iface pcapgo.NgInterface, decoded time.Time) (time.Time, error) {
+	const microseconds, nanoseconds = 6, 9
+	switch iface.TimestampResolution {
+	case microseconds, nanoseconds:
+		return decoded, nil
+	}
+	if b.order.Uint32(b.block) == simpleBlock {
+		return time.Time{}, nil
+	}
+	const highOffset, lowOffset, wordBits = 12, 16, 32
+	high := uint64(b.order.Uint32(b.block[highOffset:]))
+	low := uint64(b.order.Uint32(b.block[lowOffset:]))
+	ticks := high<<wordBits | low
+	resolution := iface.TimestampResolution.ToTimestampResolution()
+	var frequency, seconds, fraction, offset big.Int
+	frequency.Exp(big.NewInt(int64(resolution.Base)), big.NewInt(int64(iface.TimestampResolution.Exponent())), nil)
+	seconds.SetUint64(ticks)
+	seconds.QuoRem(&seconds, &frequency, &fraction)
+	fraction.Mul(&fraction, big.NewInt(int64(time.Second)))
+	fraction.Quo(&fraction, &frequency)
+	// if_tsoffset is signed, but pcapgo exposes its two's-complement bits as uint64.
+	const offsetBits = 64
+	offset.SetUint64(iface.TimestampOffset)
+	if offset.Bit(offsetBits-1) != 0 {
+		offset.Sub(&offset, new(big.Int).Lsh(big.NewInt(1), offsetBits))
+	}
+	seconds.Add(&seconds, &offset)
+	if !seconds.IsInt64() {
+		return time.Time{}, errors.New("pcapng timestamp exceeds signed seconds")
+	}
+	return time.Unix(seconds.Int64(), fraction.Int64()).UTC(), nil
+}
+
 // scanNG retains the interface and link type for each packet, including multi-section captures.
 func (o *Offline) scanNG(input *bufio.Reader) error {
 	blocks := &ngBlocks{input: input}
@@ -342,6 +378,10 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 			name = fmt.Sprintf("interface-%d", ci.InterfaceIndex)
 		}
 		offset, err := blocks.frameOffset(len(data))
+		if err != nil {
+			return err
+		}
+		ci.Timestamp, err = blocks.packetTime(iface, ci.Timestamp)
 		if err != nil {
 			return err
 		}

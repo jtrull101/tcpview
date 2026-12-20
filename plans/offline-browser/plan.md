@@ -127,3 +127,15 @@ The [PCAPNG interface specification](https://www.ietf.org/archive/id/draft-ietf-
 At 136cbef all four combinations of byte order and legacy or enhanced packet format returned one microsecond for an explicit one-second tick and accepted a two-byte resolution. The decoder buffer now uses the equivalent binary zero exponent for decimal zero. The original bytes, omitted defaults, packet options and other valid resolutions remain intact.
 
 Unit scope, file integration, malformed width and repair, selection export and reopen, offline race tests including 10,000-frame load and multi-section stress, and all three compiled terminal cases passed. Gremlins killed all 14 selected mutants. make check passed with 96.5% aggregate coverage.
+
+### Fractional interface clocks
+
+- [x] Reproduce premature rounding in both timestamp-bearing block types and byte orders.
+- [x] Scale the raw timestamp once, preserving whole seconds, signed offsets and timestamp-less packets.
+- [x] Verify conversion boundaries (unit), mixed files and export (integration, positive), malformed metadata and repair (negative, chaos), large captures (stress, load), mutation and make check.
+
+Keep ordinary decimal microsecond and nanosecond files on the existing decoder path.
+
+At 01d17b2 a 1.5-second timestamp decoded as 1.499999744 seconds at 2^-10 resolution and 1.536870912 seconds at 2^-32. At 10^-20 maximum ticks decoded as 2.375235627 seconds instead of 0.184467440. For nonstandard clocks the browser now scales the full fraction using standard-library integer arithmetic. Ordinary microsecond and nanosecond files retain the decoder path. The pinned decoder still limits exponents to 63.
+
+Signed offsets, missing timestamps, subnanosecond truncation, both byte orders and packet formats, source integrity, export and reopen, and recovery after malformed width or seconds overflow passed. Each combination indexed 10,000 fractional-clock sections within ten seconds under race instrumentation. The offline load suite and three terminal cases passed. Gremlins killed all four selected mutants. Five temporary overlays independently broke the high word, scale, offset, overflow guard and clock base. The isolated test rejected all five. make check passed with 97.0% capture and 96.5% aggregate coverage.
