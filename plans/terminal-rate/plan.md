@@ -1060,3 +1060,14 @@ The final run failed despite a contiguous suffix from sequence 5,144,882 onward.
 A temporary sender overlay flipped the first byte of sequence zero in make performance-loopback. The old test passed because the sequence was intact and the suffix started at 136,760. The new verifier reported the damaged payload at sequence zero after processing all one million frames. This additional check verifies the live input. Only the retained suffix and historical samples can be read back from the rotating archive.
 
 With full input checks, make performance-loopback and make performance-shared-hdd passed at 104,212 and 104,832 acknowledgments/s respectively with zero loss and worst p95 below 16.16 ms. Unit checks damaged each of the 1,024 bytes independently for both patterns and checked restoration, wrong sequences and short input. Real capture, independent archive readback and fault recovery passed. Both targeted payload mutations were caught after updating the moved comparison site. Gremlins selected no production changes. make check passed at 96.6% and strict docs built with the existing Material lifecycle warning.
+
+### Rewind during archive backlog
+
+- [x] Benchmark a full pending window and a narrow search, preserving exact order and inclusive bounds.
+- [x] Release the producer lock after capturing the ring view and pending count. Keep the commit lock until all pending reads and the archive snapshot finish. Test concurrent acceptance, wrap, clock jumps, failed reads, recovery, load, mutation and live capture.
+
+At 97dafc8 a saturated 50,000-frame pending queue took 21.65 ms and 62.36 MB allocated per full lookup in make benchmark. The revised implementation measured 5.50 ms and 11.38 MB. Single-frame lookup went from 448 to 287 µs. The commit lock keeps existing pending slots stable while ingestion appends beyond the frozen count. The producer lock now covers the live snapshot and count only. The pending slots and payload limits are unchanged.
+
+Unit, real archive integration, inclusive ranges, concurrent acceptance, wraparound, equal timestamps, a backward clock jump, unavailable directory and recovery passed under the race detector. The ordering fault and all 3 Gremlins mutations were killed. Linux make check passed with 96.6% coverage.
+
+- [ ] Resolve the shared disk load failure. The six-million-frame run acknowledged 5,981,921 at 101,700/s and dropped 18,079 at full queue capacity. Worst PTY p95 was 16.20 ms. Reopened data was contiguous from 5,892,114 onward and last sampled libpcap counters were zero. This workload uses direct historical queries and help transitions. It does not measure the changed interactive rewind path.

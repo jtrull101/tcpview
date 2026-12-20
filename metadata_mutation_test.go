@@ -60,7 +60,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"missing binary payload", "internal/store/binary.go", "out = append(out, p.Raw...)", "", "TestBinaryArchive", "round trip failed"},
 		{"unstable archive sort", archive, "sort.SliceStable(out,", "sort.Slice(out,", "TestArchivedTimestampTies", "got frame"},
 		{"reversed archive and ring", "internal/ui/model.go", "slices.Concat(m.rewindArchive, pkts)", "slices.Concat(pkts, m.rewindArchive)", "TestRewindTimestampTies", "got frame"},
-		{"reversed pending and live frames", "internal/capture/pipeline.go", "append(append(archived, queued...), live...)", "append(append(archived, live...), queued...)", "TestPipelineWindowTies", "got frame"},
+		{"reversed pending and live frames", "internal/capture/pipeline.go", "append(queued, live...)", "append(live, queued...)", "TestPipelineWindowTies", "got frame"},
 		{"raw bytes", archive, "p.Raw = nil", "", storageTest, "archive contains sensitive data"},
 		{"free text", archive, `p.Summary = ""`, "", storageTest, "archive contains sensitive data"},
 		{"missing marker", archive, "p.MetadataOnly = true", "", storageTest, "redaction or ownership failed"},

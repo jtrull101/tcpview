@@ -3,6 +3,8 @@ package capture
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -501,4 +503,102 @@ func TestPendingPeaks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// BenchmarkPipelineWindow measures rewind with a saturated archive queue.
+func BenchmarkPipelineWindow(b *testing.B) {
+	for _, tc := range []struct {
+		name        string
+		first, last int
+	}{
+		{"full", 0, ArchiveQueueCapacity}, {"single", ArchiveQueueCapacity / 2, ArchiveQueueCapacity / 2},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+			for i := range ArchiveQueueCapacity + 1 {
+				p.accept(pipelineFrame(i))
+			}
+			reader := store.NewArchiveReader(b.TempDir())
+			from, to := pipelineFrame(tc.first).Time, pipelineFrame(tc.last).Time
+			for b.Loop() {
+				frames, err := p.Window(reader, from, to)
+				if err != nil || len(frames) != tc.last-tc.first+1 {
+					b.Fatalf("window %d: %v", len(frames), err)
+				}
+			}
+		})
+	}
+}
+
+// TestPipelineWindowConcurrent checks for a contiguous snapshot while the queue fills.
+func TestPipelineWindowConcurrent(t *testing.T) {
+	t.Parallel()
+	const half = ArchiveQueueCapacity / 2
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	reader := store.NewArchiveReader(t.TempDir())
+	for i := range half {
+		p.accept(pipelineFrame(i))
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := half; i <= ArchiveQueueCapacity; i++ {
+			p.accept(pipelineFrame(i))
+		}
+	}()
+	snapshot, err := p.Window(reader, pipelineFrame(0).Time, pipelineFrame(ArchiveQueueCapacity).Time)
+	<-done
+	if err != nil || len(snapshot) < half || len(snapshot) > ArchiveQueueCapacity+1 {
+		t.Fatalf("window length %d: %v", len(snapshot), err)
+	}
+	input := make(chan store.Packet)
+	close(input)
+	p.Run(input)
+	if stats := p.Progress(); stats.Pending != 0 || stats.Loss() != nil || stats.Received != ArchiveQueueCapacity+1 {
+		t.Fatal(stats)
+	}
+	for i, frame := range snapshot {
+		if frame.Length != i || frame.Time != pipelineFrame(i).Time {
+			t.Fatalf("snapshot changed after drain at %d", i)
+		}
+	}
+}
+
+// TestPipelineWindowReadFailure preserves the in-memory result and error across archive outages.
+func TestPipelineWindowReadFailure(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "archive")
+	reader := store.NewArchiveReader(dir)
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	for _, index := range []int{3, 7, 2, 1, 4} {
+		p.accept(pipelineFrame(index))
+	}
+	check := func(failed bool) func(*testing.T) {
+		return func(t *testing.T) {
+			frames, err := p.Window(reader, pipelineFrame(2).Time, pipelineFrame(4).Time)
+			var got []int
+			for _, frame := range frames {
+				got = append(got, frame.Length)
+			}
+			if (err != nil) != failed || !slices.Equal(got, []int{3, 2, 4}) {
+				t.Fatalf("frames %v: %v", got, err)
+			}
+		}
+	}
+	scenario := chaos.Builder{Name: "archive directory replaced by a file", Faults: []chaos.Fault{{
+		Inject: func() {
+			if err := os.WriteFile(dir, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		Remediate: func() {
+			if err := os.Rename(dir, dir+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}}, During: []func(*testing.T){check(true)}, After: []func(*testing.T){check(false)}}
+	scenario.Build()(t)
 }

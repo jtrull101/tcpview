@@ -82,7 +82,7 @@ func (p *Pipeline) Run(packets <-chan store.Packet) {
 	})
 }
 
-// pendingAt addresses a slot relative to the oldest uncommitted frame under mu.
+// pendingAt addresses a slot relative to the oldest uncommitted frame under mu or commit.
 func (p *Pipeline) pendingAt(offset int) *store.Packet {
 	return &p.pending[(p.head+offset)%len(p.pending)]
 }
@@ -157,19 +157,40 @@ func (s Progress) Loss() error {
 // Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.
 func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]store.Packet, error) {
 	p.commit.Lock()
-	p.mu.Lock()
-	live := p.ring.Range(from, to)
-	// Stable timestamp sorting preserves this order when frames share a timestamp.
-	var queued []store.Packet
-	for i := range p.progress.Pending {
-		frame := *p.pendingAt(i)
-		if !frame.Time.Before(from) && !frame.Time.After(to) {
-			queued = append(queued, frame)
-		}
-	}
-	p.mu.Unlock()
+	tail := p.windowTail(from, to)
 	read := reader.Snapshot()
 	p.commit.Unlock()
 	archived, err := read(from, to)
-	return append(append(archived, queued...), live...), err
+	if len(archived) == 0 {
+		return tail, err
+	}
+	return append(archived, tail...), err
+}
+
+// windowTail copies the pending and live portion while the caller holds commit.
+func (p *Pipeline) windowTail(from, to time.Time) []store.Packet {
+	p.mu.Lock()
+	live := p.ring.Range(from, to)
+	count := p.progress.Pending
+	p.mu.Unlock()
+
+	// Only persist can advance the head or release a slot. New evictions
+	// append beyond this prefix while commit keeps the writer out.
+	var matches []*store.Packet
+	for i := range count {
+		frame := p.pendingAt(i)
+		if !frame.Time.Before(from) && !frame.Time.After(to) {
+			matches = append(matches, frame)
+		}
+	}
+	if len(matches) == 0 {
+		return live
+	}
+	// Grow only the pointer list, then copy each matching packet once.
+	queued := make([]store.Packet, len(matches), len(matches)+len(live))
+	for i, frame := range matches {
+		queued[i] = *frame
+	}
+	// Stable timestamp sorting preserves this order for equal timestamps.
+	return append(queued, live...)
 }
