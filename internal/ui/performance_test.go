@@ -21,6 +21,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 const (
@@ -431,4 +432,70 @@ func TestTCPFrameSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRewindPreviewLoad measures key-to-View while the first archive write holds up a full queue.
+func TestRewindPreviewLoad(t *testing.T) {
+	t.Parallel()
+	m, _ := archivedModelWithFormat(t, true)
+	m.ring = store.NewRing(1, 0)
+	release, entered, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	input := make(chan store.Packet)
+	first := true
+	archive := m.archive
+	pipeline := capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
+		if first {
+			first = false
+			close(entered)
+			<-release
+		}
+		return archive.WriteBatch(batch)
+	})
+	m.pipeline = pipeline
+	frame := samplePacket(1)
+	frame.Raw = make([]byte, frameBytes)
+	frame.Time = time.Now().Add(-rewindStep)
+	const trials = 20
+	const queued = capture.ArchiveQueueCapacity + 1
+	scenario := chaos.Builder{
+		Name: "blocked disk at capacity",
+		Faults: []chaos.Fault{{Inject: func() {
+			go func() { defer close(done); pipeline.Run(input) }()
+			input <- frame
+			input <- frame
+			<-entered
+			for range capture.ArchiveQueueCapacity - 1 {
+				input <- frame
+			}
+			// Move the last matching frame into the final free queue slot.
+			input <- samplePacket(2)
+			close(input)
+		}, Remediate: func() { close(release); <-done }}},
+		During: []func(*testing.T){func(t *testing.T) {
+			var durations [trials]time.Duration
+			marker := fmt.Sprintf("(%d packets shown)", queued)
+			for i := range trials {
+				start := time.Now()
+				m, _ = update(t, m, keyMsg("left"))
+				view := m.View()
+				durations[i] = time.Since(start)
+				if !strings.Contains(view, marker) || !strings.Contains(view, "loading history") {
+					t.Fatalf("incomplete preview: %s", view)
+				}
+				m, _ = update(t, m, keyMsg("L"))
+			}
+			slices.Sort(durations[:])
+			const rank = (trials*95 - 1) / 100
+			t.Logf("%d queued frames, key through View p95 %v", queued, durations[rank])
+			if durations[rank] >= renderInterval {
+				t.Fatal("preview latency exceeded budget")
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if stats := pipeline.Progress(); stats.Dropped != 0 || stats.Pending != 0 || stats.Failed != 0 || archive.Acknowledged() != queued {
+				t.Fatalf("unexpected drain: %+v, acknowledged %d", stats, archive.Acknowledged())
+			}
+		}},
+	}
+	scenario.Build()(t)
 }

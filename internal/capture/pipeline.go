@@ -40,6 +40,7 @@ type Pipeline struct {
 	pending      []store.Packet
 	pendingBytes int
 	commit       sync.Mutex
+	reclaim      sync.Mutex // Protects slot reuse without spanning disk I/O.
 }
 
 // NewPipeline associates a ring with an optional archive writer for one capture.
@@ -124,6 +125,8 @@ func (p *Pipeline) persist(batch []store.Packet) {
 	p.commit.Lock()
 	defer p.commit.Unlock()
 	failed, err := p.write(batch)
+	p.reclaim.Lock()
+	defer p.reclaim.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, frame := range batch {
@@ -162,7 +165,7 @@ func (s Progress) Loss() error {
 // Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.
 func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]store.Packet, error) {
 	p.commit.Lock()
-	tail := p.windowTail(from, to)
+	tail := p.BufferedWindow(from, to)
 	read := reader.Snapshot()
 	p.commit.Unlock()
 	archived, err := read(from, to)
@@ -172,15 +175,18 @@ func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]st
 	return append(archived, tail...), err
 }
 
-// windowTail copies the pending and live portion while the caller holds commit.
-func (p *Pipeline) windowTail(from, to time.Time) []store.Packet {
+// BufferedWindow copies queued and live frames in the inclusive range without
+// waiting for disk. Only Window can combine this preview with committed history.
+func (p *Pipeline) BufferedWindow(from, to time.Time) []store.Packet {
+	p.reclaim.Lock()
+	defer p.reclaim.Unlock()
 	p.mu.Lock()
 	live := p.ring.Range(from, to)
 	count := p.progress.Pending
 	p.mu.Unlock()
 
 	// Only persist can advance the head or release a slot. New evictions
-	// append beyond this prefix while commit keeps the writer out.
+	// append beyond this prefix while reclaim protects the occupied slots.
 	var matches []*store.Packet
 	for i := range count {
 		frame := p.pendingAt(i)

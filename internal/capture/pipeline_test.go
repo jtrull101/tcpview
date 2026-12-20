@@ -403,7 +403,23 @@ func TestPendingWrap(t *testing.T) {
 				t.Fatalf("window %d got %d want %d", i, frame.Length, first+i)
 			}
 		}
-		p.persist(batch)
+		// A preview racing reclamation must see either side of the whole batch.
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			p.persist(batch)
+		}()
+		preview := p.BufferedWindow(pipelineFrame(first).Time, pipelineFrame(first+slots).Time)
+		<-drained
+		if len(preview) != slots+1 && len(preview) != slots+1-batchSize {
+			t.Fatalf("preview crossed a partial batch: %d rows", len(preview))
+		}
+		for i, frame := range preview {
+			want := first + slots + 1 - len(preview) + i
+			if frame.Length != want {
+				t.Fatalf("preview %d got %d want %d", i, frame.Length, want)
+			}
+		}
 	}
 	input := make(chan store.Packet)
 	close(input)

@@ -113,6 +113,7 @@ type Model struct {
 	// renderInterval. rewindArchiveAt is the timeline.at it was loaded
 	// for; any other value means "not loaded (yet)".
 	rewindArchive    []store.Packet
+	rewindPreview    []store.Packet // Fixed in-memory rows for this request, never exported.
 	rewindArchiveAt  time.Time
 	pendingRewind    *time.Time // Each visit owns a distinct timestamp pointer, even on a return trip.
 	rewindReadFailed bool
@@ -340,19 +341,26 @@ func loadArchiveWindow(r *store.ArchiveReader, pipeline *capture.Pipeline, reque
 
 // rewindMoved redraws after the rewind point changed, and starts loading
 // the archive's part of the new window if it isn't cached already. Until
-// that arrives the view shows what the in-memory ring has for the window.
+// that arrives the view includes buffered frames still waiting for storage.
 func (m *Model) rewindMoved() tea.Cmd {
 	m.pendingRewind = nil
+	m.rewindPreview = nil
 	if !m.timeline.active {
 		m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}
 	}
-	m.refreshRows()
 	if !m.timeline.active || m.archiveReader == nil || m.rewindArchiveAt.Equal(m.timeline.at) {
+		m.refreshRows()
 		return nil
 	}
 	from, to := m.timeline.window()
 	at := m.timeline.at
 	m.pendingRewind = &at
+	if m.pipeline != nil {
+		pkts := m.pipeline.BufferedWindow(from, to)
+		sort.SliceStable(pkts, func(i, j int) bool { return pkts[i].Time.Before(pkts[j].Time) })
+		m.rewindPreview = pkts
+	}
+	m.refreshRows()
 	return loadArchiveWindow(m.archiveReader, m.pipeline, m.pendingRewind, from, to)
 }
 
@@ -666,6 +674,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // scrubbed elsewhere (or back to live) since this load started
 		}
 		m.pendingRewind = nil
+		m.rewindPreview = nil
 		m.snapshot = msg.snapshot
 		m.rewindReadFailed = msg.err != nil
 		var corrupt *store.CorruptLinesError
@@ -986,9 +995,9 @@ func (m *Model) keepEvictedInRewindWindow(evicted []store.Packet) {
 	}
 }
 
-// showingSnapshot excludes pending scrubs and the live tail after leaving rewind.
+// showingSnapshot identifies fixed rows that live arrivals cannot change.
 func (m Model) showingSnapshot() bool {
-	return m.timeline.active && m.snapshot && m.rewindArchiveAt.Equal(m.timeline.at)
+	return m.rewindPreview != nil || (m.timeline.active && m.snapshot && m.rewindArchiveAt.Equal(m.timeline.at))
 }
 
 // packetsForDisplay returns the packets refreshRows should render: the
@@ -1000,6 +1009,9 @@ func (m Model) packetsForDisplay() []store.Packet {
 		return m.ring.Snapshot()
 	}
 
+	if m.rewindPreview != nil {
+		return m.rewindPreview
+	}
 	if m.showingSnapshot() {
 		return m.rewindArchive
 	}

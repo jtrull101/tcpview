@@ -26,7 +26,7 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 
 Metadata can still reveal addresses and ports. Explicit exports can include raw frames from memory. Concurrent writers skip open segments during eviction, so disk usage can temporarily exceed the cap.
 
-Press Left to rewind, Right to move forward and `L` to return to live traffic. Rewind covers interfaces visited in this run. Quit with `q` or Ctrl+C to drain buffered writes.
+Press Left to rewind, Right to move forward and `L` to return to live traffic. Rewind covers interfaces visited in this run. While history loads, you can browse and filter a preview of frames in memory, including frames waiting for storage. Export stays disabled until the complete window loads successfully. Quit with `q` or Ctrl+C to drain buffered writes.
 
 ## Interpret capture health
 

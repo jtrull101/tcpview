@@ -1165,3 +1165,12 @@ A temporary Go control offered 128-record batches of 1,227 pseudorandom bytes pe
 - [x] Check unit counters, real terminal integration, zero and nonzero losses, stress beyond queue capacity, injected stalls and failures, sustained UI latency, mutation and repository checks.
 
 At 14a3648 Help omitted two payload rejections or three full-queue rejections while the writer was stalled. Help now shares the shutdown counter breakdown and excludes raw storage errors. Race-enabled unit, integration, zero and nonzero counts, full-queue stress, blocked batch and failed write recovery checks passed. The one-million-frame synthetic TCP terminal run acknowledged 104,856/s with 17.2 ms worst p95 and zero reported loss. The mutation gate killed 1/1 selected change. Strict docs built with the existing Material lifecycle warning and make check passed at 96.7% aggregate coverage. No queue or storage behavior changed.
+
+### Rewind during a blocked archive write
+
+- [x] Reproduce missing queued packets during a blocked archive write. Preview buffered frames without waiting for storage. Preserve ordering, current filters, navigation, scrub cancellation and export gating.
+- [x] Verify isolated window boundaries, real archive integration, positive and negative filters, full queue stress, blocked writer recovery, keyboard latency, mutation and repository checks.
+
+At e275a4 a blocked first write left only the live ring visible in both JSONL and binary mode. Rewind now copies pending and resident rows while protecting queue slot reuse independently of the disk write. The preview is fixed for the outstanding request, may retain references to buffered payloads until replacement, and never authorizes export. The original disk snapshot still determines final rows.
+
+Ten race-enabled blocked writer runs passed for both real archive formats. Unit window boundaries, filtering, tied timestamps, stale scrubs, return to live, concurrent queue wrap, injected stall recovery and load passed. With 50,001 buffered frames and a blocked first write, key through View measured 12.91 ms p95. The separate complete PTY measurement opened 50,000 historical frames in 83.54 ms p95 during one million synthetic TCP frames at 104,851/s with no reported loss. Mutation killed 6/6. Strict docs and make check passed with 96.7% aggregate coverage. Prolonged shared HDD loss remains unresolved.

@@ -448,6 +448,7 @@
     "tests": [
       "go test -race ./internal/store -run TestRetirement",
       "go test -race ./internal/ui -run TestArchiveHelp",
+      "go test -race ./internal/ui -run TestRewindBlockedWriter",
       "make performance-terminal",
       "make performance-retention",
       "make performance-retention-entropy",
@@ -458,6 +459,7 @@
       "make benchmark-summary",
       "make benchmark-rewind",
       "make performance-rewind",
+      "make performance-rewind-preview",
       "make performance-offline",
       "make benchmark-archive-blocks",
       "make benchmark-archive-partial",
@@ -478,7 +480,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At 2cb6550 two of four experimental 250,000-slot HDD soaks passed. One missed history despite full acknowledgments and one dropped 1,079,256 frames. The default queue remains unchanged. Concurrent deadline reporting is covered. Lossless endurance remains open. Three-million-frame offline selection reached 36.61 ms p95 through View. Preallocation, inode reuse and early writeback failed shared HDD trials. Help now distinguishes archive losses. A separate 30-million-record HDD control accumulated 12.14 s of lag without capture or rotation."
+    "notes": "Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. The default queue and close limits remain unchanged. Shared HDD endurance still loses frames, including with experimental larger queues."
   },
   {
     "id": "windows-archive-scan",
