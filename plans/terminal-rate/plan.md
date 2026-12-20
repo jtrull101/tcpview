@@ -386,3 +386,28 @@ Before switching to rooted enumeration the six-million-frame history test passed
 Documentation only. Integration covers the rendered site. Positive and negative examples show passing model runs and failed sustained runs. No production or test behavior changes.
 
 The strict guide build passed with the upstream Material lifecycle notice visible. Checked the rendered table against each native CI log at 510c6a0 and all three HDD rows recorded at 67845d6. Final make check passed at 96.5% aggregate. Storage selection for sustained acceptance remains open.
+
+### Compare segment sizes at constant retention
+
+- [x] Measure the unmodified sustained target at 50fc385 on the workspace ext4 HDD.
+- [x] Compare binary inspection with 16, 64 and 128 MiB segment overlays against the default 32 MiB segments. Keep 1 GiB retention, six million verified UDP frames, PTY actions, queue limits and failure gates intact.
+- [x] Record acknowledged rate, queue drops, terminal p95 and retained suffix when available.
+
+Temporary experiment only. The existing workload covers integration, stress and load. No production changes. Keep the existing three-workload acceptance gate.
+
+At 50fc385 history and JSONL inspection each acknowledged all six million records at 104,614 and 104,689 records/s. Worst p95 was 17.60 and 17.91 ms respectively. Retained suffixes began at 5,891,181 and 5,389,035. Binary inspection received 104,085 frames/s but acknowledged 4,878,041 at 84,622 records/s. Its queue dropped 1,121,959 records. Peak p95 was 23.22 ms. All three reported zero failed or pending writes and zero last sampled kernel and device drops. Full system I/O stalls totaled 25.34 seconds in the 208.43-second command including compilation.
+
+
+Each row below is a separate binary detail trial, in execution order. The overlays only set MaxFileBytes. Each run received six million frames with 285 keyboard transitions per view. Every rejection occurred at a full queue. There were no failed or pending writes and the last libpcap samples showed zero kernel and device drops. Failed acknowledgment checks prevented retained suffix validation in the failing trials.
+
+| Segment MiB | Acknowledged records/s | Dropped | Worst PTY p95 ms | First retained sequence |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 72,666 | 1,791,915 | 16.73 | Unverified |
+| 32 | 94,492 | 560,632 | 18.93 | Unverified |
+| 64 | 104,865 | 0 | 17.53 | 5,142,176 |
+| 128 | 104,881 | 0 | 17.59 | 5,142,130 |
+| 128 | 68,464 | 2,083,598 | 16.86 | Unverified |
+| 64 | 75,173 | 1,639,912 | 17.03 | Unverified |
+| 32 | 57,811 | 2,639,366 | 16.95 | Unverified |
+
+The two larger segment sizes passed once each and failed when repeated in reverse order. The 32 MiB control also varied by over two million drops. Concurrent disk use varied between trials. Keep the existing default. A segment size change alone has not demonstrated reliable lossless operation on this host.

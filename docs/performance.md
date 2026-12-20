@@ -38,6 +38,8 @@ The ext4 HDD trials recorded at `67845d6` failed all three workloads. The worst 
 | JSONL packet inspection | 83,144 | 1,222,797 |
 | Binary packet inspection | 101,657 | 183,989 |
 
+A repeat at `50fc385` on the shared HDD recorded all six million frames in history and JSONL inspection at 104,614 and 104,689 records/s. Binary inspection acknowledged 84,622 records/s and dropped 1,121,959 records. Worst p95 across the three trials was 23.22 ms. Larger binary segments passed once and lost records on repeat. Check the results on the intended storage under representative contention before relying on lossless capture.
+
 ## Cross-platform retention
 
 `make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. It verifies that the retained sequence has no gaps. The [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.

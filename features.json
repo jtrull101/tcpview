@@ -458,7 +458,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Native synthetic tests passed. Full queues still lose records on the shared HDD. Await reference storage selection."
+    "notes": "At 50fc385 history and JSONL passed once. Binary inspection lost records across segment sizes. Await reference storage selection."
   },
   {
     "id": "windows-archive-scan",
