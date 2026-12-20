@@ -694,3 +694,23 @@ At 85e207d both encoder microbenchmarks reported zero allocations per record. A 
 For the same cold exact query of 3,500 records, make benchmark-history changed from 3.190 ms, 392,582 bytes and 17,554 allocations to 2.190 ms, 140,018 bytes and 57 allocations. Linux tests passed for unit wire layout, integrated readback, matching and nonmatching timestamps, malformed trailers, large records, corruption recovery and concurrent reads. All 5 selected mutations died. Make check passed at 96.6% aggregate coverage.
 
 Both six-million-frame live HDD history trials failed load acceptance. Numbered input acknowledged 52,242/s with 2,988,403 queue drops and 16.90 ms worst p95. High-entropy input acknowledged 92,540/s with 705,265 queue drops and 16.20 ms worst p95. Both reported first-pass history misses and retained sequence gaps. No failed or pending writes remained and the last sampled kernel and device counters were zero. The decoder optimization does not establish lossless capture.
+
+### Sequential HDD service measurements
+
+- [x] Measure sustained buffered sequential writes plus final fdatasync and direct sequential writes on private temporary workspace files. Compare measured rates with existing archive output volumes and observed queue coverage.
+- [x] Distinguish the physical write test from the application gate. Keep retention, capture and queue requirements unchanged.
+
+- [x] Compare paced writes to a fixed 1 GiB temporary file using position-based writes and shared mappings. Match the actual archive fixture sizes, the 128-record batch limit and the 105,000/s offered rate. Track accumulated schedule lag and read back the final ring after reopening. This synthetic control excludes the live capture, index and recovery code.
+
+At 9f4ce3f the shared WDC WD6003FZBX rotational disk on ext4 accepted 6,144 MiB of buffered 1 MiB writes to a temporary file in 2.790 s. Final fdatasync took 46.659 s (130.28 MB/s including sync). A separate 2,048 MiB single-outstanding O_DIRECT trial took 21.624 s plus 3.660 s for fdatasync (84.93 MB/s including sync). The slowest direct write took 1.583 s. Neither rate is a hardware maximum. They include shared host contention. Live acceptance flushes to the OS, without fdatasync per trial, and expired pages may never reach the disk.
+
+A temporary Go control preallocated a private file with as many complete 128-record batches as fit in 1 GiB. It offered six million records at 105,000/s with synthetic incompressible bytes and a sequence per batch, overwriting the oldest slot on wrap. Rates correspond to 1,156 or 1,644 bytes per record measured by the encoder benchmark. Every final retained batch matched byte for byte after unmap, close and reopen. The control continued after delays to measure accumulated lag without actually allocating a pending queue. It excludes capture, directory scans, decoding, index, generation safety and terminal work.
+
+| Method | Bytes/record | Elapsed | Slowest write | Peak schedule lag | Batches beyond 476.19 ms |
+|---|---:|---:|---:|---:|---:|
+| WriteAt | 1,156 | 92.585 s | 982.83 ms | 71.554 s | 46,090 |
+| WriteAt | 1,644 | 57.142 s | 732.06 ms | 733.28 ms | 1,167 |
+| Shared mapping | 1,644 | 57.157 s | 583.25 ms | 583.79 ms | 119 |
+| Shared mapping | 1,156 | 57.163 s | 301.75 ms | 301.96 ms | 0 |
+
+The order was sequential and contention changed. This does not rank the methods. Three of four exceeded the nominal queue interval even with a single preallocated file. Neither mapping nor a larger queue alone establishes sufficient sustained bandwidth. Retain current production defaults and acceptance gates pending a storage or memory decision. Any larger queue trial must still include shutdown, retain the historical query stride, and report unavailable samples as failures.
