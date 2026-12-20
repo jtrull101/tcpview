@@ -928,3 +928,10 @@ The new progress fields initially reported zero in the independent maximum test.
 A high-entropy live JSONL run on the workspace HDD with the new measurements received six million frames at 102,112/s through shutdown. It acknowledged 3,388,609 records at 57,670/s. Peak pending was 50,128 frames, including 128 in flight, and peak payload capacity was 53,436,448 bytes. All 2,611,391 drops were full-slot rejections. Retained readback found a gap. No failed or pending writes remained. Worst UI p95 was 16.20 ms. The last sampled kernel and device counters were zero. This trial failed load acceptance. Different host contention between sequential runs prevents isolating a performance effect from the counters.
 
 Linux make check passed at 96.5% aggregate coverage. Strict documentation built with the existing Material for MkDocs lifecycle notice.
+
+### Operator visibility of queue pressure
+
+- [x] Show current pending frames and independent frame and payload peaks in live archive help, preserving the packet table and offline views.
+- [x] Verify real ingestion and drain, unarchived help, boundary values, fault handling, load and mutation coverage.
+
+Both tests failed before rendering was added. Live archive help now shows pending frames and the separate maxima after drain. The Linux suite passed including ingestion, source errors, existing queue stress and writer fault tests. Coverage was 96.5% overall and the changed-line mutation gate killed 1/1. The binary terminal test acknowledged one million frames at 104,857/s through shutdown with zero drops or failures and p95 below 17 ms in both views. This short test does not establish sustained lossless HDD performance.

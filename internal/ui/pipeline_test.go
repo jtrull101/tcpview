@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,12 @@ func TestSourceIngestion(t *testing.T) {
 			t.Errorf("missing %q in %s", want, m.View())
 		}
 	}
+	m, _ = update(t, m, keyMsg("?"))
+	want := fmt.Sprintf("Archive pending 0 frames | peaks %d frames, %d payload bytes", m.progress.PeakPending, m.progress.PeakPayloadBytes)
+	if m.progress.PeakPending == 0 || !strings.Contains(m.View(), want) {
+		t.Fatalf("missing drained archive peaks %q", want)
+	}
+	m, _ = update(t, m, keyMsg("q"))
 	m, _ = update(t, m, keyMsg("q"))
 	got, err := m.archiveReader.Range(time.Time{}, time.Now())
 	if err != nil || len(got) != count {
@@ -298,5 +305,20 @@ func TestRemoteStreamStatus(t *testing.T) {
 		if !strings.Contains(m.View(), tc.want) || !strings.Contains(m.View(), "source drops unavailable") {
 			t.Errorf("missing %q or unavailable drops", tc.want)
 		}
+	}
+}
+
+// TestArchiveHelp distinguishes current pressure from independent maxima.
+func TestArchiveHelp(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	m.state = viewHelp
+	m.progress = capture.Progress{Pending: 17, PeakPending: 50128, PeakPayloadBytes: 64 << 20}
+	if !strings.Contains(m.View(), "Archive pending 17 frames | peaks 50128 frames, 67108864 payload bytes") {
+		t.Error("missing archive pressure at capacity")
+	}
+	m.archive = nil
+	if m.View() != helpText {
+		t.Error("archive pressure visible without an archive")
 	}
 }

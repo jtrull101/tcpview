@@ -999,6 +999,10 @@ func (m Model) View() string {
 		if m.offline.file != nil {
 			return offlineHelp
 		}
+		if m.archive != nil {
+			return fmt.Sprintf("Archive pending %d frames | peaks %d frames, %d payload bytes\n%s",
+				m.progress.Pending, m.progress.PeakPending, m.progress.PeakPayloadBytes, helpText)
+		}
 		return helpText
 	default:
 		if m.offline.file != nil {
