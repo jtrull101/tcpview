@@ -248,8 +248,12 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 				return 0, io.ErrUnexpectedEOF
 			}
 		case interfaceBlock:
-			if size < 20 {
+			const interfacePrefix = 16
+			if size < interfacePrefix+trailerSize {
 				return 0, io.ErrUnexpectedEOF
+			}
+			if err := b.validateOptions(b.block[interfacePrefix:len(b.block)-trailerSize], interfaceBlock); err != nil {
+				return 0, err
 			}
 			b.interfaces = append(b.interfaces, b.offset)
 		case simpleBlock:
@@ -277,21 +281,37 @@ func paddedSize(size int) int {
 
 // validatePacketOptions checks word-aligned packet options before pcapgo skips legacy options.
 func (b *ngBlocks) validatePacketOptions() error {
-	const word = 4
-	const lengthOffset = 2
-	const endOfOptions = 0
 	// Read has already bounded the captured length and checked block alignment.
 	captured := int(b.order.Uint32(b.block[capturedOffset:]))
 	start := packetPrefix + paddedSize(captured)
-	options := b.block[start : len(b.block)-trailerSize]
+	return b.validateOptions(b.block[start:len(b.block)-trailerSize], b.order.Uint32(b.block))
+}
+
+// validateOptions checks aligned option bounds and adapts explicit seconds in the private decoder buffer.
+func (b *ngBlocks) validateOptions(options []byte, kind uint32) error {
+	const resolutionCode = 9
+	const binarySeconds = 0x80
+	const word = 4
+	const lengthOffset = 2
+	const endOfOptions = 0
 	for len(options) != 0 {
 		length := int(b.order.Uint16(options[lengthOffset:]))
-		if b.order.Uint16(options) == endOfOptions && length != 0 {
+		code := b.order.Uint16(options)
+		if code == endOfOptions && length != 0 {
 			return errors.New("invalid pcapng option terminator")
 		}
 		options = options[word:]
 		if length > len(options) {
-			return errors.New("pcapng packet option exceeds block")
+			return errors.New("pcapng option exceeds block")
+		}
+		if kind == interfaceBlock && code == resolutionCode {
+			if length != 1 {
+				return errors.New("invalid pcapng timestamp resolution length")
+			}
+			// pcapgo treats decimal zero as omission. Binary 2^0 is the same one tick per second.
+			if options[0] == 0 {
+				options[0] = binarySeconds
+			}
 		}
 		options = options[paddedSize(length):]
 	}

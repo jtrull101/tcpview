@@ -115,3 +115,15 @@ A timestamp fraction that reaches the next second can roll forward or overflow d
 At 4895722 all four byte-order and resolution combinations accepted a second record whose subsecond field reached one full second. The reader now checks the original field before decoding. Valid last ticks, truncated headers, full-second and maximum integers, unchanged files and recovery after repair passed. See the [classic PCAP record layout](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcap-08.html#section-5) for timestamp units.
 
 The Linux race suite covered real files, record limits, 10,000 frames in each format with timestamps and bytes verified in reverse, and injected damage followed by recovery. All three compiled terminal cases and strict docs passed. The initial lint run rejected a narrowing conversion. Comparing in int64 passed make check with 96.4% aggregate coverage. Gremlins killed all five selected mutations, skipped 808 and reported no uncovered mutants.
+
+### Explicit whole-second interface resolution
+
+- [x] Reproduce incorrect times with real little- and big-endian captures and both timestamp-bearing packet formats.
+- [x] Preserve explicit decimal zero without changing the omitted microsecond default, other option values or any source bytes. Reject invalid resolution widths.
+- [x] Verify isolated option handling, mixed sections, valid and malformed input, recovery, offline stress and load, terminal navigation, mutation and make check.
+
+The [PCAPNG interface specification](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.2) defines decimal and binary negative exponents. Both zero exponents represent whole seconds. Only omission defaults to microseconds.
+
+At 136cbef all four combinations of byte order and legacy or enhanced packet format returned one microsecond for an explicit one-second tick and accepted a two-byte resolution. The decoder buffer now uses the equivalent binary zero exponent for decimal zero. The original bytes, omitted defaults, packet options and other valid resolutions remain intact.
+
+Unit scope, file integration, malformed width and repair, selection export and reopen, offline race tests including 10,000-frame load and multi-section stress, and all three compiled terminal cases passed. Gremlins killed all 14 selected mutants. make check passed with 96.5% aggregate coverage.

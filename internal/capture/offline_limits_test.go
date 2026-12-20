@@ -303,3 +303,104 @@ func TestOfflineMetadataOptions(t *testing.T) {
 		}
 	}
 }
+
+// TestOfflineWholeSeconds distinguishes an explicit decimal zero from the omitted default across sections.
+func TestOfflineWholeSeconds(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, kind := range []uint32{enhancedBlock, legacyBlock} {
+			t.Run(fmt.Sprintf("%v/block-%d", order, kind), func(t *testing.T) {
+				t.Parallel()
+				const secondInterface = 48
+				const optionOffset = secondInterface + 16
+				const optionSize = 8
+				const resolution = 9
+				const interfaceSize = 20
+				path := filepath.Join(t.TempDir(), "seconds.pcapng")
+				original := limitSection(order, kind, 4, false)
+				section := func(length uint16, value byte) []byte {
+					block := bytes.Clone(original[:optionOffset])
+					order.PutUint32(block[secondInterface+4:], interfaceSize+optionSize)
+					block = order.AppendUint16(block, resolution)
+					block = order.AppendUint16(block, length)
+					block = append(block, value, 0, 0, 0)
+					block = order.AppendUint32(block, interfaceSize+optionSize)
+					return append(block, original[secondInterface+interfaceSize:]...)
+				}
+				valid := append(bytes.Clone(original), section(1, 0)...)
+				valid = append(valid, section(1, 9)...)
+				write := func(data []byte) func() {
+					return func() {
+						if err := os.WriteFile(path, data, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				check := func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					if file.Len() != 3 {
+						t.Fatalf("records %d", file.Len())
+					}
+					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond} {
+						p, err := file.Packet(i)
+						if err != nil || p.Time.UnixNano() != int64(want) {
+							t.Errorf("packet %d got %v err %v want %v after epoch", i, p.Time, err, want)
+						}
+					}
+					checkOfflineExport(t, file, []int{0, 1, 2})
+					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
+						t.Fatalf("source changed: %v", err)
+					}
+				}
+				restore := write(valid)
+				restore()
+				check(t)
+				run := chaos.Builder{Name: "invalid resolution width", Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(original), section(2, 0)...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if file != nil {
+						file.Close()
+						t.Fatal("indexed malformed resolution")
+					}
+					if err == nil {
+						t.Fatal("missing resolution error")
+					}
+				}}, After: []func(*testing.T){check}}.Build()
+				run(t)
+			})
+		}
+	}
+}
+
+// TestOfflineResolutionScope checks that only the interface resolution option changes in memory.
+func TestOfflineResolutionScope(t *testing.T) {
+	t.Parallel()
+	const resolution, comment = 9, 1
+	for _, tc := range []struct {
+		name              string
+		kind              uint32
+		code, value, want byte
+	}{
+		{"explicit seconds", interfaceBlock, resolution, 0, 0x80},
+		{"binary seconds", interfaceBlock, resolution, 0x80, 0x80},
+		{"decimal milliseconds", interfaceBlock, resolution, 3, 3},
+		{"comment", interfaceBlock, comment, 0, 0},
+		{"packet option", enhancedBlock, resolution, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			blocks := ngBlocks{order: binary.LittleEndian}
+			data := []byte{tc.code, 0, 1, 0, tc.value, 0, 0, 0}
+			want := []byte{tc.code, 0, 1, 0, tc.want, 0, 0, 0}
+			if err := blocks.validateOptions(data, tc.kind); err != nil || !bytes.Equal(data, want) {
+				t.Fatalf("got %x, %v want %x", data, err, want)
+			}
+		})
+	}
+}
