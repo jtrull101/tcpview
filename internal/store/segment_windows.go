@@ -17,7 +17,7 @@ func pinSegment(file *os.File) error {
 }
 
 // evictSegment holds the writer lock through deletion and respects legacy handles.
-func evictSegment(path string) (err error) {
+func (a *Archive) evictSegment(path string) (err error) {
 	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return err

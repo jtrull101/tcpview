@@ -440,9 +440,10 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/store -run TestRetirement",
       "make performance-terminal",
       "make performance-retention",
       "make test-detail",
@@ -458,7 +459,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At 50fc385 history and JSONL passed once. Binary inspection lost records across segment sizes. Await reference storage selection."
+    "notes": "Bounded Linux closes passed fault and mutation tests. All three HDD workloads still lost records. Pre-rotation cleared throughput but still dropped records."
   },
   {
     "id": "windows-archive-scan",

@@ -89,3 +89,9 @@ func TestSegmentSharedDescriptor(t *testing.T) {
 		})
 	}
 }
+
+// evictSegment waits for all handles so lock tests observe a completed eviction.
+func evictSegment(path string) error {
+	a := &Archive{retired: newRetirement(), closeEvicted: (*os.File).Close}
+	return errors.Join(a.evictSegment(path), a.Close())
+}

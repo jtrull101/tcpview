@@ -295,6 +295,8 @@ Use `make performance-rate` to run a million synthetic Ethernet frames through T
 
 On Linux, `make performance-terminal` drives a private 140 × 40 pseudo-terminal with the same indexed binary workload. It alternates between the live view and help, measuring from scheduled key input until the final cursor command for each screen reaches the PTY. Both directions must meet the 100 ms p95 budget. This includes Bubble Tea rendering and terminal I/O. It excludes graphical display time and physical NIC capture.
 
+On Linux each archive writer can close up to two evicted files in the background. Together they can retain up to 64 MiB of logical data outside the directory cap until close finishes. Larger files close synchronously. A failed background close can fail the current or next batch. Shutdown waits for outstanding closes and reports any remaining errors.
+
 Run `make performance-sustained` on Linux for six million numbered 1 KiB UDP payloads per history, JSONL inspection and binary inspection trial on private loopback. The terminal benchmarks report input and acknowledged archive rates separately, including shutdown. Every record must be acknowledged after flushing to the OS and checking retention. This total includes later evictions and does not guarantee survival after power loss.
 
 Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.

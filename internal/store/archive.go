@@ -95,6 +95,8 @@ const (
 // needing to track link-type per packet (a real concern once a user
 // switches interfaces, or uses the "any" pseudo-device, mid-session).
 type Archive struct {
+	retired      retirement
+	closeEvicted func(*os.File) error
 	mu           sync.Mutex
 	opts         ArchiveOptions
 	cur          *os.File
@@ -126,7 +128,7 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Archive{opts: opts, rotation: lastRotation(files)}
+	a := &Archive{retired: newRetirement(), closeEvicted: (*os.File).Close, opts: opts, rotation: lastRotation(files)}
 	a.encoder = json.NewEncoder(&a.line)
 	return a, nil
 }
@@ -140,10 +142,14 @@ func (a *Archive) Write(p Packet) error {
 }
 
 // WriteBatch flushes the segment and enforces directory retention before acknowledging the batch.
+// A previous background close failure rejects the next batch before append.
 // It returns the number of failed records and the last error, including a failed retention check.
 func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.retired.report(); err != nil {
+		return uint64(len(packets)), err
+	}
 	var failed uint64
 	var last error
 	for _, p := range packets {
@@ -157,7 +163,7 @@ func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 			return uint64(len(packets)), errors.Join(last, fmt.Errorf("store: flush archive: %w", err))
 		}
 	}
-	if err := a.enforceTotalCapLocked(); err != nil {
+	if err := errors.Join(a.enforceTotalCapLocked(), a.retired.report()); err != nil {
 		return uint64(len(packets)), errors.Join(last, err)
 	}
 	a.acknowledged += uint64(len(packets)) - failed
@@ -319,7 +325,7 @@ func (a *Archive) enforceTotalCapLocked() error {
 		if f.path == a.curPath {
 			continue
 		}
-		err := evictSegment(f.path)
+		err := a.evictSegment(f.path)
 		if errors.Is(err, segmentBusy) {
 			continue
 		}
@@ -433,10 +439,14 @@ func (a *Archive) TotalBytes() (int64, error) {
 }
 
 // Close flushes and closes the current archive file, if any. Safe to call
-// even if nothing has been written yet.
-func (a *Archive) Close() error {
+// even if nothing has been written yet. It waits for outstanding evictions.
+func (a *Archive) Close() (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer func() {
+		a.retired.collect(a.retired.count)
+		err = errors.Join(err, a.retired.report())
+	}()
 	if a.cur == nil {
 		return nil
 	}

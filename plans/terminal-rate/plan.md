@@ -411,3 +411,27 @@ Each row below is a separate binary detail trial, in execution order. The overla
 | 32 | 57,811 | 2,639,366 | 16.95 | Unverified |
 
 The two larger segment sizes passed once each and failed when repeated in reverse order. The 32 MiB control also varied by over two million drops. Concurrent disk use varied between trials. Keep the existing default. A segment size change alone has not demonstrated reliable lossless operation on this host.
+
+### Attribute queue pressure to writer phases
+
+- [x] Trace writer phase at each rejected frame in a temporary Linux overlay.
+- [x] Check the sum of phase totals against the pipeline, retaining all three six-million-frame load gates.
+- [x] Identify which synchronous operations overlap losses before changing production.
+
+Use one probe per archive and collect totals after drain. The overlay leaves queue, retention, shutdown, payload and timing budgets intact. Correlation alone cannot establish cause. The experiment changes no shipped executable.
+
+The probe attributed 3,551,665 of 3,902,514 rejections to final close. The bounded prototype retained all history records but still lost detail records.
+
+- [x] Bound Linux background closes to two files and 64 MiB logical bytes per writer before unlink. Close larger files synchronously.
+- [x] Test accounting and exact limits (unit, positive), real unlink and shutdown (integration), overflow (stress), injected close failures and recovery (negative, chaos).
+- [ ] Run sustained capture (load), changed-line mutation testing and make check.
+
+A blocked-close test reproduced deletion of a replacement installed during the capacity wait. The writer now repeats the inode identity check after each wait. Oversized segments drain prior closes before synchronous eviction. A completed error rejects the next batch before append if the writer has not already reported it. Shutdown drains remaining work.
+
+The initial mutation run timed out on a missing completion channel. Allocate both slots at construction. An overwrite of cumulative byte accounting survived the next run, so assert each reservation. All 22 changed-code mutants then died. Under concurrent mutation load two store workloads exceeded 10 seconds. Isolated race checks passed, but the indexed coverage run took 11.74 seconds. With four parallel Go workers make check passed at 96.5% aggregate and 97.2% store coverage. The sustained benchmark uses normal host parallelism.
+
+The production run received six million packets per workload. History acknowledged 5,707,177 (97,087/s), JSONL 2,891,416 (49,487/s), binary 4,887,639 (84,049/s). Worst p95 was 19.74 ms. All three failed the lossless gate. No write failures or pending records remained.
+
+- [x] Probe rotation before crossing the size threshold so two full default segments fit the approved byte budget. Keep oversized records intact.
+
+The temporary pre-rotation build acknowledged 103,133/s history, 102,311/s JSONL and 104,438/s binary. It lost 84,924, 89,673 and 2,120 records respectively. Worst p95 was 19.72 ms. Host I/O varies, so this comparison cannot establish causality. Moving the threshold changes segment boundaries even for explicit limits. Decide whether to change that contract before shipping it.
