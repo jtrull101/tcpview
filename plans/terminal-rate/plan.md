@@ -939,7 +939,7 @@ Both tests failed before rendering was added. Live archive help now shows pendin
 ### High-entropy HDD repeat at e9de713
 
 - [x] Repeat make performance-entropy on the shared rotational workspace drive. Compare whole-stream acknowledgments with reopened suffixes and terminal latency.
-- [ ] Correlate writer stalls with device activity and writeback during the same run before changing storage defaults.
+- [x] Correlate writer stalls with device activity and writeback during the same run before changing storage defaults.
 
 Each Linux loopback trial received six million frames. All three failed. Each reached 50,128 pending frames and 53,436,448 payload bytes. Queue slots accounted for every rejection. No write failures occurred and the last sampled kernel and device drops were zero.
 
@@ -950,3 +950,11 @@ Each Linux loopback trial received six million frames. All three failed. Each re
 | Binary detail | 44,026 | 3,448,413 | 16.63 | Contiguous from 5,144,237 |
 
 A contiguous retained suffix and even an average above 100,000 acknowledgments/s can coexist with earlier loss. Keep independent full-stream counts, sequence checks and the zero-loss gate. The trials ran sequentially under uncontrolled shared disk load, so their differences cannot isolate format overhead.
+
+Use a temporary Go overlay on the existing entropy binary detail test. At writer completion checkpoints and slow writes, snapshot pending and rejected counts, sda sector and busy counters, and host dirty and writeback pages. Keep instrumentation out of the release build and treat shared disk activity as correlation only.
+
+At 3ea4414, a temporary overlay sampled after each 10,000 records or batch taking at least 50 ms. Across 58,658 ms, sda reported 58,654 ms busy, 63.33 MB/s writes and 819 MB reads. Host dirty pages grew by 295,551. Intervals ending with a slow batch included 2,638,377 of 2,639,363 queue drops and had 2,126 to 18,611 pages in writeback at the endpoint. The longest batch took 1,555 ms. Busy time was near 100% even during lossless intervals. The shared device counters do not isolate application writes or prove throttling.
+
+A second overlay timed WriteBatch phases. Among 115 slow batches the summed whole milliseconds were 82 for append including rotation, 496 for flush and 38,403 for retention including retirement reporting. Intervals ending with retention of at least 50 ms contained 1,772,650 of 1,780,014 drops. Both runs failed retained sequence verification. Intervals include earlier operations between samples, so the drop counts indicate association only.
+
+The third overlay timed capacity waits and unlink separately. All 14 waits concerned files larger than 32 MiB. Waits totaled 5,593 ms with a maximum of 774 ms. All 177 unlink calls individually took under 1 ms. Intervals containing a wait of at least 50 ms included 307,798 of 308,025 drops. The retained suffix passed but throughput was 99,463 acknowledgments/s. The two-file and 64 MiB limits remain unchanged. Next compare a segment threshold below half the byte limit under measured device contention, without changing release defaults.
