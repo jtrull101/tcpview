@@ -43,11 +43,11 @@ func TestTerminalTargetRate(t *testing.T) {
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	raw := payloadFrame(t)
-	measureTerminal(t, source, viewHelp, store.ArchiveOptions{Binary: true}, func(start time.Time, _ *store.Archive) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
+	measureTerminal(t, source, viewHelp, store.ArchiveOptions{Binary: true}, nil, func(start time.Time, _ *store.Archive) <-chan error { return offerTCP(ctx, start, raw, source.frames) })
 }
 
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
-func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, offer func(time.Time, *store.Archive) <-chan error) (*store.ArchiveReader, time.Time) {
+func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, verify func(*testing.T, *store.ArchiveReader, time.Time), offer func(time.Time, *store.Archive) <-chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
@@ -103,6 +103,11 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	result := finishTerminal(controller, done)
 	elapsed := time.Since(start)
 	t.Logf("input and interactions %s, shutdown %s", delivered, elapsed-delivered)
+	// Run independent disk checks after shutdown, even if a live gate fails.
+	defer checkTerminalArchive(t, writer, opts)
+	if verify != nil {
+		defer verify(t, store.NewArchiveReader(dir), start)
+	}
 	failure := errors.Join(verificationErr, result.err)
 	if result.model.pipeline == nil {
 		t.Fatalf("missing capture pipeline: %v", failure)
@@ -120,13 +125,10 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	if received != uint64(workloadFrames) || stats.Loss() != nil || stats.Pending != 0 || result.model.sourceErrors != 0 || elapsed > captureDuration || opened[rank] >= renderInterval || live[rank] >= renderInterval {
 		t.Fatalf("terminal target missed in %v: %+v", elapsed, stats)
 	}
-	checkTerminalArchive(t, writer, opts)
-	return store.NewArchiveReader(dir), start
 }
 
 // checkTerminalArchive checks rotation and disk usage independently of the writer's counters.
 func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.ArchiveOptions) {
-	t.Helper()
 	const (
 		defaultCap     = 1 << 30
 		defaultSegment = 32 << 20

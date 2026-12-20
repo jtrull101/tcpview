@@ -463,3 +463,21 @@ At 075a0e8 the pipeline race suite passed with the temporary 512-record writer. 
 | 512 | 71,767 | 11.78 s | 12.46 s | 100,893 | 219,175 | 144,968 | 16.81 ms |
 
 The larger batch reduced scan time but still failed lossless acceptance. Its slowest append phase took 1.055 s, over twice the nominal queue window. Disk contention varied, so the difference in losses cannot be attributed to batching alone. Keep 128 and the existing memory and error bounds. A persistent reference storage decision is outstanding. Volatile controls remain diagnostic only.
+
+### Preserve readback evidence after shutdown failure
+
+- [x] Inject a terminal shutdown failure and verify whether a fresh archive reader still checks retained UDP payloads and rotation.
+- [x] Keep all failure gates and report the observed and expected sequence at a mismatch, including body-only damage.
+- [x] Run isolated sequence cases, actual segment reads, corrupted-file recovery, a million-frame fault trial, sustained disk load, mutation and make check.
+
+Run post-shutdown checks outside the measured interval and only after the terminal returns. A retained suffix can pass even if an earlier packet was lost. The full acknowledgment count remains mandatory.
+
+At 8abd3cd an injected exit failure prevented both disk checks despite one million acknowledged packets. With deferred verification it still failed and reported sequences 892,407 through 999,999 in 32 segments. Removing the fault passed on tmpfs at 104,085/s. Tagged lint, race-enabled segment tests including malformed data and repair, and make check passed (96.5% aggregate). Gremlins selected zero test-only mutations. Three direct overlays changing sequence comparison, body comparison and diagnostic ordering all failed the expected tests.
+
+The HDD run still failed lossless acceptance. Each trial consumed six million frames. Every rejection was queue saturation. The last sampled interface and kernel counts were zero. All three disk size checks passed. Sequence gaps alone cannot distinguish an omitted write from a dropped input.
+
+| Trial | Acknowledged/s | Dropped | Worst p95 | Retained payload verification |
+|---|---:|---:|---:|---|
+| History | 104,701 | 1,331 | 17.27 ms | Contiguous from 5,892,509 through 5,999,999 |
+| JSONL detail | 88,905 | 793,434 | 18.65 ms | Expected 5,630,203, observed 5,651,725 |
+| Binary detail | 104,691 | 10,540 | 17.38 ms | Contiguous from 5,125,364 through 5,999,999 |

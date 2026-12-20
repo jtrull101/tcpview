@@ -459,7 +459,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Bounded Linux closes passed fault and mutation tests. All three HDD workloads still lost records. Default-only pre-rotation passed both detail workloads once. History still lost records during close waits."
+    "notes": "Bounded Linux closes passed fault and mutation tests. All three HDD workloads still lost records. Default-only pre-rotation passed both detail workloads once. Independent readback now runs after live failures."
   },
   {
     "id": "windows-archive-scan",

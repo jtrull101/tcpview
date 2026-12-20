@@ -38,8 +38,12 @@ func verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total 
 				return count, fmt.Errorf("invalid retained datagram at %d", count)
 			}
 			payload := frame.Raw[len(frame.Raw)-frameBytes:]
+			observed := binary.BigEndian.Uint64(payload[frameBytes-8:])
 			if count == 0 {
-				next = binary.BigEndian.Uint64(payload[frameBytes-8:])
+				next = observed
+			}
+			if observed != next {
+				return count, fmt.Errorf("unexpected retained sequence %d, want %d", observed, next)
 			}
 			binary.BigEndian.PutUint64(expected[frameBytes-8:], next)
 			if next >= total || !bytes.Equal(payload, expected[:]) {
@@ -68,11 +72,11 @@ func TestRetainedUDP(t *testing.T) {
 	}{
 		{"expired prefix", []uint64{2, 3, 4}, nil, ""},
 		{"empty", nil, nil, "ends before"},
-		{"gap", []uint64{1, 3, 4}, nil, "unexpected retained"},
-		{"duplicate", []uint64{3, 3, 4}, nil, "unexpected retained"},
+		{"gap", []uint64{1, 3, 4}, nil, "unexpected retained sequence 3, want 2"},
+		{"duplicate", []uint64{3, 3, 4}, nil, "unexpected retained sequence 3, want 4"},
 		{"missing tail", []uint64{2, 3}, nil, "ends before"},
 		{"out of range", []uint64{5}, nil, "unexpected retained"},
-		{"corrupt body", []uint64{4}, func(raw []byte) []byte { raw[0]++; return raw }, "unexpected retained"},
+		{"corrupt body", []uint64{4}, func(raw []byte) []byte { raw[0]++; return raw }, "unexpected retained payload at sequence 4"},
 		{"short", []uint64{4}, func(raw []byte) []byte { return raw[1:] }, "invalid retained"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

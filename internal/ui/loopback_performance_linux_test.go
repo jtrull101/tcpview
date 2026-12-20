@@ -84,7 +84,7 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Archive failures can end measureTerminal before it returns a reader.
+	// Report independent source counters even if terminal or archive checks fail.
 	defer func() {
 		if err := live.Close(); err != nil {
 			t.Error(err)
@@ -111,7 +111,7 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 		opts.MaxFileBytes, opts.MaxTotalBytes = segmentLimit, historyLimit
 		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
 	}
-	reader, started := measureTerminal(t, source, overlay, opts, func(start time.Time, writer *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, opts, checkLoopbackArchive, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
 		sent := make(chan error, 1)
 		var checked chan error
@@ -131,6 +131,10 @@ func runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, his
 		}()
 		return result
 	})
+}
+
+// checkLoopbackArchive validates the retained suffix independently of full-stream acknowledgment.
+func checkLoopbackArchive(t *testing.T, reader *store.ArchiveReader, started time.Time) {
 	count, err := verifyRetainedUDP(reader, started, started.Add(captureDuration), uint64(workloadFrames))
 	if err != nil || count <= ringCapacity || count >= workloadFrames {
 		t.Fatalf("retained %d datagrams: %v", count, err)
