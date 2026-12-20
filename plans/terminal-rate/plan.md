@@ -435,3 +435,15 @@ The production run received six million packets per workload. History acknowledg
 - [x] Probe rotation before crossing the size threshold so two full default segments fit the approved byte budget. Keep oversized records intact.
 
 The temporary pre-rotation build acknowledged 103,133/s history, 102,311/s JSONL and 104,438/s binary. It lost 84,924, 89,673 and 2,120 records respectively. Worst p95 was 19.72 ms. Host I/O varies, so this comparison cannot establish causality. Moving the threshold changes segment boundaries even for explicit limits. Decide whether to change that contract before shipping it.
+
+- [x] Measure default-only pre-rotation with rejection phase counters. Keep the explicit history limit and record all three load results separately. Distinguish waits for close capacity from writes and flushes.
+
+With default-only pre-rotation JSONL acknowledged all six million at 104,505/s and binary at 103,763/s. History kept its explicit 4 MiB segments, acknowledged 5,878,861 at 102,769/s and missed query 11. Of 121,139 queue rejections, 77,559 coincided with close capacity waits, 43,498 with appends and 82 with directory scans. Worst UI p95 was 20.40 ms.
+
+- [x] Separate file creation, rotation and buffered writes in a focused six-million-frame history probe.
+
+The focused probe acknowledged 5,997,255 at 103,556/s. All 2,745 losses coincided with waits for close capacity. Query 41 found the sample on the first pass and missed it on the second. Check the exact frozen segment list for a missing sample before attributing it to eviction.
+
+The bounds probe saw query 32 miss between the oldest and newest segment start times, with 154,002 of 158,621 losses during capacity waits. A sequence probe then matched the only rejected sampled frame (sequence 5,100,000) to the first missing history query (68, first pass). Its frozen segment starts ranged from 544 ms before to 228 ms after the sample. That miss was an ingestion loss. This does not explain the earlier second-pass miss. The sequence run acknowledged 5,973,343 records at 104,430/s, with 26,565 of 26,657 losses during capacity waits. All probes used temporary builds of 5641264 on the same rotational disk. No production policy changed.
+
+- [ ] Decide whether to adopt default-only pre-rotation. Validate again without instrumentation and keep explicit history limits in the acceptance run.
