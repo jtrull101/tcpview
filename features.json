@@ -475,7 +475,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At 9d18bbd all seven live HDD trials passed with 42 million acknowledgments, 104,813 frames/s minimum and 16.74 ms worst UI p95. Warm rewind reached 83.27 ms p95. The first 30-million-frame run timed out waiting for the competing sync worker. The deadline regression passes. Long load remains unverified."
+    "notes": "All seven shorter HDD trials passed at 9d18bbd. At 01b6ae0 the 30-million-frame soak rejected 165,896 frames at capacity. In a separate instrumented run 652,218 of 736,067 rejections occurred during close waits. Keep the lossless gate open."
   },
   {
     "id": "windows-archive-scan",

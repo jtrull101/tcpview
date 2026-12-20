@@ -73,7 +73,13 @@ On Linux with a rotational workspace drive, each private-loopback trial acknowle
 | Numbered, binary detail | 104,867 | 1,309 | 16.30 |
 | High entropy, binary history with competing synced writes | 104,813 | 1,331 | 15.94 |
 
-Each run covered about 57 seconds of input. History trials read records while the drive rotated segments. The separate `make performance-rewind` test measured 83.27 ms p95 opening 50,000 recently written rows during synthetic TCP capture. Cold reads, longer uninterrupted capture and physical network interfaces remain unverified.
+Each run covered about 57 seconds of input. History trials read records while the drive rotated segments. The separate `make performance-rewind` test measured 83.27 ms p95 opening 50,000 recently written rows during synthetic TCP capture. Cold reads and physical network interfaces remain unverified.
+
+### Uninterrupted HDD capture at `01b6ae0`
+
+The longer `make performance-soak-hdd` run failed the zero-loss requirement on Linux. It received all 30 million frames, acknowledged 29,834,104 and rejected 165,896 at the queue limit. History query 251 missed its target. The final 108,360 archived frames were contiguous. Checking only the retained suffix or the average acknowledgment rate of 104,387/s would have missed the loss.
+
+A separate diagnostic run counted queue rejections immediately before and after waits for a file close slot. Of 736,067 rejections, 652,218 occurred during those waits. The longest wait lasted 890 ms and coincided with 66,919 rejections. At 100,000 frames/s even an empty 50,128-frame queue can absorb only about 501 ms without writer progress. Both runs kept the two-file and 64 MiB close limits. Neither reported failed writes or sampled kernel or device drops.
 
 ## Cross-platform retention
 

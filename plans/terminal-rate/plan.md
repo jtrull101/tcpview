@@ -1101,3 +1101,22 @@ The first soak timed out at ten minutes with the competing file blocked in Sync 
 - [x] Reproduce a stalled worker with a canceled context. Bound worker waits by the original capture deadline and preserve the separate shutdown margin. Check normal completion, underlying failure and recovery.
 
 The canceled-worker regression timed out before the fix. Race-enabled cancellation, successful completion, error propagation and recovery checks now pass. Two manual Go overlay faults in cancellation and completion were caught. The pinned mutation target selected no production edits. Strict docs and make check passed with 96.7% aggregate coverage. Load remains incomplete until a new uninterrupted run passes.
+
+### Endurance diagnosis at 01b6ae0
+
+- [x] Inspect the interrupted run's surviving binary segments read-only. Regenerate and compare the 1 KiB high-entropy body of each retained frame and check sequence numbers.
+- [x] Run the existing 30-million-frame target after the worker deadline change. Compare an instrumented run under identical archive limits.
+- [ ] Resolve rejections under prolonged HDD contention and verify the unchanged load and history gates.
+
+The interrupted run left 107,587 valid payloads between sequences 29,890,632 and 29,998,999. Segment 5,792 jumped from 29,927,069 to 29,927,851, a gap of 781. The dropped total for that interrupted capture is unknown.
+
+Both subsequent runs received all 30 million frames with zero sampled libpcap drops, failed writes and pending records after shutdown. All rejections were due to full queue slots. The peak was 50,128 pending frames and 53,436,448 payload bytes in both runs.
+
+| Run | Acknowledged | Rejected | Worst p95 (ms, rounded up) | Missed history query |
+| --- | ---: | ---: | ---: | ---: |
+| Unmodified | 29,834,104 | 165,896 | 15.92 | 251 |
+| Temporary Go overlay | 29,263,933 | 736,067 | 17.47 | 197 |
+
+The overlay incremented an atomic counter at pipeline rejection and sampled its change around each retirement.collect(1) and batch write. Sixty waits overlapped 652,218 rejections (88.6%). The longest lasted 889.79 ms. There were 66,919 rejections during that wait. These observations measure overlap on a shared drive. They cannot attribute all loss to a single cause. Both acceptance runs failed even though average acknowledgment rates exceeded 100,000/s.
+
+At the same commit make test-offline and make test-offline-terminal passed. The compiled Linux browser left the PCAP and both PCAPNG byte-order fixtures unchanged and created no siblings.
