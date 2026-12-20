@@ -366,6 +366,18 @@ func TestOfflineWholeSeconds(t *testing.T) {
 				valid = append(valid, withOffset(9, 42, 8, negativeSecond)...)
 				const futureSeconds = 20000000000
 				valid = append(valid, withOffset(9, 43, 8, futureSeconds)...)
+				// Alternate interfaces in a single section to catch clock state leaking between IDs.
+				both := timed(0xc0, 1<<31, 0)
+				const firstSnap = secondInterface - 8
+				order.PutUint32(both[firstSnap:], 4)
+				first := bytes.Clone(original[secondInterface+interfaceSize:])
+				order.PutUint32(first[8:], 0)
+				valid = append(valid, both...)
+				valid = append(valid, first...)
+				valid = append(valid, both[secondInterface+interfaceSize+optionSize:]...)
+				valid = append(valid, timed(0xff, ^uint32(0), ^uint32(0))...)
+				valid = append(valid, withOffset(127, 1, 8, 2)...)
+				valid = append(valid, original...)
 				write := func(data []byte) func() {
 					return func() {
 						if err := os.WriteFile(path, data, 0600); err != nil {
@@ -379,7 +391,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer file.Close()
-					if file.Len() != 10 {
+					if file.Len() != 16 {
 						t.Fatalf("records %d", file.Len())
 					}
 					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond, 1500 * time.Millisecond, 1500 * time.Millisecond, 184467440 * time.Nanosecond, 500 * time.Millisecond, time.Second + time.Nanosecond} {
@@ -388,13 +400,13 @@ func TestOfflineWholeSeconds(t *testing.T) {
 							t.Errorf("packet %d got %v err %v want %v after epoch", i, p.Time, err, want)
 						}
 					}
-					for i, want := range []time.Time{time.Unix(-1, 42), time.Unix(futureSeconds, 43)} {
+					for i, want := range []time.Time{time.Unix(-1, 42), time.Unix(futureSeconds, 43), time.Unix(0, 500000000), time.Unix(0, 1000), time.Unix(0, 500000000), time.Unix(0, 0), time.Unix(2, 0), time.Unix(0, 1000)} {
 						if got := file.Metadata(8 + i).Time; !got.Equal(want) {
 							t.Fatalf("extended time %v want %v", got, want)
 						}
 						checkOfflineExport(t, file, []int{8 + i})
 					}
-					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15})
 					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
 						t.Fatalf("source changed: %v", err)
 					}
@@ -425,10 +437,11 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					}}, After: []func(*testing.T){check}}.Build()
 					run(t)
 				}
-				const pairs = 10000
-				const sections = 2 * pairs
+				const groups = 10000
+				const sections = 3 * groups
 				pair := append(timed(0xa0, 1, 1<<31), withOffset(6, 2500000, 8, negativeSecond)...)
-				write(bytes.Repeat(pair, pairs))()
+				group := append(pair, timed(0xc0, 1<<31, 0)...)
+				write(bytes.Repeat(group, groups))()
 				start := time.Now()
 				file, err := OpenOffline(path)
 				if err != nil {
@@ -439,7 +452,11 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					t.Fatalf("indexed %d sections", file.Len())
 				}
 				for i := range sections {
-					if got := file.Metadata(i).Time; !got.Equal(time.Unix(1, 500000000)) {
+					want := time.Unix(1, 500000000)
+					if i%3 == 2 {
+						want = time.Unix(0, 500000000)
+					}
+					if got := file.Metadata(i).Time; !got.Equal(want) {
 						t.Fatalf("section %d: %v", i, got)
 					}
 				}
@@ -463,6 +480,10 @@ func TestOfflineResolutionScope(t *testing.T) {
 	}{
 		{"explicit seconds", interfaceBlock, resolution, 0, 0x80},
 		{"binary seconds", interfaceBlock, resolution, 0x80, 0x80},
+		{"binary exponent 63", interfaceBlock, resolution, 0xbf, 0xbf},
+		{"binary exponent 64", interfaceBlock, resolution, 0xc0, 9},
+		{"decimal exponent 64", interfaceBlock, resolution, 64, 9},
+		{"maximum binary exponent", interfaceBlock, resolution, 0xff, 9},
 		{"decimal milliseconds", interfaceBlock, resolution, 3, 3},
 		{"comment", interfaceBlock, comment, 0, 0},
 		{"packet option", enhancedBlock, resolution, 0, 0},
@@ -473,8 +494,34 @@ func TestOfflineResolutionScope(t *testing.T) {
 			blocks := ngBlocks{order: binary.LittleEndian}
 			data := []byte{tc.code, 0, 1, 0, tc.value, 0, 0, 0}
 			want := []byte{tc.code, 0, 1, 0, tc.want, 0, 0, 0}
-			if err := blocks.validateOptions(data, tc.kind); err != nil || !bytes.Equal(data, want) {
+			if _, err := blocks.validateOptions(data, tc.kind); err != nil || !bytes.Equal(data, want) {
 				t.Fatalf("got %x, %v want %x", data, err, want)
+			}
+		})
+	}
+}
+
+// TestOfflineClockTerminator prevents bytes beyond the option list from overriding a declared clock.
+func TestOfflineClockTerminator(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		tail  []byte
+		valid bool
+	}{
+		{"implicit end", nil, true},
+		{"explicit end", []byte{0, 0, 0, 0}, true},
+		{"duplicate end", []byte{0, 0, 0, 0, 0, 0, 0, 0}, false},
+		{"resolution after end", []byte{0, 0, 0, 0, 9, 0, 1, 0, 6, 0, 0, 0}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := ngBlocks{order: binary.LittleEndian}
+			const binary64 = 0xc0
+			options := append([]byte{9, 0, 1, 0, binary64, 0, 0, 0}, tc.tail...)
+			clock, err := b.validateOptions(options, interfaceBlock)
+			if (err == nil) != tc.valid || tc.valid && clock != binary64 {
+				t.Fatalf("clock %d error %v valid %t", clock, err, tc.valid)
 			}
 		})
 	}

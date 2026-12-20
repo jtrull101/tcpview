@@ -202,13 +202,19 @@ const (
 	trailerSize    = 4
 )
 
+// ngInterfaceRef keeps the source clock and file position local to one section.
+type ngInterfaceRef struct {
+	offset     int64
+	resolution pcapgo.NgResolution
+}
+
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
 	input         *bufio.Reader
 	order         binary.ByteOrder
 	block         []byte
 	remaining     bytes.Reader
-	interfaces    []int64
+	interfaces    []ngInterfaceRef
 	sectionOffset int64
 	offset        int64
 }
@@ -253,10 +259,11 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 			if size < interfacePrefix+trailerSize {
 				return 0, io.ErrUnexpectedEOF
 			}
-			if err := b.validateOptions(b.block[interfacePrefix:len(b.block)-trailerSize], interfaceBlock); err != nil {
+			resolution, err := b.validateOptions(b.block[interfacePrefix:len(b.block)-trailerSize], interfaceBlock)
+			if err != nil {
 				return 0, err
 			}
-			b.interfaces = append(b.interfaces, b.offset)
+			b.interfaces = append(b.interfaces, ngInterfaceRef{offset: b.offset, resolution: resolution})
 		case simpleBlock:
 			if size < blockHeader+trailerSize || b.order.Uint32(b.block[8:]) > maxRecordSize {
 				return 0, errors.New("invalid simple packet")
@@ -285,11 +292,14 @@ func (b *ngBlocks) validatePacketOptions() error {
 	// Read has already bounded the captured length and checked block alignment.
 	captured := int(b.order.Uint32(b.block[capturedOffset:]))
 	start := packetPrefix + paddedSize(captured)
-	return b.validateOptions(b.block[start:len(b.block)-trailerSize], b.order.Uint32(b.block))
+	_, err := b.validateOptions(b.block[start:len(b.block)-trailerSize], b.order.Uint32(b.block))
+	return err
 }
 
-// validateOptions checks aligned option bounds and adapts explicit seconds in the private decoder buffer.
-func (b *ngBlocks) validateOptions(options []byte, kind uint32) error {
+// validateOptions checks aligned option bounds and returns the interface clock before decoder adaptation.
+func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolution, error) {
+	const defaultClock, decoderLimit, decoderNanoseconds = 6, 63, 9
+	clock := pcapgo.NgResolution(defaultClock)
 	const resolutionCode = 9
 	const offsetCode, offsetSize = 14, 8
 	const binarySeconds = 0x80
@@ -299,28 +309,34 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) error {
 	for len(options) != 0 {
 		length := int(b.order.Uint16(options[lengthOffset:]))
 		code := b.order.Uint16(options)
-		if code == endOfOptions && length != 0 {
-			return errors.New("invalid pcapng option terminator")
+		if code == endOfOptions && (length != 0 || len(options) != word) {
+			return 0, errors.New("invalid pcapng option terminator")
 		}
 		options = options[word:]
 		if length > len(options) {
-			return errors.New("pcapng option exceeds block")
+			return 0, errors.New("pcapng option exceeds block")
 		}
 		if kind == interfaceBlock && code == offsetCode && length != offsetSize {
-			return errors.New("invalid pcapng timestamp offset length")
+			return 0, errors.New("invalid pcapng timestamp offset length")
 		}
 		if kind == interfaceBlock && code == resolutionCode {
 			if length != 1 {
-				return errors.New("invalid pcapng timestamp resolution length")
+				return 0, errors.New("invalid pcapng timestamp resolution length")
 			}
 			// pcapgo treats decimal zero as omission. Binary 2^0 is the same one tick per second.
 			if options[0] == 0 {
 				options[0] = binarySeconds
 			}
+			clock = pcapgo.NgResolution(options[0])
+			// pcapgo requires a denominator that fits uint64. packetTime uses
+			// the original clock and raw words, ignoring this placeholder.
+			if clock.Exponent() > decoderLimit {
+				options[0] = decoderNanoseconds
+			}
 		}
 		options = options[paddedSize(length):]
 	}
-	return nil
+	return clock, nil
 }
 
 // packetTime scales a full tick count before dropping subnanosecond precision.
@@ -388,12 +404,14 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 		if err != nil {
 			return err
 		}
+		ref := blocks.interfaces[ci.InterfaceIndex]
+		iface.TimestampResolution = ref.resolution
 		ci.Timestamp, err = blocks.packetTime(iface, ci.Timestamp)
 		if err != nil {
 			return err
 		}
 		iface.Name = name
-		if err := o.add(data, ci, iface, offset, blocks.interfaces[ci.InterfaceIndex], blocks.sectionOffset); err != nil {
+		if err := o.add(data, ci, iface, offset, ref.offset, blocks.sectionOffset); err != nil {
 			return err
 		}
 	}

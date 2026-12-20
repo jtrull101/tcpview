@@ -151,3 +151,15 @@ Keep the common zero-offset path and read-only file contract unchanged.
 At 4f4abcc both byte orders and both packet formats accepted seven- and nine-byte offsets and signed-second overflow at microsecond and nanosecond resolution. All four faults now reject the entire file. Signed offsets round-trip through selection export without changing source bytes. The packet option with the same code is untouched.
 
 The offline race suite passed including remediation after each fault, 10,000-frame load and 20,000 alternating binary and offset clock sections per format and byte order. The three terminal cases passed, Gremlins killed all six selected mutants and make check passed with 96.5% aggregate coverage.
+
+### Full PCAPNG exponent range
+
+- [x] Reproduce the decoder limit above exponent 63 on valid little- and big-endian files.
+- [x] Keep the source resolution per interface and use exact tick conversion even when the decoder cannot store the denominator in 64 bits.
+- [x] Verify resolution boundaries and isolation (unit), read-only files and export (integration, positive), malformed clock width and repair (negative, chaos), repeated sections (stress, load), terminal, mutation and make check.
+
+The resolution option stores a seven-bit exponent and a base bit. The browser exposes nanosecond precision and truncates smaller fractions only after scaling the complete tick count.
+
+At 1c373b9 the eleventh packet failed with a decoder error for 2^-64 in all four combinations of byte order and packet format. Each interface now retains its clock separately. Only the private decoder buffer substitutes nanoseconds above the library limit. An explicit terminator followed by another option could override the clock, so reject trailing options and repeated terminators. An implicit end at the block boundary remains valid under the [PCAPNG option rules](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-3.5).
+
+Boundary and terminator unit tests, alternating interface IDs, section resets, export and reopen, source integrity, fault and repair, 10,000-frame load and 30,000-section stress passed under the Linux race detector. Three terminal cases passed. Gremlins killed all 11 selected mutants. make check passed at 96.6% aggregate coverage and 97.1% capture coverage.
