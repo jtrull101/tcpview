@@ -481,3 +481,21 @@ The HDD run still failed lossless acceptance. Each trial consumed six million fr
 | History | 104,701 | 1,331 | 17.27 ms | Contiguous from 5,892,509 through 5,999,999 |
 | JSONL detail | 88,905 | 793,434 | 18.65 ms | Expected 5,630,203, observed 5,651,725 |
 | Binary detail | 104,691 | 10,540 | 17.38 ms | Contiguous from 5,125,364 through 5,999,999 |
+
+### Reconcile retained sequence gaps
+
+- [x] Record every rejected and acknowledged synthetic sequence independently in a temporary Go overlay. Verify disjoint sets and full input coverage after shutdown.
+- [x] Reopen the archive independently, verify every retained body, and compare the suffix against the acknowledged sequence set, preserving the original lossless gate.
+- [x] Run private loopback with all three disk workloads. Record missing accepted records separately from rejected inputs.
+
+Use one byte per sequence per stage only in the experiment. The earliest retained record defines the suffix boundary. This cannot prove historical payload integrity for evicted records.
+
+At 3236349 the temporary build counted each synthetic payload ID at queue rejection or successful batch completion. The consumer independently checked suffix order, protocol, all 1,024 payload bytes and every intervening or trailing ID through 5,999,999. Across 18 million frames every ID appeared exactly once in one of the two sets. All three runs still failed the original zero-loss gate. No writes failed or remained pending and the last sampled libpcap counters were zero.
+
+| Workspace HDD | Acknowledged/s | Queue losses | First retained ID | Intact retained | Rejected within suffix | Missing acknowledged within suffix | Worst p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| History | 104,242 | 29,777 | 5,893,592 | 106,408 | 0 | 0 | 18.09 ms |
+| JSONL detail | 87,591 | 910,128 | 5,100,783 | 615,222 | 283,995 | 0 | 17.33 ms |
+| Binary detail | 100,462 | 95,596 | 5,087,724 | 871,636 | 40,640 | 0 | 16.93 ms |
+
+A negative control on tmpfs omitted only ID 999,998 from the independent verifier after a million successful acknowledgments. It failed with one missing accepted record while the unmodified reader verified the intact suffix. These results identify queue rejection as the source of all observed gaps in these runs. They do not establish power-loss durability or rule out other failure modes. Production code and benchmark limits are unchanged.
