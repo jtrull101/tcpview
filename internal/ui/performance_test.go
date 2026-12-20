@@ -266,6 +266,10 @@ func measureTargetRate(t *testing.T, entropy bool, opts store.ArchiveOptions) {
 		t.Fatal(err)
 	}
 	elapsed := time.Since(start)
+	// A missed rate or a queue drop must not hide an independent retained-data failure.
+	if opts.MaxTotalBytes != 0 {
+		defer checkRetainedTCP(t, writer, session.Reader(dir), start, tcpFrames(t, entropy))
+	}
 	checkAcknowledged(t, writer, elapsed)
 	if err := <-decodeErr; err != nil {
 		t.Fatal(err)
@@ -277,9 +281,6 @@ func measureTargetRate(t *testing.T, entropy bool, opts store.ArchiveOptions) {
 	t.Logf("%d TCP frames, %d bytes/frame, %.0f frames/s including drain, p95 %v, elapsed %v, %+v", count, len(raw), float64(count)/elapsed.Seconds(), p95, elapsed, stats)
 	if stats.Received != uint64(count) || stats.Loss() != nil || stats.Pending != 0 || elapsed > duration || p95 >= renderInterval {
 		t.Fatal("capture target missed")
-	}
-	if opts.MaxTotalBytes != 0 {
-		checkRetainedTCP(t, writer, session.Reader(dir), start, tcpFrames(t, entropy))
 	}
 }
 
