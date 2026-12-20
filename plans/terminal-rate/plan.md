@@ -590,3 +590,15 @@ At 26975b0 plus the test changes, make performance-entropy sent six million 1 Ki
 | Binary | 99,990 | 259,575 | 16.06 ms | Expected 5,101,163 and found 5,101,537 |
 
 Unit, segment integration, valid suffix, corrupt body, missing records and shared chaos repair checks passed with both distributions under the race detector. Three temporary test mutations were caught (constant seed, partial clearing, constant sequence). Production code was unchanged. Stress and sustained load failed all three live workloads. Strict docs and make check passed at 96.6% aggregate. Material for MkDocs announced its May 2027 end of life. HDD contention varies, so these trials alone cannot establish an entropy effect.
+
+### Recheck retirement bytes after waiting
+
+- [x] Reproduce stale reservations when an external writer resizes a segment while a close is stalled.
+- [x] Reuse the inode identity check's file metadata at admission and after each wait.
+- [x] Verify accounting, real file sizes, exact and over-limit admission, replacement errors, fault recovery, concurrent load, changed-line mutation and make check.
+
+At 5b66244 a one-byte file enlarged to 64 MiB or 64 MiB plus one byte during a blocked close still reserved one byte. Shrinking an oversized file to one byte kept it synchronous. The writer now takes the size from the same stat used to verify identity, including after each wait. This removes a redundant stat and avoids repeating flock on a lock already held. The limit applies to observed logical size at admission. Advisory locking cannot prevent unrelated processes from writing later through another descriptor.
+
+Linux unit accounting, real file integration, exact boundaries, replacement, resize, saturated close slots, injected close errors and recovery passed under race detection. Both selected mutants were killed. Make check passed with 96.6% aggregate coverage. The synthetic retention control on tmpfs acknowledged one million frames at 104,983/s with model p95 4.27 ms.
+
+The live HDD load gate remains failed. The workspace ext4 disk reported 21% utilization by space at the start of the run. History passed all six million at 104,728/s, worst terminal p95 17.51 ms. Binary acknowledged 5,968,862 at 103,741/s with 31,138 full queue rejections and p95 17.08 ms. JSONL verified 5,455,197 inputs before observing sequence 5,455,208 instead of 5,455,197. It acknowledged 4,623,867 at 80,980/s with 831,330 queue rejections and p95 17.48 ms. The final libpcap sample reported 2,650 kernel drops for JSONL and zero for the other workloads. The sender runs independently, so the number transmitted after verification stopped is unknown. No causal speedup can be inferred from these trials.

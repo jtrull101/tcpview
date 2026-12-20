@@ -12,19 +12,30 @@ import (
 
 // pinSegment keeps other writers from evicting an open segment. The writer unlocks after its final flush.
 func pinSegment(file *os.File) error {
+	_, err := lockSegment(file)
+	return err
+}
+
+// lockSegment returns the logical size observed while checking the locked directory entry.
+func lockSegment(file *os.File) (int64, error) {
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return err
+		return 0, err
 	}
+	return pinnedSize(file)
+}
+
+// pinnedSize revalidates identity and size together while the advisory lock is held.
+func pinnedSize(file *os.File) (int64, error) {
 	// A competing evictor can win between open and flock. Never write to a detached inode.
 	held, statErr := file.Stat()
 	named, pathErr := os.Lstat(file.Name())
 	if err := errors.Join(statErr, pathErr); err != nil {
-		return err
+		return 0, err
 	}
 	if !os.SameFile(held, named) {
-		return &os.PathError{Op: "pin", Path: file.Name(), Err: os.ErrNotExist}
+		return 0, &os.PathError{Op: "pin", Path: file.Name(), Err: os.ErrNotExist}
 	}
-	return nil
+	return held.Size(), nil
 }
 
 // evictSegment holds the same lock while unlinking, so a live writer keeps its directory entry.
@@ -38,17 +49,13 @@ func (a *Archive) evictSegment(path string) (err error) {
 			err = errors.Join(err, a.closeEvicted(file))
 		}
 	}()
-	if err = pinSegment(file); err != nil {
+	size, err := lockSegment(file)
+	if err != nil {
 		return err
 	}
 	if runtime.GOOS != "linux" {
 		return os.Remove(path)
 	}
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	size := info.Size()
 	r := &a.retired
 	// Wait before unlink so the directory still accounts for a blocked eviction.
 	for range r.count {
@@ -56,8 +63,9 @@ func (a *Archive) evictSegment(path string) (err error) {
 			break
 		}
 		r.collect(1)
-		// A rename can replace the directory entry while the writer waits.
-		if err := pinSegment(file); err != nil {
+		// A noncooperating writer can resize or replace the segment during the wait.
+		size, err = pinnedSize(file)
+		if err != nil {
 			return err
 		}
 	}

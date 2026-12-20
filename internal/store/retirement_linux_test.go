@@ -18,11 +18,15 @@ func TestRetirementLimits(t *testing.T) {
 		sizes   []int64
 		next    int64
 		replace bool
+		resized int64
 	}{
-		{"replacement during wait", []int64{limit}, 1, true},
-		{"two files", []int64{1, 1}, 1, false},
-		{"exact bytes", []int64{limit}, 1, false},
-		{"split bytes", []int64{limit / 2, limit / 2}, 1, false},
+		{"replacement during wait", []int64{limit}, 1, true, 0},
+		{"grow to limit", []int64{limit}, 1, false, limit},
+		{"grow beyond limit", []int64{limit}, 1, false, limit + 1},
+		{"shrink below limit", []int64{limit}, limit + 1, false, 1},
+		{"two files", []int64{1, 1}, 1, false, 0},
+		{"exact bytes", []int64{limit}, 1, false, 0},
+		{"split bytes", []int64{limit / 2, limit / 2}, 1, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -67,6 +71,11 @@ func TestRetirementLimits(t *testing.T) {
 				if _, err := os.Stat(path); err != nil {
 					t.Errorf("over-budget unlink: %v", err)
 				}
+				if tc.resized != 0 {
+					if err := os.Truncate(path, tc.resized); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if tc.replace {
 					if err := os.Rename(path, path+".original"); err != nil {
 						t.Fatal(err)
@@ -88,7 +97,19 @@ func TestRetirementLimits(t *testing.T) {
 					}
 					return
 				}
-				if err := errors.Join(<-done, a.Close()); err != nil {
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				if tc.resized != 0 {
+					want := tc.resized
+					if want > limit {
+						want = 0
+					}
+					if a.retired.bytes != want {
+						t.Errorf("reserved %d after resize to %d, want %d", a.retired.bytes, tc.resized, want)
+					}
+				}
+				if err := a.Close(); err != nil {
 					t.Fatal(err)
 				}
 			})

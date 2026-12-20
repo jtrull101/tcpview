@@ -461,7 +461,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. All three live high-entropy trials received six million frames but lost records at the archive queue."
+    "notes": "Bounded Linux closes passed fault and mutation tests. Lossless HDD is mandatory. SSD is supplemental. Resize accounting passed. HDD history passed once. Binary lost records and JSONL reported kernel and queue drops."
   },
   {
     "id": "windows-archive-scan",
