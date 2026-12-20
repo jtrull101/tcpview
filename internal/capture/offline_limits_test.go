@@ -110,15 +110,20 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 	const sections = 10000
 	path := filepath.Join(t.TempDir(), "sections.pcapng")
 	prefix := bytes.Repeat(limitSection(binary.LittleEndian, enhancedBlock, 4, false), sections-1)
-	write := func(extra bool) func() {
+	write := func(extra, truncate bool) func() {
 		return func() {
 			tail := limitSection(binary.BigEndian, simpleBlock, 4, extra)
+			const lengthOffset, headerSize = 16, 28
+			binary.BigEndian.PutUint64(tail[lengthOffset:], uint64(len(tail)-headerSize))
+			if truncate {
+				tail = tail[:headerSize]
+			}
 			if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	restore := write(false)
+	restore := write(false, false)
 	restore()
 	openAll := func(t *testing.T) {
 		t.Helper()
@@ -142,19 +147,27 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 		}
 	}
 	openAll(t)
-	run := chaos.Builder{Name: "oversized final simple packet", Faults: []chaos.Fault{{
-		Inject: write(true), Remediate: restore,
-	}}, During: []func(*testing.T){func(t *testing.T) {
-		file, err := OpenOffline(path)
-		if file != nil {
-			file.Close()
-			t.Fatal("partial index exposed")
-		}
-		if err == nil || !strings.Contains(err.Error(), "excess simple packet data") {
-			t.Fatalf("unexpected validation error: %v", err)
-		}
-	}}, After: []func(*testing.T){openAll}}.Build()
-	run(t)
+	for _, fault := range []struct {
+		name, want string
+		inject     func()
+	}{
+		{"oversized final simple packet", "excess simple packet data", write(true, false)},
+		{"missing final section body", "section length", write(false, true)},
+	} {
+		run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{
+			Inject: fault.inject, Remediate: restore,
+		}}, During: []func(*testing.T){func(t *testing.T) {
+			file, err := OpenOffline(path)
+			if file != nil {
+				file.Close()
+				t.Fatal("partial index exposed")
+			}
+			if err == nil || !strings.Contains(err.Error(), fault.want) {
+				t.Fatalf("unexpected validation error: %v", err)
+			}
+		}}, After: []func(*testing.T){openAll}}.Build()
+		run(t)
+	}
 }
 
 // TestOfflinePacketOptions keeps a final packet option from consuming the block trailer.
@@ -533,5 +546,77 @@ func TestOfflineClockTerminator(t *testing.T) {
 				t.Fatalf("clock %d error %v valid %t", clock, err, tc.valid)
 			}
 		})
+	}
+}
+
+// TestOfflineSectionLength verifies the declared span before a section change and at EOF.
+func TestOfflineSectionLength(t *testing.T) {
+	t.Parallel()
+	const headerSize, lengthOffset = 28, 16
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		section := limitSection(order, enhancedBlock, 4, false)
+		exact := uint64(len(section) - headerSize)
+		const unknown = ^uint64(0)
+		for _, tc := range []struct {
+			name         string
+			length       uint64
+			empty, valid bool
+		}{
+			{"exact", exact, false, true}, {"unspecified", unknown, false, true}, {"empty", 0, true, true},
+			{"unexpected blocks", 0, false, false}, {"short", exact - 4, false, false}, {"long", exact + 4, false, false},
+			{"unaligned", exact + 1, false, false}, {"negative", unknown - 1, false, false},
+		} {
+			for _, next := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%v/%s/next=%t", order, tc.name, next), func(t *testing.T) {
+					t.Parallel()
+					prefix := limitSection(binary.BigEndian, enhancedBlock, 4, false)
+					body := bytes.Clone(section)
+					if tc.empty {
+						body = body[:headerSize]
+					}
+					order.PutUint64(body[lengthOffset:], tc.length)
+					data := append(prefix, body...)
+					want := 1
+					if !tc.empty {
+						want++
+					}
+					if next {
+						data = append(data, limitSection(binary.LittleEndian, enhancedBlock, 4, false)...)
+						want++
+					}
+					path := filepath.Join(t.TempDir(), "length.pcapng")
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+					file, err := OpenOffline(path)
+					if file != nil {
+						defer file.Close()
+					}
+					if !tc.valid {
+						if file != nil || err == nil || !strings.Contains(err.Error(), "section length") {
+							t.Fatalf("invalid section length %d returned index=%t error=%v", tc.length, file != nil, err)
+						}
+						return
+					}
+					if err != nil || file.Len() != want {
+						t.Fatalf("expected %d packets: %v", want, err)
+					}
+					checkOfflineExport(t, file, []int{want - 1})
+				})
+			}
+		}
+	}
+}
+
+// TestOfflineSectionBounds rejects inconsistent offsets before unsigned length comparison.
+func TestOfflineSectionBounds(t *testing.T) {
+	t.Parallel()
+	const headerSize = 28
+	blocks := ngBlocks{section: &captureHeader{size: headerSize}, block: make([]byte, headerSize-1)}
+	if err := blocks.checkSectionLength(); err == nil || !strings.Contains(err.Error(), "before its header") {
+		t.Fatalf("inverted section span: %v", err)
 	}
 }

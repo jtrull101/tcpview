@@ -192,3 +192,12 @@ Linux unit and terminal integration passed, including valid reads in both byte o
 - [x] Apply the existing option checks to section metadata where needed. Check unit, integration, positive, negative, chaos, stress, offline load, mutation and the repository suite.
 
 At 52575c1 both byte orders published a partial index when a final section contained bytes after the option terminator. Section options now pass through the existing aligned length and terminator checks before state changes. The unit and real-file suites passed valid comments, oversized comments, nonempty terminators, trailing bytes and successful export after each restoration for sections and interfaces. Race, stress, reverse-read load and three read-only Linux terminal cases passed. Gremlins killed all five selected mutants. make check passed at 96.6% aggregate coverage.
+
+### Declared section length
+
+- [x] Reproduce accepted PCAPNG length mismatches before EOF and another section. Cover both byte orders, exact, empty and unspecified lengths.
+- [x] Validate byte counts excluding the section header. Check unit, integration, positive, negative, file recovery, stress, load, terminal, mutation and repository checks.
+
+At 58ab578 all 20 invalid length cases returned an index. Following the [PCAPNG Section Header Block definition](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.1), the scanner now compares the declared span after the header with the byte count at the next header or EOF. The all-ones unspecified marker and empty sections remain valid.
+
+Unit and real-file checks passed all 32 combinations of length, byte order and boundary. The 10,000-section recovery test rejected the truncated final section, restored the file and read every packet. Stress, offline load, export and read-only terminal checks passed. The initial lint run flagged a signed conversion. A tested guard now rejects inverted spans. All 11 selected mutations died. make check passed at 96.7% aggregate coverage.

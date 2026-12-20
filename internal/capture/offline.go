@@ -263,13 +263,31 @@ type ngInterfaceRef struct {
 
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
-	input      *bufio.Reader
-	order      binary.ByteOrder
-	block      []byte
-	remaining  bytes.Reader
-	interfaces []ngInterfaceRef
-	section    *captureHeader
-	offset     int64
+	input         *bufio.Reader
+	order         binary.ByteOrder
+	block         []byte
+	remaining     bytes.Reader
+	interfaces    []ngInterfaceRef
+	section       *captureHeader
+	sectionLength uint64
+	offset        int64
+}
+
+// checkSectionLength counts all blocks after the header, including unknown block types.
+func (b *ngBlocks) checkSectionLength() error {
+	const unspecified = ^uint64(0)
+	if b.section == nil || b.sectionLength == unspecified {
+		return nil
+	}
+	end := b.offset + int64(len(b.block))
+	actual := end - b.section.offset - b.section.size
+	if actual < 0 {
+		return errors.New("pcapng section ends before its header")
+	}
+	if uint64(actual) != b.sectionLength {
+		return errors.New("pcapng section length disagrees with block boundaries")
+	}
+	return nil
 }
 
 // Read bounds each allocation and validates both block lengths before decoding options or data.
@@ -283,6 +301,9 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 			return 0, err
 		}
 		if binary.LittleEndian.Uint32(header) == sectionType {
+			if err := b.checkSectionLength(); err != nil {
+				return 0, err
+			}
 			b.order = binary.LittleEndian
 			if binary.BigEndian.Uint32(header[8:]) == byteOrderMagic {
 				b.order = binary.BigEndian
@@ -302,7 +323,7 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 		}
 		switch b.order.Uint32(b.block) {
 		case sectionType:
-			const sectionPrefix = 24
+			const sectionPrefix, lengthOffset = 24, 16
 			if size < sectionPrefix+trailerSize {
 				return 0, io.ErrUnexpectedEOF
 			}
@@ -311,6 +332,7 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 			}
 			b.interfaces = b.interfaces[:0]
 			b.section = indexHeader(b.offset, b.block, nil)
+			b.sectionLength = b.order.Uint64(b.block[lengthOffset:])
 		case interfaceBlock:
 			const interfacePrefix = 16
 			if size < interfacePrefix+trailerSize {
@@ -445,6 +467,9 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 	for {
 		data, ci, err := reader.ZeroCopyReadPacketData()
 		if err == io.EOF {
+			if err := blocks.checkSectionLength(); err != nil {
+				return err
+			}
 			return o.verify()
 		}
 		if err != nil {
