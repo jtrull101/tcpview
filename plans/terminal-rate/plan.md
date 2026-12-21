@@ -1502,3 +1502,11 @@ The production queue repeated all three shared HDD trials on /dev/sda4. All 42 m
 | Binary 30M | 104,975 | 10,441 | 2.07 | 16.85 |
 
 A temporary test overlay overwrote five bytes after close and created an extra sibling in each private fixture directory. Both format tests rejected both faults. The strict documentation build passed. Linux make check passed at 96.9% aggregate coverage. The combined branch mutation audit is recorded in the quality audit plan.
+
+### Compare the modeled HDD backlog across queue profiles
+
+- [x] Check ordered drain, peak bytes and loss attribution at 85,294 evictions and at the first payload overflow. Keep the default queue unchanged.
+
+At 5df21a2 the race-enabled stall comparison drained 50,000 of 85,294 default evictions and all 85,294 buffered evictions in order. Both returned the exact pending frame 75,000 positions back. With 1,152-byte backing arrays the buffered queue admitted 116,508 evictions and attributed the next rejection to its byte limit. The test checks payload accounting returns to zero. This simulated writer pause does not establish a disk commit deadline or a sustained physical capture rate.
+
+Performance lint and make check passed (96.9% aggregate). Gremlins selected no production mutants for this test-only diff. A temporary 129 MiB limit failed the overflow case as expected.

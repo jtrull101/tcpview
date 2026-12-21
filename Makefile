@@ -231,7 +231,7 @@ performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary ca
 	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestTerminalTargetRate$$'
 
 .PHONY: performance-stall
-performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
+performance-stall: ## Verify single and clustered archive stalls at the offered rate without wall-clock delays
 	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'
 
 .PHONY: performance-detail
