@@ -1719,3 +1719,22 @@ At d063040 on /dev/sda4 the temporary Go overlay changed only LargeQueue capacit
 | Binary | 98,444 | 355 / 382 / 400 | 2 of 798 | 99,984 | 2.97 | 16.14 |
 
 Input verification finished at 285.72 and 285.74 seconds with 19 and 84 pending records respectively. Both queues drained before shutdown. Neither reached 125,000 pending. More queue capacity alone cannot make those records available on disk earlier. Keep production settings unchanged.
+
+### Isolate the competing writer and test Linux idle I/O priority
+
+- [x] Measure the competing writer alone on the same HDD with the original block size and scheduled milestones.
+- [x] Compare the 125,000-slot buffered queue with and without a thread-local idle I/O priority overlay. Reject the change if either format fails.
+- [x] Measure the unchanged buffered profile for 30 million frames per format with completed sync counters.
+
+At 5dcaeb3 on /dev/sda4 a temporary test invoked syncTraffic without capture at the scheduled frame group containing each 75,000-frame milestone. All 400 synced 16 MiB writes finished in 285.14 seconds. The maximum outstanding count sampled immediately after each release was one. This control measures the competing workload alone and cannot establish shared performance.
+
+A temporary Linux overlay locked the archive worker to its own thread and set and verified IOPRIO_CLASS_IDLE on that thread. The six-million-frame JSONL trial passed. Binary finished 79 of 80 competing syncs by the deadline and reached 99,931 frames/s. The unchanged buffered control passed both formats at 104,793 and 101,756 frames/s. These sequential runs experienced varying contention. Keep the normal priority.
+
+The full shared HDD soak used make performance-soak-defaults shared_args="-args -buffered-archive-queue" without any overlay. Each format acknowledged all 30 million records and completed all 400 competing syncs by the deadline.
+
+| Format | Records/s including shutdown | Peak pending | Disk reads passed | Rewind p95 ms | Worst keyboard p95 ms | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| JSONL | 104,319 | 97,328 | 793/798 | 7.05 | 15.83 | Failed |
+| Binary | 103,896 | 53,850 | 798/798 | 3.10 | 15.96 | Passed |
+
+JSONL missed both snapshots for queries 195 and 346 and the first for 197. Each snapshot preceded the writer acknowledgment of the requested record. All three received live previews. The 128 MiB payload limit remains experimental given earlier overflow and these disk misses.
