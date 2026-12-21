@@ -145,3 +145,33 @@ func (f archiveFileInfo) span(from, to time.Time) (start, end int64, found bool)
 	}
 	return start, end, found
 }
+
+// seal records the final generation after flush. A failed stat leaves history on the full scan path.
+func (idx *sessionIndex) seal(path string, file *os.File) {
+	if idx == nil {
+		return
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if os.SameFile(idx.owners[path], info) {
+		idx.owners[path] = info
+	}
+}
+
+// seedHistory shares immutable groups only when the sealed generation covers the entire file.
+// An active file's owner still has its initial zero size, so it cannot match a populated index.
+func (idx *sessionIndex) seedHistory(entry *historicalFile) {
+	if idx == nil {
+		return
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	groups := idx.files[entry.path]
+	if len(groups) != 0 && groups[len(groups)-1].end == entry.info.Size() && entry.matches(idx.owners[entry.path]) {
+		entry.groups.Store(&groups)
+	}
+}

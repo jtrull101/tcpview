@@ -904,8 +904,19 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	var cmd tea.Cmd
+	if m.showingSnapshot() {
+		switch {
+		case slices.Contains(m.table.KeyMap.LineDown.Keys(), msg.String()):
+			m.prepareSnapshot(m.table.Cursor() + 1)
+		case slices.Contains(m.table.KeyMap.LineUp.Keys(), msg.String()):
+			m.prepareSnapshot(m.table.Cursor() - 1)
+		default:
+			m.table, cmd = m.table.Update(msg)
+			m.formatSnapshot()
+			return m, cmd
+		}
+	}
 	m.table, cmd = m.table.Update(msg)
-	m.formatSnapshot()
 	return m, cmd
 }
 
@@ -975,8 +986,15 @@ func (m *Model) formatSnapshot() {
 	if !m.showingSnapshot() {
 		return
 	}
+	m.prepareSnapshot(m.table.Cursor())
+	m.table.UpdateViewport()
+}
+
+// prepareSnapshot fills the next viewport before a line move renders it.
+func (m *Model) prepareSnapshot(cursor int) {
 	rows := m.table.Rows()
-	cursor, height := max(0, m.table.Cursor()), m.table.Height()
+	height := m.table.Height()
+	cursor = max(0, cursor)
 	start := max(0, cursor-height)
 	end := min(len(rows), cursor+height)
 	for i := start; i < end; i++ {
@@ -984,7 +1002,6 @@ func (m *Model) formatSnapshot() {
 			rows[i] = packetRow(m.displayed[i])
 		}
 	}
-	m.table.UpdateViewport()
 }
 
 // packetRow formats one frame for the five table columns.

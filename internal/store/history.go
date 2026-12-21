@@ -60,6 +60,9 @@ func (r *ArchiveReader) attachHistory(files []archiveFileInfo) {
 		entry := r.history[f.path]
 		if entry == nil || !entry.matches(f.info) {
 			entry = &historicalFile{path: f.path, info: f.info}
+			if r.writer != nil {
+				r.writer.opts.Session.index.seedHistory(entry)
+			}
 		}
 		retained[f.path] = entry
 		files[i].history = entry

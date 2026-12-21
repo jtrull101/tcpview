@@ -1238,3 +1238,41 @@ func TestSnapshotViewport(t *testing.T) {
 		t.Fatal("selected the wrong packet")
 	}
 }
+
+// TestSnapshotLine verifies each direction prepares the newly exposed row and no farther.
+func TestSnapshotLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		fromEnd bool
+	}{{"down", false}, {"up", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", nil)
+			frames := make([]store.Packet, 200)
+			for i := range frames {
+				frames[i] = samplePacket(i)
+			}
+			m.timeline = timelineState{active: true, at: frames[0].Time}
+			m.pendingRewind = &m.timeline.at
+			m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
+			m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, snapshot: true, pkts: frames})
+			h := m.table.Height()
+			want, edge, spare := 1, h, h+1
+			if tc.fromEnd {
+				m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+				want = len(frames) - 2
+				edge, spare = want-h, want-h-1
+			}
+			m, _ = update(t, m, keyMsg(tc.name))
+			rows := m.table.Rows()
+			if m.table.Cursor() != want || rows[edge] == nil || rows[spare] != nil {
+				t.Fatalf("cursor %d, edge %d=%v spare %d=%v", m.table.Cursor(), edge, rows[edge], spare, rows[spare])
+			}
+			m, _ = update(t, m, keyMsg("enter"))
+			if m.selected.SrcPort != frames[want].SrcPort {
+				t.Fatal("wrong selection")
+			}
+		})
+	}
+}

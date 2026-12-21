@@ -255,6 +255,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 		if err := a.curBuf.Flush(); err != nil {
 			return err
 		}
+		a.opts.Session.index.seal(a.curPath, a.cur)
 		err := closeSegment(a.cur)
 		a.cur, a.curPath = nil, ""
 		if err != nil {

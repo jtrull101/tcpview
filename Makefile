@@ -136,8 +136,8 @@ benchmark-offline-headers: ## Measure per-packet offline header verification and
 	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOfflineHeaders$$" -benchmem
 
 .PHONY: benchmark-history
-benchmark-history: ## Measure cold binary history lookup time and allocation cost
-	go test -count=1 ./internal/store -run "^$$" -bench "^BenchmarkColdHistory$$" -benchmem
+benchmark-history: ## Measure cold binary and rotated JSONL and binary history lookups
+	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory)$$" -benchmem
 
 .PHONY: benchmark-retention benchmark-retention-workspace
 benchmark-retention: ## Measure archive scans using the default temporary directory

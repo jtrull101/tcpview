@@ -1379,3 +1379,26 @@ The final standard library path measured 86.49 µs, 9,298 bytes and 111 allocati
 | 30M binary, 4 MiB rotation | 94,964 | 2,807,917 | 123/798 | 151.84 | 16.00 |
 
 All three missed the rewind budget. The default JSONL trial also missed the competing sync deadline. Full HDD load coverage remains incomplete. These sequential trials cannot isolate changes in host contention.
+
+### Reuse writer timestamp groups for rotated history
+
+- [x] Prove narrow committed history has offsets before first decode. Keep active, legacy, unowned and changed files on the validated scan path.
+- [ ] Verify both formats, rewrites, replacement, truncation, deferred reads, faults and real HDD workloads with race, mutation and repository checks.
+
+At af58691 neither format had timestamp bounds on the first committed snapshot of a rotated segment. After the final rotation flush, the writer refreshes the indexed owner's metadata from its open handle. A writer-backed directory reader can share the completed groups if their last offset covers the whole file and identity, length and modification time match. Deferred reads recheck the same generation. These are metadata checks and cannot detect same-inode rewrites preserving size and modification time. Active segments and files without a matching index still take the full validation path. No change to session export checks.
+
+The cold lookup benchmark uses a single timestamp in 4,096 1 KiB records and another active record. Fresh directory and writer-backed readers open the same files. JSONL took 30.59 and 1.82 ms respectively, binary 2.46 and 0.26 ms. Race-enabled rotation, concurrent retention, snapshot isolation, damage recovery and missing group checks passed. All nine selected mutations were killed.
+
+| Shared HDD workload | Acknowledged/s | Queue drops | Missed reads | First rewind p95 (ms) | Worst terminal p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 6M default JSONL | 100,969 | 213,839 | 7/158 | 107.25 | 15.74 |
+| 6M default binary | 99,921 | 0 | 0/158 | 133.01 | 15.90 |
+| 30M binary, 4 MiB rotation | 101,444 | 998,742 | 34/798 | 174.54 | 15.95 |
+
+All three failed the live rewind budget. Default binary missed the competing sync deadline. Contention varied between trials, so the lookup benchmark gives stronger evidence of the effect of sharing groups than the change in missed reads. Full load coverage remains incomplete.
+
+### Rewind line navigation under concurrent coverage
+
+- [x] Address duplicate viewport rendering on line moves and verify row boundaries, selection and the unchanged navigation budget under race and coverage.
+
+The first full coverage run saw 134.89 ms p95 in TestRewindRefreshLoad and 10.34 seconds in TestCommittedRetention/JSONL. Under isolated profiling, navigation p95 was 9.82–9.88 ms and JSONL retention took 2.81 seconds in the last trial. The navigation profile showed duplicate viewport rendering in MoveDown and formatSnapshot. Line moves now prepare the next neighborhood before the table updates. Other navigation still renders from the final cursor. The focused coverage run measured 6.21 ms p95. Both direction and selection tests passed. All eleven changed-code mutants died. The full make check passed at 96.9% aggregate coverage with unchanged concurrency and deadlines. The initial JSONL timing miss remains unexplained.
