@@ -1672,3 +1672,16 @@ At 45be386 temporary overlays counted bytes accepted by the segment buffer and s
 | Experimental derived summary | 1,144.89 | 136.86 | 76.05 | 22.89 | 129,797 | 6 |
 
 The private third trial replaced a nonempty nonmetadata summary only when it equaled Packet.String. A temporary flag reconstructed it after decode. The race-enabled binary suite and exact round trips for generated, empty and custom summaries in three time zones passed. The prototype saved 6.68% of binary bytes. Its longest competing sync took 3.53 seconds compared with 2.60 seconds for ordinary binary. Contention varied, so the losses cannot be compared as a controlled speedup. All three trials failed. Keep the existing wire format and avoid making stored summaries depend on a particular renderer. Logical rates describe what the application submits. Neither these device measurements nor archive acknowledgments establish a sustainable physical write ceiling.
+
+### Test writer scheduling and a bounded queue candidate
+
+At e5526ec two temporary Go overlays traced six million frames per format with default retention. The first left scheduling unchanged. The second locked the archive goroutine to one OS thread for its lifetime. JSONL rejected 175,188 and 32,428 evictions respectively. In the second run 32,344 coincided with batch flush even though no individual flush exceeded 426 ms. Binary passed both runs. Host contention differed. Keep normal scheduling.
+
+A separate temporary overlay replaced only the million-slot test profile with 400,000 waiting slots and 512 MiB of pending payloads. The shared default soak on /dev/sda4 kept the existing deadlines and retention settings. The peak resident set reported for the largest child of the test command was 401,000 KiB. Neither trial crossed 125,000 pending, so this pair cannot establish a benefit over the existing 128 MiB test profile.
+
+| Format | Acknowledged/s | Drops | Peak pending | Failed disk reads / 798 | Rewind p95 ms | Terminal p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 103,869 | 0 | 107,346 | 2 | 6.54 | 16.29 |
+| Binary | 103,804 | 0 | 29,169 | 0 | 2.52 | 16.30 |
+
+Binary passed. Both JSONL misses were query 33, served by preview. The two snapshots acknowledged 2,470,731 and 2,470,859 records before zero-based target 2,475,000 was available. All 60 million records were acknowledged by shutdown. In an isolated overflow probe with touched 1,152-byte backing arrays, the candidate queued 400,000 evictions, rejected the next, returned the pending rewind frame and drained in order. The compiled test process peaked at 573,944 KiB including metadata and runtime memory. This is an observation, not an overall memory ceiling. No production queue change.
