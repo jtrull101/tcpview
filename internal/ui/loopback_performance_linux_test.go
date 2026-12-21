@@ -3,7 +3,6 @@
 package ui
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -143,7 +142,9 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 		var checked chan error
 		if history {
 			checked = make(chan error, 1)
-			go func() { checked <- checkHistory(writer, source.samples) }()
+			go func() {
+				checked <- checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, historyLimit)
+			}()
 		}
 		var synced chan error
 		if competing != nil {
@@ -253,46 +254,4 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 		return errors.Join(payloadErr, <-sent)
 	}
 	return payloadErr
-}
-
-// checkHistory reads one stride behind capture so the target has passed the ring and archive queue.
-func checkHistory(writer *store.Archive, samples <-chan store.Packet) error {
-	reader := writer.HistoricalReader()
-	var previous, first store.Packet
-	queries := 0
-	for current := range samples {
-		if previous.Raw == nil {
-			first, previous = current, current
-			continue
-		}
-		for pass := range 2 {
-			matches, err := reader.Range(previous.Time, previous.Time)
-			if err != nil {
-				return err
-			}
-			found := 0
-			for _, p := range matches {
-				if bytes.Equal(p.Raw, previous.Raw) {
-					found++
-				}
-			}
-			if found != 1 {
-				return fmt.Errorf("history query %d pass %d found %d copies", queries, pass, found)
-			}
-		}
-		size, err := writer.TotalBytes()
-		if err != nil || size > historyLimit {
-			return fmt.Errorf("archive size %d, limit %d: %v", size, historyLimit, err)
-		}
-		queries++
-		previous = current
-	}
-	if queries != (workloadFrames-1)/historyStride {
-		return fmt.Errorf("only %d historical queries", queries)
-	}
-	expired, err := reader.Range(first.Time, first.Time)
-	if err != nil || len(expired) != 0 {
-		return fmt.Errorf("expected first sample eviction, found %d: %v", len(expired), err)
-	}
-	return nil
 }
