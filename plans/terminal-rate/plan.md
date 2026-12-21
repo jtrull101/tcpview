@@ -1602,3 +1602,17 @@ Both formats passed the latency gates. The combined load target failed. Binary r
 At 67d0ce3 both initial and invalidated retention and rewind scans advanced directory access time. Both now use the same confined read-only helper as archive segments. The regression cases passed under the race detector. Reverting either call in a temporary overlay failed only the corresponding case. The two-commit mutation run killed all three selected mutants. Linux make check passed with 96.9% aggregate coverage.
 
 The shared default soak failed on /dev/sda4. JSONL acknowledged 103,881/s, rejected 203,129 records and missed six disk reads. Binary acknowledged 99,869/s and rejected 35,624. Its competing writer reached 392 of 400 blocks by file length and missed the sync deadline. Both queues reached 50,128 pending. Rewind p95 was 7.25 ms JSONL and 3.17 ms binary. Worst terminal p95 was 16.99 ms. Access-time preservation is verified. No improvement in sustained capture reliability is established.
+
+### Trace 32 MiB default rotation under shared HDD load
+
+At 0ca5a49 temporary Go overlays timed writer phases and sampled the innermost active phase at each queue rejection. Both formats kept the production queue, 32 MiB default segments, 1 GiB retention and 400 competing synced writes of 16 MiB. Each ran 30 million loopback frames on /dev/sda4. The final row isolates binary with finer rotation timing. All phase times include scheduling.
+
+| Trial | Acknowledged/s | Drops | Failed disk reads / 798 | Peak pending | Rewind p95 ms | Terminal p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 104,568 | 106,071 | 4 | 50,128 | 7.63 | 16.03 |
+| Binary | 99,866 | 35,444 | 4 | 50,128 | 2.83 | 16.14 |
+| Binary rotation trace | 104,220 | 0 | 0 | 33,348 | 3.29 | 17.07 |
+
+JSONL rejected 90,062 frames during batch flush and 12,888 waiting for a close slot. Its longest batch flush took 671.88 ms. Binary rejected 25,666 during rotation outside the final flush, 8,642 in batch flush and 1,050 waiting for a close slot. Its longest rotation took 577.92 ms and the competing sync worker missed the deadline. Increasing background close limits alone would leave the dominant stalls in these trials unaddressed.
+
+In the passing binary follow-up, new file creation took 2.752 of 2.839 seconds spent rotating, peaking at 213.47 ms. The longest old segment close took 0.025 ms. The longest batch flush took 313.96 ms. This run cannot attribute the earlier rotation losses to any specific syscall. Keep exclusive creation and existing retention limits.
