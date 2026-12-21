@@ -24,7 +24,8 @@ func checkHistory(writer *store.Archive, samples <-chan store.Packet, expected i
 		}
 		for pass := range 2 {
 			reads++
-			matches, err := reader.Range(previous.Time, previous.Time)
+			read, count := reader.SnapshotWithCount()
+			matches, err := read(previous.Time, previous.Time)
 			found := 0
 			for _, p := range matches {
 				if bytes.Equal(p.Raw, previous.Raw) {
@@ -36,9 +37,9 @@ func checkHistory(writer *store.Archive, samples <-chan store.Packet, expected i
 				if err == nil {
 					err = fmt.Errorf("found %d copies", found)
 				}
-				// This upper bound identifies late samples only when the final run has zero losses.
-				issues = append(issues, fmt.Errorf("history query %d pass %d at %s, %d acknowledged after read: %w",
-					queries, pass, previous.Time.UTC().Format(time.RFC3339Nano), writer.Acknowledged(), err))
+				// Counts identify late samples only for a lossless ordered run.
+				issues = append(issues, fmt.Errorf("history query %d pass %d at %s, %d acknowledged at snapshot, %d acknowledged after read: %w",
+					queries, pass, previous.Time.UTC().Format(time.RFC3339Nano), count, writer.Acknowledged(), err))
 			}
 		}
 		size, err := writer.TotalBytes()
@@ -111,7 +112,9 @@ func TestHistoryAfterMiss(t *testing.T) {
 			}
 			err = checkHistory(writer, samples, 2, sizeLimit)
 			want := fmt.Sprintf("%d failed reads out of 4", tc.failures)
-			if len(samples) != 0 || err == nil || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), fmt.Sprintf(", %d acknowledged after read:", writer.Acknowledged())) != tc.failures {
+			count := writer.Acknowledged()
+			counts := fmt.Sprintf(", %d acknowledged at snapshot, %d acknowledged after read:", count, count)
+			if len(samples) != 0 || err == nil || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), counts) != tc.failures {
 				t.Fatalf("unread %d, error %v, want %s", len(samples), err, want)
 			}
 			if tc.retainFirst && (strings.Count(err.Error(), "archive size") != 2 || !strings.Contains(err.Error(), "expected first sample eviction")) {

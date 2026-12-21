@@ -1242,3 +1242,48 @@ func TestArchiveNonAdvancingRotation(t *testing.T) {
 		})
 	}
 }
+
+// TestHistorySnapshot keeps the count and frozen length together when a later append precedes decoding.
+func TestHistorySnapshot(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := a.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			reader := a.HistoricalReader()
+			at := time.Unix(42, 0)
+			first := archivePacket(at, "first")
+			if err := a.Write(first); err != nil {
+				t.Fatal(err)
+			}
+			frozen, count := reader.SnapshotWithCount()
+			if err := a.Write(archivePacket(at, "second")); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := frozen(at, at)
+			if err != nil || count != 1 || len(rows) != 1 || rows[0].Summary != first.Summary {
+				t.Fatalf("frozen count %d rows %v error %v", count, rows, err)
+			}
+			current, count := reader.SnapshotWithCount()
+			rows, err = current(at, at)
+			if err != nil || count != 2 || len(rows) != 2 {
+				t.Fatalf("current count %d rows %v error %v", count, rows, err)
+			}
+			if _, count := NewArchiveReader(dir).SnapshotWithCount(); count != 0 {
+				t.Fatalf("detached count %d", count)
+			}
+		})
+	}
+}

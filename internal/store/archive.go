@@ -547,19 +547,27 @@ func (a *Archive) HistoricalReader() *ArchiveReader {
 
 // listCommitted selects the session before opening handles for snapshot metadata.
 func (r *ArchiveReader) listCommitted() ([]archiveFileInfo, error) {
+	files, _, err := r.listAcknowledged()
+	return files, err
+}
+
+// listAcknowledged pairs visible file lengths with the writer's count before releasing its lock.
+func (r *ArchiveReader) listAcknowledged() ([]archiveFileInfo, uint64, error) {
 	if r.writer == nil {
 		files, err := listArchiveFiles(r.dir)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
 			return !strings.HasSuffix(segmentStem(f.name), r.session.suffix)
 		})
-		return snapshotMetadata(files)
+		files, err = snapshotMetadata(files)
+		return files, 0, err
 	}
 	r.writer.mu.Lock()
 	defer r.writer.mu.Unlock()
-	return r.writer.listFilesLocked(nil)
+	files, err := r.writer.listFilesLocked(nil)
+	return files, r.writer.acknowledged, err
 }
 
 // NewArchiveReader reads all sessions for directory-wide offline inspection.
@@ -593,7 +601,14 @@ func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
 
 // Snapshot captures file lengths before releasing the writer. Decoding happens later.
 func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) {
-	files, err := r.listCommitted()
+	read, _ := r.SnapshotWithCount()
+	return read
+}
+
+// SnapshotWithCount returns the frozen read and cumulative writer acknowledgments at that boundary.
+// Readers without an attached writer report zero. The count includes evicted records.
+func (r *ArchiveReader) SnapshotWithCount() (func(time.Time, time.Time) ([]Packet, error), uint64) {
+	files, count, err := r.listAcknowledged()
 	if r.session.index != nil {
 		err = errors.Join(err, r.session.index.snapshot(files))
 	} else {
@@ -605,7 +620,7 @@ func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) 
 			return nil, err
 		}
 		return r.readWindow(files, from, to)
-	}
+	}, count
 }
 
 // readWindow decodes only the byte ranges committed at the snapshot boundary.
