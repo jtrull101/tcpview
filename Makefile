@@ -254,6 +254,12 @@ performance-loopback: ## Exercise real libpcap, indexed archive and PTY in a pri
 	@test "$$(go env GOOS)" = linux || { echo "performance-loopback requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestLoopbackTargetRate$$'
 
+.PHONY: test-nic-stats
+test-nic-stats: ## Compare libpcap counters on an authorized physical Linux TCPVIEW_TEST_NIC without reading packets
+	@test "$$(go env GOOS)" = linux || { echo "test-nic-stats requires Linux" >&2; exit 1; }
+	@test -n "$$TCPVIEW_TEST_NIC" || { echo "Set TCPVIEW_TEST_NIC to one physical interface name" >&2; exit 1; }
+	go test -v -count=1 -tags=nicstats ./internal/capture -run '^TestPhysicalNICStats$$'
+
 .PHONY: test-loopback
 test-loopback: ## Verify real libpcap counters with synthetic traffic in a private Linux network namespace
 	go test -v -count=1 -race -tags=loopback -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/capture -run '^TestIsolatedLoopback$$'

@@ -134,3 +134,15 @@ The Linux SSH test also requires OpenSSH client and server tools, tcpdump and `n
 Run `make benchmark-archive-blocks` to compare JSONL and binary encoding with independent 128-record blocks. Each synthetic frame has 42 placeholder header bytes and a 1 KiB payload ending in an eight-byte sequence. The remaining payload bytes are either zeros or deterministic pseudorandom data. The test resets the DEFLATE dictionary between blocks and verifies the final compressed block against the original encoded bytes.
 
 Use bytes/frame to estimate the output rate for each distribution. For example, 1,156 bytes/frame at 100,000 frames/s requires 115.6 MB/s before filesystem overhead. The frames/s column measures encoding and optional compression in memory. Compression is an experiment only. The live HDD gate still exercises the original archive formats.
+
+## Linux physical adapter counters
+
+On an authorized Linux host with existing capture permissions, replace `eno1` with the intended adapter name.
+
+```fish
+env TCPVIEW_TEST_NIC=eno1 make test-nic-stats
+```
+
+The check requires a device entry under `/sys/class/net`. It opens libpcap without promiscuous mode, sets a one-byte snapshot length, installs a reject-all filter and compares a single statistics sample with tcpview's reported kernel and interface drops. It never calls a packet read, transmits traffic or writes a capture. The handle is active briefly before the filter is installed. A zero value does not establish that the driver reports losses. Host lifetime receive counters and per-capture statistics can differ.
+
+Use `make test-loopback` for an isolated Linux comparison with deliberate kernel drops. That test does not open the host adapter.

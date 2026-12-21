@@ -332,6 +332,8 @@
     "tests": [
       "make check",
       "make mutation",
+      "make test-loopback",
+      "make test-nic-stats",
       "End-to-end capture and recovery benchmarks"
     ],
     "notes": "Split each milestone into independently tested changes before implementation."

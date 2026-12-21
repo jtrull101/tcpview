@@ -25,6 +25,12 @@ func TestIsolatedLoopback(t *testing.T) {
 	if err != nil || len(devices) != 1 || devices[0].Name != loopbackDevice {
 		t.Fatalf("requires isolated loopback: %v", err)
 	}
+	for _, name := range []string{"", "any", ".", "..", "../lo", "/", "lo"} {
+		if err := hardwareAdapter(name); err == nil {
+			t.Fatalf("accepted %q as a physical adapter", name)
+		}
+	}
+	checkCounterSample(t, loopbackDevice)
 	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
