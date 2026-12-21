@@ -446,6 +446,8 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "make benchmark-ring",
+      "go test -race ./internal/store -run TestRingRangeStorage",
       "go test -race ./internal/ui -run TestLiveHistory",
       "make performance-soak-hdd-large",
       "go test -race ./internal/capture -run TestPendingAllocation",

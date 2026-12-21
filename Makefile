@@ -327,3 +327,7 @@ docs-serve: ## Preview the locked user guide on localhost
 .PHONY: performance-offline
 performance-offline: ## Measure filtering and seeking three million indexed PCAPNG frames through View
 	go test -count=1 -tags=performance -v ./internal/ui -run '^TestOfflineResponse$$'
+
+.PHONY: benchmark-ring
+benchmark-ring: ## Measure live rewind allocations for empty, narrow and full windows
+	go test -count=1 ./internal/store -run '^$$' -bench '^BenchmarkRingRange$$' -benchmem

@@ -3,6 +3,7 @@ package capture
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -47,6 +48,7 @@ type Pipeline struct {
 	gaps         *ArchiveGaps
 	queue        chan *store.Packet
 	head         int
+	scanPrefix   int // Fall back to scanning until these records have drained.
 	allocated    int // Occupied and reusable records, starting at head.
 	pending      []*store.Packet
 	pendingBytes int
@@ -147,6 +149,10 @@ func (p *Pipeline) accept(frame store.Packet) {
 			p.reserveBatch()
 		}
 		slot := p.pendingAt(p.progress.Pending)
+		// Mixing wall and monotonic time can invalidate binary search even without a visible jump.
+		if old.Time != old.Time.Round(0) || (p.progress.Pending > 0 && old.Time.Before(p.pendingAt(p.progress.Pending-1).Time)) {
+			p.scanPrefix = p.progress.Pending + 1
+		}
 		*slot = old
 		p.progress.Pending++
 		p.pendingBytes += cap(old.Raw)
@@ -174,6 +180,7 @@ func (p *Pipeline) persist(batch []store.Packet) {
 		p.head = (p.head + 1) % len(p.pending)
 	}
 	p.progress.Pending -= len(batch)
+	p.scanPrefix = max(0, p.scanPrefix-len(batch))
 	if err != nil {
 		// A partial batch reports a count without identifying the failed records.
 		for _, frame := range batch {
@@ -232,13 +239,13 @@ func (p *Pipeline) BufferedWindow(from, to time.Time) []store.Packet {
 	defer p.reclaim.Unlock()
 	p.mu.Lock()
 	live := p.ring.Range(from, to)
-	count := p.progress.Pending
+	start, end := p.pendingBounds(from, to)
 	p.mu.Unlock()
 
 	// Only persist can advance the head or release a slot. New evictions
 	// append beyond this prefix while reclaim protects the occupied slots.
 	var matches []*store.Packet
-	for i := range count {
+	for i := start; i < end; i++ {
 		frame := p.pendingAt(i)
 		if !frame.Time.Before(from) && !frame.Time.After(to) {
 			matches = append(matches, frame)
@@ -254,4 +261,15 @@ func (p *Pipeline) BufferedWindow(from, to time.Time) []store.Packet {
 	}
 	// Stable timestamp sorting preserves this order for equal timestamps.
 	return append(queued, live...)
+}
+
+// pendingBounds selects a half-open candidate range under mu. Tied timestamps stay together.
+func (p *Pipeline) pendingBounds(from, to time.Time) (int, int) {
+	count := p.progress.Pending
+	if p.scanPrefix != 0 {
+		return 0, count
+	}
+	start := sort.Search(count, func(i int) bool { return !p.pendingAt(i).Time.Before(from) })
+	width := sort.Search(count-start, func(i int) bool { return p.pendingAt(start + i).Time.After(to) })
+	return start, start + width
 }

@@ -104,11 +104,24 @@ func (r *Ring) Snapshot() []Packet {
 
 // Range returns held packets with Time in [from, to], oldest first.
 func (r *Ring) Range(from, to time.Time) []Packet {
-	all := r.Snapshot()
-	out := make([]Packet, 0, len(all))
-	for _, p := range all {
-		if !p.Time.Before(from) && !p.Time.After(to) {
-			out = append(out, p)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	// Rewind usually targets older packets. Count in place so a miss copies nothing.
+	window := packetWindow{from: from, to: to}
+	count := 0
+	for i := range r.count {
+		if window.contains(r.buf[(r.start+i)%r.cap].Time) {
+			count++
+		}
+	}
+	out := make([]Packet, 0, count)
+	if count == 0 {
+		return out
+	}
+	for i := range r.count {
+		frame := &r.buf[(r.start+i)%r.cap]
+		if window.contains(frame.Time) {
+			out = append(out, *frame)
 		}
 	}
 	return out

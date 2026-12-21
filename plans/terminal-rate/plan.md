@@ -1262,3 +1262,20 @@ At cf77572 the harness now binds the model pipeline before the terminal starts f
 | Default | 6,000,000 | 1,201 | 79 | 0 | 2.81 | 0 | 15.95 |
 
 The second large run failed both disk reads at query 237. Sequence 17,775,000 was ahead of both acknowledgment counts (17,757,553 and 17,759,345). Every live query passed. This run recorded the number of preview hits only. Subsequent trials log query indices for direct attribution. The default run failed the loss gate. Neither queue profile has demonstrated repeatable full acceptance.
+
+### Bound live ring query storage
+
+- [x] Reproduce excess result capacity on a wrapped ring with tied and reversed timestamps. Measure empty, single and full queries against the original implementation.
+- [x] Preserve inclusive filtering, arrival order and isolation from append and eviction. Run race, blocked writer, stress, mutation, HDD load and repository checks.
+
+At 4898f52 the original Range allocated 376,833 to 376,834 bytes per lookup at 1,000 frames. Five wrapped-ring cases retained excess capacity. Counting under the read lock and copying only matches changed empty, single and full results from 86.40, 90.42 and 111.99 microseconds to 6.61, 12.69 and 57.85 microseconds with 0, 192 and 188,416 bytes allocated. Six selected mutants died.
+
+The six-million-frame default shared HDD run passed at 104,778/s with 16.28 ms worst terminal p95. Large-queue endurance hit 1,000,128 pending, lost 1,080,473 frames, missed 265 disk reads, exceeded the competing sync deadline and recorded 138.11 ms live availability p95. Separate lookup work from disk waits before attributing latency.
+
+- [x] Benchmark exact pending timestamps without disk. Avoid scanning ordered queue prefixes while preserving arrivals across tied and reversed clocks.
+
+An exact timestamp lookup over a million pending frames originally took 17.89 ms. Ordered pending records now use binary search. Backward jumps and monotonic clock readings force scanning until the suspect prefix drains. The first candidate-bound test selected all five records for five narrow or empty cases. Tests now verify the boundaries, inclusive ties, chronology after partial and full drain, and concurrent ring wraps. The race-enabled ring, pipeline, blocked writer and live rewind tests passed. All 21 selected mutants died.
+
+The follow-up make benchmark measured 297 ns per fixed target and 1.705 microseconds per moving target in the million-frame queue. Both exclude disk, terminal and the full live ring. A large-profile HDD endurance run acknowledged all 30 million records at 104,931/s and reached 895,374 pending. The worst PTY p95 was 16.22 ms. All 399 complete live results were correct. The 46 preview query indices matched exactly the 46 queries with 90 failed disk reads. Live first availability failed at 131.48 ms p95. The worker waits for each completed archive read before the next preview, so that measurement includes time spent waiting on earlier requests.
+
+- [ ] Distinguish delay behind earlier full reads from preview lookup and commit delay while preserving the scheduled response and disk gates.

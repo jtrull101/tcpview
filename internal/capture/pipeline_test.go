@@ -731,3 +731,98 @@ func TestPipelineQueueProfiles(t *testing.T) {
 		})
 	}
 }
+
+// BenchmarkPipelineLargeLookup isolates exact timestamp queries from disk and terminal delays.
+func BenchmarkPipelineLargeLookup(b *testing.B) {
+	p := new(ArchiveGaps).Pipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil }, LargeQueue)
+	n := cap(p.queue)
+	for i := range n + 1 {
+		p.accept(pipelineFrame(i))
+	}
+	// The moving stride is coprime to the million-slot queue so every slot is visited.
+	for _, tc := range []struct {
+		name   string
+		stride int
+	}{{"fixed", 0}, {"moving", 75001}} {
+		b.Run(tc.name, func(b *testing.B) {
+			index := n / 2
+			b.ReportAllocs()
+			for b.Loop() {
+				at := pipelineFrame(index).Time
+				got := p.BufferedWindow(at, at)
+				if len(got) != 1 || got[0].Length != index {
+					b.Fatalf("missing target %d", index)
+				}
+				index = (index + tc.stride) % n
+			}
+		})
+	}
+}
+
+// TestPendingBounds checks candidate offsets, including ties and empty windows.
+func TestPendingBounds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                 string
+		ordered              bool
+		from, to, start, end int
+	}{
+		{"empty before", true, 0, 0, 0, 0}, {"empty after", true, 6, 7, 5, 5}, {"ties", true, 2, 2, 1, 3}, {"both ends", true, 2, 4, 1, 4}, {"reversed", true, 4, 2, 3, 3}, {"unordered", false, 2, 2, 0, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+			order := []int{1, 2, 2, 4, 5, 6}
+			if !tc.ordered {
+				order[0] = 3
+			}
+			for _, n := range order {
+				p.accept(pipelineFrame(n))
+			}
+			start, end := p.pendingBounds(pipelineFrame(tc.from).Time, pipelineFrame(tc.to).Time)
+			if start != tc.start || end != tc.end {
+				t.Fatalf("got [%d,%d) want [%d,%d)", start, end, tc.start, tc.end)
+			}
+		})
+	}
+}
+
+// TestPendingClockRecovery keeps a conservative scan until the final suspect slot drains.
+func TestPendingClockRecovery(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+	}{
+		{"late backward jump", pipelineFrame(2).Time},
+		{"monotonic timestamp", time.Now()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+			for _, i := range []int{1, 3, 5} {
+				p.accept(pipelineFrame(i))
+			}
+			p.accept(store.Packet{Time: tc.at, Length: 4})
+			for i := range 4 {
+				p.accept(store.Packet{Time: tc.at.Round(0).Add(time.Duration(i+1) * time.Second)})
+			}
+			if p.scanPrefix != 4 {
+				t.Fatalf("scan prefix %d", p.scanPrefix)
+			}
+			got := p.BufferedWindow(tc.at, tc.at)
+			if len(got) != 1 || got[0].Length != 4 {
+				t.Fatalf("missing late arrival: %v", got)
+			}
+			p.persist([]store.Packet{queuedFrame(t, p), queuedFrame(t, p), queuedFrame(t, p)})
+			if p.scanPrefix != 1 {
+				t.Fatalf("partial drain prefix %d", p.scanPrefix)
+			}
+			p.persist([]store.Packet{queuedFrame(t, p)})
+			start, end := p.pendingBounds(tc.at, tc.at)
+			if p.scanPrefix != 0 || start != 0 || end != 0 {
+				t.Fatalf("drained prefix %d bounds [%d,%d)", p.scanPrefix, start, end)
+			}
+		})
+	}
+}
