@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
@@ -198,5 +199,73 @@ func TestRetirementAccounting(t *testing.T) {
 	r.done <- closeResult{size: 2}
 	if err := r.report(); err != nil || r.count != 0 || r.bytes != 0 {
 		t.Fatalf("second completion %+v: %v", r, err)
+	}
+}
+
+// TestRetirementDefaultPair checks two real default segments can close concurrently under the byte limit.
+func TestRetirementDefaultPair(t *testing.T) {
+	t.Parallel()
+	const segment = 32 << 20
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"binary", true}, {"jsonl", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			frame := archivePacket(time.Unix(1, 0).UTC(), "default pair")
+			frame.Raw = make([]byte, 4096)
+			encoded, err := a.encode(frame)
+			if err != nil || segment%len(encoded) == 0 {
+				t.Fatalf("need a crossing record: %d bytes, %v", len(encoded), err)
+			}
+			frames := make([]Packet, 2*(segment/len(encoded)+1)+1)
+			for i := range frames {
+				frames[i] = frame
+			}
+			if failed, err := a.WriteBatch(frames); err != nil || failed != 0 {
+				t.Fatalf("write %d failures: %v", failed, err)
+			}
+			files, err := listArchiveFiles(dir)
+			if err != nil || len(files) != 3 {
+				t.Fatalf("got %d files: %v", len(files), err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				a := &Archive{retired: newRetirement()}
+				a.closeEvicted = func(f *os.File) error { <-release; return f.Close() }
+				for i, f := range files[:2] {
+					done := make(chan error, 1)
+					go func() { done <- a.evictSegment(f.path) }()
+					synctest.Wait()
+					select {
+					case err := <-done:
+						if err != nil {
+							close(release)
+							t.Fatal(err)
+						}
+					default:
+						close(release)
+						if err := <-done; err != nil {
+							t.Error(err)
+						}
+						t.Fatalf("eviction %d blocked with files of %d and %d bytes", i+1, files[0].size, files[1].size)
+					}
+				}
+				if a.retired.count != 2 || a.retired.bytes > 2*segment {
+					t.Errorf("reserved %d files, %d bytes", a.retired.count, a.retired.bytes)
+				}
+				close(release)
+				a.retired.collect(a.retired.count)
+				if err := a.retired.report(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
 	}
 }

@@ -502,3 +502,124 @@ func TestArchiveBatchFlush(t *testing.T) {
 		})
 	}
 }
+
+// TestRotationDefaultBoundary checks exact fits, clamped defaults and explicit thresholds on disk.
+func TestRotationDefaultBoundary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		delta           int64
+		explicit        bool
+		retained, files int
+	}{
+		{"exact fit", 0, false, 2, 1},
+		{"one byte over", -1, false, 1, 1},
+		{"one byte spare", 1, false, 2, 1},
+		{"explicit threshold", -1, true, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			at := time.Unix(1, 0).UTC()
+			first, last := archivePacket(at, "first"), archivePacket(at, "final")
+			data, err := encodeBinary(nil, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			limit := int64(len(data)*2) + tc.delta
+			opts := ArchiveOptions{Dir: t.TempDir(), Binary: true, Session: NewArchiveSession(), MaxTotalBytes: limit}
+			if tc.explicit {
+				opts.MaxFileBytes = limit
+				opts.MaxTotalBytes = 2 * limit
+			}
+			a, err := NewArchive(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			if failed, err := a.WriteBatch([]Packet{first, last}); err != nil || failed != 0 {
+				t.Fatalf("write %d: %v", failed, err)
+			}
+			files, err := listArchiveFiles(opts.Dir)
+			if err != nil || len(files) != tc.files {
+				t.Fatalf("files %d: %v", len(files), err)
+			}
+			got, err := opts.Session.Reader(opts.Dir).Range(at, at)
+			if err != nil || len(got) != tc.retained || got[len(got)-1].Summary != "final" || !bytes.Equal(got[len(got)-1].Raw, last.Raw) {
+				t.Fatalf("read %d records, want %d ending in final: %v", len(got), tc.retained, err)
+			}
+		})
+	}
+}
+
+// TestRotationDefaultOversize preserves one indivisible record and avoids creating an empty segment.
+func TestRotationDefaultOversize(t *testing.T) {
+	t.Parallel()
+	opts := ArchiveOptions{Dir: t.TempDir(), MaxTotalBytes: 1}
+	a, err := NewArchive(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	at := time.Unix(1, 0).UTC()
+	if err := a.Write(archivePacket(at, "oversized")); err != nil {
+		t.Fatal(err)
+	}
+	if a.rotation != 1 {
+		t.Fatalf("opened %d segments for one record", a.rotation)
+	}
+	got, err := a.HistoricalReader().Range(at, at)
+	if err != nil || len(got) != 1 || got[0].Summary != "oversized" {
+		t.Fatalf("read %v: %v", got, err)
+	}
+}
+
+// TestRotationDefaultRecovery verifies a failed boundary rotation neither acknowledges nor replays a record.
+func TestRotationDefaultRecovery(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	moved := filepath.Join(t.TempDir(), "unavailable")
+	at := time.Unix(1, 0).UTC()
+	first := archivePacket(at, "first")
+	data, err := encodeBinary(nil, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := ArchiveOptions{Dir: dir, Binary: true, MaxTotalBytes: int64(2*len(data) - 1), Session: NewArchiveSession()}
+	writer, err := NewArchive(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := writer.Write(first); err != nil {
+		t.Fatal(err)
+	}
+	rename := func(src, dst string) func() {
+		return func() {
+			if err := os.Rename(src, dst); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	scenario := chaos.Builder{Name: "directory unavailable before crossing record",
+		Faults: []chaos.Fault{{Inject: rename(dir, moved), Remediate: rename(moved, dir)}},
+		During: []func(*testing.T){func(t *testing.T) {
+			failed, err := writer.WriteBatch([]Packet{archivePacket(at, "fault")})
+			if failed != 1 || !errors.Is(err, os.ErrNotExist) || writer.Acknowledged() != 1 {
+				t.Fatalf("failed %d acknowledged %d: %v", failed, writer.Acknowledged(), err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			got, err := opts.Session.Reader(dir).Range(at, at)
+			if err != nil || len(got) != 1 || got[0].Summary != "first" {
+				t.Fatalf("original segment: %v %v", got, err)
+			}
+			if err := writer.Write(archivePacket(at, "final")); err != nil {
+				t.Fatal(err)
+			}
+			got, err = opts.Session.Reader(dir).Range(at, at)
+			if err != nil || len(got) != 1 || got[0].Summary != "final" || writer.Acknowledged() != 2 {
+				t.Fatalf("recovery: %v %v", got, err)
+			}
+		}}}
+	scenario.Build()(t)
+}

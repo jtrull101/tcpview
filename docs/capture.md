@@ -24,6 +24,8 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 | `-archive-dir PATH` | Select a directory, for example to isolate sessions with different retention needs |
 | `-archive-cap-gib 2` | Set a 2 GiB cap across archive segments in that directory |
 
+By default, a record that would take a segment past 32 MiB starts a new segment. A smaller directory cap also lowers this threshold. A record larger than the threshold stays intact in its own segment. Rotation can therefore change which older records expire together. On Linux, up to two removed segments totaling at most 64 MiB can still occupy disk space while closing.
+
 Metadata can still reveal addresses and ports. Explicit exports can include raw frames from memory. Concurrent writers skip open segments during eviction, so disk usage can temporarily exceed the cap.
 
 Press Left to rewind, Right to move forward and `L` to return to live traffic. Rewind covers interfaces visited in this run. While history loads, you can browse and filter a preview of frames in memory, including frames waiting for storage. Export stays disabled until the complete window loads successfully. Quit with `q` or Ctrl+C to drain buffered writes.

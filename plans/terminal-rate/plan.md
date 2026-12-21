@@ -1297,3 +1297,21 @@ The million-frame blocked-writer test failed at 123.73 ms p95. Ordered queue int
 | Large | 30,000,000 | 544,035 | 16.31 | 0.098 | 114.43 | 149.52 | 149 |
 
 The large queue reached 1,000,128 pending frames. All rejections were due to full slots. No failed writes or sampled libpcap drops were reported. HDD endurance remains incomplete.
+
+### Fit two default segments in the retirement budget
+
+- [x] Reproduce a second retirement waiting for the first because both default 32 MiB segments exceed the threshold by the last record.
+- [x] Split nonempty default segments before an encoded record crosses the threshold. Keep exact fits and oversized single records intact. Preserve explicit segment thresholds and both close limits.
+- [x] Check real JSONL and binary retirement, boundary cases, ordered readback, rotation failure and recovery, race, mutation, load and repository checks.
+
+At d72f03e a stalled first close blocked retirement of the second default segment. For a 4 KiB raw fixture the binary files were each 33,555,093 bytes and JSONL files were 33,557,376 bytes. The pair exceeded the 64 MiB limit by 1,322 and 5,888 bytes respectively. A smaller configured total also retained two records when the second crossed the clamped default by one byte. Default-sized rotation now considers the encoded length before appending. This changes eviction boundaries. Explicit limits still rotate after reaching the threshold. An oversized first record stays indivisible. The limits on outstanding closes and queue capacity are unchanged.
+
+Both retirement cases and race-enabled tests passed for exact fits, explicit limits, oversized records, active retention, session readback and losing and restoring the directory at rotation. All nine changed-code mutants died.
+
+| High-entropy workload | Queue drops before | Queue drops after | Acknowledged/s after | Worst terminal p95 after (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| History | 3,820 | 0 | 104,836 | 17.13 |
+| JSONL detail | 774,151 | 0 | 104,879 | 16.13 |
+| Binary detail | 88,650 | 0 | 104,874 | 16.24 |
+
+Each trial used six million 1 KiB UDP frames. The unchanged explicit 4 MiB history control also improved, so this comparison cannot isolate the effect of default rotation. A temporary comparison using the shared disk test with the default segment threshold and 1 GiB retention passed in binary at 104,824/s. JSONL lost 45,620 frames, missed one disk read and reached 236.98 ms first availability p95. The unmodified 30-million-frame shared HDD endurance target with explicit 4 MiB rotation lost 638,972 frames and missed 22 disk reads. Full endurance acceptance remains open.

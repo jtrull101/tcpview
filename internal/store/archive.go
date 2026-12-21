@@ -44,7 +44,7 @@ type ArchiveOptions struct {
 	Dir          string // directory archive files live in; created if missing
 
 	MaxFileAge    time.Duration // rotate once the current file is older than this; 0 => default
-	MaxFileBytes  int64         // rotate once the current file exceeds this size; 0 => default
+	MaxFileBytes  int64         // explicit rotation threshold; the default keeps complete records within 32 MiB when possible
 	MaxTotalBytes int64         // hard cap on combined size of all archive files; oldest deleted first; 0 => default
 }
 
@@ -103,6 +103,7 @@ type Archive struct {
 	closeEvicted   func(*os.File) error
 	mu             sync.Mutex
 	opts           ArchiveOptions
+	defaultSize    bool
 	filenameSuffix string
 	cur            *os.File
 	curPath        string
@@ -122,6 +123,7 @@ type Archive struct {
 // NewArchive prepares the archive directory and scans retained rotation numbers.
 // Segment creation is deferred until the first Write.
 func NewArchive(opts ArchiveOptions) (*Archive, error) {
+	defaultSize := opts.MaxFileBytes <= 0
 	opts = opts.withDefaults()
 	if opts.Dir == "" {
 		return nil, fmt.Errorf("store: archive directory required")
@@ -133,7 +135,7 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Archive{retired: newRetirement(), closeEvicted: (*os.File).Close, opts: opts, rotation: lastRotation(files)}
+	a := &Archive{defaultSize: defaultSize, retired: newRetirement(), closeEvicted: (*os.File).Close, opts: opts, rotation: lastRotation(files)}
 	a.filenameSuffix = opts.Session.suffix
 	if a.filenameSuffix == "" {
 		a.filenameSuffix = writerMarker + rand.Text()
@@ -204,6 +206,13 @@ func (a *Archive) appendLocked(p Packet) error {
 	data, err := a.encode(p)
 	if err != nil {
 		return fmt.Errorf("store: marshal archived packet: %w", err)
+	}
+	// Keep two default segments within the 64 MiB retirement budget. An
+	// indivisible oversized record still gets one segment of its own.
+	if a.defaultSize && a.curBytes != 0 && int64(len(data)) > a.opts.MaxFileBytes-a.curBytes {
+		if err := a.rotateLocked(p.Time); err != nil {
+			return err
+		}
 	}
 	n, err := a.curBuf.Write(data)
 	if err != nil {
