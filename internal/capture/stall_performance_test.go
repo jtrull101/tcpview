@@ -191,28 +191,32 @@ func TestStorageStallRecovery(t *testing.T) {
 	}
 }
 
-// TestStorageStallBurst holds a full batch while replaying the observed shared HDD overflow.
+// TestStorageStallBurst models full and partial batches blocked during shared HDD overflow.
 func TestStorageStallBurst(t *testing.T) {
 	t.Parallel()
 	const (
 		waiting     = 125_000
-		rejected    = 33_914
+		jsonDrops   = 33_914
+		binaryDrops = 75_567
+		binaryBatch = 38
 		frameBytes  = 1066
 		markerRange = 1 << 8
-		arrivals    = ArchiveBatchSize + waiting + rejected
 		lookback    = 75_000
 	)
 	for _, tc := range []struct {
-		name    string
-		profile QueueProfile
-		drops   int
+		name                   string
+		profile                QueueProfile
+		inFlight, burst, drops int
 	}{
-		{"buffered overflows", BufferedQueue, rejected},
-		{"large absorbs burst", LargeQueue, 0},
+		{"buffered overflows", BufferedQueue, ArchiveBatchSize, jsonDrops, jsonDrops},
+		{"buffered binary gap", BufferedQueue, binaryBatch, binaryDrops, binaryDrops},
+		{"large absorbs burst", LargeQueue, ArchiveBatchSize, jsonDrops, 0},
+		{"large absorbs binary burst", LargeQueue, binaryBatch, binaryDrops, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			written := 0
+			arrivals := tc.inFlight + waiting + tc.burst
 			accepted := arrivals - tc.drops
 			stamp := func(i int) time.Time { return time.Unix(0, int64(i)) }
 			frame := func(i int) store.Packet {
@@ -234,16 +238,16 @@ func TestStorageStallBurst(t *testing.T) {
 				}
 				return 0, nil
 			}, tc.profile)
-			for i := range ArchiveBatchSize + 1 {
+			for i := range tc.inFlight + 1 {
 				p.accept(frame(i))
 			}
-			batch := make([]store.Packet, ArchiveBatchSize)
+			batch := make([]store.Packet, tc.inFlight)
 			for i := range batch {
 				batch[i] = queuedFrame(t, p)
 			}
 			scenario := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
 				Inject: func() {
-					for i := ArchiveBatchSize + 1; i <= arrivals; i++ {
+					for i := tc.inFlight + 1; i <= arrivals; i++ {
 						p.accept(frame(i))
 					}
 				},
@@ -263,7 +267,12 @@ func TestStorageStallBurst(t *testing.T) {
 						t.Fatalf("burst accounting %+v", stats)
 					}
 					at := stamp(arrivals - lookback)
-					if rows := p.Preview(nil, at, at); len(rows) != 1 || !rows[0].Time.Equal(at) {
+					rows := p.Preview(nil, at, at)
+					if arrivals-lookback >= accepted {
+						if len(rows) != 0 || !p.gaps.Overlaps(at, at) {
+							t.Fatalf("missing gap at %v, preview returned %d rows", at, len(rows))
+						}
+					} else if len(rows) != 1 || !rows[0].Time.Equal(at) {
 						t.Fatalf("preview at %v returned %d rows", at, len(rows))
 					}
 				}},
@@ -272,7 +281,7 @@ func TestStorageStallBurst(t *testing.T) {
 					if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != uint64(tc.drops) || p.pendingBytes != 0 || written != accepted+1 {
 						t.Fatalf("drained %+v written %d", stats, written)
 					}
-					for _, i := range []int{accepted - 1, ArchiveBatchSize + waiting, arrivals - 1, arrivals} {
+					for _, i := range []int{accepted - 1, tc.inFlight + waiting, arrivals - 1, arrivals} {
 						at := stamp(i)
 						if p.gaps.Overlaps(at, at) != (i >= accepted && i < arrivals) {
 							t.Fatalf("incorrect loss boundary at %d", i)
