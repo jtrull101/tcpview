@@ -1527,7 +1527,7 @@ All rejections in the first trial were queue-full events. No write failures or s
 ### Attribute queue-full events on the production queue at 12c031b
 
 - [x] Trace each rejection against the innermost active writer operation on /dev/sda4. Vary only the competing block size across traced runs.
-- [ ] Reproduce the measured flush and rotation delays in a controlled queue recovery test. Keep the original shared workload as a separate gate.
+- [x] Reproduce the measured flush and rotation delays in a controlled queue recovery test. Keep the original shared workload as a separate gate.
 
 Temporary Go overlays timed writer phases and sampled an atomic phase identifier on each full-queue rejection. Nested elapsed times overlap. The workload used 30 million loopback frames, 4 MiB binary segments, 128 MiB retention, the default queue and 400 competing write-and-sync requests. The first row is the standard workload. Other rows are additional stress experiments.
 
@@ -1539,3 +1539,7 @@ Temporary Go overlays timed writer phases and sampled an atomic phase identifier
 | 96 | 50,113 | 714.61 | 99,777 | 62,134 | 2.50 | 17.13 |
 
 The first three passed all disk reads and sync checks. The last run failed. At the five-minute deadline the competing file measured 30.1875 of 37.5 GiB requested. File length does not prove sync completion. The archive acknowledged 29,937,866 frames. Rejections coincided with batch flush (50,894), rotation including its own flush (9,869), unlink (1,327) and remaining retention work (44). The longest rotation took 569.16 ms and the longest unlink phase took 496.54 ms. No run waited for a background close slot. These timings measure elapsed time including scheduling. They do not establish the cause of earlier untraced losses or justify increasing the close limits.
+
+At 3019acd the new recovery scenarios held a single in-flight frame and injected the whole-frame arrivals for each measured duration at 105,000/s. The durations are modeled independently without wall-clock sleeps. This isolates backlog capacity from filesystem timing. The 397,095 µs flush admitted all 41,694 arrivals on the default queue. The 714,607 µs flush, 569,160 µs rotation and 496,538 µs unlink produced 25,033, 9,761 and 2,136 queue rejections respectively. The buffered profile admitted every arrival in those three cases.
+
+All seven scenarios checked live preview, ordered recovery, the loss boundary, acknowledgments and the first recovered record reopened from a real binary archive. The race-enabled target and five additional recovery repetitions passed. Omitting queue-full gap recording in a temporary overlay failed all three lossy cases. Gremlins selected no production mutants for this test-only change. Performance lint and make check passed at 96.9% aggregate coverage. Sustained HDD loss under contention remains unresolved.

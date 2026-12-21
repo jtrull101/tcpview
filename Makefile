@@ -232,7 +232,7 @@ performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary ca
 
 .PHONY: performance-stall
 performance-stall: ## Verify single and clustered archive stalls at the offered rate without wall-clock delays
-	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'
+	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStall(Budget|Recovery)$$'
 
 .PHONY: performance-detail
 performance-detail: ## Measure live packet inspection and return to the table in a private Linux network namespace
