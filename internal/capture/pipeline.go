@@ -53,6 +53,7 @@ type Pipeline struct {
 	pending      []*store.Packet
 	pendingBytes int
 	payloadLimit int
+	batches      uint64 // Completed writes, including failures, under mu.
 	commit       sync.Mutex
 	reclaim      sync.Mutex // Protects slot reuse without spanning disk I/O.
 }
@@ -202,6 +203,7 @@ func (p *Pipeline) persist(batch []store.Packet) {
 		p.pending[p.head], p.pending[tail] = p.pending[tail], p.pending[p.head]
 		p.head = (p.head + 1) % len(p.pending)
 	}
+	p.batches++
 	p.progress.Pending -= len(batch)
 	p.scanPrefix = max(0, p.scanPrefix-len(batch))
 	if err != nil {
@@ -240,11 +242,8 @@ var ErrArchiveGap = errors.New("archive loss in rewind window")
 
 // Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.
 func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]store.Packet, error) {
-	p.commit.Lock()
-	tail := p.BufferedWindow(from, to)
+	read, tail := p.windowSnapshot(reader, from, to)
 	incomplete := p.gaps.Overlaps(from, to)
-	read := reader.Snapshot()
-	p.commit.Unlock()
 	archived, err := read(from, to)
 	if incomplete && err == nil {
 		err = ErrArchiveGap
@@ -253,6 +252,38 @@ func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]st
 		return tail, err
 	}
 	return append(archived, tail...), err
+}
+
+// windowSnapshot uses the serialized boundary whenever an independent disk view is unsafe.
+func (p *Pipeline) windowSnapshot(reader *store.ArchiveReader, from, to time.Time) (func(time.Time, time.Time) ([]store.Packet, error), []store.Packet) {
+	if !p.commit.TryLock() {
+		if read, tail := p.independentWindow(reader, from, to); read != nil {
+			return read, tail
+		}
+		p.commit.Lock()
+	}
+	defer p.commit.Unlock()
+	tail := p.BufferedWindow(from, to)
+	return reader.Snapshot(), tail
+}
+
+// independentWindow keeps disk I/O outside the preview locks. The pending queue
+// still covers any in-flight write if no batch completed during the directory scan.
+func (p *Pipeline) independentWindow(reader *store.ArchiveReader, from, to time.Time) (func(time.Time, time.Time) ([]store.Packet, error), []store.Packet) {
+	p.mu.Lock()
+	before := p.batches
+	p.mu.Unlock()
+	read := reader.IndexedSnapshot()
+	if read == nil {
+		return nil, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	start, end := p.pendingBounds(from, to)
+	if before != p.batches || start != end {
+		return nil, nil
+	}
+	return read, p.ring.Range(from, to)
 }
 
 // BufferedWindow copies queued and live frames in the inclusive range without

@@ -1402,3 +1402,21 @@ All three failed the live rewind budget. Default binary missed the competing syn
 - [x] Address duplicate viewport rendering on line moves and verify row boundaries, selection and the unchanged navigation budget under race and coverage.
 
 The first full coverage run saw 134.89 ms p95 in TestRewindRefreshLoad and 10.34 seconds in TestCommittedRetention/JSONL. Under isolated profiling, navigation p95 was 9.82–9.88 ms and JSONL retention took 2.81 seconds in the last trial. The navigation profile showed duplicate viewport rendering in MoveDown and formatSnapshot. Line moves now prepare the next neighborhood before the table updates. Other navigation still renders from the final cursor. The focused coverage run measured 6.21 ms p95. Both direction and selection tests passed. All eleven changed-code mutants died. The full make check passed at 96.9% aggregate coverage with unchanged concurrency and deadlines. The initial JSONL timing miss remains unexplained.
+
+### Rewind outside a blocked batch
+
+- [x] Reproduce stalled access to committed rows during an unrelated pending write.
+- [x] Allow session snapshots with complete identity and byte coverage to proceed when pending times cannot overlap. Preserve full commit synchronization on overlap, disorder or uncertain coverage.
+- [ ] Check real files, stalled writes, ties, loss reporting, partial generations, race, shared disk load, mutation and repository checks.
+
+At 0ce62e2 an unrelated request for an older committed row timed out in both formats during an injected write stall. Window now tries the normal commit lock first. If busy it checks session file identity and group coverage without holding capture or preview locks. The independent path checks a completed-batch counter across the scan and rejects pending timestamp overlap or uncertain order before copying live frames. Otherwise it waits for the original serialized snapshot. The rate, loss, sync and history gates are unchanged.
+
+| Shared HDD trial | Acknowledged/s | Drops | Missed reads | First rewind p95 (ms) | Complete p95 (ms) | Worst terminal p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6M default JSONL | 104,079 | 32,125 | 0/158 | 119.70 | 119.70 | 15.87 |
+| 6M default binary | 103,467 | 0 | 0/158 | 172.16 | 172.16 | 16.08 |
+| 30M binary, 4 MiB rotation | 103,440 | 439,569 | 22/798 | 20.64 | 26.20 | 16.11 |
+
+The endurance run identified eleven live windows with archive loss. Its passing latency sample does not establish repeatability. Both default trials missed the live rewind budget. Full load coverage remains incomplete.
+
+Five race-enabled repetitions verified stalled reads, gap signaling, ties, unordered queues and recovery. Session replacement and partial-file fallback tests passed. All 11 selected mutants were killed. Linux make check passed at 96.9% aggregate coverage.

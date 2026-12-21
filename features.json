@@ -446,6 +446,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run TestIndependentWindow",
       "go test -race ./internal/store -run TestRotatedHistory",
       "go test -race ./internal/ui -run TestSnapshotLine",
       "go test -race ./internal/store -run TestWriterRetention",

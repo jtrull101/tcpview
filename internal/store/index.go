@@ -175,3 +175,24 @@ func (idx *sessionIndex) seedHistory(entry *historicalFile) {
 		entry.groups.Store(&groups)
 	}
 }
+
+// IndexedSnapshot returns nil when a concurrent writer may have exposed incomplete records.
+// Only session readers can prove file ownership and exact byte coverage without a writer lock.
+func (r *ArchiveReader) IndexedSnapshot() func(time.Time, time.Time) ([]Packet, error) {
+	if r.session.index == nil {
+		return nil
+	}
+	files, err := r.listCommitted()
+	if err != nil || r.session.index.snapshot(files) != nil {
+		return nil
+	}
+	for _, f := range files {
+		if len(f.groups) == 0 {
+			return nil
+		}
+	}
+	orderRotations(files)
+	return func(from, to time.Time) ([]Packet, error) {
+		return r.readWindow(files, from, to)
+	}
+}
