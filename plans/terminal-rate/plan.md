@@ -1420,3 +1420,22 @@ At 0ce62e2 an unrelated request for an older committed row timed out in both for
 The endurance run identified eleven live windows with archive loss. Its passing latency sample does not establish repeatability. Both default trials missed the live rewind budget. Full load coverage remains incomplete.
 
 Five race-enabled repetitions verified stalled reads, gap signaling, ties, unordered queues and recovery. Session replacement and partial-file fallback tests passed. All 11 selected mutants were killed. Linux make check passed at 96.9% aggregate coverage.
+
+### Preserve the visible index during buffered writes
+
+- [x] Reproduce a blocked flush invalidating fully written record groups and preserve their exact boundary for the active batch.
+- [ ] Verify a partial write cannot use the saved index. Check both formats, group boundaries, stalled writes, recovery, concurrent capture, load, mutation and make check.
+
+At e9a3dde a temporary Go overlay timed live history snapshots, commit waits and decoding. Of 158 queries across two six-million-frame trials, 20 took at least 100 ms in Window. Eleven JSONL and seven binary queries waited at least 100 ms for the commit lock after the index and visible length differed. This trace included zero-length files as well as pending appends.
+
+The blocked-flush test failed for both formats with 1, 256 and 257 visible records. A batch now saves the current owner, immutable group prefix and a copy of the final group. A snapshot can use that boundary only for the same file and exact byte count. The batch drops the saved boundary on exit. Five race-enabled repetitions verified both formats, incomplete trailing records, recovery, deferred snapshots and rejection after truncation. All five selected mutations died.
+
+| Shared HDD workload | Acknowledged/s | Queue drops | Missed reads | First and complete rewind p95 (ms) | Worst terminal p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 6M default JSONL | 99,249 | 124,483 | 7/158 | 77.62 | 16.30 |
+| 6M default binary | 100,061 | 6,360 | 0/158 | 101.26 | 16.08 |
+| 30M binary, 4 MiB rotation | 104,205 | 218,125 | 8/798 | 21.33 | 15.98 |
+
+All three trials failed lossless acceptance. Default binary also exceeded the rewind limit. The endurance run reported five live query errors and zero kernel and device drops at the final sample. The shared drive's competing load varies, so these samples cannot isolate a throughput effect.
+
+Linux make check passed at 96.9% aggregate coverage. Shared-disk load coverage remains incomplete.

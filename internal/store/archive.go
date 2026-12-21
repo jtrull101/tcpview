@@ -161,6 +161,10 @@ func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 	if err := a.retired.report(); err != nil {
 		return uint64(len(packets)), err
 	}
+	if idx := a.opts.Session.index; idx != nil {
+		idx.beginBatch(a.curPath)
+		defer idx.endBatch()
+	}
 	var failed uint64
 	var last error
 	for _, p := range packets {

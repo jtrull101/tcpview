@@ -19,12 +19,20 @@ type recordGroup struct {
 	count       int
 }
 
+// batchBoundary shares immutable full groups and copies the mutable last group.
+type batchBoundary struct {
+	owner  os.FileInfo
+	prefix []recordGroup
+	last   recordGroup
+}
+
 // sessionIndex is shared by a session's writer and readers, never persisted alongside captures.
 type sessionIndex struct {
-	mu      sync.Mutex
-	files   map[string][]recordGroup
-	owners  map[string]os.FileInfo
-	rotated bool
+	mu       sync.Mutex
+	files    map[string][]recordGroup
+	owners   map[string]os.FileInfo
+	rotated  bool
+	boundary batchBoundary
 }
 
 // bind records the writer handle identity before the first indexed append.
@@ -109,6 +117,24 @@ func (idx *sessionIndex) prune(files []archiveFileInfo) {
 	idx.rotated = false
 }
 
+// beginBatch preserves the last visible record while buffered appends advance the live index.
+func (idx *sessionIndex) beginBatch(path string) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	groups := idx.files[path]
+	if len(groups) != 0 {
+		last := len(groups) - 1
+		idx.boundary = batchBoundary{owner: idx.owners[path], prefix: groups[:last], last: groups[last]}
+	}
+}
+
+// endBatch prevents later truncation from matching an obsolete flush boundary.
+func (idx *sessionIndex) endBatch() {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	idx.boundary = batchBoundary{}
+}
+
 // snapshot freezes record boundaries for deferred reads without altering the writer's index.
 func (idx *sessionIndex) snapshot(files []archiveFileInfo) error {
 	idx.mu.Lock()
@@ -122,6 +148,8 @@ func (idx *sessionIndex) snapshot(files []archiveFileInfo) error {
 		groups := idx.files[f.path]
 		if len(groups) != 0 && groups[len(groups)-1].end == f.size {
 			files[i].groups = slices.Clone(groups)
+		} else if saved := idx.boundary; saved.last.end == f.size && os.SameFile(saved.owner, f.info) {
+			files[i].groups = append(slices.Clone(saved.prefix), saved.last)
 		}
 	}
 	return nil
