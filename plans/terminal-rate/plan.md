@@ -1439,3 +1439,20 @@ The blocked-flush test failed for both formats with 1, 256 and 257 visible recor
 All three trials failed lossless acceptance. Default binary also exceeded the rewind limit. The endurance run reported five live query errors and zero kernel and device drops at the final sample. The shared drive's competing load varies, so these samples cannot isolate a throughput effect.
 
 Linux make check passed at 96.9% aggregate coverage. Shared-disk load coverage remains incomplete.
+
+### Measure queue pressure beyond the production limit at 6643579
+
+- [x] Measure the duration and peak of excursions above 50,128 pending frames under HDD contention and identify misses before disk commit.
+- [x] Compare 125,000 waiting slots with a 128 MiB payload limit to the existing large test profile. Keep the production profile unchanged.
+- [ ] Pass immediate disk reads, lossless capture and UI gates together across both default formats and frequent rotation.
+
+Temporary Go overlays logged intervals from crossing 50,128 pending frames to the first batch returning to or below that mark. A second timer counted time at or above 74,000 pending frames within those intervals. The latter threshold estimates the 75,000-frame disk history lookback less the 1,000 live frames. It does not account for producer scheduling. Times below are elapsed seconds. Both 30-million-frame trials kept 4 MiB binary rotation, 128 MiB retention, 400 competing syncs and all acceptance checks.
+
+| Waiting slots / payload cap | Peak frames | Peak payload bytes | Excursions | Total above 50,128 | Longest | At least 74,000 | Acknowledged/s | First rewind p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000,000 / 1 GiB | 91,152 | 97,168,032 | 30 | 5.405 | 1.055 | 1.160 | 104,906 | 3.26 |
+| 125,000 / 128 MiB | 110,208 | 117,481,728 | 60 | 7.431 | 1.601 | 1.549 | 104,978 | 6.05 |
+
+Neither trial dropped a frame. Each failed six of 798 disk reads. Both passes missed exactly the three samples served from live previews. In the first trial those were queries 145, 195 and 344. In the second they were 117, 265 and 266. The final acknowledgment count matched the full input in order. After the second read of query 265 the writer had acknowledged 19,844,415 frames and the zero-based target sequence was 19,875,000. Additional buffering protected the live capture in these trials but could not guarantee a disk commit within the lookback.
+
+A temporary Makefile copy selected the same 125,000-slot profile for the two default-retention trials. JSONL passed at 104,735 acknowledgments/s with 7.39 ms rewind p95 and 15.80 ms worst terminal p95. Binary passed at 100,798 acknowledgments/s with 10.36 ms rewind p95 and 15.88 ms worst terminal p95. Both acknowledged all six million frames. Peak pending counts of 2,017 and 26,511 respectively stayed below the production limits. These trials do not establish any benefit from the larger queue. No production buffer or acceptance changes.
