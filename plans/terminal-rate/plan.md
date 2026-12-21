@@ -1480,3 +1480,25 @@ Final switch implementation on the rotational workspace HDD, in execution order.
 | 50,000 | Binary 6M | 104,888 | 3,723 | 2.49 | 16.10 |
 
 None needed the extra queue capacity. The differing pressure in the earlier trial rules out attributing these passes to the queue change. The production settings still need repeatable verification under prolonged stalls.
+
+### Compare read-only PCAP and PCAPNG at three million frames
+
+- [x] Use the same 1 KiB TCP frames, packet count, actions, exact UI positions, p95 threshold and trial count for both formats.
+- [x] Compare file digests across indexing, browsing and close. Check for unexpected sibling files. Verify race, executable terminal, load and repository gates.
+
+At 8602246 the Linux race suite and compiled PTY browser passed with PCAP and both byte orders of PCAPNG. The extended performance target ran each three-million-frame format in its own process and verified full-file SHA-256 equality and unchanged directory entries after close. Each action took 20 samples through View. Initial indexing, digest checks and terminal transport are outside these timings.
+
+| Format | Filter all p95 (ms) | Filter none | Clear | Seek ten seconds |
+| --- | ---: | ---: | ---: | ---: |
+| PCAPNG | 42.20 | 42.45 | 13.48 | 18.04 |
+| Nanosecond PCAP | 45.56 | 38.00 | 6.05 | 16.89 |
+
+The production queue repeated all three shared HDD trials on /dev/sda4. All 42 million frames were acknowledged, all 1,114 history reads passed, and the sync and latency gates passed. Across the two consecutive passing production sets that gives 84 million frames and 2,228 reads. The highest observed queue occupancy in the second set was 10,441 during endurance. Neither passing set reproduces earlier intervals beyond 50,128 pending frames.
+
+| Workload | Acknowledged/s | Peak pending | Rewind p95 (ms) | Worst terminal p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| JSONL 6M | 104,781 | 3,432 | 7.40 | 15.97 |
+| Binary 6M | 104,836 | 4,460 | 2.43 | 16.00 |
+| Binary 30M | 104,975 | 10,441 | 2.07 | 16.85 |
+
+A temporary test overlay overwrote five bytes after close and created an extra sibling in each private fixture directory. Both format tests rejected both faults. The strict documentation build passed. Linux make check passed at 96.9% aggregate coverage. The combined branch mutation audit is recorded in the quality audit plan.

@@ -109,7 +109,7 @@ For mixed directories, compare the [Linux listing strategy](adr/0002-linux-archi
 
 ## Offline response
 
-Run `make performance-offline` with at least 4 GiB of free temporary storage and several GiB of available memory. It indexes a PCAPNG file containing 30 seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. Each action has 20 samples and must stay below 100 ms at p95. The test applies a filter matching all records, applies one matching none, clears the filter and seeks forward ten seconds. Timing covers the key event through model rendering. Initial indexing and terminal output are outside this measurement.
+Run `make performance-offline` with at least 4 GiB of free temporary storage and several GiB of available memory. It indexes PCAPNG and classic PCAP in separate processes. Each file contains 30 seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. The test compares SHA-256 digests before indexing and after close and checks that no extra files remain in the capture directory. Each action has 20 samples and must stay below 100 ms at p95. The test applies a filter matching all records, applies one matching none, clears the filter and seeks forward ten seconds. Timing covers the key event through model rendering. Initial indexing and terminal output are outside this measurement.
 
 ## Isolate a failure
 

@@ -348,8 +348,10 @@ docs-serve: ## Preview the locked user guide on localhost
 	uv run --isolated --locked mkdocs serve --strict
 
 .PHONY: performance-offline
-performance-offline: ## Measure filtering and seeking three million indexed PCAPNG frames through View
-	go test -count=1 -tags=performance -v ./internal/ui -run '^TestOfflineResponse$$'
+performance-offline: ## Measure filtering and seeking three million indexed frames per capture format through View
+	@result=0; for trial in OfflineResponse ClassicOfflineResponse; do \
+		go test -count=1 -tags=performance -v ./internal/ui -run "^Test$${trial}$$" || result=1; \
+	done; exit $$result
 
 .PHONY: benchmark-ring
 benchmark-ring: ## Measure live rewind allocations for empty, narrow and full windows

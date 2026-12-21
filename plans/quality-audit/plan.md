@@ -17,3 +17,7 @@ Integration uses the actual strict documentation build. Positive and negative ch
 - Against origin/main at cc189b0, make mutation killed 372 of 372 selected mutants with 349 skipped by the tool. No survivors, timeouts, errors or uncovered mutants.
 - At 0a56051, make performance-history handled one million 1 KiB UDP payloads at 102,423 frames/s including shutdown. Across 47 transitions per view, p95 was 16.51 ms for help and 16.12 ms for live, rounded up. No reported drops, failed writes or pending frames.
 - Windows amd64 CLI and macOS arm64 store tests cross-compiled. Native runs remain unverified.
+
+## Combined audit at 8602246
+
+With the offline benchmark extensions in the working tree, make mutation against freshly fetched origin/main at cc189b0 killed 720 of 720 selected mutants in 17 minutes 40 seconds. The tool skipped 322. No selected mutant survived, lacked coverage, timed out or errored. Performance-tagged test logic requires separate fault injection.
