@@ -1660,3 +1660,15 @@ At f0e458f the common JSONL encoder now appends the existing fields to writer-ow
 The 1 KiB encoder benchmark moved from 1,720 to 866 ns/record. A temporary 1,066-byte case with local timestamps, Packet.String summaries and link metadata measured medians of 3,225 and 1,874 ns/record across three trials each while the host was also scanning the repository. Both paths measured zero steady-state allocations. Archive size and queue limits are unchanged.
 
 The production shared default soak failed JSONL with 473,781 drops, 12 missed disk reads, 98,400 acknowledgments/s and a missed competing sync deadline. JSONL rewind p95 was 6.69 ms and terminal p95 peaked at 15.87 ms. Binary passed all 30 million frames at 101,126/s, 2.79 ms rewind and 15.99 ms terminal p95. Faster isolated encoding does not establish reliable HDD capture.
+
+### Compare logical archive traffic with shared drive writes
+
+At 45be386 temporary overlays counted bytes accepted by the segment buffer and sampled /proc/self/io and /sys/block/sda/stat from offer to terminal shutdown. Each trial offered 30 million loopback frames on /dev/sda4 with production queue and retention settings. Each competing writer finished 400 synced 16 MiB writes. Logical demand below uses 100,000 frames/s plus 6.25 GiB spread over 300 seconds (22.37 decimal MB/s). Device numbers include unrelated workloads. Process canceled write accounting includes pages discarded before writeback. It is neither packet loss nor proof of durability.
+
+| Trial | Archive bytes/frame | Combined logical MB/s | Device write MB/s | Process canceled GB | Drops | Failed disk reads / 798 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 1,724.78 | 194.85 | 97.73 | 38.76 | 64,575 | 4 |
+| Binary | 1,226.78 | 145.05 | 76.11 | 25.01 | 2,121 | 0 |
+| Experimental derived summary | 1,144.89 | 136.86 | 76.05 | 22.89 | 129,797 | 6 |
+
+The private third trial replaced a nonempty nonmetadata summary only when it equaled Packet.String. A temporary flag reconstructed it after decode. The race-enabled binary suite and exact round trips for generated, empty and custom summaries in three time zones passed. The prototype saved 6.68% of binary bytes. Its longest competing sync took 3.53 seconds compared with 2.60 seconds for ordinary binary. Contention varied, so the losses cannot be compared as a controlled speedup. All three trials failed. Keep the existing wire format and avoid making stored summaries depend on a particular renderer. Logical rates describe what the application submits. Neither these device measurements nor archive acknowledgments establish a sustainable physical write ceiling.
