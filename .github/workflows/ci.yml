@@ -199,19 +199,7 @@ jobs:
         with:
           go-version: "1.27.5"
 
-      - name: Build static libpcap
+      - name: Build and test with static libpcap
         run: |
           sudo apt-get update && sudo apt-get install -y flex bison
-          .github/libpcap/build.sh "$RUNNER_TEMP/libpcap"
-
-      - name: Build and check linkage
-        env:
-          CGO_ENABLED: "1"
-        run: |
-          export CGO_CFLAGS="-I$RUNNER_TEMP/libpcap/include" CGO_LDFLAGS="-L$RUNNER_TEMP/libpcap/lib"
-          go build -o tcpview .
-          ldd tcpview
-          if ldd tcpview | grep -q libpcap; then
-            echo "tcpview still links libpcap dynamically"; exit 1
-          fi
-          go test ./...
+          make test-static

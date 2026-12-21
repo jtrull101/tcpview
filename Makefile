@@ -331,7 +331,7 @@ test-offline: ## Verify offline navigation, filtering and rendering under the ra
 .PHONY: test-offline-terminal
 test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
 	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }
-	go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$'
+	go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$' $(offline_args)
 
 .PHONY: test-summary
 test-summary: ## Verify headless reports including native executable exit codes
@@ -362,3 +362,15 @@ performance-offline: ## Measure filtering and seeking three million indexed fram
 .PHONY: benchmark-ring
 benchmark-ring: ## Measure live rewind allocations for empty, narrow and full windows
 	go test -count=1 ./internal/store -run '^$$' -bench '^BenchmarkRingRange$$' -benchmem
+
+.PHONY: test-static
+test-static: ## Build with pinned static libpcap and verify Linux linkage and offline browsing
+	@test "$$(go env GOOS)" = linux || { echo "test-static requires Linux" >&2; exit 1; }
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	.github/libpcap/build.sh "$$work/libpcap"; \
+	export CGO_ENABLED=1 CGO_CFLAGS="-I$$work/libpcap/include" CGO_LDFLAGS="-L$$work/libpcap/lib"; \
+	$(MAKE) build BINARY="$$work/tcpview"; \
+	links=$$(ldd "$$work/tcpview"); printf '%s\n' "$$links"; \
+	case "$$links" in *libpcap*) echo "tcpview still links libpcap dynamically" >&2; exit 1;; esac; \
+	go test ./...; \
+	$(MAKE) test-offline-terminal offline_args="-args -offline-executable=$$work/tcpview"

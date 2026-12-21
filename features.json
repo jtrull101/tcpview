@@ -345,6 +345,7 @@
     "plan": "plans/release-provenance/plan.md",
     "tests": [
       "release_test.go",
+      "make test-static",
       "make check",
       "actionlint .github/workflows/release.yml"
     ],

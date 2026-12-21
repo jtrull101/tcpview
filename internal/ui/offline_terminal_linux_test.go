@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,12 +18,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var offlineExecutable = flag.String("offline-executable", "", "test a prebuilt tcpview executable instead of building one")
+
 // TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
 func TestOfflineTerminal(t *testing.T) {
 	t.Parallel()
-	binary := filepath.Join(t.TempDir(), "tcpview")
-	if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../..").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, output)
+	binary := *offlineExecutable
+	if binary == "" {
+		binary = filepath.Join(t.TempDir(), "tcpview")
+		if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../..").CombinedOutput(); err != nil {
+			t.Fatalf("build: %v\n%s", err, output)
+		}
 	}
 	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
 	if err != nil {
