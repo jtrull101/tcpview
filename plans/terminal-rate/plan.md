@@ -1818,3 +1818,12 @@ At 7e3b434 a canceled worker still issued and credited all 400 queued writes. Th
 Five race runs covered idle cancellation, full backlog, cancellation during write and sync, and recovery. Four source mutations caught omitted cancellation, missing idle wakeup, a late sync and late credit. Gremlins selected no production mutations for this test-only diff. Tagged lint, strict docs and make check passed at 97.2% aggregate.
 
 Both runs of make performance-soak-defaults-buffered completed all 400 syncs per format. The first pair passed with zero drops, all 1,596 reads, JSONL at 102,486/s and binary at 103,748/s. The repeat binary passed at 104,960/s. JSONL acknowledged 104,745/s but rejected 33,914 consecutive evictions at the slot limit, missed 11 disk reads and lost a live rewind target. Peak pending reached 125,128 frames and 133,386,448 payload bytes. All keyboard p95 values were below 17.12 ms. Repeatability remains open.
+
+### Replay the full buffered HDD burst
+
+- [x] Hold a complete 128-record batch while the observed 125,000 waiting slots and 33,914 further evictions arrive. Verify loss boundaries, ordered recovery, payload accounting and live preview with 1,066-byte buffers.
+- [x] Compare the existing queue with a temporary 170,000-slot and 192 MiB test profile under identical synthetic and shared HDD checks. Preserve all production limits.
+
+At be2ff3c the new replay reproduced exactly 33,914 consecutive rejections with 125,128 accepted packets and 133,386,448 bytes pending. A temporary overlay changed only the million-slot test profile to 170,000 slots and 192 MiB. It absorbed all 159,042 evictions across three race runs and preserved preview, drain order and the next recovered frame. The permanent test covers the existing buffered and large profiles. Losing one slot, lowering the byte ceiling and shifting gap times by one nanosecond each failed a targeted overlay test. Gremlins selected no production mutations. Tagged lint and make check passed at 97.2% aggregate.
+
+On the shared HDD, both temporary candidate trials acknowledged 30 million frames with no drops and 400 completed syncs. JSONL reached 100,468/s, 17.10 ms keyboard and 7.07 ms rewind p95 but missed nine disk reads across five queries. Binary passed at 103,514/s, 17.29 ms keyboard and 2.63 ms rewind p95. Peaks were 121,561 and 55,095 pending frames respectively. Peak child RSS was 403,116 KiB. Neither trial exceeded current buffered capacity. Keep the existing production limits. Additional buffering alone cannot resolve late disk snapshots.

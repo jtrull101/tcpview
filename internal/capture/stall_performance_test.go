@@ -190,3 +190,97 @@ func TestStorageStallRecovery(t *testing.T) {
 		})
 	}
 }
+
+// TestStorageStallBurst holds a full batch while replaying the observed shared HDD overflow.
+func TestStorageStallBurst(t *testing.T) {
+	t.Parallel()
+	const (
+		waiting     = 125_000
+		rejected    = 33_914
+		frameBytes  = 1066
+		markerRange = 1 << 8
+		arrivals    = ArchiveBatchSize + waiting + rejected
+		lookback    = 75_000
+	)
+	for _, tc := range []struct {
+		name    string
+		profile QueueProfile
+		drops   int
+	}{
+		{"buffered overflows", BufferedQueue, rejected},
+		{"large absorbs burst", LargeQueue, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			written := 0
+			accepted := arrivals - tc.drops
+			stamp := func(i int) time.Time { return time.Unix(0, int64(i)) }
+			frame := func(i int) store.Packet {
+				raw := make([]byte, frameBytes)
+				raw[0] = byte(i % markerRange)
+				return store.Packet{Time: stamp(i), Raw: raw, Length: frameBytes}
+			}
+			p := new(ArchiveGaps).Pipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) {
+				for _, pkt := range batch {
+					want := written
+					if written == accepted {
+						want = arrivals
+					}
+					if !pkt.Time.Equal(stamp(want)) || len(pkt.Raw) != frameBytes || pkt.Raw[0] != byte(want%markerRange) {
+						t.Errorf("record %d out of order at %v", want, pkt.Time)
+						break
+					}
+					written++
+				}
+				return 0, nil
+			}, tc.profile)
+			for i := range ArchiveBatchSize + 1 {
+				p.accept(frame(i))
+			}
+			batch := make([]store.Packet, ArchiveBatchSize)
+			for i := range batch {
+				batch[i] = queuedFrame(t, p)
+			}
+			scenario := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject: func() {
+					for i := ArchiveBatchSize + 1; i <= arrivals; i++ {
+						p.accept(frame(i))
+					}
+				},
+				Remediate: func() {
+					p.persist(batch)
+					// Drain before admitting the first recovered eviction.
+					p.persist([]store.Packet{queuedFrame(t, p)})
+					p.accept(frame(arrivals + 1))
+					input := make(chan store.Packet)
+					close(input)
+					p.Run(input)
+				},
+			}},
+				During: []func(*testing.T){func(t *testing.T) {
+					stats := p.Progress()
+					if stats.Pending != accepted || stats.PeakPayloadBytes != accepted*frameBytes || stats.Dropped != uint64(tc.drops) || stats.longestDropRun != uint64(tc.drops) || stats.payloadDrops != 0 {
+						t.Fatalf("burst accounting %+v", stats)
+					}
+					at := stamp(arrivals - lookback)
+					if rows := p.Preview(nil, at, at); len(rows) != 1 || !rows[0].Time.Equal(at) {
+						t.Fatalf("preview at %v returned %d rows", at, len(rows))
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					stats := p.Progress()
+					if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != uint64(tc.drops) || p.pendingBytes != 0 || written != accepted+1 {
+						t.Fatalf("drained %+v written %d", stats, written)
+					}
+					for _, i := range []int{accepted - 1, ArchiveBatchSize + waiting, arrivals - 1, arrivals} {
+						at := stamp(i)
+						if p.gaps.Overlaps(at, at) != (i >= accepted && i < arrivals) {
+							t.Fatalf("incorrect loss boundary at %d", i)
+						}
+					}
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}

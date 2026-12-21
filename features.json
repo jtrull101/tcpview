@@ -451,6 +451,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race -tags=performance ./internal/capture -run TestStorageStallBurst",
       "go test -race ./internal/ui -run TestSyncDeadline",
       "make benchmark-index-append",
       "go test -race . -run TestArchiveBuffered",
