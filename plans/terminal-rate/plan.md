@@ -1867,3 +1867,22 @@ Temporary overlays at b62cfba sampled /sys/block/sda/stat before and after the c
 Device MB uses the change in sectors written times 512, including unrelated traffic. Longer intervals also allow more writes. Overlap measures time inside rotation and cannot exclude later writeback effects. The ordering between formats reversed from the preceding trials.
 
 The repeat timed waits for a close slot inside eviction. Of 9.492 seconds in 85 retention calls taking at least 10 ms, 9.395 seconds overlapped those waits and 0.073 seconds overlapped slow unlinks. No directory scan took 10 ms. The longest wait was 344 ms. Slow batches spent 26.790 seconds overall, so optimizing close waits alone leaves substantial delays. Keep both close limits. Measure buffer flushes separately from encoding and index work before changing the writer.
+
+## Separate writer costs during backlog recovery
+
+- [x] Measure encoding, index insertion, underlying file writes and retention in the same stalled batches.
+- [x] Check the acknowledgment boundary of missed snapshots against the corresponding live preview.
+- [x] Compare bulk copying and character lookup for JSONL summaries before changing the encoder.
+
+At 2fe5fa3 a temporary overlay timed encoding and index insertion per packet, wrapped the file underneath the buffered writer and timed retention. The timer overhead is included. It recorded all batches of 10 ms or longer and sampled shorter batches when the cumulative acknowledgment count modulo 8,192 was below 128.
+
+| Format and batch | Count | Elapsed s | Encoding % | Index insertion % | File write % | Retention % | Other % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL sampled short full | 702 | 0.380 | 50.87 | 2.53 | 19.30 | 19.25 | 8.03 |
+| JSONL slow | 266 | 26.354 | 0.17 | 0.01 | 55.83 | 36.63 | 7.36 |
+| Binary sampled short full | 148 | 0.051 | 24.07 | 4.23 | 26.13 | 33.51 | 12.06 |
+| Binary slow | 119 | 8.192 | 0.06 | 0.01 | 84.39 | 0.55 | 14.99 |
+
+Both buffered HDD runs acknowledged 30 million frames without loss. Binary passed at 104,866/s and 16.17 ms worst keyboard p95. JSONL sustained 104,972/s and 16.07 ms worst keyboard p95 but failed two of 798 disk reads. Peak pending was 85,581. Query 192 targeted zero-based frame 14,400,000. Three preceding stalls took 335 ms (file write), 407 ms (unattributed) and 321 ms (retention). The snapshots captured counts of 14,396,117 and 14,397,141. Both precede the required count of 14,400,001. The second read ended at 14,400,341. Live preview served query 192. Keep the disk checks unchanged.
+
+Six encoder measurements per implementation used 1 KiB payloads and Packet.String summaries in forward then reverse order. Median JSONL times were 976 ns for the current writer, 956 ns with bulk copying and 952 ns with a lookup table. The distributions overlapped. Keep the current implementation. The next writer experiment should target overlapping filesystem stalls while preserving the snapshot boundary, ordered acknowledgment and retention limits.
