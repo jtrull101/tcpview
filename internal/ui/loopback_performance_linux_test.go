@@ -158,17 +158,24 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 				checked <- checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, terminalArchiveLimit(opts))
 			}()
 		}
+		var progress syncProgress
 		var synced chan error
 		if competing != nil {
 			// A whole run fits even when the first sync fails or blocks.
 			source.pressure = make(chan struct{}, historySamples)
 			synced = make(chan error, 1)
-			go func() { synced <- syncTraffic(competing, source.pressure, make([]byte, trafficBlock)) }()
+			go func() { synced <- progress.syncTraffic(competing, source.pressure, make([]byte, trafficBlock)) }()
 		}
 		go func() { sent <- pattern.sendLoopback(ctx, sender, start) }()
 		go func() {
 			defer close(source.verified)
 			err := source.verify(ctx, dest.Port, sent, pattern)
+			verifiedAt := time.Since(start)
+			syncedAtInput := progress.completed.Load()
+			var atInput capture.Progress
+			if history {
+				atInput = source.live.pipeline.Progress()
+			}
 			// Leave the teardown margin for terminal shutdown even if Sync stalls.
 			deadline, stop := context.WithDeadline(ctx, start.Add(captureDuration))
 			defer stop()
@@ -189,6 +196,15 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 			if competing != nil {
 				if failure := awaitLoadWorker(deadline, synced); failure != nil {
 					err = errors.Join(err, fmt.Errorf("competing disk sync: %w", failure))
+				}
+				completed := progress.completed.Load()
+				if completed != uint64(historySamples) {
+					err = errors.Join(err, fmt.Errorf("completed %d competing syncs, want %d", completed, historySamples))
+				}
+				if history {
+					after := source.live.pipeline.Progress()
+					t.Logf("input verification ended at %v, worker wait ended at %v, archive pending %d to %d, dropped %d to %d, competing syncs %d to %d of %d",
+						verifiedAt, time.Since(start), atInput.Pending, after.Pending, atInput.Dropped, after.Dropped, syncedAtInput, completed, historySamples)
 				}
 			}
 			result <- err

@@ -51,10 +51,11 @@ func TestRewindTargetRate(t *testing.T) {
 	measureTCP(t, rewindTrial)
 }
 
+const rewindTrial viewState = -1
+
 const (
-	rewindTrial  viewState = -1
-	rewindFrames           = 50_000
-	rewindPairs            = 20
+	rewindFrames = 50_000
+	rewindPairs  = 20
 )
 
 // seedRewind uses a separate writer so historical packets cannot inflate capture counts.

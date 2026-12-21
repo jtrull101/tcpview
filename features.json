@@ -451,6 +451,7 @@
     "tests": [
       "go test -race ./internal/capture -run TestPipelineQueueProfiles",
       "make benchmark-encoder",
+      "go test -race ./internal/ui -run TestSyncTraffic",
       "make performance-soak-defaults",
       "go test -race ./internal/store ./internal/ui -run 'TestHistorySnapshot|TestHistoryAfterMiss'",
       "go test -race ./internal/store -run TestArchiveReadAccessTime",

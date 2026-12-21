@@ -1696,3 +1696,12 @@ At 21033e0 a committed but stalled first batch blocked a later queue-only range 
 Five race repetitions checked tied timestamps, the exact 128-frame boundary, empty disk results during the stall, live order and two archived matches after reopening. A temporary full 50,000-slot variant passed both formats under race. The blocked key-to-View test measured 3.29 ms p95. The first mutation run found two pending/live concatenation sites. Sharing one copy routine restored the ordering fault injection. All six selected mutants were killed. Linux make check passed at 96.9% aggregate.
 
 The test-only million-slot shared default soak acknowledged all 60 million frames and passed all 1,596 disk reads. JSONL reached 99,943/s and failed the competing sync deadline. Binary passed at 100,843/s. Completed rewind p95 was 6.94 and 3.02 ms respectively. Both peaked below 61,000 pending frames and neither needed a preview, so only the forced stalls establish the queued-read improvement. Production limits and disk gates are unchanged.
+
+### Separate input verification from competing disk sync completion
+
+- [x] Count only successful persistence barriers and check failure and recovery.
+- [x] Report elapsed input verification, pending archive work and completed competing barriers before and after the worker wait. Keep end-to-end throughput and deadline gates unchanged.
+
+On the shared HDD at bd8d560 with these test changes, JSONL saved all six million frames at 104,824/s and finished all 80 competing syncs before input verification ended. Binary saved all six million at 99,924/s. From verification to deadline, its pending records drained from 766 to zero while completed syncs advanced from 45 to 46 of 80. The competing file continued growing during teardown. Rewind p95 was 6.49 ms for JSONL and 89.56 ms for binary. This trial failed the shared load gate. HDD remains required and SSD optional.
+
+Five race runs passed failure and recovery checks. Moving the counter before Sync in a temporary overlay failed the pipe test. Gremlins selected no production mutants for the test-only diff. Tagged lint passed after separating the typed rewind view from the frame and pair counts.

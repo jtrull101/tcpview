@@ -4,14 +4,20 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
+// syncProgress counts completed barriers independently of the file length.
+type syncProgress struct {
+	completed atomic.Uint64
+}
+
 // syncTraffic issues one write and persistence barrier per source milestone.
-func syncTraffic(file *os.File, events <-chan struct{}, block []byte) error {
+func (s *syncProgress) syncTraffic(file *os.File, events <-chan struct{}, block []byte) error {
 	for range events {
 		if _, err := file.Write(block); err != nil {
 			return err
@@ -19,6 +25,7 @@ func syncTraffic(file *os.File, events <-chan struct{}, block []byte) error {
 		if err := file.Sync(); err != nil {
 			return err
 		}
+		s.completed.Add(1)
 	}
 	return nil
 }
@@ -60,6 +67,7 @@ func TestSyncTraffic(t *testing.T) {
 				events <- struct{}{}
 			}
 			close(events)
+			var progress syncProgress
 			target := file
 			scenario := chaos.Builder{
 				Name: tc.name,
@@ -79,13 +87,19 @@ func TestSyncTraffic(t *testing.T) {
 					}
 				}}},
 				During: []func(*testing.T){func(t *testing.T) {
-					if err := syncTraffic(target, events, block); !errors.Is(err, tc.want) || len(events) != count-1 {
+					if err := progress.syncTraffic(target, events, block); !errors.Is(err, tc.want) || len(events) != count-1 {
 						t.Fatalf("failure %v, remaining %d", err, len(events))
+					}
+					if n := progress.completed.Load(); n != 0 {
+						t.Fatalf("counted %d failed barriers", n)
 					}
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
-					if err := syncTraffic(target, events, block); err != nil {
+					if err := progress.syncTraffic(target, events, block); err != nil {
 						t.Fatal(err)
+					}
+					if n := progress.completed.Load(); n != count-1 {
+						t.Fatalf("completed %d barriers after recovery, want %d", n, count-1)
 					}
 					info, err := file.Stat()
 					if err != nil {
