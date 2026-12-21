@@ -1560,3 +1560,19 @@ A temporary Go test warmed a session archive with 150,000 frames, 4 MiB segments
 A temporary 256-record writer retained both the 50,000 waiting and 50,128 total limits. It passed capture race and stall tests but dropped 2,989,040 frames, failed 130 of 798 reads and took 134.58 ms p95 to complete rewind in the standard shared soak. Terminal p95 peaked at 16.15 ms.
 
 The following 128-record trace also failed the standard workload, dropping 499,332 frames and missing 18 reads. Of those drops 458,699 (91.86%) coincided with waiting for a close slot, 24,360 with batch flush and 15,716 with unlink. Close admission waits totaled 68.87 seconds with a maximum of 706.35 ms. Terminal p95 peaked at 15.87 ms and complete rewind p95 was 17.06 ms. This contrasts with zero close admission waits in the earlier 96 MiB competing-block stress run. The trials had different host pressure and cannot establish relative live throughput. Neither faster isolated catch-up nor low terminal latency proves lossless operation.
+
+### Sustain both default-retention workloads for five minutes each
+
+- [x] Run the existing shared JSONL and binary gates with the soak duration, production queue and unchanged retention defaults.
+- [x] Verify the shorter profiles and frequent-rotation soak still select their original workloads.
+
+At 03360cc make performance-soak-defaults ran both formats sequentially on /dev/sda4 with 30 million 1 KiB loopback payloads each, 32 MiB default segments, 1 GiB retention and 400 competing 16 MiB synced writes per run. Both reported zero kernel and device drops at the last sample. Both failed acceptance.
+
+| Format | Acknowledged/s | Queue drops | Peak pending | Failed disk reads / 798 | Rewind p95 ms | Terminal p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 98,951 | 447,078 | 50,128 | 17 | 102.26 | 15.92 |
+| Binary | 102,873 | 0 | 46,494 | 0 | 134.35 | 15.93 |
+
+No binary query found its target in preview. All 399 completed correctly but the first-availability latency gate failed. Trace snapshot acquisition and reading separately. The production queue and timing thresholds remain unchanged.
+
+Dry runs confirmed the original workload tags. A temporary command stub injected a first-format failure, a second-format failure and success. Both trials ran each time and the target returned the expected status. Linux make check passed at 96.9% aggregate. Gremlins selected no production Go changes for the Makefile-only target.

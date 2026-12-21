@@ -450,6 +450,7 @@
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/capture -run TestPipelineQueueProfiles",
+      "make performance-soak-defaults",
       "make performance-stall",
       "internal/capture/stall_performance_test.go::TestStorageStallRecovery",
       "make performance-rewind-preview-buffered",
