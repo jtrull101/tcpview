@@ -1842,7 +1842,7 @@ The temporary 225,000-slot profile absorbed both synthetic bursts. Both six-mill
 ## Separate competing writes from persistence latency
 
 - [x] Measure Write and Sync independently under both archived workloads and a disk-only control.
-- [ ] Correlate slow sync intervals with archive rotations and physical device writes in the same run.
+- [x] Correlate slow sync intervals with archive rotations and physical device writes in the same run.
 
 At e2a0c8d a temporary test overlay timed the competing worker with the monotonic clock, emitting one sample after each successful barrier. The shipping buffered profile and the 300-second deadline stayed unchanged. The control scheduled the same 400 synced 16 MiB writes to the workspace HDD at the offered frame cadence (one every 75,000 frames at 105,000/s), without capture. All three completed 400 barriers. Backlog counts waiting events immediately after sync.
 
@@ -1853,3 +1853,17 @@ At e2a0c8d a temporary test overlay timed the competing worker with the monotoni
 | Disk only | 8.45 | 175.70 | 364.24 | 55.61 | 0 | 0 |
 
 Both archive runs passed all 30 million frames with zero loss. JSONL reached 104,656/s with keyboard p95 15.83 ms and rewind p95 7.19 ms. Binary reached 100,969/s with keyboard p95 15.96 ms and rewind p95 3.06 ms. Binary had two pending archive frames and 19 competing syncs outstanding at input verification. The worker finished 11.34 seconds later. No individual Write took a full interval. Investigate pressure on Sync before adding queue memory. These sequential runs cannot isolate unrelated HDD traffic or establish a persistent difference between formats. Keep earlier failures in the acceptance record.
+
+## Device activity and rotation overlap
+
+Temporary overlays at b62cfba sampled /sys/block/sda/stat before and after the competing Sync and timed rotation, batches and retention on the same monotonic clock. Slow means longer than the 714.286 ms source interval. Each row used the shipping buffered profile and 30 million frames on ext4. All three runs passed 400 syncs, all history checks and zero loss.
+
+| Format | Frames/s | Worst keyboard p95 ms | Rewind p95 ms | Peak pending | Slow syncs | Median device MB during fast / slow sync | Rotation overlap with slow sync time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 104865 | 15.90 | 6.59 | 66917 | 161 | 16.92 / 139.92 | 0.36% |
+| Binary | 104972 | 16.00 | 2.74 | 34846 | 23 | 16.84 / 133.96 | 0.30% |
+| JSONL repeat | 104972 | 17.05 | 6.78 | 68025 | 123 | 21.36 / 142.82 | 0.77% |
+
+Device MB uses the change in sectors written times 512, including unrelated traffic. Longer intervals also allow more writes. Overlap measures time inside rotation and cannot exclude later writeback effects. The ordering between formats reversed from the preceding trials.
+
+The repeat timed waits for a close slot inside eviction. Of 9.492 seconds in 85 retention calls taking at least 10 ms, 9.395 seconds overlapped those waits and 0.073 seconds overlapped slow unlinks. No directory scan took 10 ms. The longest wait was 344 ms. Slow batches spent 26.790 seconds overall, so optimizing close waits alone leaves substantial delays. Keep both close limits. Measure buffer flushes separately from encoding and index work before changing the writer.

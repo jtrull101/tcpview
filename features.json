@@ -525,7 +525,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Buffered HDD pair passed with 52 JSONL and 102 binary syncs beyond cadence versus zero without capture. Partial-batch replay verified. Test-only 256 MiB binary soak lost no frames but missed two competing syncs. Opt-in -archive-buffered passed binary but missed two JSONL disk reads. Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. Queue metadata grows in reusable batches. The default queue and close limits remain unchanged. Two consecutive production HDD sets passed with 84 million total frames. Earlier extended stalls caused losses. Three-million-frame PCAP and PCAPNG browsing passed under 46 ms p95. Rewind blocks export for known session archive losses, including failed interface drains."
+    "notes": "Three buffered HDD traces passed. Close-slot waits covered 99% of slow retention time in the JSONL repeat. Partial-batch replay verified. Test-only 256 MiB binary soak lost no frames but missed two competing syncs. Opt-in -archive-buffered passed binary but missed two JSONL disk reads. Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. Queue metadata grows in reusable batches. The default queue and close limits remain unchanged. Two consecutive production HDD sets passed with 84 million total frames. Earlier extended stalls caused losses. Three-million-frame PCAP and PCAPNG browsing passed under 46 ms p95. Rewind blocks export for known session archive losses, including failed interface drains."
   },
   {
     "id": "windows-archive-scan",
