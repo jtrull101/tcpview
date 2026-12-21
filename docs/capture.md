@@ -34,4 +34,6 @@ Press Left to rewind, Right to move forward and `L` to return to live traffic. R
 - **Pending** counts evicted frames awaiting storage. The queue holds up to 50,000 frames plus an in-flight batch of up to 128. Their raw buffers share a 64 MiB limit.
 - **Dropped** counts archive evictions rejected at the queue or memory limit. **Failed** counts records affected by storage errors. Either can leave gaps in rewind.
 
+Rewind shows the surviving rows and blocks export when the selected time window overlaps known archive loss, even after switching interfaces. A partial write makes every timestamp in that batch uncertain. Losses within a second are grouped from the earliest to the latest affected time. The session keeps up to 1,024 intervals in memory and merges the oldest half when full. This can also block older windows between recorded losses. Kernel drops and remote interruptions lack exact frame timestamps and are reported separately.
+
 See [performance checks](performance.md) for the measured workload and its limits.

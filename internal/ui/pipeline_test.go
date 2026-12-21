@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -616,4 +617,133 @@ func TestRewindBlockedWriter(t *testing.T) {
 			scenario.Build()(t)
 		})
 	}
+}
+
+// TestRewindArchiveLoss rejects a partial window even after a fresh visit and a healthy read.
+func TestRewindArchiveLoss(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{
+		{"jsonl", false}, {"binary", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, tc.binary)
+			m.SetExportDir(t.TempDir())
+			m.ring = store.NewRing(1, 0)
+			lost, kept, later := samplePacket(1), samplePacket(2), samplePacket(3)
+			kept.Time = lost.Time.Add(time.Second)
+			later.Time = lost.Time.Add(2 * rewindStep)
+			archive := m.archive
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			input := make(chan store.Packet)
+			pipeline := capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
+				if batch[0].SrcPort == lost.SrcPort {
+					close(entered)
+					<-release
+					return 1, errors.New("archive unavailable")
+				}
+				return archive.WriteBatch(batch)
+			})
+			m.pipeline = pipeline
+			var load tea.Cmd
+			scenario := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{Inject: func() {
+					go func() { defer close(done); pipeline.Run(input) }()
+					input <- lost
+					input <- kept
+					<-entered
+					input <- later
+					close(input)
+				}, Remediate: func() { close(release); <-done }}},
+				During: []func(*testing.T){func(t *testing.T) {
+					m.timeline = timelineState{active: true, at: lost.Time}
+					load = m.rewindMoved()
+					if len(m.displayed) != 2 || load == nil {
+						t.Fatal("missing buffered preview")
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					m, _ = update(t, m, load())
+					for range 2 {
+						m, _ = update(t, m, keyMsg("e"))
+						files, err := os.ReadDir(m.exportDir)
+						if err != nil || len(files) != 0 || len(m.displayed) != 1 || !strings.Contains(m.View(), "incomplete history") {
+							t.Fatalf("partial export: %d files, %d displayed, reason %q, %v", len(files), len(m.displayed), m.exportBlockReason(), err)
+						}
+						m.timeline.at = later.Time
+						m = loadRewindWindow(t, m)
+						if m.exportBlockReason() != "" || len(m.displayed) != 1 || strings.Contains(m.View(), "archive loss in rewind window") {
+							t.Fatal("unaffected window blocked or still displaying a loss")
+						}
+						m.timeline.at = lost.Time
+						m = loadRewindWindow(t, m)
+					}
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}
+
+// TestRewindArchiveLossSwitch covers a failed ring drain before the next interface has a pipeline.
+func TestRewindArchiveLossSwitch(t *testing.T) {
+	t.Parallel()
+	m, _ := liveOn(t, 2)
+	dir := t.TempDir()
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	m.EnableArchive(a, store.NewArchiveReader(dir))
+	frame := samplePacket(1)
+	m, _ = update(t, m, packetMsg(frame))
+	scenario := chaos.Builder{
+		Name: "directory unavailable during interface switch",
+		Faults: []chaos.Fault{{Inject: func() {
+			if err := os.Rename(dir, dir+"-unavailable"); err != nil {
+				t.Fatal(err)
+			}
+		}, Remediate: func() {
+			if err := os.Rename(dir+"-unavailable", dir); err != nil {
+				t.Fatal(err)
+			}
+		}}},
+		During: []func(*testing.T){func(t *testing.T) {
+			m = press(t, m, "tab")
+			if !errors.Is(m.ShutdownError(), os.ErrNotExist) {
+				t.Fatalf("switch: %v", m.ShutdownError())
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			m.timeline = timelineState{active: true, at: frame.Time}
+			m = loadRewindWindow(t, m)
+			if !strings.Contains(m.exportBlockReason(), "incomplete history") {
+				t.Fatal("switch forgot missing frame")
+			}
+			m, _ = update(t, m, keyMsg("L"))
+			later := samplePacket(2)
+			later.Time = frame.Time.Add(2 * rewindStep)
+			m, _ = update(t, m, packetMsg(later))
+			m.timeline = timelineState{active: true, at: later.Time}
+			m = loadRewindWindow(t, m)
+			if m.exportBlockReason() != "" {
+				t.Fatal("new interface blocked outside loss window")
+			}
+			m.timeline.at = frame.Time
+			m = loadRewindWindow(t, m)
+			if !strings.Contains(m.exportBlockReason(), "incomplete history") {
+				t.Fatal("new pipeline forgot switch failure")
+			}
+		}},
+	}
+	scenario.Build()(t)
 }

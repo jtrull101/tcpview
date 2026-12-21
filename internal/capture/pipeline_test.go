@@ -447,7 +447,8 @@ func checkDropCauses(t *testing.T, stats Progress, queue, payload int) {
 func TestPipelineCombinedPressure(t *testing.T) {
 	t.Parallel()
 	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
-	tiny := store.Packet{Raw: []byte{1}}
+	tiny := store.Packet{Time: pipelineFrame(7).Time, Raw: []byte{1}}
+	full := store.Packet{Time: pipelineFrame(9).Time, Raw: []byte{2}}
 	run := chaos.Builder{Name: "withhold archive writes until both limits apply", Faults: []chaos.Fault{{
 		Inject: func() {
 			p.accept(store.Packet{Raw: make([]byte, pendingPayloadLimit)})
@@ -457,7 +458,7 @@ func TestPipelineCombinedPressure(t *testing.T) {
 			for range ArchiveQueueCapacity - 1 {
 				p.accept(store.Packet{})
 			}
-			p.accept(tiny)
+			p.accept(full)
 			p.accept(store.Packet{})
 		},
 		Remediate: func() {
@@ -473,6 +474,12 @@ func TestPipelineCombinedPressure(t *testing.T) {
 		p.Run(input)
 		stats := p.Progress()
 		checkDropCauses(t, stats, 2, 2)
+		reader := store.NewArchiveReader(t.TempDir())
+		for _, at := range []time.Time{tiny.Time, full.Time} {
+			if _, err := p.Window(reader, at, at); !errors.Is(err, ErrArchiveGap) {
+				t.Fatalf("missing rejection at %v: %v", at, err)
+			}
+		}
 		if stats.PeakPending != ArchiveQueueCapacity || stats.PeakPayloadBytes != pendingPayloadLimit {
 			t.Fatalf("lost peaks after recovery: %+v", stats)
 		}

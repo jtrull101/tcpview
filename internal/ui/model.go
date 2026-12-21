@@ -106,6 +106,7 @@ type Model struct {
 	// hard dependency of the UI.
 	archive       *store.Archive
 	archiveReader *store.ArchiveReader
+	archiveGaps   *capture.ArchiveGaps
 
 	// rewindArchive caches what the archive holds for the current rewind
 	// window, loaded off the Update goroutine (see loadArchiveWindow):
@@ -159,13 +160,14 @@ func newTable() table.Model {
 // user selects one, via open.
 func NewModel(ifaces []capture.Interface, open SourceOpener) Model {
 	return Model{
-		opens:     newOpenGroup(),
-		state:     viewPickInterface,
-		ifaces:    ifaces,
-		open:      open,
-		ring:      store.NewRing(ringCapacity, 0),
-		table:     newTable(),
-		filterBar: newFilterBarState(),
+		archiveGaps: new(capture.ArchiveGaps),
+		opens:       newOpenGroup(),
+		state:       viewPickInterface,
+		ifaces:      ifaces,
+		open:        open,
+		ring:        store.NewRing(ringCapacity, 0),
+		table:       newTable(),
+		filterBar:   newFilterBarState(),
 	}
 }
 
@@ -174,15 +176,16 @@ func NewModel(ifaces []capture.Interface, open SourceOpener) Model {
 // no local interface list to choose from (and so no tab switching).
 func NewModelWithSource(label string, source capture.Source) Model {
 	m := Model{
-		opens:      newOpenGroup(),
-		state:      viewLiveTail,
-		label:      label,
-		source:     source,
-		firstFrame: sync.OnceValue(waitForPacket(source)),
-		ticking:    source != nil, // Init starts the tick chain
-		ring:       store.NewRing(ringCapacity, 0),
-		table:      newTable(),
-		filterBar:  newFilterBarState(),
+		archiveGaps: new(capture.ArchiveGaps),
+		opens:       newOpenGroup(),
+		state:       viewLiveTail,
+		label:       label,
+		source:      source,
+		firstFrame:  sync.OnceValue(waitForPacket(source)),
+		ticking:     source != nil, // Init starts the tick chain
+		ring:        store.NewRing(ringCapacity, 0),
+		table:       newTable(),
+		filterBar:   newFilterBarState(),
 	}
 	m.refreshProgress()
 	return m
@@ -256,7 +259,8 @@ func (m Model) exportBlockReason() string {
 	if !m.rewindArchiveAt.Equal(m.timeline.at) {
 		return "loading history, export unavailable"
 	}
-	if m.rewindReadFailed {
+	from, to := m.timeline.window()
+	if m.rewindReadFailed || m.archiveGaps.Overlaps(from, to) {
 		return "incomplete history, export unavailable"
 	}
 	for _, packet := range m.displayed {
@@ -545,11 +549,11 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 
 // startPipeline binds the current source's ring and optional archive.
 func (m *Model) startPipeline() {
-	var write func([]store.Packet) (uint64, error)
 	if m.archive != nil {
-		write = m.archive.WriteBatch
+		m.pipeline = m.archiveGaps.Pipeline(m.ring, m.archive.WriteBatch)
+		return
 	}
-	m.pipeline = capture.NewPipeline(m.ring, write)
+	m.pipeline = capture.NewPipeline(m.ring, nil)
 }
 
 // drain waits for earlier switches and all buffered packets before retiring the ring.
@@ -587,6 +591,11 @@ func (m *Model) resetRing() error {
 	var failure error
 	for batch := range slices.Chunk(old, capture.ArchiveBatchSize) {
 		count, err := m.archive.WriteBatch(batch)
+		if err != nil {
+			for _, frame := range batch {
+				m.archiveGaps.Record(frame.Time)
+			}
+		}
 		failed += count
 		failure = errors.Join(failure, err)
 	}
@@ -681,7 +690,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case errors.As(msg.err, &corrupt):
 			m.status = fmt.Sprintf("rewind: %v", msg.err) // the rest of the archive still loaded
-		case msg.err != nil:
+		// The incomplete-history banner already reports gaps for this window.
+		case msg.err != nil && !errors.Is(msg.err, capture.ErrArchiveGap):
 			m.err = fmt.Errorf("rewind: read archive: %w", msg.err)
 		}
 		m.rewindArchive, m.rewindArchiveAt = msg.pkts, *msg.request
@@ -694,6 +704,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.archive != nil {
 			for _, e := range evicted {
 				if err := m.archive.Write(e); err != nil {
+					m.archiveGaps.Record(e.Time)
 					m.err = err
 				}
 			}

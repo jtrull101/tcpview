@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ type Pipeline struct {
 	write        func([]store.Packet) (uint64, error)
 	mu           sync.Mutex
 	progress     Progress
+	gaps         *ArchiveGaps
 	queue        chan *store.Packet
 	head         int
 	pending      []store.Packet
@@ -45,6 +47,11 @@ type Pipeline struct {
 
 // NewPipeline associates a ring with an optional archive writer for one capture.
 func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *Pipeline {
+	return new(ArchiveGaps).Pipeline(ring, write)
+}
+
+// Pipeline carries session loss information into the next source's rewind queries.
+func (g *ArchiveGaps) Pipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *Pipeline {
 	capacity := ArchiveQueueCapacity
 	var pending []store.Packet
 	if write == nil {
@@ -52,7 +59,7 @@ func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *
 	} else {
 		pending = make([]store.Packet, ArchiveQueueCapacity+ArchiveBatchSize)
 	}
-	return &Pipeline{inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
+	return &Pipeline{gaps: g, inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
 }
 
 // Run drains one source exactly once, including outstanding writes before returning.
@@ -102,11 +109,13 @@ func (p *Pipeline) accept(frame store.Packet) {
 	for _, old := range evicted {
 		// Only this producer can fill the queue. The reader can only free space.
 		if len(p.queue) == cap(p.queue) {
+			p.gaps.Record(old.Time)
 			p.progress.Dropped++
 			continue
 		}
 		if cap(old.Raw) > pendingPayloadLimit-p.pendingBytes {
 			p.progress.payloadDrops++
+			p.gaps.Record(old.Time)
 			p.progress.Dropped++
 			continue
 		}
@@ -136,6 +145,10 @@ func (p *Pipeline) persist(batch []store.Packet) {
 	}
 	p.progress.Pending -= len(batch)
 	if err != nil {
+		// A partial batch reports a count without identifying the failed records.
+		for _, frame := range batch {
+			p.gaps.Record(frame.Time)
+		}
 		p.progress.Failed += failed
 		p.progress.LastError = err
 	}
@@ -162,13 +175,20 @@ func (s Progress) Loss() error {
 	return fmt.Errorf("%s: %v", s.LossCounts(), s.LastError)
 }
 
+// ErrArchiveGap flags known storage uncertainty even when all surviving records decode.
+var ErrArchiveGap = errors.New("archive loss in rewind window")
+
 // Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.
 func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]store.Packet, error) {
 	p.commit.Lock()
 	tail := p.BufferedWindow(from, to)
+	incomplete := p.gaps.Overlaps(from, to)
 	read := reader.Snapshot()
 	p.commit.Unlock()
 	archived, err := read(from, to)
+	if incomplete && err == nil {
+		err = ErrArchiveGap
+	}
 	if len(archived) == 0 {
 		return tail, err
 	}
