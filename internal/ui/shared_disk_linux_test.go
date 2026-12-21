@@ -17,6 +17,24 @@ const (
 // TestSharedDiskTargetRate applies the unmodified history gates alongside synced writes.
 func TestSharedDiskTargetRate(t *testing.T) {
 	t.Parallel()
+	measureSharedDisk(t, smallHistoryArchive())
+}
+
+// TestSharedJSONLTargetRate exercises the default archive on a busy filesystem.
+func TestSharedJSONLTargetRate(t *testing.T) {
+	t.Parallel()
+	measureSharedDisk(t, store.ArchiveOptions{})
+}
+
+// TestSharedBinaryTargetRate changes only the format for comparison with JSONL.
+func TestSharedBinaryTargetRate(t *testing.T) {
+	t.Parallel()
+	measureSharedDisk(t, store.ArchiveOptions{Binary: true})
+}
+
+// measureSharedDisk verifies all competing writes reached the archive filesystem.
+func measureSharedDisk(t *testing.T, opts store.ArchiveOptions) {
+	t.Helper()
 	file, err := os.CreateTemp(t.TempDir(), "traffic")
 	if err != nil {
 		t.Fatal(err)
@@ -32,5 +50,5 @@ func TestSharedDiskTargetRate(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	entropyUDP.runWithDiskLoad(t, viewHelp, store.ArchiveOptions{Binary: true}, true, file)
+	entropyUDP.runWithDiskLoad(t, viewHelp, opts, true, file)
 }

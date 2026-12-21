@@ -485,6 +485,7 @@
       "make performance-sustained",
       "make performance-entropy",
       "make performance-shared-hdd",
+      "make performance-shared-defaults",
       "make performance-soak-hdd",
       "go test -race ./internal/ui -run TestLoadWorkerDeadline",
       "internal/ui/retained_test.go",

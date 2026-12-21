@@ -275,6 +275,13 @@ performance-soak-hdd: ## Stress sustained history capture alongside 6.25 GiB of 
 	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
 
+.PHONY: performance-shared-defaults
+performance-shared-defaults: ## Compare JSONL and binary with default retention under synced HDD writes
+	@test "$$(go env GOOS)" = linux || { echo "performance-shared-defaults requires Linux" >&2; exit 1; }
+	@result=0; for trial in SharedJSONL SharedBinary; do \
+		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+	done; exit $$result
+
 .PHONY: performance-entropy
 performance-entropy: ## Repeat the sustained Linux workloads with deterministic high-entropy UDP bodies
 	@test "$$(go env GOOS)" = linux || { echo "performance-entropy requires Linux" >&2; exit 1; }

@@ -1315,3 +1315,19 @@ Both retirement cases and race-enabled tests passed for exact fits, explicit lim
 | Binary detail | 88,650 | 0 | 104,874 | 16.24 |
 
 Each trial used six million 1 KiB UDP frames. The unchanged explicit 4 MiB history control also improved, so this comparison cannot isolate the effect of default rotation. A temporary comparison using the shared disk test with the default segment threshold and 1 GiB retention passed in binary at 104,824/s. JSONL lost 45,620 frames, missed one disk read and reached 236.98 ms first availability p95. The unmodified 30-million-frame shared HDD endurance target with explicit 4 MiB rotation lost 638,972 frames and missed 22 disk reads. Full endurance acceptance remains open.
+
+## Shared HDD with default retention
+
+- [x] Run both formats with default rotation and retention alongside synced writes. Keep the 4 MiB endurance control.
+- [ ] Check history, retention and terminal latency under load. Require zero loss.
+
+Measured on the workspace rotational disk against d1cf2b5 with the new test harness. Each trial sent six million high-entropy frames. The second pair reversed only the Makefile trial order using a temporary copy.
+
+| Order | Format | Frames/s including shutdown | Queue drops | Worst terminal p95 (ms) | First rewind availability p95 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | JSONL | 104,263 | 0 | 16.05 | 6.95 |
+| 2 | Binary | 99,898 | 2,535 | 16.06 | 117.64 |
+| 3 | Binary | 104,800 | 0 | 16.06 | 2.59 |
+| 4 | JSONL | 104,336 | 0 | 17.24 | 7.49 |
+
+Trial 2 also missed the competing sync deadline. All four reported zero kernel and device drops at the last sample. Order and format alone cannot explain the failures across these and the earlier temporary trials. Keep both the default comparison and the original frequent-eviction soak as acceptance gates.

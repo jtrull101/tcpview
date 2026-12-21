@@ -215,16 +215,19 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	}
 }
 
+// terminalArchiveLimit checks the documented retention budget independently of the writer.
+func terminalArchiveLimit(opts store.ArchiveOptions) int64 {
+	const defaultCap = 1 << 30
+	if opts.MaxTotalBytes == 0 {
+		return defaultCap
+	}
+	return opts.MaxTotalBytes
+}
+
 // checkTerminalArchive checks rotation and disk usage independently of the writer's counters.
 func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.ArchiveOptions) {
-	const (
-		defaultCap     = 1 << 30
-		defaultSegment = 32 << 20
-	)
-	limit, segmentSize := opts.MaxTotalBytes, opts.MaxFileBytes
-	if limit == 0 {
-		limit = defaultCap
-	}
+	const defaultSegment = 32 << 20
+	limit, segmentSize := terminalArchiveLimit(opts), opts.MaxFileBytes
 	if segmentSize == 0 {
 		segmentSize = defaultSegment
 	}

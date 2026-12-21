@@ -70,16 +70,21 @@ const (
 	historyLimit  = 128 << 20
 )
 
+// smallHistoryArchive forces frequent rotation and eviction for the original history workload.
+func smallHistoryArchive() store.ArchiveOptions {
+	return store.ArchiveOptions{Binary: true, MaxFileBytes: segmentLimit, MaxTotalBytes: historyLimit}
+}
+
 // TestHistoryTargetRate applies the same live budgets during repeated directory reads and eviction.
 func TestHistoryTargetRate(t *testing.T) {
 	t.Parallel()
-	numberedUDP.runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, true)
+	numberedUDP.runLoopback(t, viewHelp, smallHistoryArchive(), true)
 }
 
 // TestEntropyHistoryTargetRate repeats the live workload with pseudorandom payloads.
 func TestEntropyHistoryTargetRate(t *testing.T) {
 	t.Parallel()
-	entropyUDP.runLoopback(t, viewHelp, store.ArchiveOptions{Binary: true}, true)
+	entropyUDP.runLoopback(t, viewHelp, smallHistoryArchive(), true)
 }
 
 // runLoopback confines the producer and capture handle to a private network namespace.
@@ -134,7 +139,6 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 		}
 	}()
 	if history {
-		opts.MaxFileBytes, opts.MaxTotalBytes = segmentLimit, historyLimit
 		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
 		source.live = &liveHistory{requests: make(chan historyRequest, cap(source.samples)), reports: make(chan liveReport, 1)}
 	}
@@ -151,7 +155,7 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 			}()
 			checked = make(chan error, 1)
 			go func() {
-				checked <- checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, historyLimit)
+				checked <- checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, terminalArchiveLimit(opts))
 			}()
 		}
 		var synced chan error
