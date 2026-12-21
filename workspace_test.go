@@ -17,6 +17,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 		"performance", "profile-performance", "performance-rate", "performance-binary",
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
+		"performance-soak-defaults", "performance-soak-defaults-buffered",
 		"performance-history", "test-ssh-replay", "test-ssh-live",
 	} {
 		t.Run(target, func(t *testing.T) {
@@ -42,7 +43,37 @@ func TestWorkspaceFixtures(t *testing.T) {
 	}
 }
 
-// TestWorkspaceMutations checks both sides of the compiler and fixture directory boundary.
+// TestWorkspaceSoak checks that queue selection leaves the workload and error handling intact.
+func TestWorkspaceSoak(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		target   string
+		buffered bool
+	}{
+		{"performance-soak-defaults", false},
+		{"performance-soak-defaults-buffered", true},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.CommandContext(t.Context(), "make", "-n", tc.target)
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, output)
+			}
+			recipe := strings.Join(strings.Fields(string(output)), " ")
+			for _, part := range []string{"for trial in SharedJSONL SharedBinary;", "-tags=loopback,performance,sustained,soak ", `-run "^Test${trial}TargetRate$"`, "|| result=1;", "exit $result"} {
+				if !strings.Contains(recipe, part) {
+					t.Fatalf("missing %q in %s", part, recipe)
+				}
+			}
+			if strings.Contains(recipe, "-args -buffered-archive-queue") != tc.buffered || strings.Contains(recipe, "-large-archive-queue") {
+				t.Fatalf("wrong queue in %s", recipe)
+			}
+		})
+	}
+}
+
+// TestWorkspaceMutations checks fixture placement and the sustained workload.
 func TestWorkspaceMutations(t *testing.T) {
 	t.Parallel()
 	source, err := os.ReadFile("Makefile")
@@ -53,9 +84,15 @@ func TestWorkspaceMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ name, before, after, want string }{
-		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller"},
-		{"fixtures on system disk", "TMPDIR=$(CURDIR)/internal", "TMPDIR=/tmp", "test must use workspace"},
+	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
+	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
+	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},
+		{"fixtures on system disk", "TMPDIR=$(CURDIR)/internal", "TMPDIR=/tmp", "test must use workspace", fixture},
+		{"short duration", "performance-soak-defaults-buffered: duration_tags := ,soak", "performance-soak-defaults-buffered: duration_tags :=", "missing", soak},
+		{"wrong queue", "performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue", "performance-soak-defaults-buffered: shared_args :=", "wrong queue", soak},
+		{"one format", "for trial in SharedJSONL SharedBinary;", "for trial in SharedJSONL;", "missing", soak},
+		{"lost failure", "$(shared_args) || result=1", "$(shared_args) || result=0", "missing", soak},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -64,7 +101,7 @@ func TestWorkspaceMutations(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte(mutant), 0600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.CommandContext(t.Context(), binary, "-test.run=^TestWorkspaceFixtures$/^test-ssh-replay$")
+			cmd := exec.CommandContext(t.Context(), binary, "-test.run="+tc.run)
 			cmd.Dir = dir
 			out, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(string(out), tc.want) {

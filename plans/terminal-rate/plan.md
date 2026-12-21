@@ -1748,3 +1748,19 @@ JSONL missed both snapshots for queries 195 and 346 and the first for 197. Each 
 At 7252daf a batch of 128 records took a median 946, 963 and 979 ns to release across three runs with 128, 25,000 and 50,128 pending records respectively. The writer can advance by at most one revolution, so the shared index calculation subtracts the capacity once on wrap. The same benchmark now measures 640, 668 and 682 ns. This isolates producer lock work from storage waits.
 
 Three race runs, deterministic single and clustered stall recovery and all four selected mutation checks passed. The buffered HDD soak acknowledged 30 million records per format with zero drops and completed all 400 competing syncs each. JSONL reached 104,977/s with 6.67 ms rewind p95 and 16.01 ms worst terminal p95 but missed eight of 798 disk reads across four queries. Binary passed at 102,049/s with 3.18 ms rewind p95 and 15.93 ms worst terminal p95. The load gate remains open.
+
+### Reproduce the buffered and production queue comparison
+
+- [x] Give the five-minute buffered comparison its own target with the existing shared recipe. Verify both formats, duration, queue selection, failure propagation and workspace storage.
+- [x] Compare 30 million frames per format on the HDD for each queue. Record both outcomes and keep production limits intact.
+
+At 301221e the production and buffered comparisons ran sequentially on the same ext4 HDD. Each row offered 30 million high-entropy frames at 1 KiB per payload. The workload checks both archive formats even after the first fails. Timing and contention vary across runs.
+
+| Queue | Format | Acknowledged/s | Dropped | Peak pending | Syncs / 400 | Failed reads / 798 | Worst keyboard p95 ms | Result |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Production | JSONL | 103,691 | 278,507 | 50,128 | 400 | 9 | 16.45 | Fail |
+| Production | Binary | 99,960 | 7,949 | 50,128 | 389 | 0 | 16.00 | Fail |
+| Buffered | JSONL | 103,156 | 0 | 65,112 | 400 | 0 | 15.85 | Pass |
+| Buffered | Binary | 99,989 | 0 | 69,372 | 363 | 0 | 15.47 | Fail |
+
+Both buffered peaks exceeded production capacity. Binary had 32 records pending and 349 syncs complete at input verification. The queue drained but the competing writer missed the deadline. Neither comparison passed as a whole. The buffered queue remains test-only.

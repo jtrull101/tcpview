@@ -293,11 +293,13 @@ performance-soak-hdd performance-soak-hdd-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
 
-.PHONY: performance-shared-defaults performance-soak-defaults
-performance-soak-defaults: duration_tags := ,soak
+.PHONY: performance-shared-defaults performance-soak-defaults performance-soak-defaults-buffered
+performance-soak-defaults performance-soak-defaults-buffered: duration_tags := ,soak
+performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue
+performance-soak-defaults-buffered: ## Compare both 30-million-frame default retention trials with the 128 MiB test queue
 performance-soak-defaults: ## Exercise both default retention formats for 30 million frames each on a shared HDD
 performance-shared-defaults: ## Compare JSONL and binary with default retention under synced HDD writes
-performance-shared-defaults performance-shared-buffered performance-soak-defaults:
+performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	@result=0; for trial in SharedJSONL SharedBinary; do \
 		go test -v -count=1 -tags=loopback,performance,sustained$(duration_tags) -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" $(shared_args) || result=1; \
