@@ -1523,3 +1523,19 @@ Performance lint and make check passed (96.9% aggregate). Gremlins selected no p
 | 4 | 104,978 | 0 | 76,393 | 0 | 2.78 | 15.95 |
 
 All rejections in the first trial were queue-full events. No write failures or sampled libpcap drops were reported. Both passing runs exceeded the production queue capacity at peak. Host-wide Linux IO pressure (some avg300) sampled after each run fell from 43.69% to 37.21% to 31.38%. This includes other workloads and cannot isolate drive behavior. The repeated control passed, so these runs establish neither a segment-size advantage nor reliable lossless capture. Keep the failed trial in the assessment.
+
+### Attribute queue-full events on the production queue at 12c031b
+
+- [x] Trace each rejection against the innermost active writer operation on /dev/sda4. Vary only the competing block size across traced runs.
+- [ ] Reproduce the measured flush and rotation delays in a controlled queue recovery test. Keep the original shared workload as a separate gate.
+
+Temporary Go overlays timed writer phases and sampled an atomic phase identifier on each full-queue rejection. Nested elapsed times overlap. The workload used 30 million loopback frames, 4 MiB binary segments, 128 MiB retention, the default queue and 400 competing write-and-sync requests. The first row is the standard workload. Other rows are additional stress experiments.
+
+| Competing block MiB | Peak pending | Longest batch flush ms | Acknowledged/s | Drops | Complete rewind p95 ms | Worst terminal p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 10,306 | 99.05 | 104,975 | 0 | 2.08 | 16.01 |
+| 32 | 9,687 | 80.65 | 104,974 | 0 | 1.84 | 16.23 |
+| 64 | 41,709 | 397.09 | 104,974 | 0 | 1.99 | 15.82 |
+| 96 | 50,113 | 714.61 | 99,777 | 62,134 | 2.50 | 17.13 |
+
+The first three passed all disk reads and sync checks. The last run failed. At the five-minute deadline the competing file measured 30.1875 of 37.5 GiB requested. File length does not prove sync completion. The archive acknowledged 29,937,866 frames. Rejections coincided with batch flush (50,894), rotation including its own flush (9,869), unlink (1,327) and remaining retention work (44). The longest rotation took 569.16 ms and the longest unlink phase took 496.54 ms. No run waited for a background close slot. These timings measure elapsed time including scheduling. They do not establish the cause of earlier untraced losses or justify increasing the close limits.
