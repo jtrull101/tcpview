@@ -1576,3 +1576,20 @@ At 03360cc make performance-soak-defaults ran both formats sequentially on /dev/
 No binary query found its target in preview. All 399 completed correctly but the first-availability latency gate failed. Trace snapshot acquisition and reading separately. The production queue and timing thresholds remain unchanged.
 
 Dry runs confirmed the original workload tags. A temporary command stub injected a first-format failure, a second-format failure and success. Both trials ran each time and the target returned the expected status. Linux make check passed at 96.9% aggregate. Gremlins selected no production Go changes for the Makefile-only target.
+
+### Prevent Linux archive reads from waiting on access-time writes
+
+- [x] Split snapshot, commit wait, open, identity check, read, decode and close timings on default retention.
+- [x] Reproduce access-time mutation on owned JSONL and binary archives. Preserve descriptor-relative path confinement and ordinary reads for other owners.
+- [ ] Check race, negative cases, mutation, both sustained default workloads and repository gates.
+
+At 99866dd the first instrumented pair showed snapshot p95 of 4.15 ms JSONL and 2.54 ms binary. Archive read p95 reached 109.60 and 151.61 ms. A subsequent trace found that the first ReadAt was the slowest read in every section taking at least 90 ms to decode (12 JSONL and 26 binary). The mount used relatime. With Linux O_NOATIME on confined section opens, neither format had a section decode over 90 ms in the next trace. The two slow binary requests in that run spent their time acquiring snapshots. Host load varies between trials.
+
+Both real-file tests reproduced access-time changes before the fix. Linux now requests O_NOATIME and falls back to an ordinary read-only open in the same root on EPERM. The other platforms retain os.OpenInRoot. The race suite covered both formats, missing files, denied fallback and handle cleanup after directory close failure. Three of three selected mutants were killed after adding cleanup coverage. Linux make check passed at 96.9% aggregate. Windows and macOS amd64 store tests cross-compiled only.
+
+| Uninstrumented default soak | Acknowledged/s | Drops | Failed disk reads / 798 | Rewind p95 ms | Terminal p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 104,976 | 0 | 0 | 7.83 | 16.83 |
+| Binary | 103,738 | 334,855 | 12 | 2.88 | 16.26 |
+
+Both formats passed the latency gates. The combined load target failed. Binary reached 50,128 pending and all rejections were queue-full events. JSONL peaked at only 7,333. The optimization does not resolve capture loss.

@@ -709,7 +709,7 @@ func readSegment(path string, size int64) ([]Packet, int, error) {
 
 // readSection decodes complete records between the frozen snapshot boundaries.
 func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo, window *packetWindow) (pkts []Packet, skipped int, err error) {
-	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	f, err := openArchiveSection(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
 	}
