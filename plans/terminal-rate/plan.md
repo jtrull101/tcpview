@@ -1510,3 +1510,16 @@ A temporary test overlay overwrote five bytes after close and created an extra s
 At 5df21a2 the race-enabled stall comparison drained 50,000 of 85,294 default evictions and all 85,294 buffered evictions in order. Both returned the exact pending frame 75,000 positions back. With 1,152-byte backing arrays the buffered queue admitted 116,508 evictions and attributed the next rejection to its byte limit. The test checks payload accounting returns to zero. This simulated writer pause does not establish a disk commit deadline or a sustained physical capture rate.
 
 Performance lint and make check passed (96.9% aggregate). Gremlins selected no production mutants for this test-only diff. A temporary 129 MiB limit failed the overflow case as expected.
+
+### Shared HDD rotation comparison at ae7e7ed
+
+- [x] Run the 30-million-frame buffered soak on /dev/sda4 with 4 MiB, 16 MiB and 4 MiB segments in sequence. A temporary Go overlay changed only segmentLimit for the middle run. Each used 128 MiB retention, the experimental 125,000-slot queue, 128 MiB pending payload cap and 400 competing 16 MiB synced writes.
+- [ ] Attribute long stalls under repeatable contention before selecting any production change.
+
+| Segment MiB | Acknowledged/s | Drops | Peak pending | Failed disk reads / 798 | Complete rewind p95 ms | Worst terminal p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 99,338 | 1,537,206 | 125,128 | 147 | 104.71 | 15.92 |
+| 16 | 104,972 | 0 | 70,552 | 0 | 51.42 | 17.38 |
+| 4 | 104,978 | 0 | 76,393 | 0 | 2.78 | 15.95 |
+
+All rejections in the first trial were queue-full events. No write failures or sampled libpcap drops were reported. Both passing runs exceeded the production queue capacity at peak. Host-wide Linux IO pressure (some avg300) sampled after each run fell from 43.69% to 37.21% to 31.38%. This includes other workloads and cannot isolate drive behavior. The repeated control passed, so these runs establish neither a segment-size advantage nor reliable lossless capture. Keep the failed trial in the assessment.
