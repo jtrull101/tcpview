@@ -1807,3 +1807,14 @@ Two consecutive make performance-soak-defaults-buffered runs on the same workspa
 | 2 | Binary | 99,987 | 47,934 | 15.82 | 2.91 | 798 | 379 | Fail |
 
 The repeat JSONL snapshot at query 112 included 8,392,659 acknowledgments before zero-based target 8,400,000. The live preview and second disk read succeeded. Binary drained its remaining 41 records while the competing writer advanced from 353 to 379 syncs by the deadline.
+
+### Stop competing I/O after the capture deadline
+
+- [x] Reproduce a canceled competing writer processing buffered milestones. Verify idle cancellation, cancellation during a real sync, clean recovery and no credit after expiry.
+- [x] Use the existing absolute deadline for both worker admission and the result wait. Preserve required sync counts, file length and end-to-end duration. Run shared HDD load, race, mutation, docs and repository checks.
+
+At 7e3b434 a canceled worker still issued and credited all 400 queued writes. The worker now uses the same context as the result wait and checks cancellation after receiving a milestone and after each filesystem operation. An in-flight syscall can still finish late. The competing workload, deadline and acceptance criteria are unchanged.
+
+Five race runs covered idle cancellation, full backlog, cancellation during write and sync, and recovery. Four source mutations caught omitted cancellation, missing idle wakeup, a late sync and late credit. Gremlins selected no production mutations for this test-only diff. Tagged lint, strict docs and make check passed at 97.2% aggregate.
+
+Both runs of make performance-soak-defaults-buffered completed all 400 syncs per format. The first pair passed with zero drops, all 1,596 reads, JSONL at 102,486/s and binary at 103,748/s. The repeat binary passed at 104,960/s. JSONL acknowledged 104,745/s but rejected 33,914 consecutive evictions at the slot limit, missed 11 disk reads and lost a live rewind target. Peak pending reached 125,128 frames and 133,386,448 payload bytes. All keyboard p95 values were below 17.12 ms. Repeatability remains open.

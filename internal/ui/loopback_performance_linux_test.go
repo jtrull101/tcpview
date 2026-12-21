@@ -158,13 +158,17 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 				checked <- checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, terminalArchiveLimit(opts))
 			}()
 		}
+		// Leave the teardown margin for terminal shutdown even if Sync stalls.
+		deadline, stop := context.WithDeadline(ctx, start.Add(captureDuration))
 		var progress syncProgress
 		var synced chan error
 		if competing != nil {
 			// A whole run fits even when the first sync fails or blocks.
 			source.pressure = make(chan struct{}, historySamples)
 			synced = make(chan error, 1)
-			go func() { synced <- progress.syncTraffic(competing, source.pressure, make([]byte, trafficBlock)) }()
+			go func() {
+				synced <- progress.syncTraffic(deadline, competing, source.pressure, make([]byte, trafficBlock))
+			}()
 		}
 		go func() { sent <- pattern.sendLoopback(ctx, sender, start) }()
 		go func() {
@@ -176,8 +180,6 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 			if history {
 				atInput = source.live.pipeline.Progress()
 			}
-			// Leave the teardown margin for terminal shutdown even if Sync stalls.
-			deadline, stop := context.WithDeadline(ctx, start.Add(captureDuration))
 			defer stop()
 			// Signal every worker before waiting for any result.
 			if competing != nil {

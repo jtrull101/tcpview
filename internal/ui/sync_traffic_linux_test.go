@@ -3,10 +3,12 @@ package ui
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
@@ -16,18 +18,41 @@ type syncProgress struct {
 	completed atomic.Uint64
 }
 
+// syncTarget exposes the two filesystem operations that can cross a deadline.
+type syncTarget interface {
+	io.Writer
+	Sync() error
+}
+
 // syncTraffic issues one write and persistence barrier per source milestone.
-func (s *syncProgress) syncTraffic(file *os.File, events <-chan struct{}, block []byte) error {
-	for range events {
+func (s *syncProgress) syncTraffic(ctx context.Context, file syncTarget, events <-chan struct{}, block []byte) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case _, open := <-events:
+			if !open {
+				return ctx.Err()
+			}
+		}
+		// Cancellation and a queued milestone can be ready together.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if _, err := file.Write(block); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := file.Sync(); err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		s.completed.Add(1)
 	}
-	return nil
 }
 
 // TestSyncTraffic verifies that both failed writes and failed barriers stop the worker.
@@ -87,7 +112,7 @@ func TestSyncTraffic(t *testing.T) {
 					}
 				}}},
 				During: []func(*testing.T){func(t *testing.T) {
-					if err := progress.syncTraffic(target, events, block); !errors.Is(err, tc.want) || len(events) != count-1 {
+					if err := progress.syncTraffic(t.Context(), target, events, block); !errors.Is(err, tc.want) || len(events) != count-1 {
 						t.Fatalf("failure %v, remaining %d", err, len(events))
 					}
 					if n := progress.completed.Load(); n != 0 {
@@ -95,7 +120,7 @@ func TestSyncTraffic(t *testing.T) {
 					}
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
-					if err := progress.syncTraffic(target, events, block); err != nil {
+					if err := progress.syncTraffic(t.Context(), target, events, block); err != nil {
 						t.Fatal(err)
 					}
 					if n := progress.completed.Load(); n != count-1 {
@@ -172,6 +197,153 @@ func TestLoadWorkerDeadline(t *testing.T) {
 				}},
 			}
 			scenario.Build()(t)
+		})
+	}
+}
+
+// TestSyncDeadline prevents queued writes from leaking into shutdown after cancellation.
+func TestSyncDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		backlog int
+	}{
+		{"one outstanding", 1}, {"full soak backlog", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := os.CreateTemp(t.TempDir(), "deadline")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := file.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var progress syncProgress
+			run := func(ctx context.Context) error {
+				events := make(chan struct{}, tc.backlog)
+				for range tc.backlog {
+					events <- struct{}{}
+				}
+				close(events)
+				return progress.syncTraffic(ctx, file, events, []byte{1})
+			}
+			scenario := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{Inject: cancel, Remediate: func() { ctx = t.Context() }}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if err := run(ctx); !errors.Is(err, context.Canceled) {
+						t.Errorf("canceled worker returned %v", err)
+					}
+					info, err := file.Stat()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if info.Size() != 0 || progress.completed.Load() != 0 {
+						t.Fatalf("late writes %d syncs %d", info.Size(), progress.completed.Load())
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					events := make(chan struct{}, 1)
+					events <- struct{}{}
+					close(events)
+					if err := progress.syncTraffic(ctx, file, events, []byte{1}); err != nil || progress.completed.Load() != 1 {
+						t.Fatalf("recovery syncs %d: %v", progress.completed.Load(), err)
+					}
+				}}}
+			scenario.Build()(t)
+		})
+	}
+}
+
+// TestSyncDeadlineIdle cancels a worker blocked on an open source without needing another milestone.
+func TestSyncDeadlineIdle(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		events := make(chan struct{})
+		var progress syncProgress
+		go func() { done <- progress.syncTraffic(ctx, nil, events, nil) }()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("idle worker returned %v", err)
+			}
+		default:
+			close(events)
+			t.Fatal("idle worker did not stop")
+		}
+	})
+}
+
+// interruptedSync cancels the worker as a real file operation returns.
+type interruptedSync struct {
+	*os.File
+	afterWrite bool
+	cancel     context.CancelFunc
+	syncs      int
+}
+
+// Write injects cancellation at the write boundary when requested.
+func (f *interruptedSync) Write(data []byte) (int, error) {
+	n, err := f.File.Write(data)
+	if f.afterWrite {
+		f.cancel()
+	}
+	return n, err
+}
+
+// Sync injects cancellation before the worker can credit the barrier.
+func (f *interruptedSync) Sync() error {
+	f.syncs++
+	err := f.File.Sync()
+	f.cancel()
+	return err
+}
+
+// TestSyncDeadlineInFlight rejects late completions and leaves the next milestone untouched.
+func TestSyncDeadlineInFlight(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		afterWrite bool
+		syncs      int
+	}{
+		{"write", true, 0}, {"barrier", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := os.CreateTemp(t.TempDir(), "interrupted")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := file.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			target := &interruptedSync{File: file, afterWrite: tc.afterWrite, cancel: cancel}
+			events := make(chan struct{}, 2)
+			events <- struct{}{}
+			events <- struct{}{}
+			close(events)
+			var progress syncProgress
+			err = progress.syncTraffic(ctx, target, events, []byte{1})
+			if !errors.Is(err, context.Canceled) || progress.completed.Load() != 0 || target.syncs != tc.syncs || len(events) != 1 {
+				t.Fatalf("late barrier credit %d calls %d remaining %d: %v", progress.completed.Load(), target.syncs, len(events), err)
+			}
+			if err := progress.syncTraffic(t.Context(), file, events, []byte{1}); err != nil || progress.completed.Load() != 1 {
+				t.Fatalf("recovery syncs %d: %v", progress.completed.Load(), err)
+			}
 		})
 	}
 }
