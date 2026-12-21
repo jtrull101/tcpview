@@ -446,6 +446,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/store -run TestWriterRetention",
       "go test -race ./internal/store -run TestRetirementDefaultPair",
       "go test -race ./internal/store -run TestRotationDefaultBoundary",
       "go test -race ./internal/ui -run TestPreviewReuse",

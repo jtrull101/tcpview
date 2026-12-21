@@ -1348,3 +1348,34 @@ Temporary Go overlays counted queue rejections across individual writer operatio
 The first two runs missed the competing sync deadline. Their final file sizes accounted for 363 and 372 blocks respectively. The third completed all 400. No sampled kernel or device losses appeared. The first run spent at least 89.35 seconds waiting for close capacity, counting waits over 100 ms or overlapping a rejection. The third run's longest batch took 447.49 ms, shorter than the roughly 476 ms available with an empty queue at the offered rate. Measure residual backlog before successive stalls. The trials were sequential under variable contention. Overlap does not establish causation or justify changing the production limits.
 
 All rejections in the third trial occurred in two batches. A 120.79 ms batch dominated by unlink ended 21.98 ms before a 438.84 ms batch lost 6,234 frames during flush. A 394.90 ms batch dominated by flush ended 5.46 ms before a 159.20 ms batch lost 5,503 frames. The second losing batch did not overlap any recorded flush, directory scan, lock acquisition, close capacity wait or unlink rejection. Its internal rotation steps were not individually timed.
+
+### Linux writer retention scan
+
+- [x] Keep reader identities intact and avoid retaining per-file stat objects after each writer batch.
+- [ ] Check fresh sizes, special entries, missing files, directory faults, recovery, benchmarks, shared HDD load, mutations and repository checks.
+
+At 1e19a0b the regression found retained stat objects for 1, 32 and 1,024 files. An initial Linux prototype used a directory-only descriptor and Fstatat without following symlinks for batch retention. Reader snapshots still receive fresh identities. A fault test caught the first implementation accepting a regular file in place of a directory for an empty listing. Directory loss, replacement and recovery now pass along with race-enabled retention checks. All five selected mutants were killed.
+
+Three workspace samples per case gave median writer scan times of 102.13 µs before and 50.83 µs after for 32 files, and 3.75 ms before and 2.16 ms after for 1,024. The prototype measured 48.22 µs and 2.26 ms respectively in make benchmark-retention-workspace. Allocations dropped from 75 to 46 for 32 files.
+
+| Prototype shared HDD trial | Acknowledged/s | Drops | Missed reads | Rewind first availability p95 (ms) | Worst terminal p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 30M binary, 4 MiB rotation | 92,804 | 2,155,025 | 91/798 | 94.04 | 15.80 |
+| 6M default JSONL | 99,674 | 0 | 129/158 | 122.31 | 15.71 |
+| 6M default binary | 104,783 | 0 | 0/158 | 16.84 | 16.98 |
+
+Only default binary passed. The first two missed the competing sync deadline. The soak had a gap in the reopened suffix and 106.81 ms p95 to complete rewind. Lower scan costs do not establish improved sustained throughput on a shared drive.
+
+The prototype failed depguard because store allows only standard library imports. Gosec also flagged its directory open. The implementation instead uses os.OpenRoot with a trailing separator so Linux rejects nondirectories before opening them. Root.Lstat checks each enumerated basename without following a final symlink. The writer keeps sizes only. Portable readers retain identities. The existing dependency rule stays in place. All four selected mutations were killed and race-enabled tests passed.
+
+Before adding the trailing separator, the standard library prototype measured median scans of 88.23 µs with 110 allocations and 9,170 bytes for 32 files and 2.89 ms with 4,111 allocations and 509,221 bytes for 1,024. These scans allocate more objects but fewer bytes than the original full-path lookups.
+
+The final standard library path measured 86.49 µs, 9,298 bytes and 111 allocations for 32 files and 2.60 ms, 509,348 bytes and 4,112 allocations for 1,024. The original full-path medians were 12,306 and 615,542 bytes respectively.
+
+| Standard library shared HDD trial | Acknowledged/s | Drops | Missed reads | Rewind first availability p95 (ms) | Worst terminal p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 6M default JSONL | 95,872 | 241,878 | 142/158 | 227.92 | 16.16 |
+| 6M default binary | 103,493 | 0 | 0/158 | 132.00 | 16.23 |
+| 30M binary, 4 MiB rotation | 94,964 | 2,807,917 | 123/798 | 151.84 | 16.00 |
+
+All three missed the rewind budget. The default JSONL trial also missed the competing sync deadline. Full HDD load coverage remains incomplete. These sequential trials cannot isolate changes in host contention.

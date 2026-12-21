@@ -414,6 +414,9 @@ func listWithNames(dir string, names func(string) ([]string, error), reuse []arc
 	if err != nil {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
+	if reuse != nil {
+		return inspectRetention(dir, entries, reuse)
+	}
 	return inspectArchiveEntries(dir, entries, reuse)
 }
 
@@ -443,6 +446,17 @@ func readArchiveNames(f *os.File) ([]string, error) {
 // inspectArchiveEntries preserves filename order while checking each candidate's current metadata.
 // Reuse belongs to one archive directory. Only matching paths are reused. All metadata is read again.
 func inspectArchiveEntries(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	return inspectCandidates(dir, entries, reuse, func(path, _ string) (archiveFileInfo, bool, error) {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return archiveFileInfo{}, false, err
+		}
+		return archiveFileInfo{size: info.Size(), info: info}, info.Mode().IsRegular(), nil
+	})
+}
+
+// inspectCandidates refreshes every size and skips nonregular and concurrently removed entries.
+func inspectCandidates(dir string, entries []string, reuse []archiveFileInfo, inspect func(path, name string) (archiveFileInfo, bool, error)) ([]archiveFileInfo, error) {
 	out := reuse[:0]
 	if len(entries) > len(reuse) {
 		out = make([]archiveFileInfo, 0, len(entries))
@@ -454,17 +468,18 @@ func inspectArchiveEntries(dir string, entries []string, reuse []archiveFileInfo
 		} else {
 			path = filepath.Join(dir, name)
 		}
-		info, err := os.Lstat(path)
+		entry, regular, err := inspect(path, name)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue // A concurrent writer evicted the segment after enumeration.
 			}
 			return nil, fmt.Errorf("store: inspect archive segment: %w", err)
 		}
-		if !info.Mode().IsRegular() {
+		if !regular {
 			continue
 		}
-		out = append(out, archiveFileInfo{path: path, name: name, size: info.Size(), info: info})
+		entry.path, entry.name = path, name
+		out = append(out, entry)
 	}
 	return out, nil
 }

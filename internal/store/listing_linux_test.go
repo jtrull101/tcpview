@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -199,5 +200,99 @@ func TestRetentionUnsupportedFilesystem(t *testing.T) {
 	}
 	if l.events != nil || l.root != nil || l.cached != nil {
 		t.Fatal("cached a virtual directory")
+	}
+}
+
+// TestWriterRetentionMetadata checks that only snapshots retain file identities.
+func TestWriterRetentionMetadata(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{1, 32, 1024} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			t.Parallel()
+			dir := retentionDirectory(t, count)
+			names, err := archiveNames(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, names[0])
+			if err := os.Symlink(path, filepath.Join(dir, "tcpview-alias.tv1")); err != nil {
+				t.Fatal(err)
+			}
+			writer, err := NewArchive(ArchiveOptions{Dir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			for _, size := range []int64{0, 1024, 7} {
+				if err := os.Truncate(path, size); err != nil {
+					t.Fatal(err)
+				}
+				files, err := writer.listFilesLocked(writer.retention[:])
+				if err != nil || len(files) != count {
+					t.Fatalf("got %d files, want %d: %v", len(files), count, err)
+				}
+				if files[0].path != path || files[0].size != size || files[0].info != nil {
+					t.Fatalf("unexpected writer metadata for size %d: %+v", size, files[0])
+				}
+				snapshot, err := writer.listFilesLocked(nil)
+				if err != nil || len(snapshot) != count || snapshot[0].info == nil || snapshot[0].info.Size() != size {
+					t.Fatalf("incomplete snapshot for size %d: %v", size, err)
+				}
+			}
+		})
+	}
+}
+
+// TestWriterRetentionFaults exercises directory replacement between enumeration and lookup.
+func TestWriterRetentionFaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		replace bool
+		want    error
+	}{
+		{"missing", false, os.ErrNotExist},
+		{"regular file", true, unix.ENOTDIR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := retentionDirectory(t, 1)
+			names, err := archiveNames(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved := filepath.Join(t.TempDir(), "moved")
+			rename := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject: func() {
+					rename(dir, moved)
+					if tc.replace {
+						if err := os.WriteFile(dir, nil, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				},
+				Remediate: func() {
+					if tc.replace {
+						rename(dir, filepath.Join(moved, "replacement"))
+					}
+					rename(moved, dir)
+				},
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				if _, err := inspectRetention(dir, nil, nil); !errors.Is(err, tc.want) {
+					t.Fatalf("got %v want %v", err, tc.want)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				files, err := inspectRetention(dir, append(names, "tcpview-gone.tv1"), nil)
+				if err != nil || len(files) != 1 || files[0].name != names[0] {
+					t.Fatalf("recovered %v: %v", files, err)
+				}
+			}}}.Build()
+			run(t)
+		})
 	}
 }
