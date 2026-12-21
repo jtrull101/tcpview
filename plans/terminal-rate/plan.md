@@ -1278,4 +1278,22 @@ An exact timestamp lookup over a million pending frames originally took 17.89 ms
 
 The follow-up make benchmark measured 297 ns per fixed target and 1.705 microseconds per moving target in the million-frame queue. Both exclude disk, terminal and the full live ring. A large-profile HDD endurance run acknowledged all 30 million records at 104,931/s and reached 895,374 pending. The worst PTY p95 was 16.22 ms. All 399 complete live results were correct. The 46 preview query indices matched exactly the 46 queries with 90 failed disk reads. Live first availability failed at 131.48 ms p95. The worker waits for each completed archive read before the next preview, so that measurement includes time spent waiting on earlier requests.
 
-- [ ] Distinguish delay behind earlier full reads from preview lookup and commit delay while preserving the scheduled response and disk gates.
+- [x] Distinguish delay behind earlier full reads from preview lookup and commit delay while preserving the scheduled response and disk gates.
+
+### Preview while a prior archive lookup is blocked
+
+- [x] Hold the writer through two requests and require both previews before release. Keep ordered complete reads and the independent disk gate.
+- [x] Report p95 time from enqueue to preview, first availability and complete result. Verify missing and duplicate samples, injected stalls, recovery, load and mutations.
+
+- [x] Reproduce slow full-window preview with one million records held through a stalled first write. Reduce temporary queue copies for ordered timestamp ranges and preserve the unordered fallback.
+
+At 1ec69da the serial verifier supplied one of two previews before writer release. The UI already launches the archive command asynchronously. A bounded preview worker now measures both previews while all complete reads still run in request order. The timer includes queueing. Ten race-enabled repetitions passed and six injected timing, identity and integrity faults were detected. A large-profile run before optimizing rendering acknowledged all 30 million frames but missed nine disk reads. Its preview, first availability and completion p95 were 0.115, 68.01 and 69.19 ms respectively.
+
+The million-frame blocked-writer test failed at 123.73 ms p95. Ordered queue intervals now copy directly and skip sorting when no live rows join them. Mixed or reversed clocks invalidate search until the uncertain prefix drains. The model clears references on cancellation and reuses one spare slice while stalled. A tick after drain releases the spare. Tests cover clock skew, timestamp ties, stale results, zero-time frames, scratch reuse and cleanup. All 28 initial production mutations died. Storing the clock type explicitly resolved two lint findings and all 25 final production mutations died. Blocked key-to-View p95 passed at 3.06 ms for 50,001 frames and 57.64 ms for 1,000,001 frames.
+
+| Profile before clock type cleanup | Frames | Drops | Terminal p95 ms | Preview p95 ms | First availability p95 ms | Complete p95 ms | Disk misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 6,000,000 | 0 | 16.10 | 0.107 | 2.03 | 2.03 | 0 |
+| Large | 30,000,000 | 544,035 | 16.31 | 0.098 | 114.43 | 149.52 | 149 |
+
+The large queue reached 1,000,128 pending frames. All rejections were due to full slots. No failed writes or sampled libpcap drops were reported. HDD endurance remains incomplete.

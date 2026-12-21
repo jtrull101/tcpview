@@ -169,7 +169,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	if history != nil {
 		select {
 		case report := <-history.reports:
-			t.Logf("live rewind %d queries, p95 first availability %s, preview queries %v", report.reads, report.p95, report.previews)
+			t.Logf("live rewind %d queries, p95 preview %s, first availability %s, complete %s, preview queries %v", report.reads, report.previewP95, report.p95, report.completeP95, report.previews)
 		default:
 			t.Error("live rewind worker did not report before shutdown")
 		}

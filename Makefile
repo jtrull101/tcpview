@@ -212,6 +212,10 @@ performance-binary: ## Verify the same sustained rate and UI latency with opt-in
 performance-rewind-preview: ## Measure key-to-View response while a full archive queue waits for disk
 	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRewindPreviewLoad$$'
 
+.PHONY: performance-rewind-preview-large
+performance-rewind-preview-large: ## Measure key-to-View with a million frames waiting for archive I/O
+	go test -tags=performance -count=1 -v ./internal/ui -run '^TestLargeRewindPreviewLoad$$'
+
 .PHONY: performance-rewind
 performance-rewind: ## Measure scheduled rewind and live keys through complete PTY frames under TCP capture
 	@test "$$(go env GOOS)" = linux || { echo "performance-rewind requires Linux and /dev/ptmx" >&2; exit 1; }

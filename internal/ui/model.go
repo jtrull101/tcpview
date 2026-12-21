@@ -115,6 +115,7 @@ type Model struct {
 	// renderInterval. rewindArchiveAt is the timeline.at it was loaded
 	// for; any other value means "not loaded (yet)".
 	rewindArchive    []store.Packet
+	sparePreview     []store.Packet // Cleared scratch for scrubbing during a writer stall.
 	rewindPreview    []store.Packet // Fixed in-memory rows for this request, never exported.
 	rewindArchiveAt  time.Time
 	pendingRewind    *time.Time // Each visit owns a distinct timestamp pointer, even on a return trip.
@@ -349,7 +350,11 @@ func loadArchiveWindow(r *store.ArchiveReader, pipeline *capture.Pipeline, reque
 // that arrives the view includes buffered frames still waiting for storage.
 func (m *Model) rewindMoved() tea.Cmd {
 	m.pendingRewind = nil
-	m.rewindPreview = nil
+	if m.rewindPreview != nil {
+		clear(m.rewindPreview)
+		m.sparePreview = m.rewindPreview[:0]
+		m.rewindPreview = nil
+	}
 	if !m.timeline.active {
 		m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}
 	}
@@ -361,9 +366,8 @@ func (m *Model) rewindMoved() tea.Cmd {
 	at := m.timeline.at
 	m.pendingRewind = &at
 	if m.pipeline != nil {
-		pkts := m.pipeline.BufferedWindow(from, to)
-		sort.SliceStable(pkts, func(i, j int) bool { return pkts[i].Time.Before(pkts[j].Time) })
-		m.rewindPreview = pkts
+		m.rewindPreview = m.pipeline.Preview(m.sparePreview, from, to)
+		m.sparePreview = nil
 	}
 	m.refreshRows()
 	return loadArchiveWindow(m.archiveReader, m.pipeline, m.pendingRewind, from, to)
@@ -543,6 +547,7 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 	m.ring = store.NewRing(ringCapacity, 0)
 	m.timeline.jumpToLive()
 	m.rewindMoved()
+	m.sparePreview = nil
 	m.dirty = false
 	m.openGen++
 	return m.opens.openSource(m.open, name, m.openGen, finish)
@@ -739,6 +744,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		m.refreshProgress()
+		if m.progress.Pending == 0 {
+			m.sparePreview = nil
+		}
 		if m.dirty {
 			// Live arrivals cannot change an already rendered pipeline snapshot.
 			if !m.showingSnapshot() {

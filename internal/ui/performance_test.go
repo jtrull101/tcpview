@@ -437,26 +437,39 @@ func TestTCPFrameSource(t *testing.T) {
 // TestRewindPreviewLoad measures key-to-View while the first archive write holds up a full queue.
 func TestRewindPreviewLoad(t *testing.T) {
 	t.Parallel()
+	measureRewindPreview(t, capture.DefaultQueue, capture.ArchiveQueueCapacity)
+}
+
+// TestLargeRewindPreviewLoad checks a full million-frame backlog through the rendered model.
+func TestLargeRewindPreviewLoad(t *testing.T) {
+	t.Parallel()
+	const capacity = 1_000_000
+	measureRewindPreview(t, capture.LargeQueue, capacity)
+}
+
+// measureRewindPreview keeps the write outstanding through every key and checks the final drain.
+func measureRewindPreview(t *testing.T, profile capture.QueueProfile, capacity int) {
+	t.Helper()
 	m, _ := archivedModelWithFormat(t, true)
 	m.ring = store.NewRing(1, 0)
 	release, entered, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	input := make(chan store.Packet)
 	first := true
 	archive := m.archive
-	pipeline := capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
+	pipeline := new(capture.ArchiveGaps).Pipeline(m.ring, func(batch []store.Packet) (uint64, error) {
 		if first {
 			first = false
 			close(entered)
 			<-release
 		}
 		return archive.WriteBatch(batch)
-	})
+	}, profile)
 	m.pipeline = pipeline
 	frame := samplePacket(1)
 	frame.Raw = make([]byte, frameBytes)
 	frame.Time = time.Now().Add(-rewindStep)
 	const trials = 20
-	const queued = capture.ArchiveQueueCapacity + 1
+	queued := capacity + 1
 	scenario := chaos.Builder{
 		Name: "blocked disk at capacity",
 		Faults: []chaos.Fault{{Inject: func() {
@@ -464,7 +477,7 @@ func TestRewindPreviewLoad(t *testing.T) {
 			input <- frame
 			input <- frame
 			<-entered
-			for range capture.ArchiveQueueCapacity - 1 {
+			for range capacity - 1 {
 				input <- frame
 			}
 			// Move the last matching frame into the final free queue slot.
@@ -475,6 +488,10 @@ func TestRewindPreviewLoad(t *testing.T) {
 			var durations [trials]time.Duration
 			marker := fmt.Sprintf("(%d packets shown)", queued)
 			for i := range trials {
+				if profile == capture.LargeQueue {
+					// Anchor repeated scrubs to the fixture even if setup outlasts the rewind window.
+					m.timeline = timelineState{active: true, at: frame.Time.Add(rewindStep)}
+				}
 				start := time.Now()
 				m, _ = update(t, m, keyMsg("left"))
 				view := m.View()
@@ -492,7 +509,7 @@ func TestRewindPreviewLoad(t *testing.T) {
 			}
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
-			if stats := pipeline.Progress(); stats.Dropped != 0 || stats.Pending != 0 || stats.Failed != 0 || archive.Acknowledged() != queued {
+			if stats := pipeline.Progress(); stats.Dropped != 0 || stats.Pending != 0 || stats.Failed != 0 || archive.Acknowledged() != uint64(queued) {
 				t.Fatalf("unexpected drain: %+v, acknowledged %d", stats, archive.Acknowledged())
 			}
 		}},

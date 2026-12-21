@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,10 +31,10 @@ type liveHistory struct {
 
 // liveReport records first availability separately from the terminal rendering gate.
 type liveReport struct {
-	reads    int
-	previews []int
-	p95      time.Duration
-	err      error
+	reads                        int
+	previews                     []int
+	p95, previewP95, completeP95 time.Duration
+	err                          error
 }
 
 // copiesOf counts exact wire matches among packets sharing the requested timestamp.
@@ -47,21 +48,48 @@ func copiesOf(frames []store.Packet, target store.Packet) int {
 	return count
 }
 
-// check verifies the complete result even when the preview already supplied the target.
+// previewResult keeps each sample and its preview timing together until the full read.
+type previewResult struct {
+	historyRequest
+	copies  int
+	elapsed time.Duration
+}
+
+// preview handles new requests independently of any older blocked archive command.
+func (h *liveHistory) preview(out chan<- previewResult, since func(time.Time) time.Duration) {
+	defer close(out)
+	for request := range h.requests {
+		at := request.target.Time
+		matches := copiesOf(h.pipeline.Preview(nil, at, at), request.target)
+		out <- previewResult{historyRequest: request, copies: matches, elapsed: since(request.requested)}
+	}
+}
+
+// historyP95 returns the nearest rank and consumes the order of the samples.
+func historyP95(samples []time.Duration) time.Duration {
+	slices.Sort(samples)
+	return samples[(len(samples)*95-1)/100]
+}
+
+// check verifies every complete result in order. The elapsed clock can run on either worker.
 func (h *liveHistory) check(expected int, budget time.Duration, since func(time.Time) time.Duration) liveReport {
 	var report liveReport
-	var durations []time.Duration
+	var durations, previews, completed []time.Duration
+	// One run fits even if the first commit stalls until capture ends.
+	ready := make(chan previewResult, expected)
+	go h.preview(ready, since)
 	var issues []error
-	for request := range h.requests {
+	for request := range ready {
 		target := request.target
 		at := target.Time
-		preview := copiesOf(h.pipeline.BufferedWindow(at, at), target)
-		elapsed := since(request.requested)
+		preview := request.copies
+		previews = append(previews, request.elapsed)
 		result := loadArchiveWindow(h.reader, h.pipeline, &at, at, at)().(archiveWindowMsg)
+		elapsed := since(request.requested)
+		completed = append(completed, elapsed)
 		if preview == 1 {
 			report.previews = append(report.previews, report.reads)
-		} else {
-			elapsed = since(request.requested)
+			elapsed = request.elapsed
 		}
 		durations = append(durations, elapsed)
 		found := copiesOf(result.pkts, target)
@@ -74,8 +102,9 @@ func (h *liveHistory) check(expected int, budget time.Duration, since func(time.
 		issues = append(issues, fmt.Errorf("got %d live queries, want %d", report.reads, expected))
 	}
 	if report.reads > 0 {
-		slices.Sort(durations)
-		report.p95 = durations[(report.reads*95-1)/100]
+		report.p95 = historyP95(durations)
+		report.previewP95 = historyP95(previews)
+		report.completeP95 = historyP95(completed)
 		if report.p95 >= budget {
 			issues = append(issues, fmt.Errorf("live rewind p95 %s reached budget %s", report.p95, budget))
 		}
@@ -133,29 +162,45 @@ func TestLiveHistoryStall(t *testing.T) {
 		return m.archive.WriteBatch(batch)
 	})
 	target := store.Packet{Time: time.Unix(1, 0), Raw: []byte{1}}
-	h := liveHistory{requests: make(chan historyRequest, 1), reports: make(chan liveReport, 1), pipeline: p, reader: m.archiveReader}
+	next := store.Packet{Time: target.Time.Add(time.Second), Raw: []byte{2}}
+	h := liveHistory{requests: make(chan historyRequest, 2), reports: make(chan liveReport, 1), pipeline: p, reader: m.archiveReader}
 	input := make(chan store.Packet, 2)
 	input <- target
-	input <- store.Packet{Time: target.Time.Add(time.Second)}
+	input <- next
 	close(input)
 	previewed := make(chan struct{}, 1)
 	scenario := chaos.Builder{Name: "blocked writer", Faults: []chaos.Fault{{Inject: func() {
 		go func() { defer close(done); p.Run(input) }()
 		<-entered
 		h.requests <- historyRequest{target: target, requested: target.Time}
+		h.requests <- historyRequest{target: next, requested: next.Time}
 		close(h.requests)
 	}, Remediate: func() { close(release); <-done }}},
 		During: []func(*testing.T){func(t *testing.T) {
 			go func() {
-				h.reports <- h.check(1, renderInterval, func(time.Time) time.Duration {
-					previewed <- struct{}{}
+				h.reports <- h.check(2, renderInterval, func(time.Time) time.Duration {
+					select {
+					case <-release:
+						return renderInterval
+					default:
+						previewed <- struct{}{}
+					}
 					return 0
 				})
 			}()
-			<-previewed
+			const deadline = 2 * time.Second
+			timeout := time.NewTimer(deadline)
+			defer timeout.Stop()
+			for i := range 2 {
+				select {
+				case <-previewed:
+				case <-timeout.C:
+					t.Fatalf("only %d previews before writer release", i)
+				}
+			}
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
-			if result := <-h.reports; result.err != nil || !slices.Equal(result.previews, []int{0}) {
+			if result := <-h.reports; result.err != nil || result.previewP95 != 0 || result.p95 != 0 || result.completeP95 != renderInterval || !slices.Equal(result.previews, []int{0, 1}) {
 				t.Fatalf("report %+v", result)
 			}
 		}}}
@@ -181,15 +226,18 @@ func TestLiveHistoryRank(t *testing.T) {
 		h.requests <- historyRequest{target: frame, requested: at}
 	}
 	close(h.requests)
-	var last time.Time
+	var mu sync.Mutex
+	measured := make(map[time.Time]bool)
 	report := h.check(count, renderInterval, func(requested time.Time) time.Duration {
-		if requested != last {
-			last = requested
+		mu.Lock()
+		defer mu.Unlock()
+		if !measured[requested] {
+			measured[requested] = true
 			return 0
 		}
 		return count*time.Millisecond - requested.Sub(base)
 	})
-	if report.err != nil || report.p95 != 18*time.Millisecond || !slices.Equal(report.previews, []int{1}) {
+	if report.err != nil || report.p95 != 18*time.Millisecond || report.previewP95 != 0 || report.completeP95 != 19*time.Millisecond || !slices.Equal(report.previews, []int{1}) {
 		t.Fatalf("wrong rank or preview attribution: %+v", report)
 	}
 }

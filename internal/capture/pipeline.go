@@ -121,6 +121,30 @@ func (p *Pipeline) reserveBatch() {
 	}
 }
 
+// queueTime keeps both orderings used by time.Time comparisons with mixed clock sources.
+type queueTime struct {
+	stamp, wall time.Time
+	monotonic   bool
+}
+
+// packetClock strips the monotonic reading for comparisons with wall-only requests.
+func packetClock(at time.Time) queueTime {
+	wall := at.Round(0)
+	// Equal compares instants, but the representation tells us whether elapsed time is present.
+	return queueTime{stamp: at, wall: wall, monotonic: at != wall}
+}
+
+// trackOrder keeps binary search disabled until both clock orders agree on the remaining suffix.
+func (p *Pipeline) trackOrder(previous, next queueTime) {
+	switch {
+	case !next.monotonic && previous.monotonic:
+		// Once the preceding monotonic sample drains, only wall time matters.
+		p.scanPrefix = p.progress.Pending
+	case next.stamp.Before(previous.stamp) || next.wall.Before(previous.wall) || (next.monotonic && !previous.monotonic):
+		p.scanPrefix = p.progress.Pending + 1
+	}
+}
+
 // accept never waits on disk. Rejected evictions leave the newest live view intact.
 func (p *Pipeline) accept(frame store.Packet) {
 	p.mu.Lock()
@@ -149,9 +173,8 @@ func (p *Pipeline) accept(frame store.Packet) {
 			p.reserveBatch()
 		}
 		slot := p.pendingAt(p.progress.Pending)
-		// Mixing wall and monotonic time can invalidate binary search even without a visible jump.
-		if old.Time != old.Time.Round(0) || (p.progress.Pending > 0 && old.Time.Before(p.pendingAt(p.progress.Pending-1).Time)) {
-			p.scanPrefix = p.progress.Pending + 1
+		if n := p.progress.Pending; n > 0 {
+			p.trackOrder(packetClock(p.pendingAt(n-1).Time), packetClock(old.Time))
 		}
 		*slot = old
 		p.progress.Pending++
@@ -235,32 +258,70 @@ func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]st
 // BufferedWindow copies queued and live frames in the inclusive range without
 // waiting for disk. Only Window can combine this preview with committed history.
 func (p *Pipeline) BufferedWindow(from, to time.Time) []store.Packet {
+	frames, _ := p.bufferedWindow(nil, from, to)
+	return frames
+}
+
+// Preview returns buffered rows in stable timestamp order without waiting for disk.
+// The caller may supply cleared storage that no active window still references.
+func (p *Pipeline) Preview(spare []store.Packet, from, to time.Time) []store.Packet {
+	frames, ordered := p.bufferedWindow(spare, from, to)
+	if !ordered {
+		sort.SliceStable(frames, func(i, j int) bool { return frames[i].Time.Before(frames[j].Time) })
+	}
+	return frames
+}
+
+// bufferedWindow reports whether queue bounds already prove timestamp order.
+func (p *Pipeline) bufferedWindow(spare []store.Packet, from, to time.Time) ([]store.Packet, bool) {
 	p.reclaim.Lock()
 	defer p.reclaim.Unlock()
 	p.mu.Lock()
 	live := p.ring.Range(from, to)
+	ordered := p.scanPrefix == 0
 	start, end := p.pendingBounds(from, to)
 	p.mu.Unlock()
 
 	// Only persist can advance the head or release a slot. New evictions
 	// append beyond this prefix while reclaim protects the occupied slots.
-	var matches []*store.Packet
-	for i := start; i < end; i++ {
-		frame := p.pendingAt(i)
-		if !frame.Time.Before(from) && !frame.Time.After(to) {
-			matches = append(matches, frame)
+	if start == end {
+		return live, false
+	}
+	var queued []store.Packet
+	if ordered {
+		// Binary search already identified an exact range. Avoid growing a pointer list for wide previews.
+		queued = windowStorage(spare, end-start, len(live))
+		for i := range queued {
+			queued[i] = *p.pendingAt(start + i)
+		}
+	} else {
+		var matches []*store.Packet
+		for i := start; i < end; i++ {
+			frame := p.pendingAt(i)
+			if !frame.Time.Before(from) && !frame.Time.After(to) {
+				matches = append(matches, frame)
+			}
+		}
+		if len(matches) == 0 {
+			return live, false
+		}
+		// Grow only the pointer list, then copy each matching packet once.
+		queued = windowStorage(spare, len(matches), len(live))
+		for i, frame := range matches {
+			queued[i] = *frame
 		}
 	}
-	if len(matches) == 0 {
-		return live
-	}
-	// Grow only the pointer list, then copy each matching packet once.
-	queued := make([]store.Packet, len(matches), len(matches)+len(live))
-	for i, frame := range matches {
-		queued[i] = *frame
-	}
 	// Stable timestamp sorting preserves this order for equal timestamps.
-	return append(queued, live...)
+	return append(queued, live...), ordered && len(live) == 0
+}
+
+// windowStorage reserves space for live rows without retaining unrelated packet references.
+func windowStorage(spare []store.Packet, queued, live int) []store.Packet {
+	total := queued + live
+	if cap(spare) < total {
+		return make([]store.Packet, queued, total)
+	}
+	return spare[:queued]
 }
 
 // pendingBounds selects a half-open candidate range under mu. Tied timestamps stay together.

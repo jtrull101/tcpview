@@ -826,3 +826,85 @@ func TestPendingClockRecovery(t *testing.T) {
 		})
 	}
 }
+
+// TestPipelinePreviewOrder covers clock transitions, mixed live rows and scratch size boundaries.
+func TestPipelinePreviewOrder(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	wall := now.Round(0)
+	for _, tc := range []struct {
+		name        string
+		start, next time.Time
+		prefix      int
+	}{
+		{"wall to monotonic", wall, now, 2},
+		{"monotonic to wall", now, wall, 1},
+		{"same monotonic", now, now, 0},
+		{"increasing monotonic", now, now.Add(time.Second), 0},
+		{"decreasing monotonic", now, now.Add(-time.Second), 2},
+		{"decreasing wall", wall, wall.Add(-time.Second), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+			p.accept(store.Packet{Time: tc.start, Length: 1})
+			p.accept(store.Packet{Time: tc.next, Length: 2})
+			p.accept(store.Packet{Time: wall.Add(-2 * time.Second), Length: 3})
+			if p.scanPrefix != tc.prefix {
+				t.Fatalf("scan prefix %d want %d", p.scanPrefix, tc.prefix)
+			}
+			from, to := wall.Add(-time.Minute), wall.Add(time.Minute)
+			frames := p.Preview(make([]store.Packet, 0, 2), from, to)
+			if len(frames) != 3 || frames[0].Length != 3 || frames[1].Time.After(frames[2].Time) {
+				t.Fatalf("out of order %v", frames)
+			}
+			spare := make([]store.Packet, 3)
+			frames = p.Preview(spare[:0], from, to)
+			if &frames[0] != &spare[0] {
+				t.Fatal("did not reuse exact capacity")
+			}
+			_, ordered := p.bufferedWindow(nil, wall.Add(-time.Second), to)
+			if ordered != (tc.prefix == 0) {
+				t.Fatal("wrong queue order hint")
+			}
+		})
+	}
+}
+
+// TestPendingClockSkew injects wall-clock corrections independently of elapsed time.
+func TestPendingClockSkew(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for _, tc := range []struct {
+		name          string
+		elapsed, wall time.Duration
+		want          int
+	}{
+		{"wall reversal", time.Second, -time.Second, 2},
+		{"elapsed reversal", -time.Second, time.Second, 2},
+		{"forward", time.Second, time.Second, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := Pipeline{progress: Progress{Pending: 1}}
+			next := queueTime{stamp: now.Add(tc.elapsed), wall: now.Round(0).Add(tc.wall), monotonic: true}
+			p.trackOrder(packetClock(now), next)
+			if p.scanPrefix != tc.want {
+				t.Fatalf("scan prefix %d want %d", p.scanPrefix, tc.want)
+			}
+		})
+	}
+}
+
+// TestPendingZeroTime checks that a scan cannot return the unused slot after a clock jump.
+func TestPendingZeroTime(t *testing.T) {
+	t.Parallel()
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	p.accept(pipelineFrame(3))
+	p.accept(store.Packet{Length: 1})
+	p.accept(pipelineFrame(4))
+	got := p.Preview(nil, time.Time{}, time.Time{})
+	if len(got) != 1 || got[0].Length != 1 {
+		t.Fatalf("unexpected zero timestamp rows: %v", got)
+	}
+}

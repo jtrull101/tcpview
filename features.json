@@ -446,6 +446,9 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/ui -run TestPreviewReuse",
+      "make performance-rewind-preview-large",
+      "go test -race ./internal/ui -run TestLiveHistoryStall",
       "make benchmark-ring",
       "go test -race ./internal/store -run TestRingRangeStorage",
       "go test -race ./internal/ui -run TestLiveHistory",

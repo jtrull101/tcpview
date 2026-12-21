@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -746,4 +747,74 @@ func TestRewindArchiveLossSwitch(t *testing.T) {
 		}},
 	}
 	scenario.Build()(t)
+}
+
+// TestPreviewReuse checks canceled previews release payloads and never alias a complete archive read.
+func TestPreviewReuse(t *testing.T) {
+	t.Parallel()
+	m, _ := archivedModelWithFormat(t, true)
+	m.ring = store.NewRing(1, 0)
+	archive := m.archive
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	m.pipeline = capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
+		close(entered)
+		<-release
+		return archive.WriteBatch(batch)
+	})
+	input := make(chan store.Packet, 2)
+	at := time.Unix(1, 0)
+	for i := range 2 {
+		frame := samplePacket(i + 1)
+		frame.Time = at
+		input <- frame
+	}
+	close(input)
+	pipeline := m.pipeline
+	go func() { defer close(done); pipeline.Run(input) }()
+	<-entered
+	var resume sync.Once
+	drain := func() { resume.Do(func() { close(release); <-done }) }
+	defer drain()
+	m.timeline = timelineState{active: true, at: at}
+	stale := m.rewindMoved()
+	first := m.rewindPreview
+	if len(first) != 2 {
+		t.Fatal(len(first))
+	}
+	m.timeline.jumpToLive()
+	m.rewindMoved()
+	m, _ = update(t, m, tickMsg{})
+	if cap(m.sparePreview) != 2 {
+		t.Fatal("blocked writer lost spare storage")
+	}
+	for _, p := range first {
+		if p.Raw != nil || !p.Time.IsZero() || p.Summary != "" {
+			t.Fatal("canceled preview retained packet references")
+		}
+	}
+	m.timeline = timelineState{active: true, at: at}
+	current := m.rewindMoved()
+	if len(m.rewindPreview) != 2 || &first[0] != &m.rewindPreview[0] {
+		t.Fatal("same-sized preview allocated fresh storage")
+	}
+	drain()
+	m, _ = update(t, m, stale())
+	if m.pendingRewind == nil || len(m.rewindPreview) != 2 {
+		t.Fatal("stale result displaced preview")
+	}
+	m, _ = update(t, m, current())
+	if len(m.displayed) != 2 || &first[0] == &m.displayed[0] {
+		t.Fatal("archive result aliases preview")
+	}
+	m.timeline = timelineState{active: true, at: at.Add(time.Second)}
+	m.rewindMoved()
+	m.timeline.jumpToLive()
+	m.rewindMoved()
+	if cap(m.sparePreview) == 0 {
+		t.Fatal("missing canceled preview")
+	}
+	m, _ = update(t, m, tickMsg{})
+	if m.sparePreview != nil {
+		t.Fatal("drained pipeline retained spare preview")
+	}
 }
