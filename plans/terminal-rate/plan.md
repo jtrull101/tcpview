@@ -1627,3 +1627,16 @@ At 5a340bf a temporary Linux overlay opened one empty O_TMPFILE in the backgroun
 | Binary | 1,096 / 1,096 | 183.35 | 40,316 | 104,977 | 0 | 3.06 | 16.34 |
 
 Every prepared descriptor was ready. No rejection coincided with publication, but linking still blocked the writer. JSONL rejected 9,600 records during batch flush and missed the competing sync deadline. Binary passed all gates in this trial. Neither last libpcap sample reported kernel or device drops. Host contention varied. The combined workload failed and the extra descriptor, filesystem requirements and shutdown work lack a demonstrated benefit. Keep exclusive creation in production.
+
+### Measure queue capacity against default-retention disk lag
+
+At 9f2b41f make performance-soak-defaults ran on /dev/sda4 with shared_args set to '-args -buffered-archive-queue' and then '-args -large-archive-queue'. Both are test-only. Each format retained the two-close limit, 32 MiB default segments, 1 GiB history and 400 competing 16 MiB synced writes. All four trials offered 30 million frames.
+
+| Payload ceiling | Format | Acknowledged/s | Drops | Peak pending | Failed disk reads / 798 | Rewind p95 ms | Terminal p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 MiB | JSONL | 101,635 | 108,583 | 125,128 | 38 | 7.81 | 16.18 |
+| 128 MiB | Binary | 99,980 | 0 | 78,426 | 0 | 4.00 | 17.21 |
+| 1 GiB | JSONL | 100,002 | 0 | 152,674 | 50 | 7.06 | 16.34 |
+| 1 GiB | Binary | 104,975 | 0 | 47,701 | 0 | 3.11 | 16.01 |
+
+Only the final binary trial passed all gates and its peak stayed within production capacity. The buffered binary trial missed the competing sync deadline with 394 blocks by file length. Both JSONL trials failed disk history. The larger JSONL trial peaked at 162,750,484 pending payload bytes. The set of 29 query indices with at least one disk miss matched the live preview indices exactly. All live requests returned their targets. For 38 of 50 disk misses the post-read acknowledgment count was at or below the zero-based target sequence (query index times 75,000), confirming the record was still pending in this lossless ordered run. For the other 12 the post-read count cannot distinguish a commit during the read from another failure. These results do not justify a production queue change or relaxing the disk gate.
