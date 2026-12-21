@@ -241,6 +241,10 @@ func (a *Archive) encode(p Packet) ([]byte, error) {
 		a.scratch = record
 		return record, err
 	}
+	if record := appendLiveLine(a.scratch[:0], &p); record != nil {
+		a.scratch = record
+		return record, nil
+	}
 	a.line.Reset()
 	// Encode takes an interface. Keep its address stable under the writer
 	// lock so a packet copy does not escape on every call.

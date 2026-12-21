@@ -64,6 +64,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	go test ./internal/capture/... -run=^$$ -fuzz=FuzzDecode -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/capture/... -run=^$$ -fuzz=FuzzOfflineRoundTrip -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/store/... -run=^$$ -fuzz=FuzzReadArchiveFile -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
+	go test ./internal/store/... -run=^$$ -fuzz=FuzzArchiveEncoder -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/remote/... -run=^$$ -fuzz=FuzzParseTcpdumpList -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test . -run=^$$ -fuzz=FuzzParseCapEff -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 
@@ -163,7 +164,7 @@ benchmark-summary: ## Measure summary formatting on the capture path
 
 .PHONY: benchmark-encoder
 benchmark-encoder: ## Measure per-record encoding time and allocations without file I/O
-	go test -count=1 ./internal/store -run "^TestArchiveEncoder$$" -bench "^BenchmarkArchiveEncoder$$" -benchmem
+	go test -count=1 ./internal/store -run "^TestArchiveEncoder" -bench "^BenchmarkArchiveEncoder$$" -benchmem
 
 .PHONY: benchmark
 benchmark: ## Measure synthetic acceptance latency and drained archive throughput

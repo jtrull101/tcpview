@@ -88,3 +88,84 @@ func TestArchiveEncoderAddresses(t *testing.T) {
 		})
 	}
 }
+
+// TestArchiveEncoderCompatibility requires byte-for-byte compatibility across live and unusual records.
+func TestArchiveEncoderCompatibility(t *testing.T) {
+	t.Parallel()
+	live := archivePacket(time.Unix(42, 123).In(time.FixedZone("offset", -18000)), "")
+	live.Raw = bytes.Repeat([]byte{0xfb, 0xff, 0x01, 0}, 256)
+	live.HasLinkType = true
+	live.LinkType = 1
+	live.Summary = live.String()
+	if appendLiveLine(nil, &live) == nil {
+		t.Fatal("ordinary live packet fell back to standard encoding")
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Packet)
+	}{
+		{"live", func(p *Packet) { p.InterfaceOffset = 11; p.SectionOffset = 7; p.SnapLength = 65535 }},
+		{"metadata", func(p *Packet) { p.MetadataOnly = true; p.Raw = nil; p.Summary = "" }},
+		{"empty", func(p *Packet) { p.Raw = []byte{}; p.LinkType = 0 }},
+		{"invalid destination", func(p *Packet) { p.DstIP = netip.Addr{} }},
+		{"invalid address", func(p *Packet) { p.SrcIP = netip.Addr{} }},
+		{"IPv6", func(p *Packet) {
+			p.SrcIP = netip.MustParseAddr("2001:db8::1")
+			p.DstIP = netip.MustParseAddr("::ffff:192.0.2.1")
+		}},
+		{"source zone", func(p *Packet) { p.SrcIP = netip.MustParseAddr("fe80::1").WithZone("a&b") }},
+		{"destination zone", func(p *Packet) { p.DstIP = netip.MustParseAddr("fe80::2").WithZone("a<b") }},
+		{"limits", func(p *Packet) {
+			p.Length = -1
+			p.SrcPort = 0
+			p.DstPort = 65535
+			p.LinkType = 65535
+			p.HasLinkType = false
+			p.Raw = []byte{1, 2}
+		}},
+		{"escaped interface", func(p *Packet) { p.Iface = "a\"b" }},
+		{"escaped protocol", func(p *Packet) { p.Proto = "\\test" }},
+		{"control", func(p *Packet) { p.Summary = "\x1f" }},
+		{"space", func(p *Packet) { p.Summary = " " }},
+		{"unicode", func(p *Packet) { p.Summary = "a\u2028b" }},
+		{"first non-ASCII", func(p *Packet) { p.Summary = "\x80" }},
+		{"invalid UTF-8", func(p *Packet) { p.Summary = "\xff" }},
+		{"html", func(p *Packet) { p.Summary = "<tag>&" }},
+		{"ampersand", func(p *Packet) { p.Summary = "a&b" }},
+		{"arrows", func(p *Packet) { p.Summary = ">>a>" }},
+		{"invalid time", func(p *Packet) { p.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := live
+			tc.change(&p)
+			for _, v := range []Packet{live, p, {}, live} {
+				want, expectedErr := json.Marshal(v)
+				got, err := a.encode(v)
+				if (err != nil) != (expectedErr != nil) || err == nil && !bytes.Equal(got, append(want, '\n')) {
+					t.Fatalf("got %q (%v) want %q (%v)", got, err, want, expectedErr)
+				}
+			}
+		})
+	}
+}
+
+// FuzzArchiveEncoder compares every accepted fast-path record with the standard JSON wire format.
+func FuzzArchiveEncoder(f *testing.F) {
+	f.Add("eth0", "TCP", "a > b", []byte{1, 2, 3}, int64(42), uint16(1), true, false)
+	f.Add("", "UDP", "", []byte{}, int64(-1), uint16(0), false, true)
+	f.Fuzz(func(t *testing.T, iface, proto, summary string, raw []byte, seconds int64, link uint16, known, metadata bool) {
+		p := archivePacket(time.Unix(seconds, 123).UTC(), summary)
+		p.Iface, p.Proto, p.Raw, p.LinkType, p.HasLinkType, p.MetadataOnly = iface, Proto(proto), raw, link, known, metadata
+		if got := appendLiveLine(nil, &p); got != nil {
+			want, err := json.Marshal(p)
+			if err != nil || !bytes.Equal(got, append(want, '\n')) {
+				t.Fatalf("JSON mismatch for %d-byte record: %v", len(got), err)
+			}
+		}
+	})
+}
