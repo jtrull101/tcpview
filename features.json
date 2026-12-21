@@ -462,6 +462,7 @@
       "make performance-soak-hdd-buffered",
       "go test -race ./internal/store -run TestBufferedIndex",
       "go test -race ./internal/capture -run TestIndependentWindow",
+      "go test -race ./internal/capture -run TestIndependentWindowQueued",
       "go test -race ./internal/store -run TestRotatedHistory",
       "go test -race ./internal/ui -run TestSnapshotLine",
       "go test -race ./internal/store -run TestWriterRetention",

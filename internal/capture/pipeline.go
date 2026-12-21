@@ -283,13 +283,20 @@ func (p *Pipeline) independentWindow(reader *store.ArchiveReader, from, to time.
 	if read == nil {
 		return nil, nil
 	}
+	p.reclaim.Lock()
+	defer p.reclaim.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	start, end := p.pendingBounds(from, to)
-	if before != p.batches || start != end {
+	// A single writer can expose at most the first batch before incrementing
+	// batches. Unordered queues conservatively start at zero.
+	if before != p.batches || (start != end && start < ArchiveBatchSize) {
+		p.mu.Unlock()
 		return nil, nil
 	}
-	return read, p.ring.Range(from, to)
+	live := p.ring.Range(from, to)
+	p.mu.Unlock()
+	tail, _ := p.copyWindow(nil, live, start, end, true, from, to)
+	return read, tail
 }
 
 // BufferedWindow copies queued and live frames in the inclusive range without
@@ -319,6 +326,11 @@ func (p *Pipeline) bufferedWindow(spare []store.Packet, from, to time.Time) ([]s
 	start, end := p.pendingBounds(from, to)
 	p.mu.Unlock()
 
+	return p.copyWindow(spare, live, start, end, ordered, from, to)
+}
+
+// copyWindow reads the pending prefix under reclaim after releasing the producer lock.
+func (p *Pipeline) copyWindow(spare, live []store.Packet, start, end int, ordered bool, from, to time.Time) ([]store.Packet, bool) {
 	// Only persist can advance the head or release a slot. New evictions
 	// append beyond this prefix while reclaim protects the occupied slots.
 	if start == end {

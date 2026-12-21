@@ -110,3 +110,92 @@ func TestIndependentWindowOverlap(t *testing.T) {
 		})
 	}
 }
+
+// TestIndependentWindowQueued checks the first queued records outside a stalled full batch.
+func TestIndependentWindowQueued(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := store.NewArchiveSession()
+			writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session, Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader := session.Reader(dir)
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			p := NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) {
+				failed, err := writer.WriteBatch(batch)
+				if batch[0].Length == 0 {
+					close(entered)
+					<-release
+				}
+				return failed, err
+			})
+			const first = ArchiveBatchSize
+			const last = first + 2
+			from, to := pipelineFrame(first).Time, pipelineFrame(last).Time
+			for i := range last + 1 {
+				f := pipelineFrame(i)
+				if i == first+1 {
+					f.Time = from
+				}
+				p.accept(f)
+			}
+			input := make(chan store.Packet)
+			close(input)
+			check := func(t *testing.T, rows []store.Packet, n int, err error) {
+				t.Helper()
+				if err != nil || len(rows) != n {
+					t.Fatalf("got %d rows want %d: %v", len(rows), n, err)
+				}
+				for i, row := range rows {
+					if row.Length != first+i {
+						t.Fatalf("row %d has sequence %d", i, row.Length)
+					}
+				}
+			}
+			run := chaos.Builder{Name: "hold the first committed batch", Faults: []chaos.Fault{{
+				Inject: func() { go func() { defer close(done); p.Run(input) }(); <-entered },
+				Remediate: func() {
+					close(release)
+					<-done
+					if err := writer.Close(); err != nil {
+						t.Error(err)
+					}
+				},
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				previous := pipelineFrame(first - 1).Time
+				if read, _ := p.independentWindow(reader, previous, to); read != nil {
+					t.Fatal("overlap with last in-flight row")
+				}
+				rows, err := reader.Range(from, to)
+				if err != nil || len(rows) != 0 {
+					t.Fatalf("premature disk rows %d: %v", len(rows), err)
+				}
+				type result struct {
+					rows []store.Packet
+					err  error
+				}
+				ready := make(chan result, 1)
+				go func() { rows, err := p.Window(reader, from, to); ready <- result{rows, err} }()
+				select {
+				case got := <-ready:
+					check(t, got.rows, 3, got.err)
+				case <-time.After(2 * time.Second):
+					t.Fatal("queued rewind waited for unrelated batch")
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				rows, err := store.NewArchiveReader(dir).Range(from, to)
+				check(t, rows, 2, err)
+				rows, err = p.Window(reader, from, to)
+				check(t, rows, 3, err)
+			}}}.Build()
+			run(t)
+		})
+	}
+}

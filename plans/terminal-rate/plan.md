@@ -1685,3 +1685,14 @@ A separate temporary overlay replaced only the million-slot test profile with 40
 | Binary | 103,804 | 0 | 29,169 | 0 | 2.52 | 16.30 |
 
 Binary passed. Both JSONL misses were query 33, served by preview. The two snapshots acknowledged 2,470,731 and 2,470,859 records before zero-based target 2,475,000 was available. All 60 million records were acknowledged by shutdown. In an isolated overflow probe with touched 1,152-byte backing arrays, the candidate queued 400,000 evictions, rejected the next, returned the pending rewind frame and drained in order. The compiled test process peaked at 573,944 KiB including metadata and runtime memory. This is an observation, not an overall memory ceiling. No production queue change.
+
+### Read queued history beyond a stalled batch
+
+- [x] Reproduce a blocked rewind for ordered records strictly beyond the largest possible in-flight batch.
+- [ ] Preserve serialization for overlapping timestamps and uncertain order. Check exact rows before and after drain, races, mutation, stress and shared load.
+
+At 21033e0 a committed but stalled first batch blocked a later queue-only range for the full two-second test deadline in JSONL and binary. The pipeline now accepts an indexed snapshot if the completed batch count stays fixed and the ordered matching range starts beyond every possible in-flight record. Reclaim protects those slots while copying outside the producer lock. Overlap with the first batch and unordered pending records retain the original serialized path.
+
+Five race repetitions checked tied timestamps, the exact 128-frame boundary, empty disk results during the stall, live order and two archived matches after reopening. A temporary full 50,000-slot variant passed both formats under race. The blocked key-to-View test measured 3.29 ms p95. The first mutation run found two pending/live concatenation sites. Sharing one copy routine restored the ordering fault injection. All six selected mutants were killed. Linux make check passed at 96.9% aggregate.
+
+The test-only million-slot shared default soak acknowledged all 60 million frames and passed all 1,596 disk reads. JSONL reached 99,943/s and failed the competing sync deadline. Binary passed at 100,843/s. Completed rewind p95 was 6.94 and 3.02 ms respectively. Both peaked below 61,000 pending frames and neither needed a preview, so only the forced stalls establish the queued-read improvement. Production limits and disk gates are unchanged.
