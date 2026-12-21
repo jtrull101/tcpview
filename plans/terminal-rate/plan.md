@@ -1543,3 +1543,20 @@ The first three passed all disk reads and sync checks. The last run failed. At t
 At 3019acd the new recovery scenarios held a single in-flight frame and injected the whole-frame arrivals for each measured duration at 105,000/s. The durations are modeled independently without wall-clock sleeps. This isolates backlog capacity from filesystem timing. The 397,095 µs flush admitted all 41,694 arrivals on the default queue. The 714,607 µs flush, 569,160 µs rotation and 496,538 µs unlink produced 25,033, 9,761 and 2,136 queue rejections respectively. The buffered profile admitted every arrival in those three cases.
 
 All seven scenarios checked live preview, ordered recovery, the loss boundary, acknowledgments and the first recovered record reopened from a real binary archive. The race-enabled target and five additional recovery repetitions passed. Omitting queue-full gap recording in a temporary overlay failed all three lossy cases. Gremlins selected no production mutants for this test-only change. Performance lint and make check passed at 96.9% aggregate coverage. Sustained HDD loss under contention remains unresolved.
+
+### Separate backlog recovery speed from close contention at ec9e040
+
+- [x] Compare 128, 256 and 512 records per batch against identical initial backlogs.
+- [x] Validate the 256-record candidate against the standard 30-million-frame shared HDD workload. Keep production at 128 after the failed trial.
+
+A temporary Go test warmed a session archive with 150,000 frames, 4 MiB segments and 128 MiB retention, then queued 41,694 evictions. Each completed batch charged elapsed time at 100,000 arrivals/s. Timing ended at 128 or fewer queued records. Ordered drain and exact acknowledgment checks followed. Each format used four trials per size on /dev/sda4. This measures recovery from an existing backlog with synthetic 1,078-byte frames and no competing sync worker. It excludes the final drain, live UI and simultaneous producer activity.
+
+| Batch limit | Median binary recovery ms | Median JSONL recovery ms |
+| --- | ---: | ---: |
+| 128 | 90.32 | 254.71 |
+| 256 | 68.22 | 243.65 |
+| 512 | 68.58 | 246.14 |
+
+A temporary 256-record writer retained both the 50,000 waiting and 50,128 total limits. It passed capture race and stall tests but dropped 2,989,040 frames, failed 130 of 798 reads and took 134.58 ms p95 to complete rewind in the standard shared soak. Terminal p95 peaked at 16.15 ms.
+
+The following 128-record trace also failed the standard workload, dropping 499,332 frames and missing 18 reads. Of those drops 458,699 (91.86%) coincided with waiting for a close slot, 24,360 with batch flush and 15,716 with unlink. Close admission waits totaled 68.87 seconds with a maximum of 706.35 ms. Terminal p95 peaked at 15.87 ms and complete rewind p95 was 17.06 ms. This contrasts with zero close admission waits in the earlier 96 MiB competing-block stress run. The trials had different host pressure and cannot establish relative live throughput. Neither faster isolated catch-up nor low terminal latency proves lossless operation.
