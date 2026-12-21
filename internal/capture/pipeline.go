@@ -114,16 +114,25 @@ func (p *Pipeline) Run(packets <-chan store.Packet) {
 	})
 }
 
+// slot wraps offsets up to one full queue length.
+func (p *Pipeline) slot(offset int) int {
+	index := p.head + offset
+	if index >= len(p.pending) {
+		return index - len(p.pending)
+	}
+	return index
+}
+
 // pendingAt addresses a slot relative to the oldest uncommitted frame under mu or commit.
 func (p *Pipeline) pendingAt(offset int) *store.Packet {
-	return p.pending[(p.head+offset)%len(p.pending)]
+	return p.pending[p.slot(offset)]
 }
 
 // reserveBatch adds stable packet addresses beyond the occupied prefix under mu.
 func (p *Pipeline) reserveBatch() {
 	records := make([]store.Packet, min(ArchiveBatchSize, len(p.pending)-p.allocated))
 	for i := range records {
-		p.pending[(p.head+p.allocated)%len(p.pending)] = &records[i]
+		p.pending[p.slot(p.allocated)] = &records[i]
 		p.allocated++
 	}
 }
@@ -205,9 +214,9 @@ func (p *Pipeline) persist(batch []store.Packet) {
 		p.pendingBytes -= cap(frame.Raw)
 		// Move the cleared record behind all unused slots, including on wrap.
 		*p.pending[p.head] = store.Packet{}
-		tail := (p.head + p.allocated) % len(p.pending)
+		tail := p.slot(p.allocated)
 		p.pending[p.head], p.pending[tail] = p.pending[tail], p.pending[p.head]
-		p.head = (p.head + 1) % len(p.pending)
+		p.head = p.slot(1)
 	}
 	p.batches++
 	p.progress.Pending -= len(batch)

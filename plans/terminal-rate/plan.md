@@ -1738,3 +1738,13 @@ The full shared HDD soak used make performance-soak-defaults shared_args="-args 
 | Binary | 103,896 | 53,850 | 798/798 | 3.10 | 15.96 | Passed |
 
 JSONL missed both snapshots for queries 195 and 346 and the first for 197. Each snapshot preceded the writer acknowledgment of the requested record. All three received live previews. The 128 MiB payload limit remains experimental given earlier overflow and these disk misses.
+
+### Shorten pending queue reclamation under the producer lock
+
+- [x] Compare slot selection with modulo at every head and offset through a full revolution. Check ordered wrap, growth and mixed timestamps.
+- [x] Measure single-batch, partial and saturated queue reclamation. Verify storage stall recovery, mutation and make check.
+- [ ] Pass both formats under shared HDD load.
+
+At 7252daf a batch of 128 records took a median 946, 963 and 979 ns to release across three runs with 128, 25,000 and 50,128 pending records respectively. The writer can advance by at most one revolution, so the shared index calculation subtracts the capacity once on wrap. The same benchmark now measures 640, 668 and 682 ns. This isolates producer lock work from storage waits.
+
+Three race runs, deterministic single and clustered stall recovery and all four selected mutation checks passed. The buffered HDD soak acknowledged 30 million records per format with zero drops and completed all 400 competing syncs each. JSONL reached 104,977/s with 6.67 ms rewind p95 and 16.01 ms worst terminal p95 but missed eight of 798 disk reads across four queries. Binary passed at 102,049/s with 3.18 ms rewind p95 and 15.93 ms worst terminal p95. The load gate remains open.

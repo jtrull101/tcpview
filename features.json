@@ -450,6 +450,7 @@
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/capture -run TestPipelineQueueProfiles",
+      "go test -race ./internal/capture -run TestPendingSlot",
       "make benchmark-encoder",
       "go test -race ./internal/ui -run TestSyncTraffic",
       "make performance-soak-defaults",

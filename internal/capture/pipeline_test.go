@@ -909,3 +909,43 @@ func TestPendingZeroTime(t *testing.T) {
 		t.Fatalf("unexpected zero timestamp rows: %v", got)
 	}
 }
+
+// TestPendingSlot checks every address including the insertion point of a full queue.
+func TestPendingSlot(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int{1, ArchiveBatchSize - 1, ArchiveBatchSize, ArchiveBatchSize + 1} {
+		t.Run(fmt.Sprintf("slots=%d", size), func(t *testing.T) {
+			t.Parallel()
+			p := Pipeline{pending: make([]*store.Packet, size)}
+			for i := range p.pending {
+				p.pending[i] = new(store.Packet)
+			}
+			for head := range size {
+				p.head = head
+				for offset := range size + 1 {
+					if p.pendingAt(offset) != p.pending[(head+offset)%size] {
+						t.Fatalf("head %d offset %d", head, offset)
+					}
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkPipelineRelease isolates reclamation of a completed batch from disk waits.
+func BenchmarkPipelineRelease(b *testing.B) {
+	const slots = ArchiveQueueCapacity + ArchiveBatchSize
+	for _, size := range []int{ArchiveBatchSize, ArchiveQueueCapacity / 2, slots} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+			for p.allocated < size {
+				p.reserveBatch()
+			}
+			batch := make([]store.Packet, ArchiveBatchSize)
+			for b.Loop() {
+				p.progress.Pending = size
+				p.persist(batch)
+			}
+		})
+	}
+}
