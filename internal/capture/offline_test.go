@@ -534,6 +534,7 @@ func TestOfflineFrameReplacement(t *testing.T) {
 		{"pcapng interface", "pcapng", -1, true, size, false},
 		{"pcapng padding", "pcapng", size - 1, false, size - 1, false},
 		{"pcapng large option", "pcapng", size + headerChunkSize, false, size, true},
+		{"pcapng later comment byte", "pcapng", size + 2*headerChunkSize, false, size, true},
 		{"pcapng trailer", "pcapng", size + trailerSize - 1, false, size, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -616,7 +617,7 @@ func appendPacketComment(data []byte) []byte {
 }
 
 // replacementFixture encodes two distinct frames for partial export checks.
-func replacementFixture(t *testing.T, format string, size int) []byte {
+func replacementFixture(t testing.TB, format string, size int) []byte {
 	t.Helper()
 	var data bytes.Buffer
 	classic := pcapgo.NewWriter(&data)
@@ -646,21 +647,33 @@ func replacementFixture(t *testing.T, format string, size int) []byte {
 // TestOfflineShortRead simulates truncation after the file metadata check.
 func TestOfflineShortRead(t *testing.T) {
 	t.Parallel()
-	f, err := os.CreateTemp(t.TempDir(), "short")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := f.WriteString("a"); err != nil {
-		t.Fatal(err)
-	}
-	info, err := f.Stat()
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := Offline{file: f, initial: info, records: []record{{size: 2}}}
-	if p, err := source.Packet(0); !errors.Is(err, io.EOF) || p.Raw != nil {
-		t.Fatalf("short read returned %d bytes and %v", len(p.Raw), err)
+	for _, tc := range []struct {
+		name         string
+		size, suffix int
+	}{
+		{"payload", 2, 0},
+		{"first option chunk", 1, headerChunkSize},
+		{"last option chunk", 1, 3 * headerChunkSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, err := os.CreateTemp(t.TempDir(), "short")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := f.Truncate(int64(tc.size + tc.suffix - 1)); err != nil {
+				t.Fatal(err)
+			}
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := Offline{file: f, initial: info, records: []record{{size: tc.size, suffix: tc.suffix}}}
+			if p, err := source.Packet(0); !errors.Is(err, io.EOF) || p.Raw != nil {
+				t.Fatalf("short read returned %d bytes and %v", len(p.Raw), err)
+			}
+		})
 	}
 }
 
@@ -947,6 +960,62 @@ func TestOfflineHeaderChunks(t *testing.T) {
 			}
 			if err := header.verify(file); err == nil {
 				t.Fatal("accepted truncated header")
+			}
+		})
+	}
+}
+
+// BenchmarkOfflinePacketRead measures the cost of verifying a small frame with large options.
+func BenchmarkOfflinePacketRead(b *testing.B) {
+	const frameSize = 64
+	for _, tc := range []struct {
+		name     string
+		comments int
+	}{
+		{"plain", 0}, {"16KiB", 1}, {"1MiB", 64},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			data := replacementFixture(b, "pcapng", frameSize)
+			for range tc.comments {
+				data = appendPacketComment(data)
+			}
+			path := filepath.Join(b.TempDir(), "frame.pcapng")
+			if err := os.WriteFile(path, data, 0400); err != nil {
+				b.Fatal(err)
+			}
+			source, err := OpenOffline(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer source.Close()
+			for b.Loop() {
+				frame, err := source.Packet(1)
+				if err != nil || len(frame.Raw) != frameSize || cap(frame.Raw) != frameSize {
+					b.Fatalf("frame length %d capacity %d: %v", len(frame.Raw), cap(frame.Raw), err)
+				}
+			}
+		})
+	}
+}
+
+// TestOfflineInlineSuffix ensures ordinary records need no second read and large options stay bounded.
+func TestOfflineInlineSuffix(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		suffix, want int
+	}{
+		{"classic", 0, 0},
+		{"aligned PCAPNG", 4, 4},
+		{"maximum padding", 7, 7},
+		{"first option", 8, 7},
+		{"maximum block budget", maxRecordSize, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := record{suffix: tc.suffix}
+			if got := r.inlineSuffix(); got != tc.want {
+				t.Fatalf("inline bytes %d, want %d", got, tc.want)
 			}
 		})
 	}

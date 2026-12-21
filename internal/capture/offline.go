@@ -47,27 +47,35 @@ func indexHeader(offset int64, data []byte, section *captureHeader) *captureHead
 // headerChunkSize bounds per-read scratch space regardless of the PCAPNG option size.
 const headerChunkSize = 8 << 10
 
-// verify checks only the headers governing this packet, bounding scratch space for large options.
+// verify checks the shared headers governing this packet.
 func (h *captureHeader) verify(file *os.File) error {
+	for ; h != nil; h = h.section {
+		if err := verifyBytes(file, nil, h.offset, h.size, h.digest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// verifyBytes hashes bytes already read followed by a bounded range of the original file.
+func verifyBytes(file *os.File, initial []byte, offset, size int64, want [sha256.Size]byte) error {
 	var scratch [headerChunkSize]byte
 	var digest [sha256.Size]byte
 	hash := sha256.New()
-	for ; h != nil; h = h.section {
-		hash.Reset()
-		// Bound the number of reads by the indexed size, including a partial tail.
-		chunks := (h.size + headerChunkSize - 1) / headerChunkSize
-		for i := range chunks {
-			start := i * headerChunkSize
-			block := scratch[:min(h.size-start, headerChunkSize)]
-			if _, err := file.ReadAt(block, h.offset+start); err != nil {
-				return err
-			}
-			hash.Write(block)
+	hash.Write(initial)
+	// Bound the number of reads by the indexed size, including a partial tail.
+	chunks := (size + headerChunkSize - 1) / headerChunkSize
+	for i := range chunks {
+		start := i * headerChunkSize
+		block := scratch[:min(size-start, headerChunkSize)]
+		if _, err := file.ReadAt(block, offset+start); err != nil {
+			return err
 		}
-		hash.Sum(digest[:0])
-		if digest != h.digest {
-			return errCaptureChanged
-		}
+		hash.Write(block)
+	}
+	hash.Sum(digest[:0])
+	if digest != want {
+		return errCaptureChanged
 	}
 	return nil
 }
@@ -82,6 +90,12 @@ type record struct {
 	size    int
 	prefix  int
 	suffix  int
+}
+
+// inlineSuffix keeps option-free packet blocks in one read, including alignment and trailer.
+func (r *record) inlineSuffix() int {
+	const maxPadding = 3
+	return min(r.suffix, trailerSize+maxPadding)
 }
 
 var errCaptureChanged = errors.New("capture changed while browsing, reopen the file")
@@ -128,13 +142,15 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 	r := o.records[i]
 	p := r.packet
 	end := r.prefix + r.size
-	data := make([]byte, end+r.suffix)
-	if _, err := o.file.ReadAt(data, r.offset-int64(r.prefix)); err != nil {
+	inline := r.inlineSuffix()
+	data := make([]byte, end+inline)
+	start := r.offset - int64(r.prefix)
+	if _, err := o.file.ReadAt(data, start); err != nil {
 		return store.Packet{}, err
 	}
 	// An in-place edit can preserve size and modification time.
-	if sha256.Sum256(data) != r.digest {
-		return store.Packet{}, errCaptureChanged
+	if err := verifyBytes(o.file, data, start+int64(len(data)), int64(r.suffix-inline), r.digest); err != nil {
+		return store.Packet{}, err
 	}
 	if err := r.header.verify(o.file); err != nil {
 		return store.Packet{}, err

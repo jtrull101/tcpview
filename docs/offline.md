@@ -9,7 +9,7 @@ tcpview -read trace.pcapng
 File mode bypasses live interfaces, remote connections, configuration and automatic archives. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
 Each PCAPNG interface can declare one timestamp resolution and one timestamp offset. If either option appears twice on the same interface, tcpview rejects the capture, even when the values match. Different interfaces can use different clocks.
 
-When you inspect or export a frame, tcpview checks its source headers and the complete packet record. For PCAPNG this includes padding, packet options and the trailing block length. If the record changed after indexing, reopen the capture before continuing. A failed export leaves no partial output.
+When you inspect or export a frame, tcpview checks its source headers and the complete packet record. For PCAPNG this includes padding, packet options and the trailing block length. The reader checks large packet options in 8 KiB chunks so keeping a frame open does not retain its entire option list. If the record changed after indexing, reopen the capture before continuing. A failed export leaves no partial output.
 
 ## Find a conversation
 

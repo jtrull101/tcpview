@@ -244,3 +244,12 @@ Removing a manual read increment in the first implementation timed out mutation.
 At fee11af changes to padding, a 16 KiB comment and a trailer survived inspection and export when the file size and timestamp were restored. The index now includes every packet block byte in its fingerprint and stores the suffix length. One reread covers the whole block within the existing 16 MiB bound. The returned slice ends at the captured payload and has no extra capacity. Its backing allocation can retain the entire block while the frame is in use.
 
 Linux race tests rejected each edit without publishing a partial file and exported correctly after restoration. The compiled terminal passed classic PCAP and both PCAPNG byte orders. Three million frames per format reached worst filter or navigation p95 of 88.18 ms for PCAP and 57.01 ms for PCAPNG. Fuzzing, six selected mutations, strict documentation and make check passed with 97.0% aggregate coverage.
+
+### Bound packet option storage during full-block verification
+
+- [x] Measure real packet reads with 64-byte frames and increasing comment sizes. Keep normal reads in one record I/O.
+- [x] Stream excess options with fixed scratch space. Test short reads, same-time edits and restoration, compiled inspection, large files, mutation and repository checks.
+
+On Linux at 3fa9242 the benchmark read a 64-byte packet with no comment, 16 KiB and 1 MiB of comments. Allocations per read fell from 304, 18,640 and 1,056,988 bytes respectively to 304, 320 and 320 bytes. The payload allocation includes the record prefix and up to seven following bytes. An 8 KiB verification buffer handles the rest without retaining those bytes. The final plain-frame sample took 4.74 µs compared with 3.68 µs before and 3.19 µs in the first modified trial. No plain-frame speedup is established.
+
+The first mutation run left the one-read limit untested. Checking the inline byte count caught that fault and the final run killed 17 of 17 selected mutants. Race, first and last option chunk truncation, edit and restore, both PCAPNG byte orders in the terminal, fuzzing and make check passed. Worst filter and seek p95 across three million frames per format was 43.06 ms for PCAP and 40.37 ms for PCAPNG.

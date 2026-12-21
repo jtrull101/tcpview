@@ -224,6 +224,7 @@
       "internal/capture/offline_test.go",
       "internal/capture/offline_limits_test.go",
       "make benchmark-offline-headers",
+      "make performance-offline",
       "internal/capture/offline_fuzz_test.go",
       "make fuzz",
       "internal/capture/offline_reference_unix_test.go",
@@ -234,7 +235,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Complete packet-block rereads, bounded header rereads, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed."
+    "notes": "Complete packet-block rereads with bounded option and header buffers, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed."
   },
   {
     "id": "offline-dashboard",

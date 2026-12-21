@@ -133,8 +133,8 @@ test-pipeline: ## Exercise archive backpressure, rewind ordering and memory boun
 	go test -race -count=1 ./internal/capture -run 'Pipeline|Pending|CumulativeBatch'
 
 .PHONY: benchmark-offline-headers
-benchmark-offline-headers: ## Measure per-packet offline header verification and allocations
-	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOfflineHeaders$$" -benchmem
+benchmark-offline-headers: ## Measure offline header and packet verification costs
+	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOffline(Headers|PacketRead)$$" -benchmem
 
 .PHONY: benchmark-history
 benchmark-history: ## Measure cold binary and rotated JSONL and binary history lookups
