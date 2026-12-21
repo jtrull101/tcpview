@@ -39,7 +39,8 @@ type Pipeline struct {
 	gaps         *ArchiveGaps
 	queue        chan *store.Packet
 	head         int
-	pending      []store.Packet
+	allocated    int // Occupied and reusable records, starting at head.
+	pending      []*store.Packet
 	pendingBytes int
 	commit       sync.Mutex
 	reclaim      sync.Mutex // Protects slot reuse without spanning disk I/O.
@@ -53,11 +54,11 @@ func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *
 // Pipeline carries session loss information into the next source's rewind queries.
 func (g *ArchiveGaps) Pipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *Pipeline {
 	capacity := ArchiveQueueCapacity
-	var pending []store.Packet
+	var pending []*store.Packet
 	if write == nil {
 		capacity = 0
 	} else {
-		pending = make([]store.Packet, ArchiveQueueCapacity+ArchiveBatchSize)
+		pending = make([]*store.Packet, ArchiveQueueCapacity+ArchiveBatchSize)
 	}
 	return &Pipeline{gaps: g, inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
 }
@@ -92,7 +93,16 @@ func (p *Pipeline) Run(packets <-chan store.Packet) {
 
 // pendingAt addresses a slot relative to the oldest uncommitted frame under mu or commit.
 func (p *Pipeline) pendingAt(offset int) *store.Packet {
-	return &p.pending[(p.head+offset)%len(p.pending)]
+	return p.pending[(p.head+offset)%len(p.pending)]
+}
+
+// reserveBatch adds stable packet addresses beyond the occupied prefix under mu.
+func (p *Pipeline) reserveBatch() {
+	records := make([]store.Packet, min(ArchiveBatchSize, len(p.pending)-p.allocated))
+	for i := range records {
+		p.pending[(p.head+p.allocated)%len(p.pending)] = &records[i]
+		p.allocated++
+	}
 }
 
 // accept never waits on disk. Rejected evictions leave the newest live view intact.
@@ -119,6 +129,9 @@ func (p *Pipeline) accept(frame store.Packet) {
 			p.progress.Dropped++
 			continue
 		}
+		if p.progress.Pending == p.allocated {
+			p.reserveBatch()
+		}
 		slot := p.pendingAt(p.progress.Pending)
 		*slot = old
 		p.progress.Pending++
@@ -140,7 +153,10 @@ func (p *Pipeline) persist(batch []store.Packet) {
 	defer p.mu.Unlock()
 	for _, frame := range batch {
 		p.pendingBytes -= cap(frame.Raw)
-		p.pending[p.head] = store.Packet{}
+		// Move the cleared record behind all unused slots, including on wrap.
+		*p.pending[p.head] = store.Packet{}
+		tail := (p.head + p.allocated) % len(p.pending)
+		p.pending[p.head], p.pending[tail] = p.pending[tail], p.pending[p.head]
 		p.head = (p.head + 1) % len(p.pending)
 	}
 	p.progress.Pending -= len(batch)

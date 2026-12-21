@@ -446,6 +446,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run TestPendingAllocation",
       "go test -race ./internal/ui -run TestHistoryAfterMiss",
       "go test -race ./internal/store -run TestRetirement",
       "go test -race ./internal/ui -run TestArchiveHelp",
@@ -482,7 +483,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. The default queue and close limits remain unchanged. Shared HDD endurance still loses frames, including with experimental larger queues, larger segments and indexed history. Rewind blocks export for known session archive losses, including failed interface drains."
+    "notes": "Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. Queue metadata grows in reusable batches. The default queue and close limits remain unchanged. Shared HDD endurance still loses frames, including with experimental larger queues, larger segments and indexed history. Rewind blocks export for known session archive losses, including failed interface drains."
   },
   {
     "id": "windows-archive-scan",

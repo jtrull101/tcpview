@@ -625,3 +625,62 @@ func TestPipelineWindowReadFailure(t *testing.T) {
 	}}, During: []func(*testing.T){check(true)}, After: []func(*testing.T){check(false)}}
 	scenario.Build()(t)
 }
+
+// TestPendingAllocation checks idle storage, incremental growth and reuse across queue wraps.
+func TestPendingAllocation(t *testing.T) {
+	t.Parallel()
+	p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+	if p.pending[0] != nil || p.allocated != 0 {
+		t.Fatal("idle pipeline reserved packet records")
+	}
+	p.accept(pipelineFrame(0))
+	for i := range ArchiveQueueCapacity + 1 {
+		p.accept(pipelineFrame(i + 1))
+		frame := queuedFrame(t, p)
+		if frame.Length != i {
+			t.Fatalf("got %d want %d", frame.Length, i)
+		}
+		p.persist([]store.Packet{frame})
+	}
+
+	if p.allocated != ArchiveBatchSize {
+		t.Fatalf("repeated single writes allocated %d records", p.allocated)
+	}
+	for i := range ArchiveBatchSize + 1 {
+		p.accept(pipelineFrame(i))
+	}
+	if p.allocated != 2*ArchiveBatchSize {
+		t.Fatalf("growing backlog allocated %d records", p.allocated)
+	}
+	seen := make(map[*store.Packet]bool)
+	for i := range p.allocated {
+		slot := p.pendingAt(i)
+		if slot == nil || seen[slot] {
+			t.Fatalf("missing or duplicate slot %d", i)
+		}
+		seen[slot] = true
+	}
+	for _, slot := range p.pending {
+		if slot != nil && !seen[slot] {
+			t.Fatal("record outside allocated prefix")
+		}
+	}
+}
+
+// BenchmarkPipelineStorage measures queue metadata from idle through saturation without payloads.
+func BenchmarkPipelineStorage(b *testing.B) {
+	for _, pending := range []int{0, ArchiveBatchSize, ArchiveQueueCapacity / 2, ArchiveQueueCapacity} {
+		b.Run(fmt.Sprintf("pending=%d", pending), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				p := NewPipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil })
+				for i := range pending + 1 {
+					p.accept(pipelineFrame(i))
+				}
+				if p.Progress().Pending != pending {
+					b.Fatal(p.Progress())
+				}
+			}
+		})
+	}
+}

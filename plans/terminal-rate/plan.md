@@ -1216,3 +1216,16 @@ Each endurance run used 30 million frames, 400 competing syncs and 4 MiB segment
 The bounds experiment matched file identity, size and modification time at rotation. Its shorter six-million-frame trial passed with 8,551 pending at peak. The UI already uses session bounds. Faster reads alone did not establish lossless endurance. Shared disk conditions varied between runs, so drop counts cannot establish causality.
 
 A separate direct session reader experiment bypassed the commit boundary. It lost 2,131,186 frames and reported 78 corruption warnings, one replacement and 101 misses. Pipeline.Window serializes snapshot selection with persist. Repeating with the archive mutex around session snapshot selection yielded only missing samples and no corruption warnings. This approximation omits the UI's buffered tail. Keep the directory-wide history test and the live UI checks separate.
+
+### Allocate pending records on demand
+
+At 5f48719 five temporary shared HDD endurance trials each offered 30 million frames. The 1,000,000-slot, 1 GiB payload trials peaked at 47,129 and 66,590 pending with zero losses, but peak child RSS reached 574,380 KiB. A 75,000-slot, 80 MiB trial passed at 68,449 pending. A 50,000-slot control lost 284,408 frames and the 75,000-slot repeat lost 131,075. Keep the existing production budgets.
+
+- [x] Allocate packet storage in bounded batches as backlog grows. Reuse cleared slots, keeping pointers stable during reads.
+- [ ] Check idle storage, batch boundaries and reuse, ordered concurrent rewind, real archive reads, failure recovery, overload, mutation and sustained HDD load.
+
+The initial idle-storage regression failed because the pipeline reserved every packet at construction. The queue now reserves pointer slots and allocates packet records 128 at a time up to 50,128, recycling cleared records after each write. The high-water metadata stays allocated until pipeline disposal. Packet backing buffers remain capped at 64 MiB.
+
+On Linux amd64 make benchmark measured idle metadata falling from 9,626,352 to 803,554 bytes, and half-full from 9,626,326 to 5,620,453. At 50,000 waiting frames it rose from 9,626,327 to 10,412,772 bytes and initial fill rose from 7.66 to 11.05 ms. Steady half-full batches allocated zero bytes. Race-enabled pipeline tests passed, including full wrap, failed writes, recovery and preview during reclamation. All ten selected mutations were killed.
+
+The 30-million-frame shared HDD trial with production limits dropped 119,924 frames, missed 8/798 reads and measured 16.56 ms worst p95. An overlay with a 1,000,000-slot ceiling and 1 GiB payload budget recorded all 30 million at 104,964/s with 16.16 ms worst p95 and 217,360 KiB peak child RSS. That run peaked at only 4,121 pending. It demonstrates low occupancy cost, not sustained stall tolerance.
