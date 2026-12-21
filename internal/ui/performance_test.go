@@ -440,6 +440,13 @@ func TestRewindPreviewLoad(t *testing.T) {
 	measureRewindPreview(t, capture.DefaultQueue, capture.ArchiveQueueCapacity)
 }
 
+// TestBufferedRewindPreviewLoad checks navigation at the intermediate HDD queue limit.
+func TestBufferedRewindPreviewLoad(t *testing.T) {
+	t.Parallel()
+	const capacity = 125_000
+	measureRewindPreview(t, capture.BufferedQueue, capacity)
+}
+
 // TestLargeRewindPreviewLoad checks a full million-frame backlog through the rendered model.
 func TestLargeRewindPreviewLoad(t *testing.T) {
 	t.Parallel()
@@ -488,7 +495,7 @@ func measureRewindPreview(t *testing.T, profile capture.QueueProfile, capacity i
 			var durations [trials]time.Duration
 			marker := fmt.Sprintf("(%d packets shown)", queued)
 			for i := range trials {
-				if profile == capture.LargeQueue {
+				if profile != capture.DefaultQueue {
 					// Anchor repeated scrubs to the fixture even if setup outlasts the rewind window.
 					m.timeline = timelineState{active: true, at: frame.Time.Add(rewindStep)}
 				}

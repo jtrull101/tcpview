@@ -446,6 +446,10 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run TestPipelineQueueProfiles",
+      "make performance-rewind-preview-buffered",
+      "make performance-shared-buffered",
+      "make performance-soak-hdd-buffered",
       "go test -race ./internal/store -run TestBufferedIndex",
       "go test -race ./internal/capture -run TestIndependentWindow",
       "go test -race ./internal/store -run TestRotatedHistory",

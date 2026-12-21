@@ -696,6 +696,7 @@ func TestPipelineQueueProfiles(t *testing.T) {
 	}{
 		{"default", DefaultQueue, 50000, 64},
 		{"large", LargeQueue, 1000000, 1024},
+		{"buffered", BufferedQueue, 125000, 128},
 		{"unknown stays bounded", QueueProfile(255), 50000, 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

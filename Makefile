@@ -212,6 +212,10 @@ performance-binary: ## Verify the same sustained rate and UI latency with opt-in
 performance-rewind-preview: ## Measure key-to-View response while a full archive queue waits for disk
 	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRewindPreviewLoad$$'
 
+.PHONY: performance-rewind-preview-buffered
+performance-rewind-preview-buffered: ## Measure key-to-View with 125,000 waiting frames
+	go test -tags=performance -count=1 -v ./internal/ui -run '^TestBufferedRewindPreviewLoad$$'
+
 .PHONY: performance-rewind-preview-large
 performance-rewind-preview-large: ## Measure key-to-View with a million frames waiting for archive I/O
 	go test -tags=performance -count=1 -v ./internal/ui -run '^TestLargeRewindPreviewLoad$$'
@@ -266,20 +270,28 @@ performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB o
 	@test "$$(go env GOOS)" = linux || { echo "performance-shared-hdd requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
 
+.PHONY: performance-soak-hdd-buffered performance-shared-buffered
+performance-soak-hdd-buffered: soak_args := -args -buffered-archive-queue
+performance-soak-hdd-buffered: ## Compare endurance with 125,000 slots and 128 MiB of pending payloads
+performance-shared-buffered: shared_args := -args -buffered-archive-queue
+performance-shared-buffered: ## Compare both archive formats with the 128 MiB test queue
+
 .PHONY: performance-soak-hdd-large
 performance-soak-hdd-large: soak_args := -args -large-archive-queue
 performance-soak-hdd-large: performance-soak-hdd ## Compare the same endurance gates with a million slots and 1 GiB of pending payloads
 
 .PHONY: performance-soak-hdd
 performance-soak-hdd: ## Stress sustained history capture alongside 6.25 GiB of synced workspace writes
+performance-soak-hdd performance-soak-hdd-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
 
 .PHONY: performance-shared-defaults
 performance-shared-defaults: ## Compare JSONL and binary with default retention under synced HDD writes
+performance-shared-defaults performance-shared-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "performance-shared-defaults requires Linux" >&2; exit 1; }
 	@result=0; for trial in SharedJSONL SharedBinary; do \
-		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" $(shared_args) || result=1; \
 	done; exit $$result
 
 .PHONY: performance-entropy

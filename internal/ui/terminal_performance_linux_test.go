@@ -17,6 +17,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
+var bufferedArchiveQueue = flag.Bool("buffered-archive-queue", false, "measure 125,000 queued frames with a 128 MiB pending payload ceiling")
 var largeArchiveQueue = flag.Bool("large-archive-queue", false, "measure the optional million-frame queue with a 1 GiB pending payload ceiling")
 
 // Keep the same teardown margin for both workloads. The rate gate includes shutdown.
@@ -114,7 +115,13 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	})
 	m := NewModelWithSource("eth0", source)
 	m.EnableArchive(writer, session.Reader(dir))
-	if *largeArchiveQueue {
+	switch {
+	case *bufferedArchiveQueue && *largeArchiveQueue:
+		t.Fatal("choose only one archive queue profile")
+	case *bufferedArchiveQueue:
+		m.queueProfile = capture.BufferedQueue
+		t.Log("buffered archive queue enabled")
+	case *largeArchiveQueue:
 		m.queueProfile = capture.LargeQueue
 		t.Log("large archive queue enabled")
 	}

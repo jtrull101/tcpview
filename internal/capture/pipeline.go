@@ -25,6 +25,7 @@ type QueueProfile uint8
 const (
 	DefaultQueue QueueProfile = iota
 	LargeQueue
+	BufferedQueue
 )
 
 // Progress distinguishes input from archive loss. Received excludes the initial UI handoff.
@@ -66,7 +67,12 @@ func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *
 // Pipeline carries session loss information into the next source's rewind queries.
 func (g *ArchiveGaps) Pipeline(ring *store.Ring, write func([]store.Packet) (uint64, error), profile QueueProfile) *Pipeline {
 	capacity, payloadLimit := ArchiveQueueCapacity, pendingPayloadLimit
-	if profile == LargeQueue {
+	switch profile {
+	case BufferedQueue:
+		const bufferedCapacity = 125_000
+		const bufferedPayloadLimit = 128 << 20
+		capacity, payloadLimit = bufferedCapacity, bufferedPayloadLimit
+	case LargeQueue:
 		const largeCapacity = 1_000_000
 		const largePayloadLimit = 1 << 30
 		capacity, payloadLimit = largeCapacity, largePayloadLimit

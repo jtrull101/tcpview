@@ -1456,3 +1456,27 @@ Temporary Go overlays logged intervals from crossing 50,128 pending frames to th
 Neither trial dropped a frame. Each failed six of 798 disk reads. Both passes missed exactly the three samples served from live previews. In the first trial those were queries 145, 195 and 344. In the second they were 117, 265 and 266. The final acknowledgment count matched the full input in order. After the second read of query 265 the writer had acknowledged 19,844,415 frames and the zero-based target sequence was 19,875,000. Additional buffering protected the live capture in these trials but could not guarantee a disk commit within the lookback.
 
 A temporary Makefile copy selected the same 125,000-slot profile for the two default-retention trials. JSONL passed at 104,735 acknowledgments/s with 7.39 ms rewind p95 and 15.80 ms worst terminal p95. Binary passed at 100,798 acknowledgments/s with 10.36 ms rewind p95 and 15.88 ms worst terminal p95. Both acknowledged all six million frames. Peak pending counts of 2,017 and 26,511 respectively stayed below the production limits. These trials do not establish any benefit from the larger queue. No production buffer or acceptance changes.
+
+### Reproduce the intermediate HDD benchmark profile
+
+- [x] Check 125,000 waiting frames, 128 in flight, 128 MiB of payloads, disabled writers, overflow, recovery and conflicting test flags.
+- [x] Expose the intermediate comparison to the Linux tests only. Run both default formats and the original endurance workload with unchanged history, loss, latency, disk and rate gates.
+
+The profile test initially observed 50,000 waiting slots. The new test-only selection now checks 125,000 plus 128 in flight, including exact backing buffer capacity, overflow, recovery and disabled writers. The ordinary application still uses the default queue. Both comparison flags together failed with the expected selection error. The blocked-writer test measured 7.97 ms p95 through View for 125,001 frames and drained without loss.
+
+The initial conditional implementation passed both six-million-frame shared trials at 104,708/s JSONL and 104,834/s binary. The soak acknowledged all 30 million at 104,978/s with 3.39 ms first availability p95, 5.20 ms completion p95 and 16.04 ms worst terminal p95. Peak pending reached 122,357 frames and 130,432,562 bytes. Both disk lookups preceded commit for queries 222, 223, 224 and 226. Live previews served those four queries.
+
+Staticcheck required a tagged switch. The pinned mutation tool selected no mutants for the switch. Four separate temporary source overlays lowered the slot limit, lowered the byte limit, redirected the buffered case and redirected the large case. The race-enabled profile tests caught all four faults. The documentation build and make check passed with 96.9% aggregate coverage.
+
+Final switch implementation on the rotational workspace HDD, in execution order. All six trials passed with zero drops, zero failed writes, no pending frames after drain and no missed disk reads. Both 30-million-frame trials completed 400 competing syncs and verified 798 disk reads apiece. Each six-million-frame trial completed 80 competing syncs and 158 disk reads.
+
+| Queue | Workload | Acknowledged/s | Peak pending | Rewind p95 (ms) | Worst terminal p95 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 125,000 | JSONL 6M | 104,749 | 5,197 | 7.43 | 16.10 |
+| 125,000 | Binary 6M | 104,879 | 482 | 2.77 | 17.04 |
+| 125,000 | Binary 30M | 104,976 | 3,943 | 2.06 | 16.04 |
+| 50,000 | Binary 30M | 104,974 | 5,479 | 2.16 | 16.06 |
+| 50,000 | JSONL 6M | 104,790 | 3,362 | 8.22 | 15.76 |
+| 50,000 | Binary 6M | 104,888 | 3,723 | 2.49 | 16.10 |
+
+None needed the extra queue capacity. The differing pressure in the earlier trial rules out attributing these passes to the queue change. The production settings still need repeatable verification under prolonged stalls.
