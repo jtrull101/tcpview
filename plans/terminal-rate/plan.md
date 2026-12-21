@@ -1187,3 +1187,32 @@ Linux tests passed for interval boundaries, reversed time, separate complete win
 - [x] Maintain both history reads and retention checks after a miss during HDD load.
 
 At e932b62, shared HDD capture dropped 87,444 of six million frames and stopped checking history at query 33. The verifier now drains every sample, reports each failed pass and checks the cap and eviction even after a miss. The next shared HDD trial passed with 6,000,000 acknowledgements, 104,817/s including drain, 16.57 ms worst p95 and 47,946 pending at peak. No writer change occurred between trials. Repeatable zero loss on rotational storage remains required.
+
+### Shared HDD rotation and history comparisons at ed40c36
+
+- [x] Compare 16 MiB and 4 MiB rotation in both orders at 128 MiB retention with the shared HDD workload.
+- [x] Measure paired snapshot times and compare session index reuse with directory reads under competing writes.
+- [ ] Demonstrate repeatable zero loss under shared HDD load. Preserve the two-file and 64 MiB retirement limits.
+
+Temporary Go overlays kept the 1 KiB high-entropy payloads, 75,000-frame history stride and both reads. Each six-million-frame run issued 80 competing 16 MiB writes with sync. The two 4 MiB controls used the unmodified code.
+
+| Rotation (MiB) | Peak pending | Drops | Misses / 158 reads | Worst UI p95 (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 50,085 | 0 | 0 | 16.38 |
+| 4 | 50,128 | 10,406 | 0 | 16.86 |
+| 4 | 50,128 | 27,431 | 1 | 16.04 |
+| 16 | 50,128 | 39,202 | 1 | 16.22 |
+
+The 4 MiB miss at query 73 recovered on its second read. The second 16 MiB run found query 9 on its first pass only. Neither pattern proves permanent loss of that sample. Keep 4 MiB for the stress test.
+
+Each endurance run used 30 million frames, 400 competing syncs and 4 MiB segments. Trace builds recorded the oldest and newest retained sequence at snapshot selection. Paired intervals include first-pass decoding and waiting for the second snapshot. They exclude second-pass decoding.
+
+| Temporary build | Drops | Failed reads / 798 | Median paired interval (ms) | p95 interval (ms) | Worst UI p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Directory trace | 54,835 | 0 | 50.87 | 72.88 | 16.29 |
+| Trace with writer bounds for closed segments | 14,123 | 0 | 2.14 | 4.43 | 16.04 |
+| Session reader with writer lock during snapshot | 389,448 | 22 | Unmeasured | Unmeasured | 15.73 |
+
+The bounds experiment matched file identity, size and modification time at rotation. Its shorter six-million-frame trial passed with 8,551 pending at peak. The UI already uses session bounds. Faster reads alone did not establish lossless endurance. Shared disk conditions varied between runs, so drop counts cannot establish causality.
+
+A separate direct session reader experiment bypassed the commit boundary. It lost 2,131,186 frames and reported 78 corruption warnings, one replacement and 101 misses. Pipeline.Window serializes snapshot selection with persist. Repeating with the archive mutex around session snapshot selection yielded only missing samples and no corruption warnings. This approximation omits the UI's buffered tail. Keep the directory-wide history test and the live UI checks separate.

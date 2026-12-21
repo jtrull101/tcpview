@@ -482,7 +482,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. The default queue and close limits remain unchanged. Shared HDD endurance still loses frames, including with experimental larger queues. Rewind blocks export for known session archive losses, including failed interface drains."
+    "notes": "Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. The default queue and close limits remain unchanged. Shared HDD endurance still loses frames, including with experimental larger queues, larger segments and indexed history. Rewind blocks export for known session archive losses, including failed interface drains."
   },
   {
     "id": "windows-archive-scan",
