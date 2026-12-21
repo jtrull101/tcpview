@@ -235,3 +235,12 @@ Linux label unit, real-file indexing, positive, negative, repeated sections, str
 Linux make benchmark-offline-headers compared f7517c9 with an 8 KiB per-call buffer and a fixed count of reads. Classic, two-header and large-option checks went from 232, 512 and 33,216 heap bytes to zero each. Times fell from 1,224 to 590 ns, 2,772 to 1,155 ns and 79,221 to 38,037 ns respectively. These checks isolate header verification, excluding packet bytes and file stat.
 
 Removing a manual read increment in the first implementation timed out mutation. The final implementation derives each offset from a bounded chunk index and killed 8/8 mutations. Linux unit, parallel real-file, valid and corrupt header, truncation, restoration, offline stress, load and terminal tests passed. make check passed at 96.6% aggregate coverage.
+
+### Verify the complete packet block on reread
+
+- [x] Reproduce same-size edits to a packet trailer, padding and options with the original modification time. Require inspection and export to reject the edited frame and recover after restoration.
+- [x] Keep exported payloads exact and bounded. Verify classic and PCAPNG reading, large options, race, load, mutation and repository checks.
+
+At fee11af changes to padding, a 16 KiB comment and a trailer survived inspection and export when the file size and timestamp were restored. The index now includes every packet block byte in its fingerprint and stores the suffix length. One reread covers the whole block within the existing 16 MiB bound. The returned slice ends at the captured payload and has no extra capacity. Its backing allocation can retain the entire block while the frame is in use.
+
+Linux race tests rejected each edit without publishing a partial file and exported correctly after restoration. The compiled terminal passed classic PCAP and both PCAPNG byte orders. Three million frames per format reached worst filter or navigation p95 of 88.18 ms for PCAP and 57.01 ms for PCAPNG. Fuzzing, six selected mutations, strict documentation and make check passed with 97.0% aggregate coverage.

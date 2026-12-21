@@ -185,7 +185,7 @@ func TestOfflineRecordLimits(t *testing.T) {
 		valid      bool
 	}{{0, 1, false}, {2, 1, false}, {1, 1, true}, {maxRecordSize, maxRecordSize, true}, {maxRecordSize + 1, maxRecordSize + 1, false}} {
 		var file Offline
-		err := file.add(nil, make([]byte, tc.size), gopacket.CaptureInfo{Length: tc.wire}, pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: "test"}, 0, &captureHeader{})
+		err := file.add(nil, make([]byte, tc.size), nil, gopacket.CaptureInfo{Length: tc.wire}, pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: "test"}, 0, &captureHeader{})
 		if (err == nil) != tc.valid {
 			t.Errorf("size %d wire %d: %v", tc.size, tc.wire, err)
 		}
@@ -523,18 +523,27 @@ func TestOfflineFrameReplacement(t *testing.T) {
 		name, format string
 		relative     int64
 		shared       bool
+		captured     int
+		comment      bool
 	}{
-		{"pcap payload", "pcap", size - 1, false}, {"pcapng payload", "pcapng", size - 1, false},
-		{"pcap seconds", "pcap", -16, false}, {"pcapng timestamp", "pcapng", -12, false},
-		{"pcap wire length", "pcap", -4, false}, {"pcapng wire length", "pcapng", -4, false},
-		{"pcap link", "pcap", 20, true},
-		{"pcapng section", "pcapng", 8, true},
-		{"pcapng interface", "pcapng", -1, true},
+		{"pcap payload", "pcap", size - 1, false, size, false}, {"pcapng payload", "pcapng", size - 1, false, size, false},
+		{"pcap seconds", "pcap", -16, false, size, false}, {"pcapng timestamp", "pcapng", -12, false, size, false},
+		{"pcap wire length", "pcap", -4, false, size, false}, {"pcapng wire length", "pcapng", -4, false, size, false},
+		{"pcap link", "pcap", 20, true, size, false},
+		{"pcapng section", "pcapng", 8, true, size, false},
+		{"pcapng interface", "pcapng", -1, true, size, false},
+		{"pcapng padding", "pcapng", size - 1, false, size - 1, false},
+		{"pcapng large option", "pcapng", size + headerChunkSize, false, size, true},
+		{"pcapng trailer", "pcapng", size + trailerSize - 1, false, size, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			format := tc.format
 			t.Parallel()
-			data := replacementFixture(t, format, size)
+			captured := tc.captured
+			data := replacementFixture(t, format, captured)
+			if tc.comment {
+				data = appendPacketComment(data)
+			}
 			dir := t.TempDir()
 			path, output := filepath.Join(dir, format), filepath.Join(dir, "selection.pcapng")
 			stamp := time.Unix(1700000000, 0)
@@ -553,6 +562,9 @@ func TestOfflineFrameReplacement(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer source.Close()
+			if pkt, err := source.Packet(1); err != nil || len(pkt.Raw) != captured || cap(pkt.Raw) != captured {
+				t.Fatalf("captured %d, got len %d cap %d: %v", captured, len(pkt.Raw), cap(pkt.Raw), err)
+			}
 			edited := bytes.Clone(data)
 			offset := source.records[1].offset + tc.relative
 			if tc.shared {
@@ -587,6 +599,20 @@ func TestOfflineFrameReplacement(t *testing.T) {
 			run(t)
 		})
 	}
+}
+
+// appendPacketComment extends the last enhanced packet with a large comment and updates both lengths.
+func appendPacketComment(data []byte) []byte {
+	const comment, length = 1, 2 * headerChunkSize
+	const optionHeader, lengthOffset = 4, 4
+	order := binary.LittleEndian
+	blockSize := order.Uint32(data[len(data)-trailerSize:])
+	extended := blockSize + optionHeader + length
+	order.PutUint32(data[len(data)-int(blockSize)+lengthOffset:], extended)
+	data = order.AppendUint16(data[:len(data)-trailerSize], comment)
+	data = order.AppendUint16(data, length)
+	data = append(data, bytes.Repeat([]byte{'x'}, length)...)
+	return order.AppendUint32(data, extended)
 }
 
 // replacementFixture encodes two distinct frames for partial export checks.

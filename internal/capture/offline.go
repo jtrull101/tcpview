@@ -81,6 +81,7 @@ type record struct {
 	offset  int64
 	size    int
 	prefix  int
+	suffix  int
 }
 
 var errCaptureChanged = errors.New("capture changed while browsing, reopen the file")
@@ -126,7 +127,8 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 	}
 	r := o.records[i]
 	p := r.packet
-	data := make([]byte, r.prefix+r.size)
+	end := r.prefix + r.size
+	data := make([]byte, end+r.suffix)
 	if _, err := o.file.ReadAt(data, r.offset-int64(r.prefix)); err != nil {
 		return store.Packet{}, err
 	}
@@ -137,7 +139,8 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 	if err := r.header.verify(o.file); err != nil {
 		return store.Packet{}, err
 	}
-	p.Raw = data[r.prefix:]
+	// Exclude padding, options and the trailer even if a caller reslices Raw.
+	p.Raw = data[r.prefix:end:end]
 	return p, nil
 }
 
@@ -209,7 +212,7 @@ func (o *Offline) scan() error {
 			return err
 		}
 		offset += packetHeader
-		if err := o.add(prefix[:], data, ci, iface, offset, globalRef); err != nil {
+		if err := o.add(prefix[:], data, nil, ci, iface, offset, globalRef); err != nil {
 			return err
 		}
 		offset += int64(len(data))
@@ -218,7 +221,7 @@ func (o *Offline) scan() error {
 }
 
 // add copies decoded metadata only. A timestamp-less simple packet must not inherit the wall clock.
-func (o *Offline) add(prefix, data []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset int64, header *captureHeader) error {
+func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset int64, header *captureHeader) error {
 	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
 		return errors.New("invalid captured frame length")
 	}
@@ -245,10 +248,11 @@ func (o *Offline) add(prefix, data []byte, ci gopacket.CaptureInfo, iface pcapgo
 	h := sha256.New()
 	h.Write(prefix)
 	h.Write(data)
+	h.Write(suffix)
 	var digest [sha256.Size]byte
 	h.Sum(digest[:0])
 	o.records = append(o.records, record{
-		packet: packet, offset: offset, size: len(data), prefix: len(prefix),
+		packet: packet, offset: offset, size: len(data), prefix: len(prefix), suffix: len(suffix),
 		signals: observeSignals(raw), digest: digest, header: header,
 	})
 	return nil
@@ -514,7 +518,9 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 			return err
 		}
 		iface.Name = ref.displayName(iface.Name, ci.InterfaceIndex)
-		if err := o.add(blocks.block[:offset-blocks.offset], data, ci, iface, offset, ref.header); err != nil {
+		start := offset - blocks.offset
+		suffix := blocks.block[start+int64(len(data)):]
+		if err := o.add(blocks.block[:start], data, suffix, ci, iface, offset, ref.header); err != nil {
 			return err
 		}
 	}
