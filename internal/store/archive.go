@@ -427,7 +427,7 @@ func listWithNames(dir string, names func(string) ([]string, error), reuse []arc
 
 // archiveNames sorts bare names because retention needs fresh metadata after enumeration.
 func archiveNames(dir string) ([]string, error) {
-	f, err := os.OpenInRoot(dir, ".")
+	f, err := openArchiveReadOnly(dir, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -709,7 +709,7 @@ func readSegment(path string, size int64) ([]Packet, int, error) {
 
 // readSection decodes complete records between the frozen snapshot boundaries.
 func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo, window *packetWindow) (pkts []Packet, skipped int, err error) {
-	f, err := openArchiveSection(filepath.Dir(path), filepath.Base(path))
+	f, err := openArchiveReadOnly(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
 	}

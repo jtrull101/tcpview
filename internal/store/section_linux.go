@@ -6,8 +6,8 @@ import (
 	"syscall"
 )
 
-// openArchiveSection confines both attempts to the same directory even if its path changes.
-func openArchiveSection(dir, name string) (*os.File, error) {
+// openArchiveReadOnly confines both attempts to the same directory even if its path changes.
+func openArchiveReadOnly(dir, name string) (*os.File, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err

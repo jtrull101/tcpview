@@ -16,7 +16,7 @@ type directoryListing struct {
 
 // names opens the current directory on every call to enforce access and identity checks.
 func (l *directoryListing) names(dir string) ([]string, error) {
-	f, err := os.OpenInRoot(dir, ".")
+	f, err := openArchiveReadOnly(dir, ".")
 	if err != nil {
 		return nil, err
 	}

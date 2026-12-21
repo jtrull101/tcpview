@@ -121,3 +121,50 @@ func TestArchiveReadAccessTimeCleanup(t *testing.T) {
 		})
 	}
 }
+
+// TestArchiveDirectoryAccessTime verifies that fresh and invalidated scans leave directory access times intact.
+func TestArchiveDirectoryAccessTime(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"rewind", "retention"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			var listing directoryListing
+			scan := archiveNames
+			if name == "retention" {
+				scan = listing.names
+			}
+			t.Cleanup(func() {
+				if err := listing.close(); err != nil {
+					t.Error(err)
+				}
+			})
+			for i, suffix := range []string{archiveSuffix, binarySuffix} {
+				file, err := os.CreateTemp(dir, archivePrefix+"*"+suffix)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := file.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(dir, time.Unix(1, 0), time.Unix(2, 0)); err != nil {
+					t.Fatal(err)
+				}
+				var before, after unix.Stat_t
+				if err := unix.Stat(dir, &before); err != nil {
+					t.Fatal(err)
+				}
+				names, err := scan(dir)
+				if err != nil || len(names) != i+1 {
+					t.Fatalf("scan %d returned %v: %v", i, names, err)
+				}
+				if err := unix.Stat(dir, &after); err != nil {
+					t.Fatal(err)
+				}
+				if before.Atim != after.Atim {
+					t.Errorf("scan %d changed directory atime from %v to %v", i, before.Atim, after.Atim)
+				}
+			}
+		})
+	}
+}

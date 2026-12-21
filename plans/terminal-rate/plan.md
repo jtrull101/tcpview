@@ -1593,3 +1593,12 @@ Both real-file tests reproduced access-time changes before the fix. Linux now re
 | Binary | 103,738 | 334,855 | 12 | 2.88 | 16.26 |
 
 Both formats passed the latency gates. The combined load target failed. Binary reached 50,128 pending and all rejections were queue-full events. JSONL peaked at only 7,333. The optimization does not resolve capture loss.
+
+### Check Linux directory access times during retention and rewind
+
+- [x] Reproduce metadata updates on first scan and after a directory change in both listing paths.
+- [ ] Verify the confined read helper, fallback, cache invalidation, mutation, race and sustained HDD gates.
+
+At 67d0ce3 both initial and invalidated retention and rewind scans advanced directory access time. Both now use the same confined read-only helper as archive segments. The regression cases passed under the race detector. Reverting either call in a temporary overlay failed only the corresponding case. The two-commit mutation run killed all three selected mutants. Linux make check passed with 96.9% aggregate coverage.
+
+The shared default soak failed on /dev/sda4. JSONL acknowledged 103,881/s, rejected 203,129 records and missed six disk reads. Binary acknowledged 99,869/s and rejected 35,624. Its competing writer reached 392 of 400 blocks by file length and missed the sync deadline. Both queues reached 50,128 pending. Rewind p95 was 7.25 ms JSONL and 3.17 ms binary. Worst terminal p95 was 16.99 ms. Access-time preservation is verified. No improvement in sustained capture reliability is established.
