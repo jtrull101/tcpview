@@ -1705,3 +1705,17 @@ The test-only million-slot shared default soak acknowledged all 60 million frame
 On the shared HDD at bd8d560 with these test changes, JSONL saved all six million frames at 104,824/s and finished all 80 competing syncs before input verification ended. Binary saved all six million at 99,924/s. From verification to deadline, its pending records drained from 766 to zero while completed syncs advanced from 45 to 46 of 80. The competing file continued growing during teardown. Rewind p95 was 6.49 ms for JSONL and 89.56 ms for binary. This trial failed the shared load gate. HDD remains required and SSD optional.
 
 Five race runs passed failure and recovery checks. Moving the counter before Sync in a temporary overlay failed the pipe test. Gremlins selected no production mutants for the test-only diff. Tagged lint passed after separating the typed rewind view from the frame and pair counts.
+
+### Shared HDD queue trial with completed sync counts
+
+- [x] Measure the 400,000-slot and 512 MiB test overlay after the queued rewind change with the full shared default soak.
+- [ ] Reduce stalls exceeding the 75,000-frame rewind distance and verify competing write completion with the same deadlines.
+
+At d063040 on /dev/sda4 the temporary Go overlay changed only LargeQueue capacity and payload limit. Each format acknowledged 30 million records with zero drops. Both failed. Each missed disk snapshot preceded its target's acknowledgment, including the second passes for queries 218 and 140. Live previews covered those queries. Peak child RSS was 357,764 KiB.
+
+| Format | Peak pending | Syncs at input end / deadline / required | Missed disk reads | Records/s including shutdown | Rewind p95 ms | Worst keyboard p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 104,723 | 384 / 399 / 400 | 3 of 798 | 99,979 | 7.22 | 16.26 |
+| Binary | 98,444 | 355 / 382 / 400 | 2 of 798 | 99,984 | 2.97 | 16.14 |
+
+Input verification finished at 285.72 and 285.74 seconds with 19 and 84 pending records respectively. Both queues drained before shutdown. Neither reached 125,000 pending. More queue capacity alone cannot make those records available on disk earlier. Keep production settings unchanged.
