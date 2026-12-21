@@ -1776,3 +1776,15 @@ At 0f7bde1 a temporary control removed only the competing sync traffic from both
 On the shared HDD each 30-million-frame production trial peaked at 50,128 pending records. JSONL rejected 128,978 evictions with a longest run of 20,245, acknowledged 99,557/s and finished 398 of 400 syncs. Binary rejected 37,074 with a longest run of 19,012, acknowledged 101,410/s and finished all 400 syncs. Worst terminal p95 was 17.26 ms. Neither recorded payload-limit rejections. Both failed.
 
 The longest runs correspond to about 193 and 181 ms of arrivals at 105,000/s after the queue filled. They cannot establish total stall duration or the capacity needed across adjacent stalls. Deterministic isolated bursts of 70,245 and 69,012 evictions reproduced those runs on the default queue and drained losslessly on the buffered profile. Three selected mutants and targeted peak and reset mutations were killed. Race, blocked-writer help, recovery, strict docs and make check passed at 97.0% aggregate.
+
+### Make the 128 MiB queue an explicit live capture option
+
+- [x] Verify CLI and JSON precedence, invalid input, disabled storage and mode visibility before wiring both live startup paths. Keep the default 50,000 slots and 64 MiB unchanged.
+- [x] Use the same activation path for the buffered endurance test. Verify saturation, fault recovery, mutation, docs and repository checks. Keep the million-slot profile test-only.
+- [ ] Pass all shared HDD load gates for both formats repeatedly.
+
+At e0e56ed the CLI rejected the new flag and ignored the configuration key. Both local and SSH capture now use the same startup function. The explicit buffered option selects the existing profile before ingestion. It leaves the default queue, retention, offline mode and disabled archives unchanged. The setting is experimental because sustained HDD results vary.
+
+The shared HDD loopback workload used the same activation method as live startup. Binary passed at 104,718 records/s and 15.89 ms worst keyboard p95. JSONL reached 104,109/s and 15.86 ms. Both acknowledged all 30 million records and completed 400 competing syncs. JSONL missed the first disk reads for queries 39 and 54, with 2,922,648 and 4,049,541 records acknowledged before their respective zero-based targets of 2,925,000 and 4,050,000. Live previews and both second reads succeeded. The combined run failed.
+
+CLI/config and admission tests, successive pipelines, deterministic stall and recovery, tagged lint, strict docs and make check passed on Linux at 97.2% aggregate coverage. Direct help assertions killed the initial surviving display mutation. Three targeted mutations also verified precedence, flag value and pipeline profile selection.

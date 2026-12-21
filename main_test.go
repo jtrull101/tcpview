@@ -615,6 +615,7 @@ func TestArchiveRetentionModes(t *testing.T) {
 		{"remote flag", `{"archive_metadata_only":false}`, []string{"-remote", "test", "-archive-metadata-only"}, false, false, false},
 		{"explicit false", `{"archive_metadata_only":true}`, []string{"-archive-metadata-only=false"}, true, false, false},
 		{"disabled", `{"archive_metadata_only":true}`, []string{"-no-archive"}, false, true, false},
+		{"local buffered", "{}", []string{"-archive-buffered"}, true, false, false},
 		{"binary config", `{"archive_binary":true}`, nil, true, false, true},
 		{"binary remote", "{}", []string{"-remote", "test", "-archive-binary", "-archive-metadata-only"}, false, false, true},
 		{"binary disabled", `{"archive_binary":true}`, []string{"-archive-binary=false"}, true, false, false},
@@ -670,7 +671,7 @@ func TestOfflineCLI(t *testing.T) {
 	}
 	withStubs(t, nil, fmt.Errorf("no privileges"), func(captured *tea.Model) {
 		newArchiveFn = func(store.ArchiveOptions) (*store.Archive, error) { t.Fatal("opened archive"); return nil, nil }
-		if code := run([]string{"-read", path, "-config", path}, devNull(t)); code != 0 || *captured == nil {
+		if code := run([]string{"-read", path, "-config", path, "-archive-buffered"}, devNull(t)); code != 0 || *captured == nil {
 			t.Fatalf("offline mode exit %d", code)
 		}
 		if view := (*captured).View(); !strings.Contains(view, "offline") || !strings.Contains(view, "1 of 1") {
@@ -691,5 +692,50 @@ func TestOfflineCLI(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("unexpected files: %v %v", entries, err)
+	}
+}
+
+// TestArchiveBuffered checks the queue selected by live startup without opening a real device.
+func TestArchiveBuffered(t *testing.T) {
+	t.Parallel()
+	const enabled = `{"archive_buffered":true}`
+	for _, tc := range []struct {
+		name, config string
+		flags        []string
+		buffered     bool
+		code         int
+	}{
+		{"default", "{}", nil, false, 0},
+		{"flag", "{}", []string{"-archive-buffered"}, true, 0},
+		{"config", enabled, nil, true, 0},
+		{"explicit false", enabled, []string{"-archive-buffered=false"}, false, 0},
+		{"explicit true", `{"archive_buffered":false}`, []string{"-archive-buffered", "-archive-binary"}, true, 0},
+		{"disabled", enabled, []string{"-no-archive"}, false, 0},
+		{"bad config", `{"archive_buffered":"yes"}`, nil, false, 1},
+		{"bad flag", "{}", []string{"-archive-buffered=maybe"}, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			withStubs(t, nil, nil, func(captured *tea.Model) {
+				args := append([]string{"-config", path, "-remote", "test", "-remote-iface", "eth0"}, tc.flags...)
+				if code := run(args, devNull(t)); code != tc.code {
+					t.Fatalf("buffered exit %d want %d", code, tc.code)
+				}
+				if tc.code != 0 {
+					if *captured != nil {
+						t.Fatal("started with invalid queue")
+					}
+					return
+				}
+				help, _ := (*captured).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+				if strings.Contains(help.View(), "Buffered archive queue") != tc.buffered {
+					t.Fatalf("buffered queue want %t: %s", tc.buffered, help.View())
+				}
+			})
+		})
 	}
 }

@@ -281,7 +281,7 @@ performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB o
 performance-soak-hdd-buffered: soak_args := -args -buffered-archive-queue
 performance-soak-hdd-buffered: ## Compare endurance with 125,000 slots and 128 MiB of pending payloads
 performance-shared-buffered: shared_args := -args -buffered-archive-queue
-performance-shared-buffered: ## Compare both archive formats with the 128 MiB test queue
+performance-shared-buffered: ## Compare both archive formats with the 128 MiB opt-in queue
 
 .PHONY: performance-soak-hdd-large
 performance-soak-hdd-large: soak_args := -args -large-archive-queue
@@ -296,7 +296,7 @@ performance-soak-hdd performance-soak-hdd-buffered:
 .PHONY: performance-shared-defaults performance-soak-defaults performance-soak-defaults-buffered
 performance-soak-defaults performance-soak-defaults-buffered: duration_tags := ,soak
 performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue
-performance-soak-defaults-buffered: ## Compare both 30-million-frame default retention trials with the 128 MiB test queue
+performance-soak-defaults-buffered: ## Compare both 30-million-frame default retention trials with the 128 MiB opt-in queue
 performance-soak-defaults: ## Exercise both default retention formats for 30 million frames each on a shared HDD
 performance-shared-defaults: ## Compare JSONL and binary with default retention under synced HDD writes
 performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:

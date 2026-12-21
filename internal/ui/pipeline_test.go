@@ -818,3 +818,43 @@ func TestPreviewReuse(t *testing.T) {
 		t.Fatal("drained pipeline retained spare preview")
 	}
 }
+
+// TestBufferedArchiveAdmission checks the selected byte budget on two successive live pipelines.
+func TestBufferedArchiveAdmission(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		buffered bool
+		dropped  uint64
+	}{
+		{"default", false, 1}, {"buffered", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			if tc.buffered {
+				m.EnableArchiveBuffering()
+			}
+			const defaultBudget = 64 << 20
+			frame := samplePacket(1)
+			frame.Raw = make([]byte, 1, defaultBudget+1)
+			for session := range 2 {
+				m.ring = store.NewRing(1, 0)
+				m.startPipeline()
+				m.state = viewHelp
+				if strings.Contains(m.View(), "Buffered archive queue (125,000 waiting frames, 128 MiB payload limit)") != tc.buffered {
+					t.Fatalf("queue help session %d: %s", session, m.View())
+				}
+				input := make(chan store.Packet, 2)
+				input <- frame
+				input <- samplePacket(2)
+				close(input)
+				m.pipeline.Run(input)
+				stats := m.pipeline.Progress()
+				if stats.Dropped != tc.dropped || stats.Failed != 0 || stats.Pending != 0 || m.archive.Acknowledged() != uint64(session+1)*(1-tc.dropped) {
+					t.Fatalf("queue admission session %d: %+v", session, stats)
+				}
+			}
+		})
+	}
+}

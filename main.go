@@ -87,10 +87,11 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	remoteIface := fs.String("remote-iface", "", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
 	archiveDir := fs.String("archive-dir", defaultArchiveDir(), "directory for the on-disk rewind archive")
 	archiveCapGiB := fs.Float64("archive-cap-gib", 1.0, "max total disk space (GiB) the rewind archive may use")
+	bufferedArchive := fs.Bool("archive-buffered", false, "allow 125,000 waiting frames and 128 MiB of pending payloads for disk stalls")
 	binaryArchive := fs.Bool("archive-binary", false, "write compact binary rewind segments instead of JSONL")
 	metadataOnly := fs.Bool("archive-metadata-only", false, "omit frame bytes and free-form summaries from disk history")
 	noArchive := fs.Bool("no-archive", false, "disable the on-disk rewind archive (rewind is then limited to what's still in memory)")
-	configPath := fs.String("config", defaultConfigPath(), "path to an optional JSON config file (archive_dir, archive_cap_gib, archive_binary, archive_metadata_only, no_archive) - explicit flags always override it")
+	configPath := fs.String("config", defaultConfigPath(), "path to an optional JSON config file (archive_dir, archive_cap_gib, archive_binary, archive_buffered, archive_metadata_only, no_archive) - explicit flags always override it")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -128,7 +129,7 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	}
 
 	ac := mergeArchiveConfig(
-		archiveConfig{binary: *binaryArchive, metadataOnly: *metadataOnly, disabled: *noArchive, dir: *archiveDir, capGiB: *archiveCapGiB},
+		archiveConfig{buffered: *bufferedArchive, binary: *binaryArchive, metadataOnly: *metadataOnly, disabled: *noArchive, dir: *archiveDir, capGiB: *archiveCapGiB},
 		explicit,
 		cfg,
 	)
@@ -146,6 +147,7 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 // archiveConfig bundles the CLI-configurable rewind-archive settings so
 // runLocal/runRemote share one setup path.
 type archiveConfig struct {
+	buffered     bool
 	binary       bool
 	metadataOnly bool
 	disabled     bool
@@ -227,25 +229,10 @@ func runRemote(opts remote.Options, ac archiveConfig, stderr *os.File) int {
 		}
 	}
 
-	if a, r, err := setupArchive(ac); err != nil {
-		fmt.Fprintf(stderr, "tcpview: archive: %v\n", err)
-		return 1
-	} else if a != nil {
-		defer func() {
-			if err := a.Close(); err != nil {
-				fmt.Fprintf(stderr, "tcpview: archive: %v\n", err)
-			}
-		}()
-		m.EnableArchive(a, r)
-	}
-
-	if err := runTeaProgram(m); err != nil {
-		fmt.Fprintf(stderr, "tcpview: %v\n", err)
-		return 1
-	}
-	return 0
+	return runLive(m, ac, stderr)
 }
 
+// runLocal starts the interface picker after checking capture access.
 func runLocal(ac archiveConfig, stderr *os.File) int {
 	if err := checkCapturePrivilegesFn(); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -262,7 +249,11 @@ func runLocal(ac archiveConfig, stderr *os.File) int {
 		return capture.NewLive(capture.Options{Iface: name, Promiscuous: true})
 	}
 
-	m := ui.NewModel(ifaces, open)
+	return runLive(ui.NewModel(ifaces, open), ac, stderr)
+}
+
+// runLive applies the same retention and queue policy to local and SSH capture.
+func runLive(m ui.Model, ac archiveConfig, stderr *os.File) int {
 	if a, r, err := setupArchive(ac); err != nil {
 		fmt.Fprintf(stderr, "tcpview: archive: %v\n", err)
 		return 1
@@ -273,6 +264,9 @@ func runLocal(ac archiveConfig, stderr *os.File) int {
 			}
 		}()
 		m.EnableArchive(a, r)
+		if ac.buffered {
+			m.EnableArchiveBuffering()
+		}
 	}
 
 	if err := runTeaProgram(m); err != nil {

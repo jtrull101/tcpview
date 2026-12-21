@@ -240,6 +240,9 @@ func (m *Model) EnableArchive(a *store.Archive, r *store.ArchiveReader) {
 	m.archiveReader = r
 }
 
+// EnableArchiveBuffering selects the larger bounded queue before starting a live pipeline.
+func (m *Model) EnableArchiveBuffering() { m.queueProfile = capture.BufferedQueue }
+
 // SetStatus sets the transient informational line shown under the live
 // view, e.g. for main to explain why something at startup was degraded.
 func (m *Model) SetStatus(status string) {
@@ -1091,8 +1094,12 @@ func (m Model) View() string {
 			return offlineHelp
 		}
 		if m.archive != nil {
+			help := helpText
+			if m.queueProfile == capture.BufferedQueue {
+				help = "Buffered archive queue (125,000 waiting frames, 128 MiB payload limit)\n" + help
+			}
 			return fmt.Sprintf("Archive pending %d frames | peaks %d frames, %d payload bytes\n%s\n%s",
-				m.progress.Pending, m.progress.PeakPending, m.progress.PeakPayloadBytes, m.progress.LossCounts(), helpText)
+				m.progress.Pending, m.progress.PeakPending, m.progress.PeakPayloadBytes, m.progress.LossCounts(), help)
 		}
 		return helpText
 	default:

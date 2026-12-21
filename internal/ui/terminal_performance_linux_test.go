@@ -120,7 +120,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	case *bufferedArchiveQueue && *largeArchiveQueue:
 		t.Fatal("choose only one archive queue profile")
 	case *bufferedArchiveQueue:
-		m.queueProfile = capture.BufferedQueue
+		m.EnableArchiveBuffering()
 		t.Log("buffered archive queue enabled")
 	case *largeArchiveQueue:
 		m.queueProfile = capture.LargeQueue
