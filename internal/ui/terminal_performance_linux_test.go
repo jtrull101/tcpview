@@ -5,6 +5,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
 )
+
+var largeArchiveQueue = flag.Bool("large-archive-queue", false, "measure the optional million-frame queue with a 1 GiB pending payload ceiling")
 
 // Keep the same teardown margin for both workloads. The rate gate includes shutdown.
 const workloadTimeout = captureDuration + 10*time.Second
@@ -111,6 +114,10 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	})
 	m := NewModelWithSource("eth0", source)
 	m.EnableArchive(writer, session.Reader(dir))
+	if *largeArchiveQueue {
+		m.queueProfile = capture.LargeQueue
+		t.Log("large archive queue enabled")
+	}
 	controller, reader, done := startTerminalWithin(t, m, workloadTimeout)
 	const pairs = refreshes / 2
 	var opened, live [pairs]time.Duration

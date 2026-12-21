@@ -107,6 +107,7 @@ type Model struct {
 	archive       *store.Archive
 	archiveReader *store.ArchiveReader
 	archiveGaps   *capture.ArchiveGaps
+	queueProfile  capture.QueueProfile
 
 	// rewindArchive caches what the archive holds for the current rewind
 	// window, loaded off the Update goroutine (see loadArchiveWindow):
@@ -550,7 +551,7 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 // startPipeline binds the current source's ring and optional archive.
 func (m *Model) startPipeline() {
 	if m.archive != nil {
-		m.pipeline = m.archiveGaps.Pipeline(m.ring, m.archive.WriteBatch)
+		m.pipeline = m.archiveGaps.Pipeline(m.ring, m.archive.WriteBatch, m.queueProfile)
 		return
 	}
 	m.pipeline = capture.NewPipeline(m.ring, nil)

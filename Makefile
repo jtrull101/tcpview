@@ -262,10 +262,14 @@ performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB o
 	@test "$$(go env GOOS)" = linux || { echo "performance-shared-hdd requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
 
+.PHONY: performance-soak-hdd-large
+performance-soak-hdd-large: soak_args := -args -large-archive-queue
+performance-soak-hdd-large: performance-soak-hdd ## Compare the same endurance gates with a million slots and 1 GiB of pending payloads
+
 .PHONY: performance-soak-hdd
 performance-soak-hdd: ## Stress sustained history capture alongside 6.25 GiB of synced workspace writes
 	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
+	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
 
 .PHONY: performance-entropy
 performance-entropy: ## Repeat the sustained Linux workloads with deterministic high-entropy UDP bodies

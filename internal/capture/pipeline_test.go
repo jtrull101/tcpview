@@ -684,3 +684,50 @@ func BenchmarkPipelineStorage(b *testing.B) {
 		})
 	}
 }
+
+// TestPipelineQueueProfiles fills the byte budget with shared buffers and checks recovery on drain.
+func TestPipelineQueueProfiles(t *testing.T) {
+	t.Parallel()
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name             string
+		profile          QueueProfile
+		slots, megabytes int
+	}{
+		{"default", DefaultQueue, 50000, 64},
+		{"large", LargeQueue, 1000000, 1024},
+		{"unknown stays bounded", QueueProfile(255), 50000, 64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var gaps ArchiveGaps
+			disabled := gaps.Pipeline(store.NewRing(1, 0), nil, tc.profile)
+			if cap(disabled.queue) != 0 || len(disabled.pending) != 0 {
+				t.Fatal("storage reserved without a writer")
+			}
+			written := 0
+			p := gaps.Pipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) { written += len(batch); return 0, nil }, tc.profile)
+			if cap(p.queue) != tc.slots || len(p.pending) != tc.slots+ArchiveBatchSize {
+				t.Fatalf("queue %d pending %d", cap(p.queue), len(p.pending))
+			}
+			// The pipeline charges backing capacity even for a short slice.
+			frame := store.Packet{Raw: make([]byte, 1, mib)}
+			for range tc.megabytes + 2 {
+				p.accept(frame)
+			}
+			checkDropCauses(t, p.Progress(), 0, 1)
+			if p.Progress().PeakPayloadBytes != tc.megabytes*mib {
+				t.Fatal(p.Progress())
+			}
+			p.persist([]store.Packet{queuedFrame(t, p)})
+			p.accept(frame)
+			input := make(chan store.Packet)
+			close(input)
+			p.Run(input)
+			checkDropCauses(t, p.Progress(), 0, 1)
+			if written != tc.megabytes+1 || p.pendingBytes != 0 || p.Progress().Pending != 0 {
+				t.Fatalf("written %d pending bytes %d stats %+v", written, p.pendingBytes, p.Progress())
+			}
+		})
+	}
+}

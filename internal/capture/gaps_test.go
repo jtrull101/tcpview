@@ -61,12 +61,12 @@ func TestArchiveGapBound(t *testing.T) {
 func TestArchiveGapPartialBatch(t *testing.T) {
 	t.Parallel()
 	var gaps ArchiveGaps
-	p := gaps.Pipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 1, errors.New("partial write") })
+	p := gaps.Pipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 1, errors.New("partial write") }, DefaultQueue)
 	for _, i := range []int{1, 10, 20} {
 		p.accept(pipelineFrame(i))
 	}
 	p.persist([]store.Packet{queuedFrame(t, p), queuedFrame(t, p)})
-	next := gaps.Pipeline(store.NewRing(1, 0), nil)
+	next := gaps.Pipeline(store.NewRing(1, 0), nil, DefaultQueue)
 	reader := store.NewArchiveReader(t.TempDir())
 	for _, tc := range []struct {
 		name      string

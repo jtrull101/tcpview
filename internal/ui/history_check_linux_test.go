@@ -36,7 +36,9 @@ func checkHistory(writer *store.Archive, samples <-chan store.Packet, expected i
 				if err == nil {
 					err = fmt.Errorf("found %d copies", found)
 				}
-				issues = append(issues, fmt.Errorf("history query %d pass %d at %s: %w", queries, pass, previous.Time.UTC().Format(time.RFC3339Nano), err))
+				// This upper bound identifies late samples only when the final run has zero losses.
+				issues = append(issues, fmt.Errorf("history query %d pass %d at %s, %d acknowledged after read: %w",
+					queries, pass, previous.Time.UTC().Format(time.RFC3339Nano), writer.Acknowledged(), err))
 			}
 		}
 		size, err := writer.TotalBytes()
@@ -109,7 +111,7 @@ func TestHistoryAfterMiss(t *testing.T) {
 			}
 			err = checkHistory(writer, samples, 2, sizeLimit)
 			want := fmt.Sprintf("%d failed reads out of 4", tc.failures)
-			if len(samples) != 0 || err == nil || !strings.Contains(err.Error(), want) {
+			if len(samples) != 0 || err == nil || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), fmt.Sprintf(", %d acknowledged after read:", writer.Acknowledged())) != tc.failures {
 				t.Fatalf("unread %d, error %v, want %s", len(samples), err, want)
 			}
 			if tc.retainFirst && (strings.Count(err.Error(), "archive size") != 2 || !strings.Contains(err.Error(), "expected first sample eviction")) {

@@ -18,6 +18,14 @@ const ArchiveBatchSize = 128
 // pendingPayloadLimit includes in-flight batches as well as queued frame buffers.
 const pendingPayloadLimit = 64 << 20
 
+// QueueProfile selects a bounded pair of packet and payload limits.
+type QueueProfile uint8
+
+const (
+	DefaultQueue QueueProfile = iota
+	LargeQueue
+)
+
 // Progress distinguishes input from archive loss. Received excludes the initial UI handoff.
 type Progress struct {
 	Received, Dropped, Failed uint64
@@ -42,25 +50,31 @@ type Pipeline struct {
 	allocated    int // Occupied and reusable records, starting at head.
 	pending      []*store.Packet
 	pendingBytes int
+	payloadLimit int
 	commit       sync.Mutex
 	reclaim      sync.Mutex // Protects slot reuse without spanning disk I/O.
 }
 
 // NewPipeline associates a ring with an optional archive writer for one capture.
 func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *Pipeline {
-	return new(ArchiveGaps).Pipeline(ring, write)
+	return new(ArchiveGaps).Pipeline(ring, write, DefaultQueue)
 }
 
 // Pipeline carries session loss information into the next source's rewind queries.
-func (g *ArchiveGaps) Pipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *Pipeline {
-	capacity := ArchiveQueueCapacity
+func (g *ArchiveGaps) Pipeline(ring *store.Ring, write func([]store.Packet) (uint64, error), profile QueueProfile) *Pipeline {
+	capacity, payloadLimit := ArchiveQueueCapacity, pendingPayloadLimit
+	if profile == LargeQueue {
+		const largeCapacity = 1_000_000
+		const largePayloadLimit = 1 << 30
+		capacity, payloadLimit = largeCapacity, largePayloadLimit
+	}
 	var pending []*store.Packet
 	if write == nil {
 		capacity = 0
 	} else {
-		pending = make([]*store.Packet, ArchiveQueueCapacity+ArchiveBatchSize)
+		pending = make([]*store.Packet, capacity+ArchiveBatchSize)
 	}
-	return &Pipeline{gaps: g, inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
+	return &Pipeline{payloadLimit: payloadLimit, gaps: g, inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
 }
 
 // Run drains one source exactly once, including outstanding writes before returning.
@@ -123,7 +137,7 @@ func (p *Pipeline) accept(frame store.Packet) {
 			p.progress.Dropped++
 			continue
 		}
-		if cap(old.Raw) > pendingPayloadLimit-p.pendingBytes {
+		if cap(old.Raw) > p.payloadLimit-p.pendingBytes {
 			p.progress.payloadDrops++
 			p.gaps.Record(old.Time)
 			p.progress.Dropped++

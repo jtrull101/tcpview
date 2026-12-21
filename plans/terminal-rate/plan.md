@@ -1229,3 +1229,20 @@ The initial idle-storage regression failed because the pipeline reserved every p
 On Linux amd64 make benchmark measured idle metadata falling from 9,626,352 to 803,554 bytes, and half-full from 9,626,326 to 5,620,453. At 50,000 waiting frames it rose from 9,626,327 to 10,412,772 bytes and initial fill rose from 7.66 to 11.05 ms. Steady half-full batches allocated zero bytes. Race-enabled pipeline tests passed, including full wrap, failed writes, recovery and preview during reclamation. All ten selected mutations were killed.
 
 The 30-million-frame shared HDD trial with production limits dropped 119,924 frames, missed 8/798 reads and measured 16.56 ms worst p95. An overlay with a 1,000,000-slot ceiling and 1 GiB payload budget recorded all 30 million at 104,964/s with 16.16 ms worst p95 and 217,360 KiB peak child RSS. That run peaked at only 4,121 pending. It demonstrates low occupancy cost, not sustained stall tolerance.
+
+### Compare bounded queue profiles without source overlays
+
+- [x] Keep the default 50,000 slots plus one writer batch and 64 MiB payload limit. Enable a 1,000,000-slot and 1 GiB comparison through a separate performance target only.
+- [ ] Verify profile bounds, disabled writers, partial failures, overflow, recovery, race safety, mutation and HDD endurance. Keep every capture, latency, history and retention assertion.
+
+At bf79a05 the profile test initially observed only 50,000 slots for the large case. Default, large and unknown profiles now pass byte-boundary, drain and disabled-writer checks under the race detector. The five selected mutants died. The application keeps its default profile. Only the performance test exposes the larger queue.
+
+| Large profile, 30 million frames | Acknowledged/s | Peak pending | Drops | Misses / 798 disk reads | Worst UI p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 104,960 | 678,846 | 0 | 100 | 16.23 |
+| With diagnostics | 104,734 | 71,433 | 0 | 0 | 16.90 |
+| Repeat | 104,965 | 97,417 | 0 | 2 | 17.35 |
+
+After a failed read the verifier now records the writer acknowledgment count. In the repeat, query 60 targeted zero-based sequence 4,500,000. After the first and second attempts the writer had acknowledged 4,486,897 and 4,489,713 records. Input was ordered and all 30 million were acknowledged at shutdown. Both snapshots preceded that record's commit. The first trial predates this diagnostic, so its misses remain unattributed.
+
+- [ ] Exercise live rewind of queued samples under the same HDD workload alongside the existing disk checks. Disk history load coverage remains incomplete.
