@@ -36,6 +36,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"discard eviction buffer", ring, "if r.count == r.cap {", "if r.count == r.cap { dst = dst[:len(dst):len(dst)]", "TestRingAppendEvictions", "capacity eviction allocated"},
 		{"forget drop peak", "internal/capture/pipeline.go", "max(p.progress.longestDropRun, p.dropRun)", "p.dropRun", "TestArchiveDropRuns", "drop run:"},
 		{"join drop runs", "internal/capture/pipeline.go", "p.dropRun = 0", "", "TestArchiveDropRuns", "drop run:"},
+		{"unpublished index group", "internal/store/index.go", "idx.files[path] = groups", "", "TestIndexGroupPublication", "published 0 groups"},
+		{"omit last index group", "internal/store/index.go", "idx.files[path] = groups", "idx.files[path] = groups[:len(groups)-1]", "TestIndexGroupPublication", "published 0 groups"},
 		{"forget frame peak", "internal/capture/pipeline.go", "max(p.progress.PeakPending, p.progress.Pending)", "p.progress.Pending", "TestPendingPeaks", "unexpected peaks"},
 		{"forget payload peak", "internal/capture/pipeline.go", "max(p.progress.PeakPayloadBytes, p.pendingBytes)", "p.pendingBytes", "TestPendingPeaks", "unexpected peaks"},
 		{"spurious eviction", "internal/capture/pipeline.go", "scratch[:0]", "scratch[:1]", "TestPendingWrap", "window"},

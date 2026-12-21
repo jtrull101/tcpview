@@ -67,6 +67,8 @@ func (idx *sessionIndex) add(path string, at time.Time, start, end int64) {
 	}
 	if len(groups) == 0 || groups[len(groups)-1].count == recordsPerGroup {
 		groups = append(groups, recordGroup{first: at, last: at, start: start})
+		// Existing groups share their backing array. Only append changes the slice header.
+		idx.files[path] = groups
 	}
 	current := &groups[len(groups)-1]
 	if at.Before(current.first) {
@@ -77,7 +79,6 @@ func (idx *sessionIndex) add(path string, at time.Time, start, end int64) {
 	}
 	current.end = end
 	current.count++
-	idx.files[path] = groups
 }
 
 // forget releases metadata when retention evicts a segment.

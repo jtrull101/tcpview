@@ -136,6 +136,10 @@ test-pipeline: ## Exercise archive backpressure, rewind ordering and memory boun
 benchmark-offline-headers: ## Measure offline header and packet verification costs
 	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOffline(Headers|PacketRead)$$" -benchmem
 
+.PHONY: benchmark-index-append
+benchmark-index-append: ## Measure session index updates during sequential archive writes
+	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexAppend$$" -benchmem
+
 .PHONY: benchmark-history
 benchmark-history: ## Measure cold binary and rotated JSONL and binary history lookups
 	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory)$$" -benchmem

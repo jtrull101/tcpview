@@ -451,6 +451,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "make benchmark-index-append",
       "go test -race . -run TestArchiveBuffered",
       "go test -race ./internal/capture -run TestArchiveDropRuns",
       "go test -race ./internal/capture -run TestPipelineQueueProfiles",

@@ -1788,3 +1788,22 @@ At e0e56ed the CLI rejected the new flag and ignored the configuration key. Both
 The shared HDD loopback workload used the same activation method as live startup. Binary passed at 104,718 records/s and 15.89 ms worst keyboard p95. JSONL reached 104,109/s and 15.86 ms. Both acknowledged all 30 million records and completed 400 competing syncs. JSONL missed the first disk reads for queries 39 and 54, with 2,922,648 and 4,049,541 records acknowledged before their respective zero-based targets of 2,925,000 and 4,050,000. Live previews and both second reads succeeded. The combined run failed.
 
 CLI/config and admission tests, successive pipelines, deterministic stall and recovery, tagged lint, strict docs and make check passed on Linux at 97.2% aggregate coverage. Direct help assertions killed the initial surviving display mutation. Three targeted mutations also verified precedence, flag value and pipeline profile selection.
+
+### Reduce session index work during archive catch-up
+
+- [x] Benchmark indexing across a segment with representative path lengths. Compare publishing each record with publishing only when the group slice changes.
+- [x] Verify clock jumps, partial and full group boundaries, concurrent snapshots, replacement and storage faults, race and mutation.
+- [ ] Repeat the shared HDD pass across both formats.
+
+At 39c9059 make benchmark-index-append measured a median 67.17 ns per record over three runs. Assigning the group slice to the session map only on append measured 44.88 ns in a temporary overlay and 48.20 ns in the final implementation. All record updates still hold the same mutex. Three race runs passed, including deferred snapshots, concurrent archive reads and recovery. Gremlins selected no operators for the assignment move. Both targeted publication mutations were caught.
+
+Two consecutive make performance-soak-defaults-buffered runs on the same workspace HDD used 30 million frames per format and the opt-in 128 MiB queue. Every trial acknowledged all records. Simultaneous host disk activity varied, so the index microbenchmark cannot explain differences between these runs.
+
+| Run | Format | Acknowledged/s | Peak pending | Keyboard p95 ms | Rewind p95 ms | Disk reads / 798 | Syncs / 400 | Result |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | JSONL | 104,975 | 67,702 | 17.09 | 6.47 | 798 | 400 | Pass |
+| 1 | Binary | 104,148 | 70,504 | 17.77 | 3.60 | 798 | 400 | Pass |
+| 2 | JSONL | 101,153 | 96,481 | 16.48 | 6.75 | 797 | 400 | Fail |
+| 2 | Binary | 99,987 | 47,934 | 15.82 | 2.91 | 798 | 379 | Fail |
+
+The repeat JSONL snapshot at query 112 included 8,392,659 acknowledgments before zero-based target 8,400,000. The live preview and second disk read succeeded. Binary drained its remaining 41 records while the competing writer advanced from 353 to 379 syncs by the deadline.

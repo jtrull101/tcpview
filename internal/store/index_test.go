@@ -851,3 +851,56 @@ func BenchmarkColdHistory(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkIndexAppend measures per-record indexing including group growth and segment reuse.
+func BenchmarkIndexAppend(b *testing.B) {
+	const segmentRecords = 80 * recordsPerGroup
+	const recordBytes = 1725
+	path := filepath.Join(b.TempDir(), "tcpview-20261221T120000.000000000Z-00000000000000000001-writer-example.jsonl")
+	idx := NewArchiveSession().index
+	base := time.Unix(1700000000, 0)
+	var start int64
+	const segmentSize = segmentRecords * recordBytes
+	for b.Loop() {
+		idx.add(path, base.Add(time.Duration(start)), start, start+recordBytes)
+		start = (start + recordBytes) % segmentSize
+	}
+}
+
+// TestIndexGroupPublication checks partial groups, slice growth and reuse after resetting a segment.
+func TestIndexGroupPublication(t *testing.T) {
+	t.Parallel()
+	const path = "segment"
+	for _, tc := range []struct {
+		name                string
+		count, groups, last int
+	}{
+		{"first record", 1, 1, 1},
+		{"full group", recordsPerGroup, 1, recordsPerGroup},
+		{"new group", recordsPerGroup + 1, 2, 1},
+		{"partial after growth", recordsPerGroup*2 + 3, 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			idx := NewArchiveSession().index
+			base := time.Unix(1700000000, 0)
+			for i := range tc.count {
+				at := base.Add(-time.Duration(i) * time.Second)
+				idx.add(path, at, int64(i), int64(i+1))
+			}
+			groups := idx.files[path]
+			if len(groups) != tc.groups {
+				t.Fatalf("published %d groups, want %d", len(groups), tc.groups)
+			}
+			last := groups[len(groups)-1]
+			start := tc.count - tc.last
+			if last.count != tc.last || last.start != int64(start) || last.end != int64(tc.count) || !last.first.Equal(base.Add(-time.Duration(tc.count-1)*time.Second)) || !last.last.Equal(base.Add(-time.Duration(start)*time.Second)) {
+				t.Fatalf("unexpected last group %+v", last)
+			}
+			idx.add(path, base, 0, 1)
+			if reset := idx.files[path]; len(reset) != 1 || reset[0].count != 1 || reset[0].end != 1 {
+				t.Fatalf("stale groups after reset: %v", reset)
+			}
+		})
+	}
+}
