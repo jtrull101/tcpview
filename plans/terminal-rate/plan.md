@@ -1331,3 +1331,20 @@ Measured on the workspace rotational disk against d1cf2b5 with the new test harn
 | 4 | JSONL | 104,336 | 0 | 17.24 | 7.49 |
 
 Trial 2 also missed the competing sync deadline. All four reported zero kernel and device drops at the last sample. Order and format alone cannot explain the failures across these and the earlier temporary trials. Keep both the default comparison and the original frequent-eviction soak as acceptance gates.
+
+### HDD endurance phase measurements at b4ce4f2
+
+- [x] Compare frequent rotation, default retention and default rotation at the smaller retention cap over 30 million frames each.
+- [ ] Eliminate loss during repeated write stalls and verify both retention profiles with the original history and latency budgets.
+
+Temporary Go overlays counted queue rejections across individual writer operations. Each Linux binary run used the original 1 KiB high-entropy loopback workload and 400 competing 16 MiB sync requests. The first run used the unchanged soak settings. The second used TestSharedBinaryTargetRate with the soak build tag. The third omitted only MaxFileBytes from smallHistoryArchive. The two-file and 64 MiB retirement limits stayed in effect.
+
+| Rotation / cap (MiB) | Acknowledged/s | Drops | During close wait | During flush | Missed reads / 798 | First rewind p95 (ms) | Worst terminal p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 / 128 | 85,873 | 4,234,861 | 3,958,791 | 73,425 | 185 | 199.71 | 15.87 |
+| 32 / 1024 | 99,881 | 28,675 | 0 | 10,604 | 0 | 144.09 | 16.20 |
+| 32 / 128 | 103,323 | 11,737 | 0 | 6,234 | 11 | 22.26 | 16.01 |
+
+The first two runs missed the competing sync deadline. Their final file sizes accounted for 363 and 372 blocks respectively. The third completed all 400. No sampled kernel or device losses appeared. The first run spent at least 89.35 seconds waiting for close capacity, counting waits over 100 ms or overlapping a rejection. The third run's longest batch took 447.49 ms, shorter than the roughly 476 ms available with an empty queue at the offered rate. Measure residual backlog before successive stalls. The trials were sequential under variable contention. Overlap does not establish causation or justify changing the production limits.
+
+All rejections in the third trial occurred in two batches. A 120.79 ms batch dominated by unlink ended 21.98 ms before a 438.84 ms batch lost 6,234 frames during flush. A 394.90 ms batch dominated by flush ended 5.46 ms before a 159.20 ms batch lost 5,503 frames. The second losing batch did not overlap any recorded flush, directory scan, lock acquisition, close capacity wait or unlink rejection. Its internal rotation steps were not individually timed.
