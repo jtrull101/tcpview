@@ -1245,4 +1245,20 @@ At bf79a05 the profile test initially observed only 50,000 slots for the large c
 
 After a failed read the verifier now records the writer acknowledgment count. In the repeat, query 60 targeted zero-based sequence 4,500,000. After the first and second attempts the writer had acknowledged 4,486,897 and 4,489,713 records. Input was ordered and all 30 million were acknowledged at shutdown. Both snapshots preceded that record's commit. The first trial predates this diagnostic, so its misses remain unattributed.
 
-- [ ] Exercise live rewind of queued samples under the same HDD workload alongside the existing disk checks. Disk history load coverage remains incomplete.
+- [x] Exercise live rewind of queued samples under the same HDD workload alongside the existing disk checks. Disk history load coverage remains incomplete.
+
+### Check live rewind alongside disk snapshots
+
+- [x] Send the same one-stride-old targets to an independent worker. Check the pipeline preview and the complete rewind command without delaying the capture producer.
+- [x] Check exact bytes, duplicate and missing samples, errors and p95 time to first availability. Preserve disk, PTY and throughput gates. Exercise blocked writes and recovery under the race detector and run HDD endurance.
+
+At cf77572 the harness now binds the model pipeline before the terminal starts for history trials. Capture still begins with the first frame. An independent worker times requests from enqueue through the first exact preview or completed match. It always verifies the complete result. Rendering is measured separately by the terminal checks. Five race-enabled runs passed including a blocked writer and subsequent real archive read. Seven manually injected verifier faults were detected, including accepting a duplicate across memory and disk. Gremlins selected no production changes.
+
+| Profile | Frames | Queue drops | Live queries | Preview hits | Live p95 ms | Disk misses | Worst PTY p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Large | 30,000,000 | 0 | 399 | 0 | 2.59 | 0 | 16.41 |
+| Large | 30,000,000 | 0 | 399 | 1 | 86.22 | 2 | 16.50 |
+| Large | 30,000,000 | 0 | 399 | 0 | 77.87 | 0 | 16.36 |
+| Default | 6,000,000 | 1,201 | 79 | 0 | 2.81 | 0 | 15.95 |
+
+The second large run failed both disk reads at query 237. Sequence 17,775,000 was ahead of both acknowledgment counts (17,757,553 and 17,759,345). Every live query passed. This run recorded the number of preview hits only. Subsequent trials log query indices for direct attribution. The default run failed the loss gate. Neither queue profile has demonstrated repeatable full acceptance.

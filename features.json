@@ -446,6 +446,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/ui -run TestLiveHistory",
       "make performance-soak-hdd-large",
       "go test -race ./internal/capture -run TestPendingAllocation",
       "go test -race ./internal/ui -run TestHistoryAfterMiss",

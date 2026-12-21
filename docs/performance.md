@@ -34,6 +34,8 @@ Run `make performance-shared-hdd` separately on a Linux HDD with at least 2 GiB 
 
 Run `make performance-soak-hdd` for 30 million high-entropy frames in a single capture with a five-minute deadline. Allow 8 GiB free on the workspace drive. The competing file grows to 6.25 GiB over 400 syncs. This workload can cause significant I/O contention. The test limits the wait for worker results to the capture deadline. A filesystem call already in progress can still take longer to return.
 
+Each history trial checks the same sample through two independent paths every 75,000 frames. Disk history must return exactly one copy on both passes. Live rewind must return one complete copy and make the frame available within 100 ms at p95 through either the buffered preview or the complete query. The live timer starts when the request enters the worker queue and excludes rendering. Compare the logged preview query numbers with disk misses. The keyboard-to-terminal gate remains separate.
+
 Use `make performance-soak-hdd-large` to compare the same workload and assertions with a larger test queue. It permits 1,000,000 waiting frames plus 128 in flight and caps pending payloads at 1 GiB. Allow extra memory for queue metadata, summaries, live frames and the Go runtime. Packet records grow in batches and stay allocated until the pipeline is released. The normal application and the standard endurance test retain the limits below.
 
 During live recording press `?` to inspect archive losses. The queue drop total includes both full-queue and payload-limit rejections. Failed writes count separately. These counters remain visible after the queue drains. Check the live screen for kernel and interface drops.

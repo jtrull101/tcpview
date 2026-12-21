@@ -89,13 +89,13 @@ func measureTCP(t *testing.T, overlay viewState) {
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	frames := tcpFrames(t, false)
-	measureTerminal(t, source, overlay, store.ArchiveOptions{Binary: true}, nil, func(start time.Time, _ *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, store.ArchiveOptions{Binary: true}, nil, nil, func(start time.Time, _ *store.Archive) <-chan error {
 		return offerTCP(ctx, start, frames, source.frames)
 	})
 }
 
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
-func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, verify func(*testing.T, *store.ArchiveReader, time.Time, time.Duration), offer func(time.Time, *store.Archive) <-chan error) {
+func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, history *liveHistory, verify func(*testing.T, *store.ArchiveReader, time.Time, time.Duration), offer func(time.Time, *store.Archive) <-chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
@@ -117,6 +117,11 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	if *largeArchiveQueue {
 		m.queueProfile = capture.LargeQueue
 		t.Log("large archive queue enabled")
+	}
+	if history != nil {
+		// Bind before Bubble Tea copies the model. The first frame still starts Run.
+		m.startPipeline()
+		history.pipeline, history.reader = m.pipeline, m.archiveReader
 	}
 	controller, reader, done := startTerminalWithin(t, m, workloadTimeout)
 	const pairs = refreshes / 2
@@ -161,6 +166,14 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	// A failed history check still needs keyboard shutdown so the pipeline
 	// cannot write into the temporary directory during teardown.
 	verificationErr := <-decoded
+	if history != nil {
+		select {
+		case report := <-history.reports:
+			t.Logf("live rewind %d queries, p95 first availability %s, preview queries %v", report.reads, report.p95, report.previews)
+		default:
+			t.Error("live rewind worker did not report before shutdown")
+		}
+	}
 	delivered := time.Since(start)
 	if _, err := controller.WriteString("q"); err != nil {
 		t.Fatal(errors.Join(verificationErr, err))

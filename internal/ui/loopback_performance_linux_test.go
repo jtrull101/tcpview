@@ -21,6 +21,7 @@ type measuredLoopback struct {
 	*capture.Live
 	verified chan store.Packet
 	samples  chan store.Packet
+	live     *liveHistory
 	pressure chan struct{}
 }
 
@@ -135,12 +136,19 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 	if history {
 		opts.MaxFileBytes, opts.MaxTotalBytes = segmentLimit, historyLimit
 		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
+		source.live = &liveHistory{requests: make(chan historyRequest, cap(source.samples)), reports: make(chan liveReport, 1)}
 	}
-	measureTerminal(t, source, overlay, opts, pattern.checkLoopbackArchive, func(start time.Time, writer *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, opts, source.live, pattern.checkLoopbackArchive, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
 		sent := make(chan error, 1)
-		var checked chan error
+		var checked, rewound chan error
 		if history {
+			rewound = make(chan error, 1)
+			go func() {
+				report := source.live.check((workloadFrames-1)/historyStride, renderInterval, time.Since)
+				source.live.reports <- report
+				rewound <- report.err
+			}()
 			checked = make(chan error, 1)
 			go func() {
 				checked <- checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, historyLimit)
@@ -160,12 +168,16 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 			// Leave the teardown margin for terminal shutdown even if Sync stalls.
 			deadline, stop := context.WithDeadline(ctx, start.Add(captureDuration))
 			defer stop()
-			// Both workers need end-of-input before either can finish.
+			// Signal every worker before waiting for any result.
 			if competing != nil {
 				close(source.pressure)
 			}
 			if history {
 				close(source.samples)
+				close(source.live.requests)
+				if failure := awaitLoadWorker(deadline, rewound); failure != nil {
+					err = errors.Join(err, fmt.Errorf("live rewind: %w", failure))
+				}
 				if failure := awaitLoadWorker(deadline, checked); failure != nil {
 					err = errors.Join(err, fmt.Errorf("history verification: %w", failure))
 				}
@@ -213,6 +225,7 @@ func (pattern udpPattern) sendLoopback(ctx context.Context, sender *net.UDPConn,
 // verify requires one frame per datagram, preserving order from the first to the last.
 func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan error, pattern udpPattern) error {
 	var payloadErr error
+	var previous store.Packet
 	for i := 0; i < workloadFrames; {
 		select {
 		case <-ctx.Done():
@@ -245,6 +258,10 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 				if m.pressure != nil {
 					m.pressure <- struct{}{}
 				}
+				if i > 0 {
+					m.live.requests <- historyRequest{target: previous, requested: time.Now()}
+				}
+				previous = p
 				m.samples <- p
 			}
 			i++
