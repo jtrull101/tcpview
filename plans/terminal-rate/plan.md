@@ -1838,3 +1838,18 @@ The binary peak and rejection run came from the same trial. Their coincidence is
 At ded2a3a the temporary parallel JSONL preparation trial drained 81,920 records in a median 220 ms versus 178 ms on the HDD and 217 ms versus 194 ms in tmpfs. Discard the prototype. The binary control dropped 75,567 consecutive records. The new replay reproduces the modeled loss and checks the missing preview, exact gap, ordered drain and recovery. Both stock and temporary profiles passed make performance-stall with race detection. Increasing buffered capacity by one or shifting gap timestamps by one nanosecond failed the binary replay. Gremlins selected no production mutants. Make check passed at 97.2% aggregate.
 
 The temporary 225,000-slot profile absorbed both synthetic bursts. Both six-million-frame shared HDD runs passed. Both 30-million-frame runs acknowledged every frame with no history misses. JSONL passed at 104,974/s with 400 syncs and 27,632 peak pending. Binary failed at 99,984/s with 398 of 400 syncs and 45,916 peak pending. Binary had zero pending at input verification after 285.72 seconds, with 376 syncs complete. The worker reached the 300-second deadline. Worst keyboard p95 was 16.41 ms and worst rewind p95 was 7.01 ms. Neither run needed the extra capacity. Measure competing write and sync latency separately before changing buffering.
+
+## Separate competing writes from persistence latency
+
+- [x] Measure Write and Sync independently under both archived workloads and a disk-only control.
+- [ ] Correlate slow sync intervals with archive rotations and physical device writes in the same run.
+
+At e2a0c8d a temporary test overlay timed the competing worker with the monotonic clock, emitting one sample after each successful barrier. The shipping buffered profile and the 300-second deadline stayed unchanged. The control scheduled the same 400 synced 16 MiB writes to the workspace HDD at the offered frame cadence (one every 75,000 frames at 105,000/s), without capture. All three completed 400 barriers. Backlog counts waiting events immediately after sync.
+
+| Run | Write p95 ms | Sync p95 ms | Longest sync ms | Total sync s | Syncs over 714.286 ms | Peak backlog |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 10.74 | 1207.58 | 3188.22 | 133.64 | 52 | 6 |
+| Binary | 10.75 | 1038.68 | 3614.30 | 219.94 | 102 | 22 |
+| Disk only | 8.45 | 175.70 | 364.24 | 55.61 | 0 | 0 |
+
+Both archive runs passed all 30 million frames with zero loss. JSONL reached 104,656/s with keyboard p95 15.83 ms and rewind p95 7.19 ms. Binary reached 100,969/s with keyboard p95 15.96 ms and rewind p95 3.06 ms. Binary had two pending archive frames and 19 competing syncs outstanding at input verification. The worker finished 11.34 seconds later. No individual Write took a full interval. Investigate pressure on Sync before adding queue memory. These sequential runs cannot isolate unrelated HDD traffic or establish a persistent difference between formats. Keep earlier failures in the acceptance record.
