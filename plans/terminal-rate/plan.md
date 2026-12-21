@@ -1616,3 +1616,14 @@ At 0ca5a49 temporary Go overlays timed writer phases and sampled the innermost a
 JSONL rejected 90,062 frames during batch flush and 12,888 waiting for a close slot. Its longest batch flush took 671.88 ms. Binary rejected 25,666 during rotation outside the final flush, 8,642 in batch flush and 1,050 waiting for a close slot. Its longest rotation took 577.92 ms and the competing sync worker missed the deadline. Increasing background close limits alone would leave the dominant stalls in these trials unaddressed.
 
 In the passing binary follow-up, new file creation took 2.752 of 2.839 seconds spent rotating, peaking at 213.47 ms. The longest old segment close took 0.025 ms. The longest batch flush took 313.96 ms. This run cannot attribute the earlier rotation losses to any specific syscall. Keep exclusive creation and existing retention limits.
+
+### Prepare one unnamed segment ahead of default rotation
+
+At 5a340bf a temporary Linux overlay opened one empty O_TMPFILE in the background after each default segment opened. At rotation it linked that descriptor exclusively under the actual next timestamp and ordinal in the opened archive directory. It closed the unused descriptor at shutdown. The rotation race tests passed without phase counters. The traced shared default soak used the original 50,000 queue slots, 64 MiB pending payload cap and two-close limit on /dev/sda4.
+
+| Format | Ready / linked | Longest link ms | Peak pending | Acknowledged/s | Drops | Rewind p95 ms | Terminal p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| JSONL | 1,541 / 1,541 | 333.05 | 50,128 | 99,945 | 9,677 | 7.46 | 15.86 |
+| Binary | 1,096 / 1,096 | 183.35 | 40,316 | 104,977 | 0 | 3.06 | 16.34 |
+
+Every prepared descriptor was ready. No rejection coincided with publication, but linking still blocked the writer. JSONL rejected 9,600 records during batch flush and missed the competing sync deadline. Binary passed all gates in this trial. Neither last libpcap sample reported kernel or device drops. Host contention varied. The combined workload failed and the extra descriptor, filesystem requirements and shutdown work lack a demonstrated benefit. Keep exclusive creation in production.
