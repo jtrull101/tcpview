@@ -25,6 +25,10 @@ func TestStorageStallBudget(t *testing.T) {
 		frames, dropped int
 	}{
 		{"321 ms", DefaultQueue, 0, rate * stallMillis / 1000, 0},
+		{"JSONL full queue and longest rejection run", DefaultQueue, 0, 70245, 20245},
+		{"binary full queue and longest rejection run", DefaultQueue, 0, 69012, 19012},
+		{"buffered JSONL rejection replay", BufferedQueue, 0, 70245, 0},
+		{"buffered binary rejection replay", BufferedQueue, 0, 69012, 0},
 		{"clustered stalls", DefaultQueue, 0, cluster, 35294},
 		{"buffered clustered stalls", BufferedQueue, 0, cluster, 0},
 		{"buffered first payload overflow", BufferedQueue, 1, bufferedFrames + 1, 1},
@@ -70,7 +74,7 @@ func TestStorageStallBudget(t *testing.T) {
 			p.Run(input)
 			after := p.Progress()
 			accepted := frames - tc.dropped
-			if before.PeakPayloadBytes != accepted*allocation || before.PeakPending != accepted || after.payloadDrops != tc.payloadDrops || p.pendingBytes != 0 {
+			if before.PeakPayloadBytes != accepted*allocation || before.PeakPending != accepted || after.longestDropRun != uint64(tc.dropped) || after.payloadDrops != tc.payloadDrops || p.pendingBytes != 0 {
 				t.Fatalf("stalled %+v drained %+v remaining bytes %d", before, after, p.pendingBytes)
 			}
 			if before.Pending != accepted || after.Pending != 0 || after.Dropped != uint64(tc.dropped) || after.Failed != 0 || (after.Loss() != nil) != (tc.dropped != 0) || written != accepted {
@@ -160,7 +164,7 @@ func TestStorageStallRecovery(t *testing.T) {
 				},
 			}}, During: []func(*testing.T){func(t *testing.T) {
 				stats := p.Progress()
-				if stats.Pending != accepted || stats.Dropped != uint64(tc.dropped) || stats.payloadDrops != 0 {
+				if stats.longestDropRun != uint64(tc.dropped) || stats.Pending != accepted || stats.Dropped != uint64(tc.dropped) || stats.payloadDrops != 0 {
 					t.Fatalf("blocked %+v", stats)
 				}
 				at := frame(recovered).Time

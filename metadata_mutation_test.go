@@ -34,6 +34,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"phantom legacy eviction", ring, "r.AppendEvictions(p, nil)", "r.AppendEvictions(p, []Packet{{}})", "TestRing_AddAndSnapshot_Order", "unexpected eviction"},
 		{"lost age eviction", ring, "\t\t\tdst = append(dst, r.evictOldestLocked())", "\t\t\tr.evictOldestLocked()", "TestRingAppendEvictions", "want"},
 		{"discard eviction buffer", ring, "if r.count == r.cap {", "if r.count == r.cap { dst = dst[:len(dst):len(dst)]", "TestRingAppendEvictions", "capacity eviction allocated"},
+		{"forget drop peak", "internal/capture/pipeline.go", "max(p.progress.longestDropRun, p.dropRun)", "p.dropRun", "TestArchiveDropRuns", "drop run:"},
+		{"join drop runs", "internal/capture/pipeline.go", "p.dropRun = 0", "", "TestArchiveDropRuns", "drop run:"},
 		{"forget frame peak", "internal/capture/pipeline.go", "max(p.progress.PeakPending, p.progress.Pending)", "p.progress.Pending", "TestPendingPeaks", "unexpected peaks"},
 		{"forget payload peak", "internal/capture/pipeline.go", "max(p.progress.PeakPayloadBytes, p.pendingBytes)", "p.pendingBytes", "TestPendingPeaks", "unexpected peaks"},
 		{"spurious eviction", "internal/capture/pipeline.go", "scratch[:0]", "scratch[:1]", "TestPendingWrap", "window"},

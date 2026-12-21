@@ -1764,3 +1764,15 @@ At 301221e the production and buffered comparisons ran sequentially on the same 
 | Buffered | Binary | 99,989 | 0 | 69,372 | 363 | 0 | 15.47 | Fail |
 
 Both buffered peaks exceeded production capacity. Binary had 32 records pending and 349 syncs complete at input verification. The queue drained but the competing writer missed the deadline. Neither comparison passed as a whole. The buffered queue remains test-only.
+
+### Measure consecutive archive rejections during HDD stalls
+
+At 0f7bde1 a temporary control removed only the competing sync traffic from both 30-million-frame runs. On the workspace HDD, JSONL still rejected 94,154 records, reached 50,128 pending, acknowledged 104,417/s and missed four reads. Binary passed this control at 104,979/s with 41,767 peak pending. Other host activity was uncontrolled. Neither run counts as a shared-HDD pass.
+
+- [x] Distinguish consecutive rejections from cumulative loss. Verify both limits, intervening acceptance, drain and write failures.
+- [x] Verify deterministic stall and recovery, mutations, documentation and repository checks.
+- [ ] Pass the sustained shared HDD load without loss.
+
+On the shared HDD each 30-million-frame production trial peaked at 50,128 pending records. JSONL rejected 128,978 evictions with a longest run of 20,245, acknowledged 99,557/s and finished 398 of 400 syncs. Binary rejected 37,074 with a longest run of 19,012, acknowledged 101,410/s and finished all 400 syncs. Worst terminal p95 was 17.26 ms. Neither recorded payload-limit rejections. Both failed.
+
+The longest runs correspond to about 193 and 181 ms of arrivals at 105,000/s after the queue filled. They cannot establish total stall duration or the capacity needed across adjacent stalls. Deterministic isolated bursts of 70,245 and 69,012 evictions reproduced those runs on the default queue and drained losslessly on the buffered profile. Three selected mutants and targeted peak and reset mutations were killed. Race, blocked-writer help, recovery, strict docs and make check passed at 97.0% aggregate.

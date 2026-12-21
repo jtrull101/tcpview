@@ -949,3 +949,47 @@ func BenchmarkPipelineRelease(b *testing.B) {
 		})
 	}
 }
+
+// TestArchiveDropRuns separates bursts across successful admissions, even when disk writes fail.
+func TestArchiveDropRuns(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		runs []int
+		want int
+		fail bool
+	}{
+		{"no loss", []int{0}, 0, false},
+		{"early peak", []int{3, 1}, 3, false},
+		{"late peak", []int{1, 4}, 4, false},
+		{"failed write", []int{2, 2}, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) {
+				if tc.fail {
+					return uint64(len(batch)), errors.New("write failed")
+				}
+				return 0, nil
+			})
+			p.payloadLimit = 1
+			total := 0
+			for _, run := range tc.runs {
+				for range run {
+					p.accept(store.Packet{Raw: []byte{1, 2}})
+				}
+				p.accept(store.Packet{})
+				total += run
+			}
+			p.accept(store.Packet{})
+			for range len(p.queue) {
+				p.persist([]store.Packet{queuedFrame(t, p)})
+			}
+			stats := p.Progress()
+			want := fmt.Sprintf("longest drop run %d frames", tc.want)
+			if stats.Dropped != uint64(total) || !strings.Contains(stats.LossCounts(), want) || (stats.Failed > 0) != tc.fail {
+				t.Fatalf("drop run: %s, want %s", stats.LossCounts(), want)
+			}
+		})
+	}
+}

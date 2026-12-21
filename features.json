@@ -451,6 +451,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run TestArchiveDropRuns",
       "go test -race ./internal/capture -run TestPipelineQueueProfiles",
       "go test -race ./internal/capture -run TestPendingSlot",
       "make benchmark-encoder",

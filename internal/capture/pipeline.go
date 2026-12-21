@@ -35,6 +35,7 @@ type Progress struct {
 	PeakPending               int // Most accepted frames awaiting completion, including the in-flight batch.
 	PeakPayloadBytes          int // Largest sum of backing buffer capacities held by pending frames.
 	LastError                 error
+	longestDropRun            uint64 // Most consecutive evictions rejected before another admission.
 	payloadDrops              uint64 // Subset of Dropped rejected while a queue slot was available.
 }
 
@@ -52,6 +53,7 @@ type Pipeline struct {
 	scanPrefix   int // Fall back to scanning until these records have drained.
 	allocated    int // Occupied and reusable records, starting at head.
 	pending      []*store.Packet
+	dropRun      uint64
 	pendingBytes int
 	payloadLimit int
 	batches      uint64 // Completed writes, including failures, under mu.
@@ -161,6 +163,14 @@ func (p *Pipeline) trackOrder(previous, next queueTime) {
 	}
 }
 
+// reject records a capacity loss under mu. Only a new admission ends the run.
+func (p *Pipeline) reject(at time.Time) {
+	p.gaps.Record(at)
+	p.progress.Dropped++
+	p.dropRun++
+	p.progress.longestDropRun = max(p.progress.longestDropRun, p.dropRun)
+}
+
 // accept never waits on disk. Rejected evictions leave the newest live view intact.
 func (p *Pipeline) accept(frame store.Packet) {
 	p.mu.Lock()
@@ -175,16 +185,15 @@ func (p *Pipeline) accept(frame store.Packet) {
 	for _, old := range evicted {
 		// Only this producer can fill the queue. The reader can only free space.
 		if len(p.queue) == cap(p.queue) {
-			p.gaps.Record(old.Time)
-			p.progress.Dropped++
+			p.reject(old.Time)
 			continue
 		}
 		if cap(old.Raw) > p.payloadLimit-p.pendingBytes {
 			p.progress.payloadDrops++
-			p.gaps.Record(old.Time)
-			p.progress.Dropped++
+			p.reject(old.Time)
 			continue
 		}
+		p.dropRun = 0
 		if p.progress.Pending == p.allocated {
 			p.reserveBatch()
 		}
@@ -240,8 +249,8 @@ func (p *Pipeline) Progress() Progress {
 
 // LossCounts separates capacity rejections from failed writes without exposing storage errors.
 func (s Progress) LossCounts() string {
-	return fmt.Sprintf("archive queue dropped %d (queue full %d, payload limit %d), writes failed %d",
-		s.Dropped, s.Dropped-s.payloadDrops, s.payloadDrops, s.Failed)
+	return fmt.Sprintf("archive queue dropped %d (queue full %d, payload limit %d), writes failed %d, longest drop run %d frames",
+		s.Dropped, s.Dropped-s.payloadDrops, s.payloadDrops, s.Failed, s.longestDropRun)
 }
 
 // Loss reports missing archive frames after a drain, preserving the latest storage error.

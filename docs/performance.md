@@ -46,7 +46,7 @@ Use `make performance-soak-hdd-large` to compare the same workload and assertion
 
 Run `make performance-rewind-preview` and `make performance-rewind-preview-large` to measure repeated rewind keys through model rendering while archive writes are blocked. The tests use 50,001 and 1,000,001 queued frames respectively, including the first blocked write. Both require the complete preview count, a loading indicator, p95 below 100 ms and a lossless drain. The larger test uses the experimental queue and a fixed scrub point. Both reuse a synthetic payload and exclude terminal transport.
 
-During live recording press `?` to inspect archive losses. The queue drop total includes both full-queue and payload-limit rejections. Failed writes count separately. These counters remain visible after the queue drains. Check the live screen for kernel and interface drops.
+During live recording press `?` to inspect archive losses. The queue drop total includes both full-queue and payload-limit rejections. The longest drop run counts consecutive rejected evictions. Accepting a frame into the queue ends the run, even if its write later fails. Failed writes count separately. These counters remain visible after the queue drains. Check the live screen for kernel and interface drops.
 
 Use the archive peaks to distinguish a quiet queue from a near miss after shutdown. The frame peak includes up to 50,000 waiting frames plus 128 in the current write. The payload peak counts the backing buffer capacities of accepted frames against the 64 MiB limit. These peaks can occur at different times. Rejected frames contribute to drop counters only. A zero final pending count means the writer drained.
 

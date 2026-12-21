@@ -500,7 +500,7 @@ func TestArchiveHelpStall(t *testing.T) {
 				check := func(t *testing.T, pending int, failed uint64) {
 					m, _ = update(t, m, tickMsg(time.Now()))
 					view := m.View()
-					want := fmt.Sprintf("%s), writes failed %d", tc.want, failed)
+					want := fmt.Sprintf("%s), writes failed %d, longest drop run %d frames", tc.want, failed, tc.overflow)
 					if m.progress.Pending != pending || m.progress.Dropped != uint64(tc.overflow) || !strings.Contains(view, want) || strings.Contains(view, "private storage detail") {
 						t.Fatalf("expected %q at pending %d, progress %+v, help %s", want, pending, m.progress, view)
 					}
