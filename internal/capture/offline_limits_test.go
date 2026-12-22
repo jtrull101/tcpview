@@ -688,3 +688,21 @@ func TestOfflineDisplayName(t *testing.T) {
 		})
 	}
 }
+
+// TestInitialIndexCapacity guards against reserving an entire untrusted file size.
+func TestInitialIndexCapacity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		size, want int64
+	}{
+		{"short header", 127, 0}, {"one estimate", 128, 1}, {"partial estimate", 1023, 7}, {"large sparse file", 1 << 50, 32768},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := initialIndexCapacity(tc.size); got != tc.want {
+				t.Fatalf("reserved %d records, want %d", got, tc.want)
+			}
+		})
+	}
+}

@@ -501,6 +501,13 @@ func (b *ngBlocks) packetTime(iface pcapgo.NgInterface, decoded time.Time) (time
 	return time.Unix(seconds.Int64(), fraction.Int64()).UTC(), nil
 }
 
+// initialIndexCapacity bounds speculative allocation even for sparse files and long options.
+func initialIndexCapacity(size int64) int64 {
+	const estimatedRecordBytes = 128
+	const maxInitialRecords = 32_768
+	return min(size/estimatedRecordBytes, maxInitialRecords)
+}
+
 // scanNG retains the interface and link type for each packet, including multi-section captures.
 func (o *Offline) scanNG(input *bufio.Reader) error {
 	blocks := &ngBlocks{input: input}
@@ -508,6 +515,7 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 	if err != nil {
 		return err
 	}
+	o.records = make([]record, 0, initialIndexCapacity(o.initial.Size()))
 	for {
 		data, ci, err := reader.ZeroCopyReadPacketData()
 		if err == io.EOF {

@@ -37,3 +37,15 @@ The builds ran on Linux. Native execution and the Material support decision rema
 - [ ] Verify native Windows and macOS CI. Job 157692446348 never acquired a macOS runner.
 
 Twenty race-enabled Linux repetitions passed. The store suite cross-compiled for Windows amd64 and macOS arm64. Local make check passed with 97.3% aggregate coverage.
+
+## Linux offline timing failures at c7aabb6
+
+- [x] Reproduce in job 157792913287 with atomic coverage and race detection. TestOfflineWholeSeconds exceeded ten seconds and TestFlowNavigation failed the 100-toggle budget.
+- [x] Bound initial PCAPNG index allocation to 32,768 records and reuse one immutable flow selection within the active filter.
+- [x] Verify index capacity and exact record identity, selection changes, directional filter isolation, stale file handling, repeated navigation, large HDD inputs, mutation and repository checks. Preserve deadlines.
+
+The first repeat-selection regression failed on c7aabb6. The browser now retains the most recent flow offsets and original selection only until the next filter or replacement flow. Reopening a flow still reads detail and export bytes from the source. The four-core Linux run with atomic coverage and race detection took 4.70 s for TestFlowNavigation, down from 9.01 s on the same host.
+
+The pointer-per-record prototype allocated less but slowed indexing under contention. The bounded reservation instead estimates one record per 128 input bytes after PCAPNG reader initialization. In alternating four-core runs of TestOfflineWholeSeconds (two repetitions per allocation profile), measured allocations fell from 718 to 590 MiB. The timing ranges overlapped at 2.21–2.57 s before and 2.25–2.47 s after. The full concurrent suite took up to 7.14 s for the four variants. These measurements do not establish a reliable indexing speedup. All four selected mutants were killed in a 4 GiB scope.
+
+Local make check passed with 97.2% aggregate coverage. All eight fuzz targets and terminal read-only tests passed. HDD detail p95 was 9.40 ms for PCAPNG and 13.17 ms for PCAP on three million records each. Native CI verification remains open.

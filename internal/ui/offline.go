@@ -17,6 +17,7 @@ const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last �
 type offlineBrowser struct {
 	dashboard string
 	flow      *offlineFlow
+	lastFlow  *offlineFlow
 	file      *capture.Offline
 	matches   []int
 	position  int
@@ -35,6 +36,7 @@ func (m *Model) indexMatches() {
 	o := &m.offline
 	o.matches = matchingOffsets(o.file, m.filterBar.active)
 	o.flow = nil
+	o.lastFlow = nil
 	o.position = 0
 	m.loadPage()
 }

@@ -280,3 +280,25 @@ func writeFlowSection(t *testing.T, out *bytes.Buffer, packet store.Packet, coun
 		t.Fatal(err)
 	}
 }
+
+// TestFlowReuse checks repeat selections, cursor changes and filter invalidation.
+func TestFlowReuse(t *testing.T) {
+	t.Parallel()
+	m, _ := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	flowPress(&m, "f")
+	first := m.offline.flow
+	flowPress(&m, "down", "f", "f")
+	if first == nil || m.offline.flow != first || m.offline.position != 0 {
+		t.Fatal("repeated selection rebuilt or moved")
+	}
+	flowPress(&m, "f", "down", "f")
+	if m.offline.flow == nil || m.offline.flow == first || m.offline.position != 1 {
+		t.Fatal("selection reused across positions")
+	}
+	flowPress(&m, "f", "up", "f", "f", "/")
+	m.filterBar.input.SetValue("dport=80")
+	flowPress(&m, "enter", "f")
+	if m.offline.flow == nil || len(m.offline.matches) != 5 || m.offline.flow.reverse.frames != 0 {
+		t.Fatal("stale unfiltered flow")
+	}
+}
