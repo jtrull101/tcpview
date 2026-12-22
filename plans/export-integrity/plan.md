@@ -81,3 +81,13 @@ At 5dc35e9 both archive formats let a superseded read unlock export. Each visit 
 - [x] Verify exact-limit UTF-8 round trips, temporary output cleanup, recovery, unit and integration cases, stress, load and mutation checks.
 
 At b57961c all three interface creation paths published a 65,536-byte name with a wrapped length. Linux encoder and real-file tests now reject it, check cleanup and retry the same path with an exact 65,535-byte UTF-8 name. Direct and indexed export, chaos restoration, stress, load, offline terminal and documentation checks passed. Mutation killed 4/4 selected changes. make check passed with 96.6% aggregate coverage. Native publication verification still awaits CI.
+
+### Export result after a failed retry
+
+- [x] Reproduce stale success after a changed offline input, failed destination and blocked rewind.
+- [x] Clear the previous export confirmation on retry while preserving other notices and previous files.
+- [x] Check recovery and failure injection, burst presses, race, terminal browsing, load, mutation and repository checks.
+
+At 7f11437 failed writes, truncated input and a pending rewind left a previous export confirmation visible. The UI now tracks which notice belongs to an export and clears it before each attempt. Unrelated notices survive failed attempts. Fault injection covered a missing destination and recovery. Burst presses during a pending read, export load, race and read-only terminal checks passed.
+
+A separate tmux exercise ran the compiled CLI against private copies of PCAP and big- and little-endian PCAPNG fixtures. After a successful export, truncating the fixture caused a visible error without the old confirmation or a second file. Restoring the fixture bytes and modification time allowed a new export. The prior output remained byte-identical. Gremlins selected no mutants for the diff. Four memory-limited controls changing status ownership, clearing and the order of the availability check all failed the intended tests. Make check passed with 97.3% aggregate coverage.

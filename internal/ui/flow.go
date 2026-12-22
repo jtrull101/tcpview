@@ -58,14 +58,14 @@ func (m *Model) toggleFlow() {
 	// The parent matches are immutable until indexMatches invalidates lastFlow.
 	if f := o.lastFlow; f != nil && f.position == o.position {
 		o.matches, o.position, o.flow = f.matches, f.selectedPosition, f
-		m.status = ""
+		m.SetStatus("")
 		m.loadPage()
 		return
 	}
 	selected := o.matches[o.position]
 	key := direction(o.file.Metadata(selected))
 	if !key.supported() {
-		m.status = "Flow requires a TCP or UDP packet with IP endpoints"
+		m.SetStatus("Flow requires a TCP or UDP packet with IP endpoints")
 		return
 	}
 	reverse := key
@@ -103,6 +103,6 @@ func (m *Model) toggleFlow() {
 	o.position, _ = slices.BinarySearch(matches, selected)
 	f.matches, f.selectedPosition = matches, o.position
 	o.matches, o.flow, o.lastFlow = matches, f, f
-	m.status = ""
+	m.SetStatus("")
 	m.loadPage()
 }

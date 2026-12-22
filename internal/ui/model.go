@@ -98,8 +98,9 @@ type Model struct {
 	filterBar filterBarState
 	timeline  timelineState
 
-	status    string // transient informational message (e.g. "exported N packets to ..."), distinct from err
-	exportDir string // directory export writes land in; "" means the process's cwd
+	status         string // transient informational message (e.g. "exported N packets to ..."), distinct from err
+	statusIsExport bool   // A retry supersedes only the last export confirmation.
+	exportDir      string // directory export writes land in; "" means the process's cwd
 
 	// archive/archiveReader are nil unless EnableArchive was called -
 	// archiving to disk is opt-in (main.go wires it from a flag), not a
@@ -247,6 +248,7 @@ func (m *Model) EnableArchiveBuffering() { m.queueProfile = capture.BufferedQueu
 // view, e.g. for main to explain why something at startup was degraded.
 func (m *Model) SetStatus(status string) {
 	m.status = status
+	m.statusIsExport = false
 }
 
 // SetExportDir sets the directory pcap exports (the "e" key) are written
@@ -279,6 +281,9 @@ func (m Model) exportBlockReason() string {
 // exportCurrentView writes whatever's currently displayed (post-filter,
 // live or rewound) to a new pcap file, named uniquely by the current time.
 func (m *Model) exportCurrentView() {
+	if m.statusIsExport {
+		m.SetStatus("")
+	}
 	if m.exportBlockReason() != "" {
 		return
 	}
@@ -296,6 +301,7 @@ func (m *Model) exportCurrentView() {
 		return
 	}
 	m.err = nil
+	m.statusIsExport = true
 	m.status = fmt.Sprintf("exported %d packet(s) to %s", res.Packets, path)
 	if res.LinkTypes > 1 {
 		m.status += fmt.Sprintf(" (mixes %d link types: opens in Wireshark, not tcpdump)", res.LinkTypes)
@@ -535,7 +541,7 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 	name := m.ifaces[m.cursor].Name
 	m.label = m.ifaceLabel(m.ifaces[m.cursor].DisplayName())
 	m.err = nil
-	m.status = fmt.Sprintf("opening %s...", m.label)
+	m.SetStatus(fmt.Sprintf("opening %s...", m.label))
 
 	old := *m
 	m.finishSwitch = sync.OnceValue(func() error { return old.drain() })
@@ -666,7 +672,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshProgress()
 		m.firstFrame = sync.OnceValue(waitForPacket(msg.source))
 		m.state = viewLiveTail
-		m.status = ""
+		m.SetStatus("")
 		// A successful open supersedes whatever the last failed one left
 		// behind, which would otherwise sit in the live view forever.
 		m.err = nil
@@ -684,7 +690,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shutdownErr = errors.Join(m.shutdownErr, msg.prior)
 		m.finishSwitch = nil
 		m.err = msg.err
-		m.status = ""
+		m.SetStatus("")
 		return m, nil
 
 	case archiveWindowMsg:
@@ -698,7 +704,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var corrupt *store.CorruptLinesError
 		switch {
 		case errors.As(msg.err, &corrupt):
-			m.status = fmt.Sprintf("rewind: %v", msg.err) // the rest of the archive still loaded
+			m.SetStatus(fmt.Sprintf("rewind: %v", msg.err)) // the rest of the archive still loaded
 		// The incomplete-history banner already reports gaps for this window.
 		case msg.err != nil && !errors.Is(msg.err, capture.ErrArchiveGap):
 			m.err = fmt.Errorf("rewind: read archive: %w", msg.err)

@@ -112,7 +112,7 @@ func TestOfflineNavigation(t *testing.T) {
 		t.Fatal(m.View())
 	}
 	press("e")
-	if !strings.Contains(m.View(), "export: read frame") {
+	if !strings.Contains(m.View(), "export: read frame") || strings.Contains(m.View(), "exported ") {
 		t.Fatal(m.View())
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {

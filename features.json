@@ -88,6 +88,7 @@
     "tests": [
       "internal/export/pcapng_test.go",
       "make test-export",
+      "go test -race ./internal/ui -run 'Export|OfflineNavigation'",
       "internal/ui/rewind_test.go",
       "make check",
       "make mutation"

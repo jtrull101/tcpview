@@ -789,6 +789,11 @@ func TestRewindExportBurst(t *testing.T) {
 	t.Parallel()
 	m, _ := newArchivedModel(t)
 	m.SetExportDir(t.TempDir())
+	m, _ = update(t, m, keyMsg("e"))
+	if !strings.Contains(m.View(), "exported 0 packet") {
+		t.Fatal("initial export missing")
+	}
+	m.SetExportDir(t.TempDir())
 	m, stale := update(t, m, keyMsg("left"))
 	m, load := update(t, m, keyMsg("left"))
 	p := samplePacket(1)
@@ -800,6 +805,9 @@ func TestRewindExportBurst(t *testing.T) {
 	m, _ = update(t, m, stale())
 	for range ringCapacity {
 		m, _ = update(t, m, keyMsg("e"))
+	}
+	if strings.Contains(m.View(), "exported ") || !strings.Contains(m.View(), "loading history") {
+		t.Fatal("blocked retry retained stale confirmation or lost loading notice")
 	}
 	m, _ = update(t, m, load())
 	m, _ = update(t, m, keyMsg("e"))
@@ -1273,6 +1281,50 @@ func TestSnapshotLine(t *testing.T) {
 			if m.selected.SrcPort != frames[want].SrcPort {
 				t.Fatal("wrong selection")
 			}
+		})
+	}
+}
+
+// TestExportRetry verifies that a failed destination clears only the previous confirmation.
+func TestExportRetry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		prior bool
+	}{
+		{"previous export", true}, {"unrelated notice", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			m := NewModelWithSource("eth0", newFakeSource())
+			m.SetExportDir(dir)
+			const notice = "archive unavailable"
+			m, _ = update(t, m, keyMsg("e"))
+			if !strings.Contains(m.View(), "exported 0 packet") {
+				t.Fatal("missing first confirmation")
+			}
+			if !tc.prior {
+				m.SetStatus(notice)
+			}
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject:    func() { m.SetExportDir(filepath.Join(dir, "missing")) },
+				Remediate: func() { m.SetExportDir(t.TempDir()) },
+			}},
+				During: []func(*testing.T){func(t *testing.T) {
+					m, _ = update(t, m, keyMsg("e"))
+					if m.err == nil || strings.Contains(m.View(), "exported ") || strings.Contains(m.View(), notice) == tc.prior {
+						t.Errorf("failed retry: %s", m.View())
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					m, _ = update(t, m, keyMsg("e"))
+					if m.err != nil || !strings.Contains(m.View(), "exported 0 packet") || !strings.Contains(m.View(), m.exportDir) {
+						t.Errorf("recovery: %s", m.View())
+					}
+				}},
+			}.Build()
+			run(t)
 		})
 	}
 }
