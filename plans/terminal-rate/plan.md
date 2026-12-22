@@ -1781,7 +1781,7 @@ The longest runs correspond to about 193 and 181 ms of arrivals at 105,000/s aft
 
 - [x] Verify CLI and JSON precedence, invalid input, disabled storage and mode visibility before wiring both live startup paths. Keep the default 50,000 slots and 64 MiB unchanged.
 - [x] Use the same activation path for the buffered endurance test. Verify saturation, fault recovery, mutation, docs and repository checks. Keep the million-slot profile test-only.
-- [ ] Pass all shared HDD load gates for both formats repeatedly.
+- [x] Pass all shared HDD load gates for both formats repeatedly. See the 16 GiB scope results at f6a9bb0.
 
 At e0e56ed the CLI rejected the new flag and ignored the configuration key. Both local and SSH capture now use the same startup function. The explicit buffered option selects the existing profile before ingestion. It leaves the default queue, retention, offline mode and disabled archives unchanged. The setting is experimental because sustained HDD results vary.
 
@@ -1793,7 +1793,7 @@ CLI/config and admission tests, successive pipelines, deterministic stall and re
 
 - [x] Benchmark indexing across a segment with representative path lengths. Compare publishing each record with publishing only when the group slice changes.
 - [x] Verify clock jumps, partial and full group boundaries, concurrent snapshots, replacement and storage faults, race and mutation.
-- [ ] Repeat the shared HDD pass across both formats.
+- [x] Repeat the shared HDD pass across both formats. See the 16 GiB scope results at f6a9bb0.
 
 At 39c9059 make benchmark-index-append measured a median 67.17 ns per record over three runs. Assigning the group slice to the session map only on append measured 44.88 ns in a temporary overlay and 48.20 ns in the final implementation. All record updates still hold the same mutex. Three race runs passed, including deferred snapshots, concurrent archive reads and recovery. Gremlins selected no operators for the assignment move. Both targeted publication mutations were caught.
 
@@ -2132,3 +2132,17 @@ The timestamp accessor avoids copying the rest of each packet during a scan with
 HDD detail p95 after cache advice was 8.32 ms for PCAPNG and 11.64 ms for PCAP. Focused race checks passed. Gremlins selected zero mutants for the changed lines. Separate temporary overlays returned a zero timestamp or bypassed the filtered index for the source or candidate. All three failed the intended tests under individual 4 GiB scopes without swap.
 
 Strict docs and make check passed with 97.3% aggregate coverage.
+
+## Shared HDD repeat at f6a9bb0
+
+- [x] Repeat the 30-million-frame buffered trials from 3a09bab and test the default queue on the same rotational ext4 drive. Use separate Linux scopes with 16 GiB memory ceilings, no swap, 1 GiB retention and 32 MiB segments.
+- [x] Check queue peaks, acknowledgments through shutdown, terminal latency, history queries, competing syncs and reopened sequence continuity.
+
+| Queue | Format | Acknowledged/s | Peak pending | Slower UI p95 ms | Rewind complete p95 ms | First retained sequence |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Buffered | JSONL | 104,978 | 5,639 | 16.06 | 6.41 | 29,394,994 |
+| Buffered | Binary | 104,977 | 8,577 | 15.98 | 2.61 | 29,128,815 |
+| Default | JSONL | 104,977 | 3,723 | 16.70 | 6.90 | 29,394,994 |
+| Default | Binary | 104,967 | 3,020 | 15.91 | 2.27 | 29,128,815 |
+
+Each run completed all 400 competing syncs and 399 live rewind checks. All four acknowledged every frame, drained to zero pending, reported no write failures or drops and reopened through sequence 29,999,999. Last sampled libpcap kernel and device drops were zero on isolated loopback. These measurements exclude physical adapters and do not resolve the 4 GiB full-retention failures.

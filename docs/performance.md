@@ -42,16 +42,23 @@ Run `make performance-soak-defaults` to test 30 million frames each in JSONL and
 
 ### Test a 1 GiB archive on a shared HDD
 
-On the development host's rotational ext4 drive, the buffered queue sustained both archive formats with a 16 GiB Linux memory ceiling and swap disabled. Each trial used 30 million high-entropy 1 KiB payloads over isolated loopback, 400 competing 16 MiB writes with sync and 399 live rewind queries. Both passed retained-history checks after reopening. The UI column shows the slower p95 for opening help and returning live.
+On the development host's rotational ext4 drive, both the default and buffered queues sustained both archive formats with a 16 GiB Linux memory ceiling and swap disabled. Each trial used 30 million high-entropy 1 KiB payloads over isolated loopback, 400 competing 16 MiB writes with sync and 399 live rewind queries. Every trial passed retained-history checks after reopening. The UI column shows the slower p95 for opening help and returning live.
 
-| Format | Records/s including shutdown | Dropped | UI p95 | Complete rewind p95 |
-| --- | ---: | ---: | ---: | ---: |
-| JSONL | 104,976 | 0 | 16.12 ms | 5.39 ms |
-| Binary | 104,972 | 0 | 17.33 ms | 1.84 ms |
+| Queue | Format | Records/s including shutdown | Dropped | UI p95 | Complete rewind p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Default | JSONL | 104,977 | 0 | 16.70 ms | 6.90 ms |
+| Default | Binary | 104,967 | 0 | 15.91 ms | 2.27 ms |
+| Buffered | JSONL | 104,976 | 0 | 16.12 ms | 5.39 ms |
+| Buffered | Binary | 104,972 | 0 | 17.33 ms | 1.84 ms |
+| Buffered repeat | JSONL | 104,978 | 0 | 16.06 ms | 6.41 ms |
+| Buffered repeat | Binary | 104,977 | 0 | 15.98 ms | 2.61 ms |
+
+The default queue handled this workload. Test with the expected competing disk activity before choosing a queue. The buffered option gives a stalled writer more time to catch up and uses more memory when backlogged.
 
 To reproduce, run from a checkout on the HDD with a user systemd session and cgroup v2 memory controls. Use a checkout path without spaces for this command.
 
 ```fish
+make performance-soak-defaults WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
 make performance-soak-defaults-buffered WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
 ```
 
