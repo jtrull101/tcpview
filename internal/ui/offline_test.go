@@ -73,6 +73,11 @@ func TestOfflineNavigation(t *testing.T) {
 		t.Fatal(m.offline.position)
 	}
 	press("end")
+	press("left")
+	if m.offline.position != count/2-5 {
+		t.Fatalf("reverse seek skipped filtered timestamps at %d", m.offline.position)
+	}
+	press("end")
 	press("enter")
 	if m.state != viewDetail || !bytes.Equal(m.selected.Raw, packets[count-1].Raw) || !m.selected.Time.Equal(packets[count-1].Time) {
 		t.Fatal("wrong selected frame")

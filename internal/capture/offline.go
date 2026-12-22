@@ -139,6 +139,9 @@ func (o *Offline) Len() int { return len(o.records) }
 // Metadata returns decoded fields without frame bytes for an index in [0, Len).
 func (o *Offline) Metadata(i int) store.Packet { return o.records[i].packet }
 
+// Timestamp returns the indexed capture time or zero for an untimed frame without copying the packet.
+func (o *Offline) Timestamp(i int) time.Time { return o.records[i].packet.Time }
+
 // CapturedLength returns the stored frame size without reading its payload.
 func (o *Offline) CapturedLength(i int) int { return o.records[i].size }
 

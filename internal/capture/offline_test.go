@@ -19,8 +19,31 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/store"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
+
+// TestOfflineTimestamp isolates file order and missing times without opening a capture.
+func TestOfflineTimestamp(t *testing.T) {
+	t.Parallel()
+	later := time.Unix(1700000000, 123)
+	earlier := later.Add(-time.Nanosecond)
+	file := Offline{records: []record{{packet: store.Packet{Time: later}}, {}, {packet: store.Packet{Time: earlier}}}}
+	for _, tc := range []struct {
+		name  string
+		index int
+		want  time.Time
+	}{
+		{"first timed", 0, later}, {"untimed", 1, time.Time{}}, {"out of order", 2, earlier},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := file.Timestamp(tc.index); !got.Equal(tc.want) {
+				t.Fatalf("got %v want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 // TestOfflineClassic checks nanosecond timestamps, truncated wire lengths, and independent frame reads.
 func TestOfflineClassic(t *testing.T) {

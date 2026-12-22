@@ -2113,3 +2113,22 @@ Each process ran in a fresh systemd scope without swap on rotational ext4. All c
 | 16 | 1024 | Binary | 30,000,000 | 104,972 | 0 | 400/400 |
 
 The 4 GiB default retention cases failed 81 and 21 history reads out of 158 respectively. Both reported zero write failures. Reducing Go runtime memory alone did not resolve saturation. At 16 GiB peak pending frames were 23,442 and 10,185 respectively. Both passed retained sequence verification. Keep the constrained-memory issue open.
+
+## Full-range offline time seeks
+
+- [x] Reproduce a reverse seek past the beginning of three million packets spaced one microsecond apart. A temporary test overlay measured 101.06 ms p95 on PCAP and 99.69 ms on PCAPNG. Keep the 100 ms gate.
+- [x] Read only the indexed timestamp on each step. Retain file order, untimed handling and exact ten-second boundaries.
+- [x] Check both directions on both formats, dashboard, filter, flow, unchanged files, HDD details, race, mutation and repository checks.
+
+The timestamp accessor avoids copying the rest of each packet during a scan without adding a second index. All four three-million-frame runs verified input digests, directory contents, multi-field filters, empty results, clearing, flow and dashboard. The 20-sample seek p95 timings include model rendering.
+
+| Format | Span | Forward ms | Reverse ms |
+| --- | --- | ---: | ---: |
+| PCAPNG | 30 s | 24.42 | 44.95 |
+| PCAP | 30 s | 14.19 | 28.65 |
+| PCAPNG | 3 s | 63.11 | 83.32 |
+| PCAP | 3 s | 65.30 | 83.60 |
+
+HDD detail p95 after cache advice was 8.32 ms for PCAPNG and 11.64 ms for PCAP. Focused race checks passed. Gremlins selected zero mutants for the changed lines. Separate temporary overlays returned a zero timestamp or bypassed the filtered index for the source or candidate. All three failed the intended tests under individual 4 GiB scopes without swap.
+
+Strict docs and make check passed with 97.3% aggregate coverage.

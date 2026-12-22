@@ -111,7 +111,7 @@ func (o offlineBrowser) seek(forward bool) int {
 	if forward {
 		step = 1
 	}
-	at := o.file.Metadata(o.matches[o.position]).Time
+	at := o.file.Timestamp(o.matches[o.position])
 	lastTimed := o.position
 	i := o.position
 	for {
@@ -120,7 +120,7 @@ func (o offlineBrowser) seek(forward bool) int {
 			return lastTimed
 		}
 		i = next
-		candidate := o.file.Metadata(o.matches[i]).Time
+		candidate := o.file.Timestamp(o.matches[i])
 		if candidate.IsZero() {
 			continue
 		}

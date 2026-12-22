@@ -26,7 +26,19 @@ import (
 // TestOfflineResponse times a key through View after the file has been indexed.
 func TestOfflineResponse(t *testing.T) {
 	t.Parallel()
-	measureOfflineResponse(t, "history.pcapng", writeNGHistory)
+	measureOfflineResponse(t, "history.pcapng", writeNGHistory, time.Second/targetRate, targetRate*10)
+}
+
+// TestDenseOfflineResponse seeks beyond both ends of a three-second PCAPNG capture.
+func TestDenseOfflineResponse(t *testing.T) {
+	t.Parallel()
+	measureOfflineResponse(t, "history.pcapng", writeNGHistory, time.Microsecond, offlineHistoryCount-1)
+}
+
+// TestDenseClassicOfflineResponse checks identical full-range seeks in classic PCAP.
+func TestDenseClassicOfflineResponse(t *testing.T) {
+	t.Parallel()
+	measureOfflineResponse(t, "history.pcap", writeClassicHistory, time.Microsecond, offlineHistoryCount-1)
 }
 
 // writeNGHistory uses the regular export path to build the offline fixture.
@@ -40,7 +52,7 @@ func writeNGHistory(t *testing.T, path string, frames []store.Packet) {
 // TestClassicOfflineResponse applies the same browsing budgets to classic PCAP.
 func TestClassicOfflineResponse(t *testing.T) {
 	t.Parallel()
-	measureOfflineResponse(t, "history.pcap", writeClassicHistory)
+	measureOfflineResponse(t, "history.pcap", writeClassicHistory, time.Second/targetRate, targetRate*10)
 }
 
 // writeClassicHistory streams a nanosecond-resolution Ethernet capture to a private file.
@@ -93,7 +105,7 @@ func historyDigest(t *testing.T, path string) string {
 const offlineHistoryCount = targetRate * 30
 
 // openOfflineHistory checks the original bytes and directory after closing the indexed capture.
-func openOfflineHistory(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) (*capture.Offline, string) {
+func openOfflineHistory(t *testing.T, name string, spacing time.Duration, write func(*testing.T, string, []store.Packet)) (*capture.Offline, string) {
 	t.Helper()
 	const count = offlineHistoryCount
 	raw, err := tcpFrames(t, false)(0)
@@ -103,7 +115,7 @@ func openOfflineHistory(t *testing.T, name string, write func(*testing.T, string
 	frames := make([]store.Packet, count)
 	start := time.Unix(1700000000, 0)
 	for i := range frames {
-		frames[i] = store.Packet{Time: start.Add(time.Duration(i) * (time.Second / targetRate)), Raw: raw, Length: len(raw), Iface: "eth0"}
+		frames[i] = store.Packet{Time: start.Add(time.Duration(i) * spacing), Raw: raw, Length: len(raw), Iface: "eth0"}
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, name)
@@ -128,21 +140,23 @@ func openOfflineHistory(t *testing.T, name string, write func(*testing.T, string
 }
 
 // measureOfflineResponse verifies rendering and read-only access for either file format.
-func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) {
+func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, string, []store.Packet), spacing time.Duration, distance int) {
 	t.Helper()
 	const count = offlineHistoryCount
 	const trials = 20
 	const rank = (trials*95 - 1) / 100
-	file, _ := openOfflineHistory(t, name, write)
+	file, _ := openOfflineHistory(t, name, spacing, write)
 	m := NewOfflineModel("history", file)
 	for _, tc := range []struct {
 		key, query        string
 		matches, position int
 	}{
 		{"enter", "dport=443", count, 1},
+		{"enter", "src=10.0.0.0/24 dst=10.0.0.2 sport=1234 dport=443 proto=tcp", count, 1},
 		{"enter", "dport=80", 0, 0},
 		{"enter", "", count, 1},
-		{"right", "", count, targetRate*10 + 1},
+		{"right", "", count, distance + 1},
+		{"left", "", count, count - distance},
 	} {
 		var samples [trials]time.Duration
 		want := fmt.Sprintf("tcpview offline history • %d of %d matches • %d total\n", tc.position, tc.matches, count)
@@ -150,6 +164,8 @@ func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, st
 			if tc.key == "enter" {
 				m, _ = update(t, m, keyMsg("/"))
 				m.filterBar.input.SetValue(tc.query)
+			} else if tc.key == "left" {
+				m, _ = update(t, m, keyMsg("end"))
 			} else {
 				m, _ = update(t, m, keyMsg("home"))
 			}

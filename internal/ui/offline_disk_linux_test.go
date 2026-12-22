@@ -36,7 +36,7 @@ func measureDiskDetail(t *testing.T, name string, write func(*testing.T, string,
 	const step = 7
 	var targets [trials]int
 	var expected [trials]store.Packet
-	file, path := openOfflineHistory(t, name, func(t *testing.T, path string, frames []store.Packet) {
+	file, path := openOfflineHistory(t, name, time.Second/targetRate, func(t *testing.T, path string, frames []store.Packet) {
 		t.Helper()
 		generate := tcpFrames(t, true)
 		for i := range trials {
