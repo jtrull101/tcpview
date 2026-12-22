@@ -157,6 +157,7 @@ func TestArchiveEncoderCompatibility(t *testing.T) {
 
 // FuzzArchiveEncoder compares every accepted fast-path record with the standard JSON wire format.
 func FuzzArchiveEncoder(f *testing.F) {
+	f.Add("eth0", "TCP", "two blocks and tail", []byte("abcdefghijklmn"), int64(42), uint16(1), true, false)
 	f.Add("eth0", "TCP", "a > b", []byte{1, 2, 3}, int64(42), uint16(1), true, false)
 	f.Add("", "UDP", "", []byte{}, int64(-1), uint16(0), false, true)
 	f.Fuzz(func(t *testing.T, iface, proto, summary string, raw []byte, seconds int64, link uint16, known, metadata bool) {
@@ -204,6 +205,29 @@ func TestArchiveEncoderPayload(t *testing.T) {
 			}
 			if got := appendPayload(reuse, tc.raw); &got[0] != &reuse[0] {
 				t.Fatal("allocated despite exact capacity")
+			}
+		})
+	}
+}
+
+// TestArchiveEncoderBlocks verifies maximal six-byte consumption without reading past the input.
+func TestArchiveEncoderBlocks(t *testing.T) {
+	t.Parallel()
+	input := []byte("abcdefghijklmnopqrst")
+	for _, tc := range []struct {
+		name           string
+		size, consumed int
+	}{
+		{"empty", 0, 0}, {"short read", 7, 0}, {"one read", 8, 6}, {"one spare byte", 9, 6},
+		{"before second read", 13, 6}, {"two reads", 14, 12}, {"three reads", 20, 18},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := input[:tc.size:tc.size]
+			encoded, tail := appendPayloadBlocks(nil, raw)
+			want := base64.StdEncoding.AppendEncode(nil, raw[:tc.consumed])
+			if !bytes.Equal(encoded, want) || !bytes.Equal(tail, raw[tc.consumed:]) {
+				t.Fatalf("encoded %q with remainder %q, want %q with %q", encoded, tail, want, raw[tc.consumed:])
 			}
 		})
 	}

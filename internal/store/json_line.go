@@ -9,7 +9,8 @@ import (
 
 // Each 12-bit half of a Base64 input group determines two output characters.
 const (
-	base64PairCount  = 1 << 12
+	base64PairBits   = 12
+	base64PairCount  = 1 << base64PairBits
 	base64GroupBytes = 3
 	halfByteBits     = 4
 )
@@ -29,16 +30,36 @@ func makeBase64Pairs() [base64PairCount]uint16 {
 	return table
 }
 
-// appendPayload encodes full triples with two lookups and delegates padding to the standard library.
+// appendPayload reserves the full output and delegates the final short read and padding.
 func appendPayload(dst, raw []byte) []byte {
 	dst = slices.Grow(dst, base64.StdEncoding.EncodedLen(len(raw)))
-	for range len(raw) / base64GroupBytes {
-		high := base64Pairs[binary.BigEndian.Uint16(raw)>>halfByteBits]
-		low := base64Pairs[binary.BigEndian.Uint16(raw[1:])&(base64PairCount-1)]
-		dst = binary.LittleEndian.AppendUint32(dst, uint32(high)|uint32(low)<<16)
-		raw = raw[base64GroupBytes:]
+	dst, tail := appendPayloadBlocks(dst, raw)
+	return base64.StdEncoding.AppendEncode(dst, tail)
+}
+
+// appendPayloadBlocks consumes six bytes per eight-byte read and returns the unconsumed suffix.
+func appendPayloadBlocks(dst, raw []byte) ([]byte, []byte) {
+	const (
+		readBytes  = 8
+		blockBytes = 6 // Four 12-bit fields consume 48 bits of each read.
+		pairBits   = 16
+		mask       = base64PairCount - 1
+		first      = 64 - base64PairBits
+		second     = first - base64PairBits
+		third      = second - base64PairBits
+		fourth     = third - base64PairBits
+	)
+	for len(raw) >= readBytes {
+		// Each 12-bit field selects two characters. The low 16 bits belong to the next read.
+		word := binary.BigEndian.Uint64(raw)
+		a := uint64(base64Pairs[word>>first])
+		b := uint64(base64Pairs[(word>>second)&mask])
+		c := uint64(base64Pairs[(word>>third)&mask])
+		d := uint64(base64Pairs[(word>>fourth)&mask])
+		dst = binary.LittleEndian.AppendUint64(dst, a|b<<pairBits|c<<(2*pairBits)|d<<(3*pairBits))
+		raw = raw[blockBytes:]
 	}
-	return base64.StdEncoding.AppendEncode(dst, raw)
+	return dst, raw
 }
 
 // appendLiveText accepts ordinary ASCII summaries, including the escaped direction marker.

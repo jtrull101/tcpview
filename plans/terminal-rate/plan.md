@@ -1992,3 +1992,17 @@ Temporary test overlays held the writer lock from arrival 50,000 through 260,000
 All four runs failed the immediate disk history gate. In the three lossless runs, all 153 misses occurred before the target was acknowledged at snapshot time. Live preview covered every affected query. The history test reads 75,000 frames behind live input, about 714 ms at this offered rate. A two-second stall can keep that target in memory past the read deadline.
 
 At 70% blocked time the writer needs about 350,000 records/s while available. At 35% it needs about 161,539/s. Enlarging the queue alone cannot guarantee sustained recovery. Preserve both immediate read assertions and distinguish pending preview from disk confirmation in future measurements. These are single trials under variable disk contention.
+
+## Wider JSONL encoding
+
+- [x] Compare the existing pair encoder with six bytes per iteration on the same pseudorandom frame.
+- [x] Verify full blocks and remaining bytes at each read boundary with independent standard encoding, fuzz, race and mutation tests.
+- [ ] Check recovery, shutdown and exact reopen during stalls, then run both buffered formats on the shared HDD. Keep the repeated outage comparison separate from the shipping workload.
+
+### Encoder progress during mutation testing
+
+- [x] Reproduce the zero stride with a bounded mutation and the block boundary test.
+- [x] Use a fixed six-byte input stride for the four 12-bit fields.
+- [x] Verify boundary and short inputs, archive integration, stress, fault recovery, load and mutation coverage.
+
+Gremlins changed the input advance from 2 × 3 to integer 2 / 3. A temporary Go overlay capped the loop at four writes and reproduced the failure on a 20-byte input. A fixed six-byte stride passed the bounded test, the store race suite and 164,830 fuzz executions. All nine changed-code mutants were killed in a separate 4 GiB scope.
