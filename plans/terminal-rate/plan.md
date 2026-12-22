@@ -2067,3 +2067,20 @@ The difference is consistent with writeback before expiration. Queue enlargement
 The new make performance-soak-compact target passed both 30-million-frame runs. JSONL acknowledged 104,975/s and binary 104,976/s, with no losses and 400 syncs each. Slower UI p95 was 16.27 and 16.02 ms respectively. Reopen checked 138,110 and 214,761 retained frames. Both passed 399 rewind queries and 798 disk reads. The systemd scope includes the generator and charged page cache. This result does not establish 1 GiB retention under the same pressure.
 
 The dry-run regression failed before the target existed. All workspace race tests passed, including three explicit recipe mutations for memory, swap and retention. Gremlins selected zero production mutants in this benchmark-only diff. Strict docs and make check passed with 97.3% aggregate coverage.
+
+## Retention sensitivity at 68b5d28
+
+Temporary Go overlays varied only MaxTotalBytes. Separate 4 GiB systemd scopes without swap ran on rotational ext4 sda4, keeping the buffered queue, 32 MiB rotation, 105,000/s offered rate, 1 KiB payloads, 75,000-frame history stride and 16 MiB competing syncs. At six million frames both formats passed at 384 and 512 MiB, with 80 syncs each. The 30-million-frame trials below required 400 syncs. The last two used the unmodified make performance-soak-compact target.
+
+| Retention MiB | Format | Acknowledged/s | Dropped | Disk misses / 798 | Syncs | Result |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 384 | Binary | 99,639 | 95,715 | 8 | 345 | Fail |
+| 512 | Binary | 99,967 | 0 | 0 | 375 | Fail |
+| 512 | JSONL | 99,934 | 13,228 | 12 | 359 | Fail |
+| 384 | JSONL | 103,429 | 0 | 0 | 400 | Pass |
+| 320 | JSONL | 104,907 | 16,312 | 3 | 400 | Fail |
+| 320 | Binary | 102,978 | 19,292 | 3 | 400 | Fail |
+| 256 | JSONL | 104,583 | 109,183 | 4 | 400 | Fail |
+| 256 | Binary | 104,979 | 0 | 0 | 400 | Pass |
+
+All UI p95 measurements stayed below 18 ms. JSONL at 256 MiB lost one consecutive run to queue saturation with zero write errors and no sampled kernel or device drops. At 320 MiB the whole device wrote 15.58 GB for JSONL and 18.11 GB for binary. These totals include other processes. No tested retention cap establishes a repeatable lossless result for both formats in this scope. Preserve all default and compact acceptance gates.

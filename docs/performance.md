@@ -46,6 +46,10 @@ Run `make performance-soak-compact` on a rotational HDD with the same prerequisi
 
 The test uses the equivalent of `-archive-buffered -archive-cap-gib 0.25` with 32 MiB segments. All 400 competing syncs, history reads, throughput, loss and response deadlines still apply to each format. A smaller archive expires old segments sooner, which can reduce writeback. At 105,000 frames/s on the test fixture, 256 MiB retained roughly 1.3 seconds of JSONL or 2 seconds of binary history. Keep the 1 GiB run as a separate acceptance check.
 
+For a small rewind window, start by testing `-archive-binary -archive-buffered -archive-cap-gib 0.25` on the intended HDD. Binary passed two 30-million-frame runs in a 4 GiB Linux scope on the development host. JSONL passed once and dropped 109,183 frames on repeat. The failed run still acknowledged 104,583 records/s and finished every competing sync. Check the drop count and history results even when throughput passes.
+
+Repeat endurance tests after increasing retention. In the same scope both formats passed short six-million-frame runs at 384 and 512 MiB, but three of the four corresponding longer runs failed. The memory limit includes charged filesystem cache, so a larger archive can cause more writes to reach the drive before older segments expire. These observations do not guarantee lossless capture on another drive.
+
 ### History verification
 
 Each history trial checks the same sample through two independent paths every 75,000 frames. Disk history must return exactly one copy on both passes. Live rewind must return one complete copy and make the frame available within 100 ms at p95 through either the buffered preview or the complete query. The live timer starts at enqueue and excludes rendering. A separate worker handles previews while earlier complete reads wait for disk. The report gives p95 for preview processing, first availability and complete results. An empty preview counts toward first availability only when the complete query returns the requested frame. Compare the logged preview query numbers with disk misses. The keyboard-to-terminal gate remains separate.
