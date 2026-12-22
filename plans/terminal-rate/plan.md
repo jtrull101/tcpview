@@ -1918,3 +1918,15 @@ The existing queue replay checks sequence markers with an in-memory sink. The bl
 At 4b71537 a temporary overlay gave each queued frame its own touched 1,066-byte allocation and summary. Measured live heap growth after GC was 170 MiB at 125,001 pending and 306 MiB at 225,001 pending, excluding queue construction. With a 1,152-byte backing capacity per packet, the 225,001-frame trial used 344 MiB resident at the blocked checkpoint and reached 7.77 ms key-to-View p95. At 201,168 pending the process used 309 MiB resident and reached 8.65 ms p95. These are snapshots of the test process, not peak memory guarantees.
 
 The permanent workspace test generates independent deterministic UDP payloads with 42 bytes of header space in 1,152-byte buffers. Both formats passed with the test-only large queue and under the race detector. A temporary 225,000-slot and 256 MiB profile also passed both reopen checks. Substituting the production buffered queue triggered 84,660 rejections at its payload ceiling. Flipping a payload bit immediately before writing or shifting the pending preview target by one frame failed both formats. The blocked test models the combined peak and rejection burst. It does not predict the frequency or duration of a real HDD stall.
+
+## HDD packet detail
+
+- [x] Use the existing three-million-record offline fixture with unique marked TCP payloads at 20 distant positions.
+- [x] Request page-cache eviction for the private test file after indexing on Linux. Check exact timestamps, payloads and rendered detail below 100 ms p95 for PCAP and PCAPNG.
+- [x] Preserve digest and directory checks and verify that a wrong offset or altered payload fails.
+
+Filter and seek measurements use metadata. Opening detail adds the selected frame read and source verification to the timed path. Keep the existing portable benchmarks and PTY integration checks.
+
+On /dev/sda4 (rotational ext4) at 56d4d44 the new three-million-frame tests measured 18.34 ms PCAPNG and 27.45 ms PCAP Enter-to-View p95. The longest detail took 28.92 ms. Each file had 20 distinct marked frames across its full range. Digest and directory checks passed after close. Linux FADV_DONTNEED applies only to the generated file and is advisory. This is not a guarantee of a physical seek for each sample.
+
+The ordinary filter and seek suite reached 45.59 ms worst p95. Race-enabled offline tests, tagged lint and the compiled PTY tests for classic PCAP and both PCAPNG byte orders passed. Selecting the next record in PCAPNG and corrupting a selected payload byte in classic PCAP each failed the detail test at the first sample.

@@ -117,6 +117,8 @@ For mixed directories, compare the [Linux listing strategy](adr/0002-linux-archi
 
 Run `make performance-offline` with at least 4 GiB of free temporary storage and several GiB of available memory. It indexes PCAPNG and classic PCAP in separate processes. Each file contains 30 seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. The test compares SHA-256 digests before indexing and after close and checks that no extra files remain in the capture directory. Each action has 20 samples and must stay below 100 ms at p95. The test applies a filter matching all records, applies one matching none, clears the filter and seeks forward ten seconds. Timing covers the key event through model rendering. Initial indexing and terminal output are outside this measurement.
 
+On Linux, run `make performance-offline-hdd` from a checkout on the drive under test. Allow 4 GiB free on that drive and several GiB of RAM. Each three-million-frame capture is indexed before the test requests eviction of that fixture from the filesystem cache. Linux may retain cached pages. The test measures Enter through packet detail rendering at 20 nonsequential positions, including the first and last records. It checks the selected timestamp and exact frame bytes, verifies the original file digest and requires p95 below 100 ms. Positioning, indexing and terminal transport are outside this timing.
+
 ## Isolate a failure
 
 | Command | What it checks |

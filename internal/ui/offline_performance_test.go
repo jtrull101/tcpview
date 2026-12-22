@@ -26,12 +26,15 @@ import (
 // TestOfflineResponse times a key through View after the file has been indexed.
 func TestOfflineResponse(t *testing.T) {
 	t.Parallel()
-	measureOfflineResponse(t, "history.pcapng", func(t *testing.T, path string, frames []store.Packet) {
-		t.Helper()
-		if _, err := export.WritePcapNG(path, frames); err != nil {
-			t.Fatal(err)
-		}
-	})
+	measureOfflineResponse(t, "history.pcapng", writeNGHistory)
+}
+
+// writeNGHistory uses the regular export path to build the offline fixture.
+func writeNGHistory(t *testing.T, path string, frames []store.Packet) {
+	t.Helper()
+	if _, err := export.WritePcapNG(path, frames); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestClassicOfflineResponse applies the same browsing budgets to classic PCAP.
@@ -87,12 +90,12 @@ func historyDigest(t *testing.T, path string) string {
 	return string(hash.Sum(nil))
 }
 
-// measureOfflineResponse verifies rendering and read-only access for either file format.
-func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) {
+const offlineHistoryCount = targetRate * 30
+
+// openOfflineHistory checks the original bytes and directory after closing the indexed capture.
+func openOfflineHistory(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) (*capture.Offline, string) {
 	t.Helper()
-	const count = targetRate * 30
-	const trials = 20
-	const rank = (trials*95 - 1) / 100
+	const count = offlineHistoryCount
 	raw, err := tcpFrames(t, false)(0)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +113,7 @@ func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, st
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if err := file.Close(); err != nil {
 			t.Error(err)
 		}
@@ -120,7 +123,17 @@ func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, st
 		if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || files[0].Name() != name {
 			t.Errorf("unexpected directory contents %v: %v", files, err)
 		}
-	}()
+	})
+	return file, path
+}
+
+// measureOfflineResponse verifies rendering and read-only access for either file format.
+func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) {
+	t.Helper()
+	const count = offlineHistoryCount
+	const trials = 20
+	const rank = (trials*95 - 1) / 100
+	file, _ := openOfflineHistory(t, name, write)
 	m := NewOfflineModel("history", file)
 	for _, tc := range []struct {
 		key, query        string

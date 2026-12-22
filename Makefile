@@ -370,6 +370,13 @@ docs: ## Build the locked user guide and fail on broken links
 docs-serve: ## Preview the locked user guide on localhost
 	uv run --isolated --locked mkdocs serve --strict
 
+.PHONY: performance-offline-hdd
+performance-offline-hdd: ## Measure detail reads after cache advice on workspace captures
+	@test "$$(go env GOOS)" = linux || { echo "performance-offline-hdd requires Linux" >&2; exit 1; }
+	@result=0; for trial in OfflineDiskDetail ClassicOfflineDiskDetail; do \
+		go test -count=1 -tags=performance -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
+	done; exit $$result
+
 .PHONY: performance-offline
 performance-offline: ## Measure filtering and seeking three million indexed frames per capture format through View
 	@result=0; for trial in OfflineResponse ClassicOfflineResponse; do \
