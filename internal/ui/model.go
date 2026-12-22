@@ -881,6 +881,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleOfflineKey(msg.String()), nil
 	}
 	switch msg.String() {
+	case "r":
+		m.timeline = timelineState{active: true, recent: true, at: time.Now()}
+		m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}
+		return m, m.rewindMoved()
 	case "left":
 		m.timeline.stepBack(time.Now())
 		return m, m.rewindMoved()
@@ -1118,6 +1122,7 @@ const helpText = `tcpview - keybindings
   tab / shift+tab switch capture to the next / previous interface
   /               edit the filter
   esc             cancel filter editing / leave the interface list as-is
+  r               latest 250 ms, then scrub in 250 ms steps until live
   left / right    rewind backward / forward in time
   L               jump back to live
   e               export the currently shown packets to a pcap file

@@ -532,21 +532,30 @@ func TestRewindBlockedWriter(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		binary bool
+		recent bool
 	}{
-		{"jsonl", false},
-		{"binary", true},
+		{"jsonl", false, false},
+		{"recent-jsonl", false, true},
+		{"binary", true, false},
+		{"recent-binary", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m, _ := archivedModelWithFormat(t, tc.binary)
 			m.ring = store.NewRing(1, 0)
 			start := time.Now().Add(-rewindStep)
+			unit := time.Second
+			selection := timelineState{active: true, at: start}
+			if tc.recent {
+				unit = 50 * time.Millisecond
+				selection = timelineState{active: true, recent: true, at: start.Add(2 * unit)}
+			}
 			frame := func(port int, offset time.Duration) store.Packet {
 				p := samplePacket(port)
 				p.Time = start.Add(offset)
 				return p
 			}
-			if err := m.archive.Write(frame(1, -time.Second)); err != nil {
+			if err := m.archive.Write(frame(1, -unit)); err != nil {
 				t.Fatal(err)
 			}
 			input := make(chan store.Packet)
@@ -566,16 +575,16 @@ func TestRewindBlockedWriter(t *testing.T) {
 				Name: tc.name,
 				Faults: []chaos.Fault{{Inject: func() {
 					go func() { defer close(done); m.pipeline.Run(input) }()
-					input <- frame(3, time.Second)
+					input <- frame(3, unit)
 					input <- frame(2, 0)
 					<-entered
-					input <- frame(4, time.Second)
-					input <- frame(5, 2*time.Second)
+					input <- frame(4, unit)
+					input <- frame(5, 2*unit)
 					input <- frame(6, 2*rewindStep)
 					close(input)
 				}, Remediate: func() { close(release); <-done }}},
 				During: []func(*testing.T){func(t *testing.T) {
-					m.timeline = timelineState{active: true, at: start}
+					m.timeline = selection
 					load = m.rewindMoved()
 					if load == nil || len(m.displayed) != 4 || m.displayed[0].SrcPort != 1002 || m.displayed[1].SrcPort != 1003 || m.displayed[2].SrcPort != 1004 {
 						t.Fatalf("expected queued rows in stable time order, got %v", m.displayed)
@@ -588,7 +597,7 @@ func TestRewindBlockedWriter(t *testing.T) {
 					if m.rewindPreview != nil || m.exportBlockReason() != "" {
 						t.Fatal("return to live retained preview state")
 					}
-					m.timeline = timelineState{active: true, at: start}
+					m.timeline = selection
 					load = m.rewindMoved()
 					if !strings.Contains(m.View(), "loading history") || m.exportBlockReason() == "" {
 						t.Fatal("partial preview enabled export")
@@ -855,6 +864,52 @@ func TestBufferedArchiveAdmission(t *testing.T) {
 					t.Fatalf("queue admission session %d: %+v", session, stats)
 				}
 			}
+		})
+	}
+}
+
+// TestRecentArchive reads adjacent windows of a short archive and rejects stale responses.
+func TestRecentArchive(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := archivedModelWithFormat(t, tc.binary)
+				now := time.Now()
+				const span = 250 * time.Millisecond
+				for i, age := range []time.Duration{2 * span, span, span - time.Nanosecond, 0, -time.Nanosecond} {
+					p := samplePacket(i)
+					p.Time = now.Add(-age)
+					if err := m.archive.Write(p); err != nil {
+						t.Fatal(err)
+					}
+				}
+				m, old := update(t, m, keyMsg("left"))
+				m, cmd := update(t, m, keyMsg("r"))
+				if cmd == nil || old == nil {
+					t.Fatal("recent archive request missing")
+				}
+				m, _ = update(t, m, cmd())
+				m, _ = update(t, m, old())
+				if len(m.displayed) != 2 || m.displayed[0].SrcPort != 1002 || m.displayed[1].SrcPort != 1003 || !strings.Contains(m.View(), "RECENT") {
+					t.Fatalf("recent selection: %v", m.displayed)
+				}
+				m, cmd = update(t, m, keyMsg("left"))
+				m, _ = update(t, m, cmd())
+				if len(m.displayed) != 1 || m.displayed[0].SrcPort != 1001 {
+					t.Fatalf("previous selection: %v", m.displayed)
+				}
+				m, _ = update(t, m, keyMsg("L"))
+				m, _ = update(t, m, keyMsg("left"))
+				from, to := m.timeline.window()
+				if !from.Equal(now.Add(-15*time.Second)) || !to.Equal(now.Add(-5*time.Second)) {
+					t.Fatal("normal rewind was not restored")
+				}
+			})
 		})
 	}
 }

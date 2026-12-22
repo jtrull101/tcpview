@@ -2084,3 +2084,13 @@ Temporary Go overlays varied only MaxTotalBytes. Separate 4 GiB systemd scopes w
 | 256 | Binary | 104,979 | 0 | 0 | 400 | Pass |
 
 All UI p95 measurements stayed below 18 ms. JSONL at 256 MiB lost one consecutive run to queue saturation with zero write errors and no sampled kernel or device drops. At 320 MiB the whole device wrote 15.58 GB for JSONL and 18.11 GB for binary. These totals include other processes. No tested retention cap establishes a repeatable lossless result for both formats in this scope. Preserve all default and compact acceptance gates.
+
+## Access the newest archived packets
+
+- [x] Reproduce the missing recent range with a fixed clock and archive entries younger than five seconds.
+- [x] Add r for the latest quarter second and quarter-second scrubbing until return to live. Preserve the existing ten-second arrow controls, filter editing, offline controls, stale request protection and export checks.
+- [x] Exercise exact endpoints, consecutive windows, blocked writer recovery, archive formats, PTY load, mutation, docs and repository checks.
+
+The first standard backward step misses the newest five seconds, longer than compact retention at target rate. The recent view uses adjacent quarter-second windows with inclusive upper endpoints. Both archive formats reproduced the missing request before implementation and passed afterward, including blocked writer recovery. Race checks, docs, make check (97.3% aggregate) and all three selected mutations passed.
+
+The Linux terminal run processed one million synthetic TCP frames at 104,846 frames/s including shutdown with no losses. Across 47 pairs the first terminal response measured 17.075 ms p95 for recent and 17.080 ms for live. A preview can appear before the archive read completes. Long-duration HDD reliability remains open.

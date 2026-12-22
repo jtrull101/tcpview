@@ -140,3 +140,29 @@ func TestTimeline_Chaos_RandomStepSequencesNeverPanic(t *testing.T) {
 		}()
 	}
 }
+
+// TestRecentForward verifies the last historical step and the transition to live.
+func TestRecentForward(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 12, 34, 56, 123000000, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		active  bool
+	}{
+		{"at live edge", 0, false}, {"behind live edge", time.Nanosecond, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			state := timelineState{active: true, recent: true, at: now}
+			state.stepBack(now)
+			state.stepForward(now.Add(tc.elapsed))
+			if state.active != tc.active || state.recent != tc.active {
+				t.Fatalf("unexpected mode %+v", state)
+			}
+			if tc.active && (!state.at.Equal(now) || !strings.Contains(state.view(), "12:34:56.123  ←/→ 250ms")) {
+				t.Fatal(state.view())
+			}
+		})
+	}
+}

@@ -229,6 +229,11 @@ performance-rewind-preview-buffered: ## Measure key-to-View with 125,000 waiting
 performance-rewind-preview-large: ## Measure key-to-View with a million frames waiting for archive I/O
 	go test -tags=performance -count=1 -v ./internal/ui -run '^TestLargeRewindPreviewLoad$$'
 
+.PHONY: performance-recent
+performance-recent: ## Measure scheduled recent and live keys through complete PTY frames under TCP capture
+	@test "$$(go env GOOS)" = linux || { echo "performance-recent requires Linux and /dev/ptmx" >&2; exit 1; }
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestRecentTargetRate$$'
+
 .PHONY: performance-rewind
 performance-rewind: ## Measure scheduled rewind and live keys through complete PTY frames under TCP capture
 	@test "$$(go env GOOS)" = linux || { echo "performance-rewind requires Linux and /dev/ptmx" >&2; exit 1; }

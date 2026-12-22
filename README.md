@@ -230,6 +230,7 @@ The capture never includes its own SSH connection: tcpview asks the remote `tcpd
 | `tab` / `shift+tab` | switch capture to the next / previous interface (local or remote) |
 | `/` | edit the filter |
 | `esc` | cancel filter editing / leave the interface list without switching |
+| `r` | show the latest 250 ms of retained traffic, then step by 250 ms with the arrows until `L` returns to live |
 | `←` / `→` | rewind backward / forward in time |
 | `L` | jump back to live |
 | `e` | export filtered packets to a new pcapng file once history loads successfully |

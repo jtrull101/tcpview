@@ -51,6 +51,13 @@ func TestRewindTargetRate(t *testing.T) {
 	measureTCP(t, rewindTrial)
 }
 
+// TestRecentTargetRate measures recent and live key responses under sustained capture.
+func TestRecentTargetRate(t *testing.T) {
+	t.Parallel()
+	measureTCP(t, recentTrial)
+}
+
+const recentTrial viewState = -2
 const rewindTrial viewState = -1
 
 const (
@@ -145,10 +152,17 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		first += renderInterval
 		name = "rewind/help"
 	}
+	if overlay == recentTrial {
+		first += renderInterval
+		key, marker, name = "r", "RECENT through ", "recent"
+	}
 	start := time.Now()
 	decoded := offer(start, writer)
 	for i := range pairs {
 		keys, markers := [2]string{key, key}, [2]string{marker, liveMarker}
+		if overlay == recentTrial {
+			keys[1] = "L"
+		}
 		if overlay == rewindTrial && i < rewindPairs {
 			// Finish before the live stream enters the ten-second historical window.
 			keys = [2]string{"\x1b[D", "L"}
