@@ -1977,3 +1977,18 @@ The Linux shared rotational HDD run used the shipping buffered queue, 32 MiB seg
 The one-second writer hold passed in both formats with exact reopen of 500,000 frames each. Separate shutdown tests reopened 201,168 frames per format. Earlier experimental two-second recurring holds still lost JSONL records even with an enlarged queue. These loopback results measure a rotating archive on one drive. They do not establish sustained media flush throughput, physical NIC performance or lossless recovery from arbitrary stalls. SSD results are optional.
 
 Local checks passed with 97.1% aggregate coverage, eight fuzz targets, two of two changed-code mutants killed and a strict docs build. Store tests cross-compiled for Windows amd64 and macOS arm64. Native execution remains open.
+
+## Two-second writer stalls at ce7ed73
+
+Temporary test overlays held the writer lock from arrival 50,000 through 260,000 in each cycle, using the shared chaos builder. Each isolated loopback run offered six million frames at 105,000/s on the same rotational HDD with 80 competing syncs. The existing test-only million-slot, 1 GiB queue isolates the recovery rate from the shipping queue limit. An initial attempt with both generators in one namespace failed input verification and is excluded from this comparison.
+
+| Frames per cycle | Format | Peak pending | Dropped | Acknowledged/s | Worst UI p95 ms | Disk misses / 158 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 300,000 | JSONL | 1,000,128 | 80,652 | 99,426 | 17.44 | 130 |
+| 300,000 | Binary | 210,135 | 0 | 104,755 | 17.38 | 81 |
+| 600,000 | JSONL | 210,161 | 0 | 104,817 | 17.40 | 28 |
+| 600,000 | Binary | 210,147 | 0 | 104,598 | 17.47 | 44 |
+
+All four runs failed the immediate disk history gate. In the three lossless runs, all 153 misses occurred before the target was acknowledged at snapshot time. Live preview covered every affected query. The history test reads 75,000 frames behind live input, about 714 ms at this offered rate. A two-second stall can keep that target in memory past the read deadline.
+
+At 70% blocked time the writer needs about 350,000 records/s while available. At 35% it needs about 161,539/s. Enlarging the queue alone cannot guarantee sustained recovery. Preserve both immediate read assertions and distinguish pending preview from disk confirmation in future measurements. These are single trials under variable disk contention.
