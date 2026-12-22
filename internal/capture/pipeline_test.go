@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
@@ -22,13 +23,11 @@ func pipelineFrame(index int) store.Packet {
 // queuedFrame requires immediate availability after synchronous acceptance with no concurrent reader.
 func queuedFrame(t *testing.T, p *Pipeline) store.Packet {
 	t.Helper()
-	select {
-	case slot := <-p.queue:
-		return *slot
-	default:
+	var frame [1]store.Packet
+	if p.take(frame[:]) != 1 {
 		t.Fatalf("missing queued frame after synchronous acceptance: %+v", p.Progress())
-		return store.Packet{}
 	}
+	return frame[0]
 }
 
 // TestPipelineBackpressure holds the first write until every overflow frame has reached the ring.
@@ -60,8 +59,8 @@ func TestPipelineBackpressure(t *testing.T) {
 				}
 				return 0, nil
 			})
-			if cap(p.queue) != 50_000 {
-				t.Fatalf("archive queue capacity %d", cap(p.queue))
+			if p.queueLimit != 50_000 {
+				t.Fatalf("archive queue capacity %d", p.queueLimit)
 			}
 			frames := make(chan store.Packet)
 			done := make(chan struct{})
@@ -232,8 +231,8 @@ func TestCumulativeBatchFailures(t *testing.T) {
 		p.accept(pipelineFrame(i))
 	}
 	for _, size := range []int{3, 4} {
-		if len(p.queue) < size {
-			t.Fatalf("insufficient queued evictions: %d", len(p.queue))
+		if p.waiting < size {
+			t.Fatalf("insufficient queued evictions: %d", p.waiting)
 		}
 		batch := make([]store.Packet, size)
 		for i := range batch {
@@ -355,15 +354,17 @@ func BenchmarkPipelineBacklog(b *testing.B) {
 	for i := range ArchiveQueueCapacity/2 + 1 {
 		p.accept(pipelineFrame(i))
 	}
-	if len(p.queue) != ArchiveQueueCapacity/2 {
+	if p.waiting != ArchiveQueueCapacity/2 {
 		b.Fatal(p.Progress())
 	}
 	batch := make([]store.Packet, batchSize)
 	frame := pipelineFrame(1)
 	b.ReportAllocs()
 	for b.Loop() {
-		for i := range batch {
-			batch[i] = *<-p.queue
+		if p.take(batch) != len(batch) {
+			b.Fatal(p.Progress())
+		}
+		for range batch {
 			p.accept(frame)
 		}
 		p.persist(batch)
@@ -703,13 +704,13 @@ func TestPipelineQueueProfiles(t *testing.T) {
 			t.Parallel()
 			var gaps ArchiveGaps
 			disabled := gaps.Pipeline(store.NewRing(1, 0), nil, tc.profile)
-			if cap(disabled.queue) != 0 || len(disabled.pending) != 0 {
+			if disabled.queueLimit != 0 || len(disabled.pending) != 0 {
 				t.Fatal("storage reserved without a writer")
 			}
 			written := 0
 			p := gaps.Pipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) { written += len(batch); return 0, nil }, tc.profile)
-			if cap(p.queue) != tc.slots || len(p.pending) != tc.slots+ArchiveBatchSize {
-				t.Fatalf("queue %d pending %d", cap(p.queue), len(p.pending))
+			if p.queueLimit != tc.slots || len(p.pending) != tc.slots+ArchiveBatchSize {
+				t.Fatalf("queue %d pending %d", p.queueLimit, len(p.pending))
 			}
 			// The pipeline charges backing capacity even for a short slice.
 			frame := store.Packet{Raw: make([]byte, 1, mib)}
@@ -736,7 +737,7 @@ func TestPipelineQueueProfiles(t *testing.T) {
 // BenchmarkPipelineLargeLookup isolates exact timestamp queries from disk and terminal delays.
 func BenchmarkPipelineLargeLookup(b *testing.B) {
 	p := new(ArchiveGaps).Pipeline(store.NewRing(1, 0), func([]store.Packet) (uint64, error) { return 0, nil }, LargeQueue)
-	n := cap(p.queue)
+	n := p.queueLimit
 	for i := range n + 1 {
 		p.accept(pipelineFrame(i))
 	}
@@ -982,7 +983,7 @@ func TestArchiveDropRuns(t *testing.T) {
 				total += run
 			}
 			p.accept(store.Packet{})
-			for range len(p.queue) {
+			for range p.waiting {
 				p.persist([]store.Packet{queuedFrame(t, p)})
 			}
 			stats := p.Progress()
@@ -992,4 +993,83 @@ func TestArchiveDropRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPipelineBatchWake checks that one notification drains every queued batch in order.
+func TestPipelineBatchWake(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{0, 1, ArchiveBatchSize, ArchiveBatchSize + 1, 3*ArchiveBatchSize + 1} {
+		t.Run(fmt.Sprintf("evictions=%d", count), func(t *testing.T) {
+			t.Parallel()
+			written := 0
+			p := NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) {
+				if len(batch) != min(ArchiveBatchSize, count-written) {
+					t.Errorf("batch of %d at %d", len(batch), written)
+				}
+				for _, frame := range batch {
+					if frame.Length != written {
+						t.Errorf("got frame %d, want %d", frame.Length, written)
+					}
+					written++
+				}
+				return 0, nil
+			})
+			for i := range count + 1 {
+				p.accept(pipelineFrame(i))
+			}
+			if got := len(p.ready); got != min(count, 1) {
+				t.Fatalf("%d notifications for %d queued frames", got, count)
+			}
+			input := make(chan store.Packet)
+			close(input)
+			p.Run(input)
+			if stats := p.Progress(); written != count || stats.Pending != 0 || stats.Loss() != nil {
+				t.Fatalf("wrote %d of %d, progress %+v", written, count, stats)
+			}
+		})
+	}
+}
+
+// TestPipelineWakeRefill refills an active writer twice, then wakes it after it has gone idle.
+func TestPipelineWakeRefill(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const blockedWrites = 3
+		release := make(chan struct{})
+		var written []int
+		p := NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) {
+			if len(written) < blockedWrites {
+				<-release
+			}
+			for _, frame := range batch {
+				written = append(written, frame.Length)
+			}
+			return 0, nil
+		})
+		input := make(chan store.Packet)
+		done := make(chan struct{})
+		go func() { defer close(done); p.Run(input) }()
+		input <- pipelineFrame(0)
+		input <- pipelineFrame(1)
+		synctest.Wait()
+		for i := range blockedWrites {
+			input <- pipelineFrame(i + 2)
+			synctest.Wait()
+			if stats := p.Progress(); stats.Pending != 2 || len(p.ready) != 1 {
+				t.Fatalf("refill %d: %+v, wakes %d", i, stats, len(p.ready))
+			}
+			release <- struct{}{}
+			synctest.Wait()
+		}
+		if stats := p.Progress(); stats.Pending != 0 || len(p.ready) != 0 {
+			t.Fatalf("idle: %+v, wakes %d", stats, len(p.ready))
+		}
+		input <- pipelineFrame(blockedWrites + 2)
+		synctest.Wait()
+		if !slices.Equal(written, []int{0, 1, 2, 3, 4}) {
+			t.Fatalf("delivered before shutdown: %v", written)
+		}
+		close(input)
+		<-done
+	})
 }

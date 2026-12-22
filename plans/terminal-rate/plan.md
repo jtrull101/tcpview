@@ -1886,3 +1886,23 @@ At 2fe5fa3 a temporary overlay timed encoding and index insertion per packet, wr
 Both buffered HDD runs acknowledged 30 million frames without loss. Binary passed at 104,866/s and 16.17 ms worst keyboard p95. JSONL sustained 104,972/s and 16.07 ms worst keyboard p95 but failed two of 798 disk reads. Peak pending was 85,581. Query 192 targeted zero-based frame 14,400,000. Three preceding stalls took 335 ms (file write), 407 ms (unattributed) and 321 ms (retention). The snapshots captured counts of 14,396,117 and 14,397,141. Both precede the required count of 14,400,001. The second read ended at 14,400,341. Live preview served query 192. Keep the disk checks unchanged.
 
 Six encoder measurements per implementation used 1 KiB payloads and Packet.String summaries in forward then reverse order. Median JSONL times were 976 ns for the current writer, 956 ns with bulk copying and 952 ns with a lookup table. The distributions overlapped. Keep the current implementation. The next writer experiment should target overlapping filesystem stalls while preserving the snapshot boundary, ordered acknowledgment and retention limits.
+
+## Batch handoff during backlog recovery
+
+The 31.5 MiB temporary segment layout at b665622 separated rotation and eviction but missed three of 798 JSONL history reads during the 30-million-frame trial. Keep 32 MiB.
+
+- [x] Require one writer wakeup for a queued burst and immediate delivery on a quiet stream.
+- [x] Share stable pending pointers between rewind and delivery, reserving the same queue and in-flight capacities.
+- [x] Compare metadata storage and half-full backlog costs, run race and mutation checks, stalled writer scenarios, shared HDD load and make check.
+
+Test isolated batch boundaries, real archive integration, positive delivery, negative empty input and failures, queue overflow stress, blocked disk chaos, 30 million frames per format and changed-code mutations. Preserve the original snapshot and acknowledgment gates.
+
+At b665622 the burst test observed 385 channel entries for 385 queued evictions. One buffered signal now wakes the writer. The waiting count excludes in-flight packets, which remain in the preview storage until the write completes. The writer copies the oldest waiting batch under the queue mutex and releases it before disk I/O. The refill test blocks successive writes and checks that an outstanding signal still delivers the next burst and that an idle writer wakes for one eviction. Ten focused race runs passed.
+
+The previous channel implementation used the same take-128-then-refill benchmark order via a temporary overlay. Median time across four runs dropped from 16,217 to 13,248 ns per batch. Default idle allocation dropped from 803,584 to 402,192 bytes on amd64. Both backlog benchmarks had zero per-batch allocations. Blocked rewind at 125,001 pending frames took 8.03 ms p95 through View.
+
+The shipping buffered HDD workload remains incomplete. Binary passed at 104,906/s. JSONL acknowledged 29,923,945 of 30 million frames, with a single 76,055-frame overflow, ten missed disk reads and a missing live query. Worst keyboard p95 was 16.94 ms. The new synthetic replay combines 113 in flight from peak occupancy with 125,000 waiting and this rejection run. Their coincidence is an assumption. Both shipping and experimental race-enabled stall suites passed, including ordered recovery and loss boundaries.
+
+A temporary 225,000-slot and 256 MiB payload ceiling absorbed the synthetic burst and passed 30 million frames per format on the HDD. JSONL reached 104,299/s, binary 102,738/s and worst keyboard p95 was 15.94 ms. Peaks of 89,426 and 78,042 never reached the shipping buffered limit. Keep shipping queue limits unchanged.
+
+The final copy loop ranges over the bounded slice to make its index bounds explicit. Tagged lint and make check passed at 97.2% aggregate. Gremlins killed all eight selected changes. The final make benchmark-queue median was 14,268 ns per batch, 12% below the channel baseline. The unmodified make performance-soak-defaults-buffered gate passed both formats at 30 million frames each with no losses, 400 syncs and 798 successful disk reads each. JSONL reached 104,975/s with 16.14 ms keyboard and 6.16 ms rewind p95. Binary reached 101,955/s with 15.90 ms keyboard and 2.54 ms rewind p95. Peak pending was 49,978 and 40,821. This pair did not recreate the earlier extreme stall. Lossless operation under recurring longer stalls remains unproven.

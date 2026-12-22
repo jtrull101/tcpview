@@ -166,6 +166,10 @@ benchmark-rewind: ## Measure model updates during capture with a fixed 50,000-ro
 benchmark-summary: ## Measure summary formatting on the capture path
 	go test -count=1 ./internal/store -run "^TestPacket" -bench "^BenchmarkPacketSummary$$" -benchmem
 
+.PHONY: benchmark-queue
+benchmark-queue: ## Measure batch recovery and queue allocation from idle to saturation
+	go test -count=4 ./internal/capture -run '^$$' -bench '^BenchmarkPipeline(Backlog|Storage)$$' -benchmem
+
 .PHONY: benchmark-encoder
 benchmark-encoder: ## Measure per-record encoding time and allocations without file I/O
 	go test -count=1 ./internal/store -run "^TestArchiveEncoder" -bench "^BenchmarkArchiveEncoder$$" -benchmem

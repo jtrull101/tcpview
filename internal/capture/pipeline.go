@@ -48,7 +48,9 @@ type Pipeline struct {
 	mu           sync.Mutex
 	progress     Progress
 	gaps         *ArchiveGaps
-	queue        chan *store.Packet
+	ready        chan struct{} // Coalesced wakeup for the sole writer.
+	waiting      int           // Pending frames outside the current write.
+	queueLimit   int
 	head         int
 	scanPrefix   int // Fall back to scanning until these records have drained.
 	allocated    int // Occupied and reusable records, starting at head.
@@ -85,7 +87,7 @@ func (g *ArchiveGaps) Pipeline(ring *store.Ring, write func([]store.Packet) (uin
 	} else {
 		pending = make([]*store.Packet, capacity+ArchiveBatchSize)
 	}
-	return &Pipeline{payloadLimit: payloadLimit, gaps: g, inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, queue: make(chan *store.Packet, capacity)}
+	return &Pipeline{payloadLimit: payloadLimit, gaps: g, inputDone: make(chan struct{}), ring: ring, write: write, pending: pending, ready: make(chan struct{}, 1), queueLimit: capacity}
 }
 
 // Run drains one source exactly once, including outstanding writes before returning.
@@ -95,25 +97,33 @@ func (p *Pipeline) Run(packets <-chan store.Packet) {
 		go func() {
 			defer close(done)
 			batch := make([]store.Packet, ArchiveBatchSize)
-			for frame := range p.queue {
-				batch[0] = *frame
-				// Drain only frames already queued. A quiet stream never waits for a full batch.
-				n := 1 + min(len(p.queue), ArchiveBatchSize-1)
-				tail := batch[1:n]
-				for i := range tail {
-					tail[i] = *<-p.queue
+			for range p.ready {
+				for n := p.take(batch); n != 0; n = p.take(batch) {
+					p.persist(batch[:n])
+					clear(batch[:n])
 				}
-				p.persist(batch[:n])
-				clear(batch[:n])
 			}
 		}()
 		for frame := range packets {
 			p.accept(frame)
 		}
-		close(p.queue)
+		close(p.ready)
 		close(p.inputDone)
 		<-done
 	})
+}
+
+// take copies queued records in order without releasing their rewind slots until persist.
+func (p *Pipeline) take(batch []store.Packet) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	batch = batch[:min(len(batch), p.waiting)]
+	start := p.progress.Pending - p.waiting
+	for i := range batch {
+		batch[i] = *p.pendingAt(start + i)
+	}
+	p.waiting -= len(batch)
+	return len(batch)
 }
 
 // slot wraps offsets up to one full queue length.
@@ -184,7 +194,7 @@ func (p *Pipeline) accept(frame store.Packet) {
 	}
 	for _, old := range evicted {
 		// Only this producer can fill the queue. The reader can only free space.
-		if len(p.queue) == cap(p.queue) {
+		if p.waiting == p.queueLimit {
 			p.reject(old.Time)
 			continue
 		}
@@ -206,7 +216,14 @@ func (p *Pipeline) accept(frame store.Packet) {
 		p.pendingBytes += cap(old.Raw)
 		p.progress.PeakPending = max(p.progress.PeakPending, p.progress.Pending)
 		p.progress.PeakPayloadBytes = max(p.progress.PeakPayloadBytes, p.pendingBytes)
-		p.queue <- slot
+		p.waiting++
+		if p.waiting == 1 {
+			// A previous wake may still be buffered while the writer drains.
+			select {
+			case p.ready <- struct{}{}:
+			default:
+			}
+		}
 	}
 }
 
