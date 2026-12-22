@@ -1942,3 +1942,17 @@ The shutdown replay releases the stalled writer after input stops. This test mea
 At b8b79ea two measured trials held the first write through 105,000 arrivals on the workspace HDD. Both formats had 104,999 peak pending frames and ran concurrently. The original backlog took 248 and 258 ms to acknowledge for JSONL, 179 and 146 ms for binary. The final rates including shutdown were 104,995 and 105,025 frames/s respectively. Each format read the exact payload at sequence 345,000 from an archive snapshot taken at 420,000 arrivals before the final handoff and reopened all 500,000 frames after shutdown. These rates use scheduled frame groups, so the final group can complete just before its nominal interval ends.
 
 Temporary overlays selected the smaller default queue, flipped the first payload byte before writing and shifted the history lookup by one record. Each fault failed both formats. The scheduled recovery trial uses generated packets and a real rotating archive. It does not establish recovery from a two-second outage or replace the sustained PTY and shared-disk workloads.
+
+## Continuous input across extended and recurring stalls
+
+Temporary overlays at f14fa0c kept the 500,000-frame test, independent 1 KiB UDP payloads, 1,152-byte allocations, 105,000/s offered rate, history checkpoint and full reopen checks. The shipping buffered queue hit its payload limit at 116,508 pending with 93,490 rejections observed in each format by the blocked checkpoint at 210,000 arrivals. A temporary 225,000-slot and 256 MiB profile gave these results.
+
+| Arrivals before release | JSONL backlog ms | Binary backlog ms | JSONL frames/s | Binary frames/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 210,000 | 444 | 263 | 104,950 | 105,018 |
+| 220,500 | 527 | 278 | 105,022 | 105,026 |
+| 224,750 | 486 | 273 | 104,906 | 104,997 |
+
+Both formats passed all three cases. At 225,500 arrivals both failed with 444 to 480 rejections observed. The active batch size varies.
+
+A separate overlay released writes at 105,000, 210,000 and 315,000 arrivals. It blocked again at the first batch boundary after 100,000 and 205,000 records written. Both profiles passed. Moving the blocks to 50,000 and 155,000 records caused the shipping buffered profile to reject 43,459 and 43,483 frames. The experimental profile passed both formats with peak pending at most 160,066 and at least 104,902 frames/s. These controlled writer stalls leave live NIC behavior and immediate history availability during a blockage unverified. Production profiles remain unchanged.

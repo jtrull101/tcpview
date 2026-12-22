@@ -324,7 +324,7 @@
       "make mutation",
       "make check"
     ],
-    "notes": "720 of 720 selected mutants killed against cc189b0, 322 skipped by the tool. Strict docs passed. Material support decision pending."
+    "notes": "755 of 755 selected mutants killed at f14fa0c against cc189b0, 318 skipped by the tool. Strict docs passed. Material support decision pending."
   },
   {
     "id": "quality-roadmap",

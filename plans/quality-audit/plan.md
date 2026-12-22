@@ -21,3 +21,11 @@ Integration uses the actual strict documentation build. Positive and negative ch
 ## Combined audit at 8602246
 
 With the offline benchmark extensions in the working tree, make mutation against freshly fetched origin/main at cc189b0 killed 720 of 720 selected mutants in 17 minutes 40 seconds. The tool skipped 322. No selected mutant survived, lacked coverage, timed out or errored. Performance-tagged test logic requires separate fault injection.
+
+## Combined audit at f14fa0c
+
+- [x] Run make mutation with MUTATION_BASE=origin/main after refreshing cc189b0. Gremlins killed 755 of 755 selected mutants in 20 minutes and skipped 318. No selected mutations survived, lacked coverage, timed out or errored.
+- [x] Cross-build the cgo-free Windows amd64 CLI. Vet and compile all eight Windows test packages both with and without the performance tag.
+- [x] Vet and compile the store, filter and export tests on macOS amd64 and arm64 with and without the performance tag.
+
+The builds ran on Linux. Native execution and the Material support decision remain open. Performance-tagged fault injections are recorded separately in the terminal-rate plan.
