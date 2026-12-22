@@ -17,7 +17,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 		"performance", "profile-performance", "performance-rate", "performance-binary",
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
-		"performance-soak-defaults", "performance-soak-defaults-buffered",
+		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
 		"performance-history", "test-ssh-replay", "test-ssh-live",
 	} {
 		t.Run(target, func(t *testing.T) {
@@ -47,11 +47,12 @@ func TestWorkspaceFixtures(t *testing.T) {
 func TestWorkspaceSoak(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		target   string
-		buffered bool
+		target            string
+		buffered, compact bool
 	}{
-		{"performance-soak-defaults", false},
-		{"performance-soak-defaults-buffered", true},
+		{"performance-soak-defaults", false, false},
+		{"performance-soak-defaults-buffered", true, false},
+		{"performance-soak-compact", true, true},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			t.Parallel()
@@ -64,6 +65,11 @@ func TestWorkspaceSoak(t *testing.T) {
 			for _, part := range []string{"for trial in SharedJSONL SharedBinary;", "-tags=loopback,performance,sustained,soak ", `-run "^Test${trial}TargetRate$"`, "|| result=1;", "exit $result"} {
 				if !strings.Contains(recipe, part) {
 					t.Fatalf("missing %q in %s", part, recipe)
+				}
+			}
+			for _, part := range []string{"systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0", "-quarter-gib-retention"} {
+				if strings.Contains(recipe, part) != tc.compact {
+					t.Fatalf("wrong compact settings in %s", recipe)
 				}
 			}
 			if strings.Contains(recipe, "-args -buffered-archive-queue") != tc.buffered || strings.Contains(recipe, "-large-archive-queue") {
@@ -85,11 +91,15 @@ func TestWorkspaceMutations(t *testing.T) {
 		t.Fatal(err)
 	}
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
+	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
 		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},
 		{"fixtures on system disk", "TMPDIR=$(CURDIR)/internal", "TMPDIR=/tmp", "test must use workspace", fixture},
 		{"short duration", "performance-soak-defaults-buffered: duration_tags := ,soak", "performance-soak-defaults-buffered: duration_tags :=", "missing", soak},
+		{"memory cap", "MemoryMax=4G", "MemoryMax=8G", "wrong compact settings", compact},
+		{"swap", "MemorySwapMax=0", "MemorySwapMax=1G", "wrong compact settings", compact},
+		{"retention", "-quarter-gib-retention", "-other-retention", "wrong compact settings", compact},
 		{"wrong queue", "performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue", "performance-soak-defaults-buffered: shared_args :=", "wrong queue", soak},
 		{"one format", "for trial in SharedJSONL SharedBinary;", "for trial in SharedJSONL;", "missing", soak},
 		{"lost failure", "$(shared_args) || result=1", "$(shared_args) || result=0", "missing", soak},

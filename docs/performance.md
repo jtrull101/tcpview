@@ -40,6 +40,14 @@ Run `make performance-soak-hdd` for 30 million high-entropy frames in a single c
 
 Run `make performance-soak-defaults` to test 30 million frames each in JSONL and binary with default queue limits. Run `make performance-soak-defaults-buffered` separately to compare the opt-in 125,000-slot queue with its 128 MiB pending payload limit. Both commands keep 32 MiB segments, 1 GiB retention and the same 400 competing syncs per format. Allow 8 GiB free and about ten minutes per command. Both formats must pass. Use `-archive-buffered` to select this queue during live capture.
 
+### Capture with limited memory
+
+Run `make performance-soak-compact` on a rotational HDD with the same prerequisites, disk space and time as the buffered endurance run. This additional Linux test requires a user systemd session with cgroup v2 memory controls. Each test process runs in its own scope with a 4 GiB memory limit and swap disabled. The scope includes the test generator and filesystem cache charged to it. The compiler runs outside the scope. The limit does not simulate every property of a physical 4 GiB machine.
+
+The test uses the equivalent of `-archive-buffered -archive-cap-gib 0.25` with 32 MiB segments. All 400 competing syncs, history reads, throughput, loss and response deadlines still apply to each format. A smaller archive expires old segments sooner, which can reduce writeback. At 105,000 frames/s on the test fixture, 256 MiB retained roughly 1.3 seconds of JSONL or 2 seconds of binary history. Keep the 1 GiB run as a separate acceptance check.
+
+### History verification
+
 Each history trial checks the same sample through two independent paths every 75,000 frames. Disk history must return exactly one copy on both passes. Live rewind must return one complete copy and make the frame available within 100 ms at p95 through either the buffered preview or the complete query. The live timer starts at enqueue and excludes rendering. A separate worker handles previews while earlier complete reads wait for disk. The report gives p95 for preview processing, first availability and complete results. An empty preview counts toward first availability only when the complete query returns the requested frame. Compare the logged preview query numbers with disk misses. The keyboard-to-terminal gate remains separate.
 
 Run `make performance-stall-live` to block the buffered writer for the first 105,000 arrivals, then resume writes while offering 105,000 frames/s. Both formats run concurrently on the workspace drive. Each must read the frame 75,000 positions behind the 420,000-frame checkpoint before the final handoff, average at least 100,000 frames/s through shutdown and reopen all 500,000 payloads in order. Allow 2 GiB free on the drive. The recorded recovery time covers acknowledgment of the original backlog. It excludes any newer arrivals still pending at that point.

@@ -2042,3 +2042,28 @@ A separate overlay added direct reads of a synced 800 MiB fixture in the test di
 | 32 | JSONL | 25,600 | 104,975 | 17.18 | 11,502 | 187.5 | 7.68 |
 
 All eight passed every gate, including both reads of each history target and zero loss. Smaller segments had mixed effects on pending depth. Retain the default. These trials did not reproduce the earlier missed deadlines. Device writes were much lower than logical archive volume because rotated pages can expire before writeback. No claim of durable capture follows from acknowledgment.
+
+## Reproduce HDD writeback pressure
+
+- [x] Compare the shipping buffered queue with 1 GiB retention in 4, 8 and 16 GiB Linux scopes and 256 MiB retention at 4 GiB. Use fresh scopes and no swap.
+- [x] Add a separate 4 GiB benchmark for the existing 0.25 GiB CLI setting. Keep the original default tests, deadlines, disk verification and loss checks.
+- [x] Verify the generated command, negative mutations, full 30-million-frame trials, docs and make check.
+
+Each short trial used a separate systemd user scope around the test process, with no swap. Six million high-entropy frames and 80 competing 16 MiB syncs ran against ext4 on rotational sda4. The 256 MiB comparison used a temporary archive options overlay. Host background and foreground dirty ratios were 10 and 20 percent. Device bytes include all traffic during the process lifetime. Per-scope io.stat was unavailable. Memory events recorded no OOM kills.
+
+| Scope GiB | Retention MiB | Format | Acknowledged/s | Dropped | Syncs | Device GB written | Result |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 4 | 1024 | JSONL | 76,244 | 1,420,925 | 29 | 8.25 | Fail |
+| 4 | 1024 | Binary | 93,322 | 396,735 | 47 | 7.45 | Fail |
+| 16 | 1024 | Binary | 104,867 | 0 | 80 | 1.36 | Pass |
+| 16 | 1024 | JSONL | 104,789 | 0 | 80 | 1.37 | Pass |
+| 4 | 256 | Binary | 104,886 | 0 | 80 | 1.39 | Pass |
+| 4 | 256 | JSONL | 104,783 | 0 | 80 | 1.37 | Pass |
+| 8 | 1024 | JSONL | 99,928 | 0 | 74 | 7.90 | Fail |
+| 8 | 1024 | Binary | 99,905 | 0 | 79 | 6.46 | Fail |
+
+The difference is consistent with writeback before expiration. Queue enlargement alone cannot reduce the sustained physical write rate. Keep retention explicit because reducing it changes the available history.
+
+The new make performance-soak-compact target passed both 30-million-frame runs. JSONL acknowledged 104,975/s and binary 104,976/s, with no losses and 400 syncs each. Slower UI p95 was 16.27 and 16.02 ms respectively. Reopen checked 138,110 and 214,761 retained frames. Both passed 399 rewind queries and 798 disk reads. The systemd scope includes the generator and charged page cache. This result does not establish 1 GiB retention under the same pressure.
+
+The dry-run regression failed before the target existed. All workspace race tests passed, including three explicit recipe mutations for memory, swap and retention. Gremlins selected zero production mutants in this benchmark-only diff. Strict docs and make check passed with 97.3% aggregate coverage.

@@ -457,6 +457,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "make performance-soak-compact",
       "go test -race ./internal/store -run TestArchiveEncoderPayload",
       "go test ./internal/store -run TestArchiveEncoderBlocks",
       "make performance-stall-live",

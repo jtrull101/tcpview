@@ -3,11 +3,14 @@
 package ui
 
 import (
+	"flag"
 	"os"
 	"testing"
 
 	"github.com/jtrull101/tcpview/internal/store"
 )
+
+var quarterGiBRetention = flag.Bool("quarter-gib-retention", false, "measure the 0.25 GiB archive cap under memory pressure")
 
 const (
 	trafficBlock   = 16 << 20
@@ -50,5 +53,10 @@ func measureSharedDisk(t *testing.T, opts store.ArchiveOptions) {
 			t.Error(err)
 		}
 	}()
+	if *quarterGiBRetention {
+		const compactRetention = 256 << 20
+		opts.MaxTotalBytes = compactRetention
+		t.Logf("shared disk retention %d bytes", opts.MaxTotalBytes)
+	}
 	entropyUDP.runWithDiskLoad(t, viewHelp, opts, true, file)
 }
