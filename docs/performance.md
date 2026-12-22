@@ -40,6 +40,23 @@ Run `make performance-soak-hdd` for 30 million high-entropy frames in a single c
 
 Run `make performance-soak-defaults` to test 30 million frames each in JSONL and binary with default queue limits. Run `make performance-soak-defaults-buffered` separately to compare the opt-in 125,000-slot queue with its 128 MiB pending payload limit. Both commands keep 32 MiB segments, 1 GiB retention and the same 400 competing syncs per format. Allow 8 GiB free and about ten minutes per command. Both formats must pass. Use `-archive-buffered` to select this queue during live capture.
 
+### Test a 1 GiB archive on a shared HDD
+
+On the development host's rotational ext4 drive, the buffered queue sustained both archive formats with a 16 GiB Linux memory ceiling and swap disabled. Each trial used 30 million high-entropy 1 KiB payloads over isolated loopback, 400 competing 16 MiB writes with sync and 399 live rewind queries. Both passed retained-history checks after reopening. The UI column shows the slower p95 for opening help and returning live.
+
+| Format | Records/s including shutdown | Dropped | UI p95 | Complete rewind p95 |
+| --- | ---: | ---: | ---: | ---: |
+| JSONL | 104,976 | 0 | 16.12 ms | 5.39 ms |
+| Binary | 104,972 | 0 | 17.33 ms | 1.84 ms |
+
+To reproduce, run from a checkout on the HDD with a user systemd session and cgroup v2 memory controls. Use a checkout path without spaces for this command.
+
+```fish
+make performance-soak-defaults-buffered WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
+```
+
+The ceiling includes filesystem cache. Expired segments can leave the cache before reaching the platter. This measures rolling history and clean reopen on this host. It establishes neither a minimum RAM requirement nor power-loss durability. Under a 4 GiB ceiling with the same retention, even a 256 MiB Go runtime memory target left 1,431,182 JSONL and 185,682 binary records dropped in six million arrivals per format. Both queues filled while UI p95 stayed below 16 ms.
+
 ### Capture with limited memory
 
 Run `make performance-soak-compact` on a rotational HDD with the same prerequisites, disk space and time as the buffered endurance run. This additional Linux test requires a user systemd session with cgroup v2 memory controls. Each test process runs in its own scope with a 4 GiB memory limit and swap disabled. The scope includes the test generator and filesystem cache charged to it. The compiler runs outside the scope. The limit does not simulate every property of a physical 4 GiB machine.

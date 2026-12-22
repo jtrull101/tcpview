@@ -2094,3 +2094,22 @@ All UI p95 measurements stayed below 18 ms. JSONL at 256 MiB lost one consecutiv
 The first standard backward step misses the newest five seconds, longer than compact retention at target rate. The recent view uses adjacent quarter-second windows with inclusive upper endpoints. Both archive formats reproduced the missing request before implementation and passed afterward, including blocked writer recovery. Race checks, docs, make check (97.3% aggregate) and all three selected mutations passed.
 
 The Linux terminal run processed one million synthetic TCP frames at 104,846 frames/s including shutdown with no losses. Across 47 pairs the first terminal response measured 17.075 ms p95 for recent and 17.080 ms for live. A preview can appear before the archive read completes. Long-duration HDD reliability remains open.
+
+## Shared HDD retention and process memory at 3a09bab
+
+- [x] Compare the buffered queue at 4 GiB with GOMEMLIMIT=256MiB across both retention settings.
+- [x] Extend the 16 GiB default retention comparison to 30 million frames per format without a Go memory override.
+- [x] Document the reproduction command and separate UI response from archive acceptance.
+
+Each process ran in a fresh systemd scope without swap on rotational ext4. All cases used 32 MiB segments and the same offered rate and competing sync cadence. Runs differ in duration and host load. No production settings changed.
+
+| Scope GiB | Retention MiB | Format | Frames offered | Acknowledged/s | Queue drops | Syncs |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 4 | 256 | JSONL | 30,000,000 | 104,972 | 0 | 400/400 |
+| 4 | 256 | Binary | 30,000,000 | 104,974 | 0 | 400/400 |
+| 4 | 1024 | JSONL | 6,000,000 | 76,077 | 1,431,182 | 37/80 |
+| 4 | 1024 | Binary | 6,000,000 | 96,840 | 185,682 | 55/80 |
+| 16 | 1024 | JSONL | 30,000,000 | 104,976 | 0 | 400/400 |
+| 16 | 1024 | Binary | 30,000,000 | 104,972 | 0 | 400/400 |
+
+The 4 GiB default retention cases failed 81 and 21 history reads out of 158 respectively. Both reported zero write failures. Reducing Go runtime memory alone did not resolve saturation. At 16 GiB peak pending frames were 23,442 and 10,185 respectively. Both passed retained sequence verification. Keep the constrained-memory issue open.
