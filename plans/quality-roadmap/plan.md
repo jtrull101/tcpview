@@ -19,7 +19,8 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Bound remote discovery output and time. Verify a stalled OpenSSH handshake and local tcpdump discovery.
 - [x] Verify authenticated SSH reconnects with tcpdump fixture replay and display stream gaps.
 - [x] Measure live remote capture across an established TCP socket interruption on Linux loopback.
-- [ ] Verify remote recovery across independent hosts during a network partition.
+- [x] Verify remote recovery across independent virtual hosts during a network partition. See [the two-guest trials](../ssh-interruption/plan.md#separate-linux-guests-at-fad5e15).
+- [ ] Verify remote recovery across independent physical hosts during a network partition.
 - [x] Measure sustained throughput, burst losses, memory, disk usage and p95 interaction latency on documented hardware.
 - [x] Measure scheduled keyboard input through complete Linux PTY output under indexed binary capture.
 - [x] Compare offline TCP and UDP display filters and exported frames with libpcap BPF on Linux.

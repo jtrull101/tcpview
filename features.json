@@ -449,7 +449,7 @@
       "make test-ssh-replay",
       "make check"
     ],
-    "notes": "TCP half-close, silent replies and private link loss passed on one Linux host."
+    "notes": "TCP half-close, silent replies and private link loss passed. Three partitions between independent Linux guests recovered with one gap each. Separate physical machines remain unverified."
   },
   {
     "id": "terminal-rate",
