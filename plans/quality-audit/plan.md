@@ -49,3 +49,13 @@ The first repeat-selection regression failed on c7aabb6. The browser now retains
 The pointer-per-record prototype allocated less but slowed indexing under contention. The bounded reservation instead estimates one record per 128 input bytes after PCAPNG reader initialization. In alternating four-core runs of TestOfflineWholeSeconds (two repetitions per allocation profile), measured allocations fell from 718 to 590 MiB. The timing ranges overlapped at 2.21–2.57 s before and 2.25–2.47 s after. The full concurrent suite took up to 7.14 s for the four variants. These measurements do not establish a reliable indexing speedup. All four selected mutants were killed in a 4 GiB scope.
 
 Local make check passed with 97.2% aggregate coverage. All eight fuzz targets and terminal read-only tests passed. HDD detail p95 was 9.40 ms for PCAPNG and 13.17 ms for PCAP on three million records each. Native CI verification remains open.
+
+### Archive encoder fuzz coverage in CI
+
+- [x] Reproduce the gap between the seven commands in the Linux workflow and eight local targets.
+- [x] Run the existing make fuzz recipe from CI, keeping all ten-second budgets and failure propagation.
+- [x] Check the expanded recipe, failure controls, workflow lint, all eight fuzzers, branch mutation baseline and make check.
+
+At ee3711e the Linux workflow omitted FuzzArchiveEncoder. TestWorkspaceFuzz failed against the old workflow and passed after switching to make fuzz. Three isolated controls removed the encoder, replaced the CI command and shortened FUZZTIME. Each failed the intended assertion. Workflow lint and make check passed with 97.3% aggregate statement coverage. The eight ten-second fuzz targets completed 3,011,381 executions, including 601,170 for the encoder.
+
+The production diff at ee3711e against cc189b0 killed all 820 selected mutants in a 4 GiB scope with swap disabled. Gremlins skipped 317 and reported no survivors, uncovered mutants, timeouts or errors. The CI-only changes were checked separately by the controls above. Three local runs with four Go processors, race detection and atomic coverage passed TestFlowNavigation in 1.49–1.62 seconds and TestOfflineWholeSeconds variants in 2.33–2.59 seconds. Native CI remains pending.

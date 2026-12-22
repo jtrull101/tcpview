@@ -120,3 +120,24 @@ func TestWorkspaceMutations(t *testing.T) {
 		})
 	}
 }
+
+// TestWorkspaceFuzz keeps the encoder in the same smoke suite locally and on Linux CI.
+func TestWorkspaceFuzz(t *testing.T) {
+	t.Parallel()
+	workflow, err := os.ReadFile(".github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(workflow), "\n      - name: Fuzz smoke tests\n        run: make fuzz\n") {
+		t.Error("CI must use the shared fuzz suite")
+	}
+	cmd := exec.CommandContext(t.Context(), "make", "-n", "fuzz")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	const encoder = "go test ./internal/store/... -run=^$ -fuzz=FuzzArchiveEncoder -fuzztime=10s -fuzzminimizetime=0"
+	if !strings.Contains("\n"+string(output), "\n"+encoder+"\n") {
+		t.Error("missing archive encoder fuzz smoke test")
+	}
+}

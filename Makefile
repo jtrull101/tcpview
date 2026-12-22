@@ -53,10 +53,9 @@ cover-html: cover ## Generate and open an HTML coverage report
 cover-check: cover ## Run cover, then fail if aggregate (90%) or any package's coverage is below its floor
 	@sh scripts/coverage-gate.sh coverage.out
 
-# Minimization is off for the same reason as in CI (see ci.yml): with it
-# on, a short run spends most of its time minimizing new inputs and can
-# fail spuriously when the deadline lands mid-minimization. To minimize a
-# crasher this finds, re-run its target without -fuzzminimizetime=0.
+# Local and CI smoke runs keep the full budget for exploring new inputs.
+# Minimizing a new input can outlast the deadline. Go still saves crashes.
+# To minimize one, rerun its target without -fuzzminimizetime=0.
 .PHONY: fuzz
 fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	go test ./internal/filter/... -run=^$$ -fuzz=FuzzParseExpression -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
