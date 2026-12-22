@@ -1906,3 +1906,15 @@ The shipping buffered HDD workload remains incomplete. Binary passed at 104,906/
 A temporary 225,000-slot and 256 MiB payload ceiling absorbed the synthetic burst and passed 30 million frames per format on the HDD. JSONL reached 104,299/s, binary 102,738/s and worst keyboard p95 was 15.94 ms. Peaks of 89,426 and 78,042 never reached the shipping buffered limit. Keep shipping queue limits unchanged.
 
 The final copy loop ranges over the bounded slice to make its index bounds explicit. Tagged lint and make check passed at 97.2% aggregate. Gremlins killed all eight selected changes. The final make benchmark-queue median was 14,268 ns per batch, 12% below the channel baseline. The unmodified make performance-soak-defaults-buffered gate passed both formats at 30 million frames each with no losses, 400 syncs and 798 successful disk reads each. JSONL reached 104,975/s with 16.14 ms keyboard and 6.16 ms rewind p95. Binary reached 101,955/s with 15.90 ms keyboard and 2.54 ms rewind p95. Peak pending was 49,978 and 40,821. This pair did not recreate the earlier extreme stall. Lossless operation under recurring longer stalls remains unproven.
+
+## Reopen a complete stalled backlog
+
+- [x] Exercise both archive formats with independent high-entropy 1 KiB payloads, summaries and realistic backing capacities for 201,168 pending records.
+- [x] Block the writer, validate the 75,000-frame rewind target and payload accounting, then close and independently reopen the entire ordered stream.
+- [x] Run the shared chaos scenario on the workspace drive and verify corruption and under-capacity failures. Keep the existing sustained and immediate disk-read gates.
+
+The existing queue replay checks sequence markers with an in-memory sink. The blocked UI workload reuses a payload. This additional integration scenario connects both with real rotated files using the existing test-only large queue.
+
+At 4b71537 a temporary overlay gave each queued frame its own touched 1,066-byte allocation and summary. Measured live heap growth after GC was 170 MiB at 125,001 pending and 306 MiB at 225,001 pending, excluding queue construction. With a 1,152-byte backing capacity per packet, the 225,001-frame trial used 344 MiB resident at the blocked checkpoint and reached 7.77 ms key-to-View p95. At 201,168 pending the process used 309 MiB resident and reached 8.65 ms p95. These are snapshots of the test process, not peak memory guarantees.
+
+The permanent workspace test generates independent deterministic UDP payloads with 42 bytes of header space in 1,152-byte buffers. Both formats passed with the test-only large queue and under the race detector. A temporary 225,000-slot and 256 MiB profile also passed both reopen checks. Substituting the production buffered queue triggered 84,660 rejections at its payload ceiling. Flipping a payload bit immediately before writing or shifting the pending preview target by one frame failed both formats. The blocked test models the combined peak and rejection burst. It does not predict the frequency or duration of a real HDD stall.

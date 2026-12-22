@@ -239,6 +239,10 @@ performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary ca
 	@test "$$(go env GOOS)" = linux || { echo "performance-terminal requires Linux and /dev/ptmx" >&2; exit 1; }
 	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestTerminalTargetRate$$'
 
+.PHONY: performance-stall-reopen
+performance-stall-reopen: ## Reopen every frame after a blocked archive writer drains on the workspace drive
+	go test -v -tags=performance -count=1 -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestStalledArchiveReopen$$'
+
 .PHONY: performance-stall
 performance-stall: ## Verify single and clustered archive stalls at the offered rate without wall-clock delays
 	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStall(Budget|Recovery|Burst)$$'
