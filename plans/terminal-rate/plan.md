@@ -1930,3 +1930,15 @@ Filter and seek measurements use metadata. Opening detail adds the selected fram
 On /dev/sda4 (rotational ext4) at 56d4d44 the new three-million-frame tests measured 18.34 ms PCAPNG and 27.45 ms PCAP Enter-to-View p95. The longest detail took 28.92 ms. Each file had 20 distinct marked frames across its full range. Digest and directory checks passed after close. Linux FADV_DONTNEED applies only to the generated file and is advisory. This is not a guarantee of a physical seek for each sample.
 
 The ordinary filter and seek suite reached 45.59 ms worst p95. Race-enabled offline tests, tagged lint and the compiled PTY tests for classic PCAP and both PCAPNG byte orders passed. Selecting the next record in PCAPNG and corrupting a selected payload byte in classic PCAP each failed the detail test at the first sample.
+
+## Recover while capture continues
+
+- [x] Reproduce a one-second backlog at the offered rate with independent UDP payloads and the shipping buffered profile.
+- [x] Keep arrivals scheduled from the original start, measure backlog during recovery, require a successful 75,000-frame rewind from the archive while input remains open and reopen the complete sequence after close.
+- [x] Validate both formats, queue exhaustion, data corruption and the original elapsed throughput gate.
+
+The shutdown replay releases the stalled writer after input stops. This test measures whether new arrivals prevent catch-up. It supplements the independent shared-disk, keyboard and history checks.
+
+At b8b79ea two measured trials held the first write through 105,000 arrivals on the workspace HDD. Both formats had 104,999 peak pending frames and ran concurrently. The original backlog took 248 and 258 ms to acknowledge for JSONL, 179 and 146 ms for binary. The final rates including shutdown were 104,995 and 105,025 frames/s respectively. Each format read the exact payload at sequence 345,000 from an archive snapshot taken at 420,000 arrivals before the final handoff and reopened all 500,000 frames after shutdown. These rates use scheduled frame groups, so the final group can complete just before its nominal interval ends.
+
+Temporary overlays selected the smaller default queue, flipped the first payload byte before writing and shifted the history lookup by one record. Each fault failed both formats. The scheduled recovery trial uses generated packets and a real rotating archive. It does not establish recovery from a two-second outage or replace the sustained PTY and shared-disk workloads.
