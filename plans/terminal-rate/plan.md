@@ -2006,3 +2006,20 @@ At 70% blocked time the writer needs about 350,000 records/s while available. At
 - [x] Verify boundary and short inputs, archive integration, stress, fault recovery, load and mutation coverage.
 
 Gremlins changed the input advance from 2 × 3 to integer 2 / 3. A temporary Go overlay capped the loop at four writes and reproduced the failure on a 20-byte input. A fixed six-byte stride passed the bounded test, the store race suite and 164,830 fuzz executions. All nine changed-code mutants were killed in a separate 4 GiB scope.
+
+## Shared HDD retention comparison at 629e5c2
+
+The existing CLI accepts `-archive-buffered -archive-cap-gib 0.25`. A temporary Go overlay set only MaxTotalBytes to 256 MiB before runWithDiskLoad. The default runs used `make performance-soak-defaults-buffered`. All eight trials ran separately on /dev/sda4 (ext4, rotational) with 32 MiB segments, 30 million frames per trial, 1 KiB payloads and 400 competing 16 MiB syncs due in 300 seconds. All 240 million frames were acknowledged with zero archive drops or failed writes. Rows follow execution order.
+
+| Retention | Format | Records/s | Worst UI p95 ms | Peak pending | Syncs | Disk misses / 798 | Result |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 256 MiB | JSONL | 104,923 | 17.75 | 74,928 | 400 | 0 | Pass |
+| 256 MiB | Binary | 104,978 | 17.35 | 4,633 | 400 | 0 | Pass |
+| 1 GiB | JSONL | 104,971 | 15.78 | 3,286 | 400 | 0 | Pass |
+| 1 GiB | Binary | 104,968 | 15.85 | 3,246 | 400 | 0 | Pass |
+| 256 MiB | Binary | 104,976 | 16.11 | 3,274 | 400 | 0 | Pass |
+| 256 MiB | JSONL | 104,759 | 17.71 | 57,817 | 400 | 0 | Pass |
+| 1 GiB | JSONL | 99,982 | 17.51 | 95,587 | 373 | 1 | Fail |
+| 1 GiB | Binary | 99,986 | 17.48 | 97,765 | 370 | 2 | Fail |
+
+On the final two runs the archive drained before the competing writer reached the deadline. JSONL query 223 and binary query 85 requested records beyond the acknowledged count at snapshot time. Both were available through preview. The original disk assertions failed. With 256 MiB, the retained suffix contained 138,110 JSONL frames or about 214,760 binary frames. At the offered 105,000/s that leaves about 1.32 or 2.05 seconds of rewind. Shared drive load varied. Keep the 1 GiB default and its acceptance checks intact.
