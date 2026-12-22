@@ -437,7 +437,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Local follow-up to PR 27. Offline libpcap and synthetic counters tested. Live NIC unverified. Remote loss unavailable."
+    "notes": "Live loopback kernel drops and guest e1000 zero samples matched libpcap. Physical NIC and nonzero device losses remain unverified. Remote loss unavailable."
   },
   {
     "id": "ssh-interruption",
@@ -458,6 +458,7 @@
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "make performance-recent",
+      "go test -race ./internal/ui -run TestCaptureDropDisplay",
       "go test -race ./internal/ui -run TestOfflineUntimed",
       "go test -race ./internal/ui -run Recent",
       "make performance-soak-compact",

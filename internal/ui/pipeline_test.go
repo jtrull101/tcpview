@@ -246,28 +246,41 @@ func TestRepeatedPickerSubmit(t *testing.T) {
 
 // reportingSource models a local source that can temporarily lose access to statistics.
 type reportingSource struct {
+	kernel, device int
 	*fakeSource
 	available bool
 }
 
 // CaptureDrops returns synthetic source loss independently of the archive.
-func (s *reportingSource) CaptureDrops() (int, int, bool) { return 7, 3, s.available }
+func (s *reportingSource) CaptureDrops() (int, int, bool) { return s.kernel, s.device, s.available }
 
 // TestCaptureDropDisplay distinguishes unavailable statistics from reported kernel loss.
 func TestCaptureDropDisplay(t *testing.T) {
 	t.Parallel()
 	src := &reportingSource{fakeSource: newFakeSource()}
 	m := NewModelWithSource("eth0", src)
-	for _, available := range []bool{false, true, false, true} {
-		src.available = available
+	for _, tc := range []struct {
+		name           string
+		available      bool
+		kernel, device int
+		want           string
+	}{
+		{"initial", false, 0, 0, "source drops unavailable"},
+		{"zero", true, 0, 0, "libpcap | kernel drops 0 | interface drops 0"},
+		{"reported", true, 7, 3, "libpcap | kernel drops 7 | interface drops 3"},
+		{"failed", false, 7, 3, "source drops unavailable"},
+		{"recovered", true, 7, 3, "libpcap | kernel drops 7 | interface drops 3"},
+	} {
+		src.available, src.kernel, src.device = tc.available, tc.kernel, tc.device
 		m, _ = update(t, m, tickMsg(time.Now()))
-		want := "source drops unavailable"
-		if available {
-			want = "kernel drops 7 | interface drops 3"
+		view := m.View()
+		if !strings.Contains(view, tc.want) || strings.Contains(view, "source drops unavailable") == tc.available || strings.Contains(view, "kernel drops") != tc.available {
+			t.Errorf("%s: expected %q", tc.name, tc.want)
 		}
-		if !strings.Contains(m.View(), want) {
-			t.Errorf("missing %q", want)
-		}
+	}
+	m, _ = update(t, m, keyMsg("?"))
+	if !strings.Contains(m.View(), "Zero libpcap drops do not guarantee lossless capture.") {
+		t.Error("missing counter limitation in help")
 	}
 	remote := NewModelWithSource("host (eth0)", newFakeSource())
 	remote, _ = update(t, remote, tickMsg(time.Now()))

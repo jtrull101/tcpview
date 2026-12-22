@@ -37,7 +37,7 @@ Press Left to rewind, Right to move forward and `L` to return to live traffic. R
 
 ## Interpret capture health
 
-- **Kernel and interface drops** come from sampled local driver counters. Availability depends on the driver. A displayed zero cannot establish lossless delivery.
+- **Kernel and interface drops** come from the local libpcap handle. These samples can differ from system-wide receive counters. A displayed zero cannot establish lossless delivery. If a sample fails, the status line shows **source drops unavailable** until a new sample succeeds.
 - **Pending** counts evicted frames awaiting storage. The default queue holds 50,000 waiting frames with a 64 MiB payload limit. Buffered mode allows 125,000 waiting frames with a 128 MiB payload limit. Both include in-flight payloads in the byte budget.
 - **Dropped** counts archive evictions rejected at the queue or memory limit. **Failed** counts records affected by storage errors. Either can leave gaps in rewind.
 

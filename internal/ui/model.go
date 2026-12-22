@@ -782,7 +782,7 @@ func (m *Model) refreshProgress() {
 	}
 	if reporter, ok := m.source.(capture.DropReporter); ok {
 		if kernel, device, available := reporter.CaptureDrops(); available {
-			m.dropStatus = fmt.Sprintf("kernel drops %d | interface drops %d", kernel, device)
+			m.dropStatus = fmt.Sprintf("libpcap | kernel drops %d | interface drops %d", kernel, device)
 		}
 	}
 	if m.pipeline == nil {
@@ -1130,6 +1130,7 @@ const helpText = `tcpview - keybindings
   q               quit (or go back, from detail/help)
   ctrl+c          quit immediately, from anywhere
 
+Zero libpcap drops do not guarantee lossless capture.
 press any key to close this help
 `
 
