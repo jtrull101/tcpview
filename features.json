@@ -256,6 +256,7 @@
     "status": "done",
     "plan": "plans/offline-flow/plan.md",
     "tests": [
+      "make performance-offline",
       "internal/ui/flow_test.go",
       "make test-flow",
       "make check",

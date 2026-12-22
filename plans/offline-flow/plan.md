@@ -23,3 +23,12 @@ Use the IDB location as a file-local identifier. Unit tests exercise keys, integ
 The failing test grouped four of four frames in both small captures and 2,048 of 2,048 in the stress fixture. The corrected reader and reopened export selected the two frames belonging to the final interface in every case. File offsets apply only within one offline input. They are omitted from live archive serialization.
 
 Linux passed the race-enabled flow suite, terminal fixture workflow, make check (96.1%), two Gremlins mutants and five targeted assignment mutations against 9cc5308. Live JSONL sustained 102,560 frames/s and binary with history sustained 102,882 frames/s. Worst PTY p95 was 18.17 ms with no reported losses.
+
+## First selection across three million packets
+
+- [x] Time 20 distinct source positions through View for PCAP and PCAPNG, checking direction counts, selection restoration and unchanged source files.
+- [x] If first selection misses 100 ms p95, use bounded parallel ranges and combine them in file order. Verify directional totals and cursor mapping across boundaries, filtering, empty cases, fault recovery, stress, race and mutation coverage.
+
+At e9c0f3b the new test failed at 136.44 ms for PCAPNG and 129.07 ms for PCAP. Preallocating the matches alone still took 122.91 and 110.40 ms. The shared filter scan now partitions parent positions among at most four workers. Each worker writes to its own range and accumulates counts locally. The ordered result supports binary search for the original record. A cached selection can retain one extra integer per parent match, about 23 MiB for three million matches on 64-bit systems.
+
+Linux p95 through View reached 53.42 and 53.45 ms, respectively. With four-core affinity the corresponding times were 47.68 and 47.74 ms. The split-conversation test checked 65,538 records, including excluded frames, directional wire totals and exact parent position on return. Race-enabled flow tests, fault recovery, PTY browsing, HDD detail reads, all 14 selected mutants under a 4 GiB cap and make check passed. Aggregate coverage was 97.2%. The timing excludes indexing and terminal transport.

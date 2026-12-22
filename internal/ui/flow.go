@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 
 	"github.com/jtrull101/tcpview/internal/store"
 )
@@ -70,25 +71,36 @@ func (m *Model) toggleFlow() {
 	reverse := key
 	reverse.src, reverse.dst = key.dst, key.src
 	f := &offlineFlow{parent: o.matches, position: o.position, key: key}
-	var matches []int
-	for _, index := range f.parent {
-		p := o.file.Metadata(index)
-		var totals *flowTotals
-		switch direction(p) {
-		case key:
-			totals = &f.forward
-		case reverse:
-			totals = &f.reverse
-		default:
-			continue
+	type counts struct{ forward, reverse flowTotals }
+	var parts [maxFilterWorkers]counts
+	matches := scanOffsets(make([]int, len(f.parent)), func(worker, start, end int, matches []int) []int {
+		var local counts
+		for _, index := range f.parent[start:end] {
+			p := o.file.Metadata(index)
+			var totals *flowTotals
+			switch direction(p) {
+			case key:
+				totals = &local.forward
+			case reverse:
+				totals = &local.reverse
+			default:
+				continue
+			}
+			totals.frames++
+			totals.bytes += int64(p.Length)
+			matches = append(matches, index)
 		}
-		if index == selected {
-			o.position = len(matches)
-		}
-		totals.frames++
-		totals.bytes += int64(p.Length)
-		matches = append(matches, index)
+		parts[worker] = local
+		return matches
+	})
+	for _, part := range parts {
+		f.forward.frames += part.forward.frames
+		f.forward.bytes += part.forward.bytes
+		f.reverse.frames += part.reverse.frames
+		f.reverse.bytes += part.reverse.bytes
 	}
+	// The selected packet always matches its own direction.
+	o.position, _ = slices.BinarySearch(matches, selected)
 	f.matches, f.selectedPosition = matches, o.position
 	o.matches, o.flow, o.lastFlow = matches, f, f
 	m.status = ""

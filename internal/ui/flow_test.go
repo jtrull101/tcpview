@@ -302,3 +302,24 @@ func TestFlowReuse(t *testing.T) {
 		t.Fatal("stale unfiltered flow")
 	}
 }
+
+// TestParallelFlow checks both directions and file order across a split inside a conversation.
+func TestParallelFlow(t *testing.T) {
+	t.Parallel()
+	const copies = 10923
+	m, _ := flowFixture(t, "layers/testdata/bacnet-devobjref.pcap", copies)
+	flowPress(&m, "end", "up", "f")
+	f := m.offline.flow
+	if f == nil || len(f.matches) != 4*copies || f.forward != (flowTotals{frames: 2 * copies, bytes: 200 * copies}) || f.reverse != (flowTotals{frames: 2 * copies, bytes: 118 * copies}) || m.offline.position != 4*copies-1 {
+		t.Fatal("wrong bidirectional totals or selected row across the split")
+	}
+	for i, index := range f.matches {
+		if i > 0 && index <= f.matches[i-1] {
+			t.Fatalf("out of order at %d", i)
+		}
+	}
+	flowPress(&m, "f")
+	if m.offline.position != 6*copies-2 || len(m.offline.matches) != 6*copies {
+		t.Fatal("parent selection changed")
+	}
+}

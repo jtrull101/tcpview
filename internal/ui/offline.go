@@ -59,19 +59,26 @@ func matchingOffsets(file *capture.Offline, active filter.Filter) []int {
 		}
 		return offsets
 	}
+	return scanOffsets(offsets, func(_, start, end int, matches []int) []int {
+		for i := start; i < end; i++ {
+			if active.Matches(file.Metadata(i)) {
+				matches = append(matches, i)
+			}
+		}
+		return matches
+	})
+}
+
+// scanOffsets compacts disjoint ranges in file order. Each worker owns its callback state.
+func scanOffsets(offsets []int, scan func(worker, start, end int, matches []int) []int) []int {
+	count := len(offsets)
 	workers := filterWorkers(count)
 	var parts [maxFilterWorkers][]int
 	var group sync.WaitGroup
 	for worker := range workers {
 		start, end := worker*count/workers, (worker+1)*count/workers
 		group.Go(func() {
-			matches := offsets[start:start:end]
-			for i := start; i < end; i++ {
-				if active.Matches(file.Metadata(i)) {
-					matches = append(matches, i)
-				}
-			}
-			parts[worker] = matches
+			parts[worker] = scan(worker, start, end, offsets[start:start:end])
 		})
 	}
 	group.Wait()

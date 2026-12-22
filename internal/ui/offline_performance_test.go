@@ -167,4 +167,29 @@ func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, st
 			t.Errorf("%s %q exceeded %v", tc.key, tc.query, renderInterval)
 		}
 	}
+
+	// Move to a distinct parent position each time so a repeat-selection cache cannot mask scan cost.
+	var selections [trials]time.Duration
+	for i := range selections {
+		position := i * (count / trials)
+		m.offline.position = position
+		m.loadPage()
+		begin := time.Now()
+		m, _ = update(t, m, keyMsg("f"))
+		view := m.View()
+		selections[i] = time.Since(begin)
+		f := m.offline.flow
+		if f == nil || f.forward.frames != count || f.reverse.frames != 0 || m.offline.position != position || !strings.Contains(view, "Flow TCP") {
+			t.Fatalf("incorrect flow at %d", position)
+		}
+		m, _ = update(t, m, keyMsg("f"))
+		if m.offline.position != position || m.offline.flow != nil {
+			t.Fatalf("incorrect parent at %d", position)
+		}
+	}
+	slices.Sort(selections[:])
+	t.Logf("flow selection p95 %v", selections[rank])
+	if selections[rank] >= renderInterval {
+		t.Errorf("flow selection exceeded %v", renderInterval)
+	}
 }
