@@ -29,3 +29,11 @@ With the offline benchmark extensions in the working tree, make mutation against
 - [x] Vet and compile the store, filter and export tests on macOS amd64 and arm64 with and without the performance tag.
 
 The builds ran on Linux. Native execution and the Material support decision remain open. Performance-tagged fault injections are recorded separately in the terminal-rate plan.
+
+## Native rotation recovery
+
+- [x] Confirm the failure on Windows in job 157692446321 at 86b0cab. Windows denied a rename while the active segment was open.
+- [x] Inject an unavailable destination for the next segment without moving the active file. Preserve rollback, exact history, retry and acknowledgment checks.
+- [ ] Verify native Windows and macOS CI. Job 157692446348 never acquired a macOS runner.
+
+Twenty race-enabled Linux repetitions passed. The store suite cross-compiled for Windows amd64 and macOS arm64. Local make check passed with 97.3% aggregate coverage.

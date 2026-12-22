@@ -319,6 +319,7 @@
     "status": "blocked",
     "plan": "plans/quality-audit/plan.md",
     "tests": [
+      "go test -race ./internal/store -run TestRotationDefaultRecovery",
       "make docs",
       "make test-summary",
       "make mutation",

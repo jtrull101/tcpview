@@ -577,7 +577,7 @@ func TestRotationDefaultOversize(t *testing.T) {
 func TestRotationDefaultRecovery(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	moved := filepath.Join(t.TempDir(), "unavailable")
+	missing := filepath.Join(t.TempDir(), "unavailable")
 	at := time.Unix(1, 0).UTC()
 	first := archivePacket(at, "first")
 	data, err := encodeBinary(nil, first)
@@ -593,15 +593,13 @@ func TestRotationDefaultRecovery(t *testing.T) {
 	if err := writer.Write(first); err != nil {
 		t.Fatal(err)
 	}
-	rename := func(src, dst string) func() {
-		return func() {
-			if err := os.Rename(src, dst); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	// Windows denies moving a directory containing an open segment.
+	// Only the next rotation needs to encounter a missing destination.
 	scenario := chaos.Builder{Name: "directory unavailable before crossing record",
-		Faults: []chaos.Fault{{Inject: rename(dir, moved), Remediate: rename(moved, dir)}},
+		Faults: []chaos.Fault{{
+			Inject:    func() { writer.opts.Dir = missing },
+			Remediate: func() { writer.opts.Dir = dir },
+		}},
 		During: []func(*testing.T){func(t *testing.T) {
 			failed, err := writer.WriteBatch([]Packet{archivePacket(at, "fault")})
 			if failed != 1 || !errors.Is(err, os.ErrNotExist) || writer.Acknowledged() != 1 {
