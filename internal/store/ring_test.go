@@ -297,3 +297,133 @@ func TestRing_Chaos_ConcurrentReadersAndWriters(t *testing.T) {
 		t.Fatalf("Len() = %d exceeds cap %d after concurrent chaos", r.Len(), cap)
 	}
 }
+
+// TestRingAppendEvictions checks caller storage and order across capacity and age limits.
+func TestRingAppendEvictions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want string
+	}{
+		{"capacity reuses slot", 0, "pa"},
+		{"age overflow preserves prefix", time.Second, "pab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := time.Unix(0, 0)
+			r := NewRing(2, tc.age)
+			buf := [2]Packet{pkt(base, "p")}
+			dst := buf[:1]
+			for _, label := range []string{"a", "b"} {
+				dst = r.AppendEvictions(pkt(base, label), dst)
+				if len(dst) != 1 || &dst[0] != &buf[0] {
+					t.Fatal("insertion without eviction changed destination")
+				}
+			}
+			got := r.AppendEvictions(pkt(base.Add(2*time.Second), "c"), dst)
+			if len(got) <= len(buf) && &got[0] != &buf[0] {
+				t.Fatal("capacity eviction allocated new storage")
+			}
+			var labels string
+			for _, frame := range got {
+				labels += frame.Summary
+			}
+			if labels != tc.want {
+				t.Fatalf("got %q want %q", labels, tc.want)
+			}
+		})
+	}
+}
+
+// TestRingRangeStorage checks exact capacity and arrival order despite wraps and clock jumps.
+func TestRingRangeStorage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		from, to int64
+		want     string
+	}{
+		{"before", 0, 1, ""}, {"after", 6, 7, ""}, {"reversed", 5, 2, ""}, {"tied", 2, 2, "bd"}, {"ends", 2, 4, "abd"}, {"full", 2, 5, "abcd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := NewRing(4, 0)
+			for i, second := range []int64{2, 2, 4, 2, 5, 2} {
+				r.Add(pkt(time.Unix(second, 0), "xxabcd"[i:i+1]))
+			}
+			got := r.Range(time.Unix(tc.from, 0), time.Unix(tc.to, 0))
+			if len(got) != len(tc.want) || cap(got) != len(tc.want) {
+				t.Fatalf("len %d cap %d want %d", len(got), cap(got), len(tc.want))
+			}
+			for i, p := range got {
+				if p.Summary != tc.want[i:i+1] {
+					t.Fatalf("row %d got %q want %q", i, p.Summary, tc.want[i:i+1])
+				}
+				got[i].Summary = "changed"
+			}
+			for i, p := range r.Snapshot() {
+				if p.Summary != "abcd"[i:i+1] {
+					t.Fatal("result aliases ring storage")
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkRingRange measures the live portion of a rewind request at UI capacity.
+func BenchmarkRingRange(b *testing.B) {
+	const capacity = 1000
+	r := NewRing(capacity, 0)
+	for i := range capacity {
+		r.Add(Packet{Time: time.Unix(int64(i), 0)})
+	}
+	for _, tc := range []struct {
+		name     string
+		from, to int64
+		count    int
+	}{
+		{"empty", -1, -1, 0}, {"single", 500, 500, 1}, {"full", 0, capacity - 1, capacity},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			from, to := time.Unix(tc.from, 0), time.Unix(tc.to, 0)
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := r.Range(from, to); len(got) != tc.count {
+					b.Fatalf("got %d want %d", len(got), tc.count)
+				}
+			}
+		})
+	}
+}
+
+// TestRingRangeConcurrent races a wrap against each read and requires one contiguous generation.
+func TestRingRangeConcurrent(t *testing.T) {
+	t.Parallel()
+	const size = 32
+	const rounds = 1024
+	r := NewRing(size, 0)
+	base := time.Unix(1, 0)
+	appendFrame := func(i int) { r.Add(Packet{Time: base, Length: i}) }
+	for i := range size {
+		appendFrame(i)
+	}
+	for i := range rounds {
+		done := make(chan struct{})
+		go func() { defer close(done); appendFrame(size + i) }()
+		got := r.Range(base, base)
+		<-done
+		if len(got) != size || cap(got) != size {
+			t.Fatalf("round %d: len %d cap %d", i, len(got), cap(got))
+		}
+		first := got[0].Length
+		if first != i && first != i+1 {
+			t.Fatalf("round %d starts at %d", i, first)
+		}
+		for j, frame := range got {
+			if frame.Length != first+j {
+				t.Fatalf("round %d offset %d: got %d want %d", i, j, frame.Length, first+j)
+			}
+		}
+	}
+}

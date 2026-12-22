@@ -1,0 +1,311 @@
+package ui
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/filter"
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+// TestOfflineNavigation verifies file-wide filtering, seeking and lazy export beyond the live ring.
+func TestOfflineNavigation(t *testing.T) {
+	t.Parallel()
+	const count = ringCapacity*2 + 1
+	packets := make([]store.Packet, count)
+	for i := range packets {
+		packets[i] = store.Packet{Time: time.Unix(int64(i), 1), Iface: []string{"a", "b"}[i%2], Raw: bytes.Repeat([]byte{byte(i % 256)}, 1024)}
+	}
+	path := filepath.Join(t.TempDir(), "input")
+	if _, err := export.WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := NewOfflineModel("test", file)
+	if m.Init() != nil || len(m.displayed) != offlinePageSize || m.displayed[0].Raw != nil {
+		t.Fatal("expected bounded metadata page")
+	}
+	press := func(key string) {
+		next, _ := m.Update(keyMsg(key))
+		m = next.(Model)
+	}
+	press("f")
+	if m.offline.flow != nil || !strings.Contains(m.View(), "Flow requires") {
+		t.Fatal("unsupported frame entered flow mode")
+	}
+	for _, step := range []struct {
+		key  string
+		want int
+	}{
+		{"up", 0}, {"j", 1}, {"k", 0}, {"right", 10}, {"left", 0}, {"left", 0}, {"pgdown", 256}, {"pgdown", 512}, {"left", 502}, {"right", 512}, {"pgup", 256}, {"up", 255}, {"down", 256}, {"pgup", 0}, {"end", count - 1}, {"down", count - 1}, {"right", count - 1}, {"home", 0}, {"G", count - 1}, {"g", 0}, {"tab", 0}, {"i", 0},
+	} {
+		previous := &m.displayed[0]
+		samePage := step.want/offlinePageSize == m.offline.position/offlinePageSize
+		press(step.key)
+		if samePage != (&m.displayed[0] == previous) || !m.displayed[m.table.Cursor()].Time.Equal(packets[step.want].Time) {
+			t.Fatalf("page mismatch at %s %d", step.key, step.want)
+		}
+		if m.offline.position != step.want || m.table.Cursor() != step.want%offlinePageSize || m.state != viewLiveTail {
+			t.Fatalf("%s got %d cursor %d want %d", step.key, m.offline.position, m.table.Cursor(), step.want)
+		}
+	}
+	press("?")
+	if m.View() != offlineHelp {
+		t.Fatal(m.View())
+	}
+	press("x")
+	press("/")
+	m.filterBar.input.SetValue("iface=a")
+	press("enter")
+	press("right")
+	if m.offline.position != 5 {
+		t.Fatal(m.offline.position)
+	}
+	press("end")
+	press("enter")
+	if m.state != viewDetail || !bytes.Equal(m.selected.Raw, packets[count-1].Raw) || !m.selected.Time.Equal(packets[count-1].Time) {
+		t.Fatal("wrong selected frame")
+	}
+	press("x")
+	dir := t.TempDir()
+	m.SetExportDir(dir)
+	press("e")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || m.err != nil {
+		t.Fatalf("export: %v %v", err, m.err)
+	}
+	out, err := capture.OpenOffline(filepath.Join(dir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if out.Len() != count/2+1 {
+		t.Fatal(out.Len())
+	}
+	for i := range out.Len() {
+		p, err := out.Packet(i)
+		if err != nil || p.Iface != "a" || !bytes.Equal(p.Raw, packets[2*i].Raw) || !p.Time.Equal(packets[2*i].Time) {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+	}
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	press("enter")
+	if m.state != viewLiveTail || !strings.Contains(m.View(), "capture changed") {
+		t.Fatal(m.View())
+	}
+	press("e")
+	if !strings.Contains(m.View(), "export: read frame") {
+		t.Fatal(m.View())
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("partial export left behind: %v %v", entries, err)
+	}
+	press("/")
+	m.filterBar.input.SetValue("iface=missing")
+	press("enter")
+	press("enter")
+	if !strings.Contains(m.View(), "0 of 0 matches") || len(m.displayed) != 0 {
+		t.Fatal(m.View())
+	}
+	// Clearing uses the metadata index even when a payload is no longer readable.
+	press("/")
+	m.filterBar.input.SetValue("")
+	press("enter")
+	if len(m.offline.matches) != count || m.offline.position != 0 {
+		t.Fatalf("cleared filter has %d matches at %d", len(m.offline.matches), m.offline.position)
+	}
+	for i, index := range m.offline.matches {
+		if index != i {
+			t.Fatalf("restored index %d at position %d", index, i)
+		}
+	}
+	press("enter")
+	if m.state != viewLiveTail || !strings.Contains(m.View(), "capture changed") {
+		t.Fatal("clearing a filter bypassed payload verification")
+	}
+}
+
+// TestOfflineUntimed distinguishes missing timestamps from midnight and skips them in both directions.
+func TestOfflineUntimed(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	times := []time.Time{{}, base, {}, base.Add(5 * time.Second), {}, base.Add(rewindStep), {}, base.Add(15 * time.Second), {}}
+	path := filepath.Join(t.TempDir(), "mixed.pcapng")
+	packets := make([]store.Packet, len(times))
+	for i, at := range times {
+		packets[i] = store.Packet{Time: at, Iface: "test", Raw: []byte{1, 2, 3, 4}}
+	}
+	if _, err := export.WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		from int
+		key  string
+		want int
+	}{
+		{"exact forward", 1, "right", 5}, {"exact backward", 5, "left", 1},
+		{"first timed ahead", 2, "right", 3}, {"first timed behind", 4, "left", 3},
+		{"trailing untimed", 7, "right", 7}, {"leading untimed", 1, "left", 1},
+		{"short forward", 5, "right", 7}, {"short backward", 3, "left", 1},
+		{"reverse interior boundary", 7, "left", 3}, {"detail", 0, "enter", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := capture.OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			m := NewOfflineModel("mixed", file)
+			for range tc.from {
+				flowPress(&m, "j")
+			}
+			flowPress(&m, tc.key)
+			if m.offline.position != tc.want || m.table.Cursor() != tc.want {
+				t.Errorf("%s from %d moved to %d want %d", tc.key, tc.from, m.offline.position, tc.want)
+			}
+			if tc.key == "enter" {
+				if row := m.table.Rows()[0][0]; row != "untimed" || !strings.Contains(m.View(), "Time:     untimed") {
+					t.Fatalf("row %q detail %s", row, m.View())
+				}
+				if m.table.Rows()[1][0] != file.Metadata(1).Time.Format("15:04:05.000") {
+					t.Fatal("midnight lost")
+				}
+			}
+		})
+	}
+}
+
+// TestOfflineUntimedLoad crosses many pages without treating an excluded time as a seek target.
+func TestOfflineUntimedLoad(t *testing.T) {
+	t.Parallel()
+	const (
+		count  = 4096
+		cycles = 100
+		budget = 10 * time.Second
+	)
+	packets := make([]store.Packet, count)
+	for i := range packets {
+		packets[i] = store.Packet{Iface: "untimed", Raw: []byte{1}}
+	}
+	packets[count/2].Iface = "clock"
+	packets[count/2].Time = time.Unix(1, 0)
+	path := filepath.Join(t.TempDir(), "mixed.pcapng")
+	if _, err := export.WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := NewOfflineModel("mixed", file)
+	flowPress(&m, "right")
+	if m.offline.position != count/2 {
+		t.Fatal(m.offline.position)
+	}
+	flowPress(&m, "/")
+	m.filterBar.input.SetValue("iface=untimed")
+	flowPress(&m, "enter")
+	if len(m.offline.matches) != count-1 {
+		t.Fatal("clock was not excluded")
+	}
+	start := time.Now()
+	for range cycles {
+		flowPress(&m, "right")
+		if m.offline.position != 0 {
+			t.Fatal("forward seek moved without timestamps")
+		}
+		flowPress(&m, "end", "left")
+		if m.offline.position != count-2 {
+			t.Fatal("reverse seek moved without timestamps")
+		}
+		flowPress(&m, "home")
+	}
+	if time.Since(start) > budget {
+		t.Fatal("untimed navigation exceeded load budget")
+	}
+}
+
+// TestOfflinePartitionOrder compares concurrent selections with a serial scan across uneven ranges.
+func TestOfflinePartitionOrder(t *testing.T) {
+	t.Parallel()
+	const count = 200003
+	frames := make([]store.Packet, count)
+	raw := []byte{1, 2, 3, 4}
+	for i := range frames {
+		label := "common"
+		if i%97 == 0 || i == count-1 {
+			label = "rare"
+		}
+		frames[i] = store.Packet{Time: time.Unix(1, int64(i)), Iface: label, Raw: raw}
+	}
+	path := filepath.Join(t.TempDir(), "uneven.pcapng")
+	if _, err := export.WritePcapNG(path, frames); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, tc := range []struct{ name, iface string }{
+		{"all", ""}, {"dense", "common"}, {"sparse", "rare"}, {"empty", "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var want []int
+			for i, frame := range frames {
+				if tc.iface == "" || tc.iface == frame.Iface {
+					want = append(want, i)
+				}
+			}
+			got := matchingOffsets(file, filter.Filter{Iface: tc.iface})
+			if !slices.Equal(got, want) {
+				t.Fatalf("selection differs from file order: got %d positions, want %d", len(got), len(want))
+			}
+		})
+	}
+}
+
+// TestOfflineFilterWorkers checks the CPU budget independently of selection correctness.
+func TestOfflineFilterWorkers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		records, workers int
+	}{
+		{"empty", 0, 1},
+		{"one page", 256, 1},
+		{"below threshold", 65535, 1},
+		{"second worker", 65536, 2},
+		{"third worker", 131072, 3},
+		{"fourth worker", 196608, 4},
+		{"capped", 3000000, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := filterWorkers(tc.records); got != tc.workers {
+				t.Fatalf("%d records: got %d workers, want %d", tc.records, got, tc.workers)
+			}
+		})
+	}
+}

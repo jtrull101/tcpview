@@ -39,7 +39,12 @@ var ErrNpcapMissing = errors.New("capture: live capture on Windows needs Npcap -
 // interfaces, unlike opening one for capture, doesn't need root/CAP_NET_RAW
 // on Linux).
 func ListInterfaces() ([]Interface, error) {
-	devs, err := pcap.FindAllDevs()
+	return listInterfaces(pcap.FindAllDevs)
+}
+
+// listInterfaces converts a single enumeration so callers can verify a consistent snapshot.
+func listInterfaces(find func() ([]pcap.Interface, error)) ([]Interface, error) {
+	devs, err := find()
 	if err != nil {
 		return nil, explainListError(runtime.GOOS, err)
 	}

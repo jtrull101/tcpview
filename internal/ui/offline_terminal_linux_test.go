@@ -1,0 +1,174 @@
+//go:build integration
+
+package ui
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+var offlineExecutable = flag.String("offline-executable", "", "test a prebuilt tcpview executable instead of building one")
+
+// TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
+func TestOfflineTerminal(t *testing.T) {
+	t.Parallel()
+	binary := *offlineExecutable
+	if binary == "" {
+		binary = filepath.Join(t.TempDir(), "tcpview")
+		if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../..").CombinedOutput(); err != nil {
+			t.Fatalf("build: %v\n%s", err, output)
+		}
+	}
+	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, path, query, total, matches string }{
+		{"PCAP", "pcap/test_ethernet.pcap", "proto=tcp dport=80", "10", "5"},
+		{"PCAPNG big endian", "pcapgo/tests/be/test001.pcapng", "proto=udp dport=67", "4", "2"},
+		{"PCAPNG little endian", "pcapgo/tests/le/test001.pcapng", "proto=udp dport=67", "4", "2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			original, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "saved traffic")
+			writeOfflineFixture(t, path, original)
+			watchReadOnlyDirectory(t, dir)
+			driveOfflineTerminal(t, binary, path, tc.query, tc.total, tc.matches)
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(after, original) {
+				t.Fatalf("input changed or unavailable: %v", err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+				t.Fatalf("unexpected files %v: %v", files, err)
+			}
+		})
+	}
+}
+
+// driveOfflineTerminal waits for each screen update before issuing the next key sequence.
+func driveOfflineTerminal(t *testing.T, binary, path, query, total, matches string) {
+	t.Helper()
+	dir := filepath.Dir(path)
+	controller, terminal := terminalPair(t)
+	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	defer cancel()
+	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, binary, "-read", path, "-archive-dir", filepath.Join(dir, "archive"))
+	cmd.Dir = dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if t.Failed() {
+			cancel()
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("browser exit: %v", err)
+		}
+	}()
+	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
+	for _, step := range []struct{ keys, marker string }{
+		{"", "1 of " + total + " matches"},
+		{"/", "enter apply"},
+		{query + "\r", "1 of " + matches + " matches"},
+		{"j", "2 of " + matches + " matches"},
+		{"\r", "tcpview - packet detail"},
+		{"q", "2 of " + matches + " matches"},
+		{"d", "Selection dashboard • " + matches + " frames"},
+		{"q", "2 of " + matches + " matches"},
+		{"/", "enter apply"},
+		{"\x15dport=65534\r", "0 of 0 matches"},
+	} {
+		if step.keys != "" {
+			if _, err := controller.WriteString(step.keys); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := awaitTerminalFrame(reader, step.marker); err != nil {
+			t.Fatalf("waiting for %q: %v", step.marker, err)
+		}
+	}
+	if _, err := controller.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+
+}
+
+// writeOfflineFixture waits for the final writable close before the read-only watch starts.
+// A concurrent fork can retain the writer until exec, even after WriteFile returns.
+func writeOfflineFixture(t *testing.T, path string, data []byte) {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := os.NewFile(uintptr(fd), "fixture-close")
+	defer events.Close()
+	if _, err := unix.InotifyAddWatch(fd, filepath.Dir(path), unix.IN_CLOSE_WRITE); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := events.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	var event [unix.SizeofInotifyEvent + unix.NAME_MAX + 1]byte
+	n, err := events.Read(event[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maskOffset = 4
+	if n < unix.SizeofInotifyEvent || binary.NativeEndian.Uint32(event[maskOffset:]) != unix.IN_CLOSE_WRITE || string(bytes.TrimRight(event[unix.SizeofInotifyEvent:n], "\x00")) != filepath.Base(path) {
+		t.Fatalf("unexpected fixture close %x", event[:n])
+	}
+}
+
+// watchReadOnlyDirectory detects transient writes that a final directory listing misses.
+func watchReadOnlyDirectory(t *testing.T, dir string) {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Close(fd); err != nil {
+			t.Error(err)
+		}
+	})
+	const mutations = unix.IN_MODIFY | unix.IN_ATTRIB | unix.IN_CLOSE_WRITE |
+		unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVE | unix.IN_DELETE_SELF | unix.IN_MOVE_SELF
+	if _, err := unix.InotifyAddWatch(fd, dir, mutations); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// The child has exited. Any queued event, including watch loss, fails the check.
+		var event [unix.SizeofInotifyEvent + unix.NAME_MAX + 1]byte
+		n, err := unix.Read(fd, event[:])
+		if err == nil {
+			t.Errorf("unexpected filesystem activity in %s: %x", dir, event[:n])
+		} else if err != unix.EAGAIN {
+			t.Error(err)
+		}
+	})
+}

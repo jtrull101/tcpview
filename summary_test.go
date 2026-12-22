@@ -1,0 +1,244 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// summaryFixture reads a reference file from the pinned packet library.
+func summaryFixture(t *testing.T, name string) string {
+	t.Helper()
+	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(strings.TrimSpace(string(root)), name)
+}
+
+// TestSummaryCLI verifies that the CLI emits only one aggregate object for each selection.
+func TestSummaryCLI(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path, filter string
+		frames, syn, reply int
+	}{
+		{"all", "pcap/test_ethernet.pcap", "", 10, 1, 1},
+		{"outbound", "pcap/test_ethernet.pcap", "proto=tcp dport=80", 5, 1, 0},
+		{"empty", "pcap/test_ethernet.pcap", "proto=udp", 0, 0, 0},
+		{"partial", "pcapgo/tests/epb.pcapng", "", 1, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := summaryFixture(t, tc.path)
+			args := []string{"-read", path, "-summary", "-config", path}
+			if tc.filter != "" {
+				args = append(args, "-filter", tc.filter)
+			}
+			var out bytes.Buffer
+			if code := runWithOutput(args, &out, devNull(t)); code != 0 {
+				t.Fatal(code)
+			}
+			var s capture.Summary
+			decoder := json.NewDecoder(bytes.NewReader(out.Bytes()))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&s); err != nil {
+				t.Fatal(err)
+			}
+			if err := decoder.Decode(&s); err != io.EOF {
+				t.Fatalf("trailing output: %v", err)
+			}
+			if s.Total.Frames != tc.frames || s.Protocols[store.ProtoTCP].Frames != tc.frames || s.Signals.SYN != tc.syn || s.Signals.SYNACK != tc.reply || s.Total.Wire != s.Total.Captured || s.Protocols == nil {
+				t.Fatal(out.String())
+			}
+			if strings.Contains(out.String(), "10.1.1.") || strings.Contains(out.String(), path) || strings.Contains(out.String(), "\"first\"") != (tc.frames != 0) || strings.Contains(out.String(), "\"last\"") != (tc.frames != 0) {
+				t.Fatal(out.String())
+			}
+		})
+	}
+}
+
+// TestSummaryInvalid verifies usage and file failures produce no report.
+func TestSummaryInvalid(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"missing read", []string{"-summary"}, 2},
+		{"filter alone", []string{"-filter", "proto=tcp"}, 2},
+		{"interactive filter", []string{"-read", dir, "-filter", ""}, 2},
+		{"invalid filter", []string{"-summary", "-read", dir, "-filter", "invalid"}, 2},
+		{"extra path", []string{"-summary", "-read", dir, "extra"}, 2},
+		{"remote", []string{"-summary", "-read", dir, "-remote", "example.invalid"}, 2},
+		{"directory", []string{"-summary", "-read", dir}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			if code := runWithOutput(tc.args, &out, devNull(t)); code != tc.code || out.Len() != 0 {
+				t.Fatalf("code %d output %q", code, out.String())
+			}
+		})
+	}
+}
+
+// TestSummaryFailure exercises a broken output stream followed by a fresh successful invocation.
+func TestSummaryFailure(t *testing.T) {
+	t.Parallel()
+	path := summaryFixture(t, "pcap/test_dns.pcap")
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var output io.Writer
+	var recovered bytes.Buffer
+	run := chaos.Builder{Name: "failed output", Faults: []chaos.Fault{{Inject: func() { output = io.NewOffsetWriter(closed, 0) }, Remediate: func() { output = &recovered }}},
+		During: []func(*testing.T){func(t *testing.T) {
+			if runSummary(path, "", output, io.Discard) != 1 {
+				t.Fatal("write failure missed")
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if runSummary(path, "", output, io.Discard) != 0 || !strings.Contains(recovered.String(), "\"dns_queries\":10") {
+				t.Fatal(recovered.String())
+			}
+		}},
+	}.Build()
+	run(t)
+}
+
+// TestSummaryLoad verifies bounded output across repeated large selections.
+func TestSummaryLoad(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(summaryFixture(t, "pcap/test_dns.pcap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header = 24
+	path := filepath.Join(t.TempDir(), "load.pcap")
+	if err := os.WriteFile(path, append(data[:header], bytes.Repeat(data[header:], 1000)...), 0400); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for range 5 {
+		var out bytes.Buffer
+		if runSummary(path, "proto=udp", &out, io.Discard) != 0 || out.Len() > 1024 || !strings.Contains(out.String(), "\"dns_queries\":10000") {
+			t.Fatalf("unexpected report: %d bytes", out.Len())
+		}
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("five 10,000-frame reports exceeded ten seconds")
+	}
+}
+
+// TestSummaryExecutable checks native process exits and stream separation without a terminal.
+func TestSummaryExecutable(t *testing.T) {
+	t.Parallel()
+	binary := filepath.Join(t.TempDir(), "tcpview.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	const classic = "pcap/test_ethernet.pcap"
+	for _, tc := range []struct {
+		name, fixture, filter string
+		code, frames          int
+		archive               bool
+	}{
+		{"classic outbound", classic, "proto=tcp dport=80", 0, 5, false},
+		{"explicit archive ignored", classic, "proto=tcp dport=80", 0, 5, true},
+		{"explicit archive invalid input", "", "proto=tcp", 1, 0, true},
+		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1, false},
+		{"empty selection", classic, "proto=udp", 0, 0, false},
+		{"malformed capture", "", "proto=tcp", 1, 0, false},
+		{"invalid filter", classic, "invalid", 2, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			input := []byte("invalid capture")
+			if tc.fixture != "" {
+				data, err := os.ReadFile(summaryFixture(t, tc.fixture))
+				if err != nil {
+					t.Fatal(err)
+				}
+				input = data
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "saved traffic")
+			if err := os.WriteFile(path, input, 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Windows may resolve path-based file IDs lazily. Snapshot the
+			// handle identity now, then let the child open the file freely.
+			source, err := os.OpenInRoot(dir, filepath.Base(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := source.Stat()
+			if closeErr := source.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-read", path, "-summary", "-filter", tc.filter}
+			if tc.archive {
+				args = append(args, "-archive-dir", filepath.Join(dir, "explicit archive"))
+			}
+			cmd := exec.CommandContext(t.Context(), binary, args...)
+			cmd.Dir = dir
+			// Route platform-specific default archive locations into the inspected directory.
+			cmd.Env = append(cmd.Environ(), "HOME="+dir, "XDG_CACHE_HOME="+dir, "LOCALAPPDATA="+dir, "USERPROFILE="+dir, "TMPDIR="+dir, "TEMP="+dir, "TMP="+dir)
+			var out, diagnostic bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &diagnostic
+			err = cmd.Run()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code || (err == nil) != (tc.code == 0) {
+				t.Fatalf("expected exit %d, got %v, stderr %q", tc.code, err, diagnostic.String())
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(input, after) {
+				t.Fatalf("capture changed or unavailable: %v", err)
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(before, info) {
+				t.Fatal("capture file replaced")
+			}
+			if before.Mode() != info.Mode() || !before.ModTime().Equal(info.ModTime()) {
+				t.Fatalf("capture metadata changed from %v %v to %v %v", before.Mode(), before.ModTime(), info.Mode(), info.ModTime())
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+				t.Fatalf("unexpected summary directory contents %v: %v", entries, err)
+			}
+			if tc.code != 0 {
+				if out.Len() != 0 || diagnostic.Len() == 0 {
+					t.Fatalf("stdout %q stderr %q", out.String(), diagnostic.String())
+				}
+				return
+			}
+			var report capture.Summary
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Frames != tc.frames || report.Protocols == nil || diagnostic.Len() != 0 {
+				t.Fatalf("stdout %q stderr %q error %v", out.String(), diagnostic.String(), err)
+			}
+		})
+	}
+}

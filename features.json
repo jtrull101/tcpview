@@ -1,0 +1,550 @@
+[
+  {
+    "id": "archive-burst-budget",
+    "title": "Measure clustered archive stalls under sustained capture",
+    "status": "done",
+    "plan": "plans/archive-burst-budget/plan.md",
+    "tests": [
+      "internal/capture/pipeline_test.go::TestPipelineWindowTies",
+      "make check",
+      "make mutation",
+      "make performance-stall",
+      "make performance-rate",
+      "make performance-binary",
+      "internal/store/binary_test.go"
+    ],
+    "notes": "Opt-in binary archive passed three million-frame runs. JSONL remains the default and is sensitive to disk stalls."
+  },
+  {
+    "id": "archive-cap-validation",
+    "title": "Reject unrepresentable archive sizes",
+    "status": "done",
+    "plan": "plans/archive-cap-validation/plan.md",
+    "tests": [
+      "main_test.go",
+      "config_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Reject invalid caps before opening local or remote capture."
+  },
+  {
+    "id": "archive-shutdown",
+    "title": "Retain buffered packets on keyboard exit",
+    "status": "done",
+    "plan": "plans/archive-shutdown/plan.md",
+    "tests": [
+      "internal/ui/rewind_test.go",
+      "make test-shutdown",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keyboard exit drains queued frames and shares the initial read with the UI."
+  },
+  {
+    "id": "archive-snapshot-identity",
+    "title": "Reject substituted session segments",
+    "status": "done",
+    "plan": "plans/archive-snapshot-identity/plan.md",
+    "tests": [
+      "internal/store/archive_test.go::TestSessionSnapshotReplacement",
+      "make mutation",
+      "make check"
+    ],
+    "notes": "Session filtering, replacement and retention passed native CI at 510c6a0."
+  },
+  {
+    "id": "capture-lifecycle",
+    "title": "Protect pending opens and active capture history",
+    "status": "done",
+    "plan": "plans/capture-lifecycle/plan.md",
+    "tests": [
+      "internal/ui/pipeline_test.go",
+      "internal/store/archive_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Go 1.27.5 local checks passed, 54 changed-code mutants killed. Active writer locks verified on Linux."
+  },
+  {
+    "id": "capture-pipeline",
+    "title": "Separate live ingestion and archive writing, report capture health",
+    "status": "done",
+    "plan": "plans/capture-pipeline/plan.md",
+    "tests": [
+      "internal/capture/pipeline_test.go",
+      "internal/ui/pipeline_test.go",
+      "make benchmark",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local race, overflow, fault, benchmark and mutation checks passed. Kernel drops and real link throughput remain unmeasured."
+  },
+  {
+    "id": "export-integrity",
+    "title": "Protect packet exports and gate incomplete rewind reads",
+    "status": "blocked",
+    "plan": "plans/export-integrity/plan.md",
+    "tests": [
+      "internal/export/pcapng_test.go",
+      "make test-export",
+      "internal/ui/rewind_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Interface name byte limits, per-interface clock export and rewind request isolation passed Linux checks. Windows handle-relative publication and mutation tests await native CI approval."
+  },
+  {
+    "id": "headless-summary",
+    "title": "Produce filtered offline capture summaries without a terminal",
+    "status": "blocked",
+    "plan": "plans/headless-summary/plan.md",
+    "tests": [
+      "summary_test.go",
+      "make test-summary",
+      "internal/capture/summary_test.go",
+      "internal/ui/dashboard_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Seven read-only executable cases passed on Linux. Five earlier cases passed native CI. Expanded Windows and macOS checks await a push."
+  },
+  {
+    "id": "historical-index",
+    "title": "Rebuild historical record groups on first read",
+    "status": "done",
+    "plan": "plans/historical-index/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Reuse time and byte bounds for unchanged session files."
+  },
+  {
+    "id": "historical-rewind",
+    "title": "Recover session packets after clock jumps and restart",
+    "status": "done",
+    "plan": "plans/historical-rewind/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keep legacy filename pruning isolated from session captures."
+  },
+  {
+    "id": "installer-verification",
+    "title": "Require an exact release checksum before installing",
+    "status": "done",
+    "plan": "plans/installer-verification/plan.md",
+    "tests": [
+      "installer_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Seven synthetic release cases and four mutations passed ten race-enabled repetitions using shell functions. Releases without SHA256SUMS are rejected."
+  },
+  {
+    "id": "live-history",
+    "title": "Read committed history during active capture and eviction",
+    "status": "done",
+    "plan": "plans/live-history/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "make performance-history",
+      "make performance-retention",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keep directory snapshots between writer batches."
+  },
+  {
+    "id": "live-loopback-rate",
+    "title": "Verify kernel capture and terminal latency together on isolated loopback",
+    "status": "done",
+    "plan": "plans/live-loopback-rate/plan.md",
+    "tests": [
+      "make test-loopback",
+      "make performance-loopback",
+      "make performance-default",
+      "make performance-terminal",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Three isolated Linux runs passed with zero gaps, at least 102,496 frames per second and worst p95 below 19 ms."
+  },
+  {
+    "id": "live-shutdown",
+    "title": "Release the producer when capture queues fill",
+    "status": "done",
+    "plan": "plans/live-shutdown/plan.md",
+    "tests": [
+      "internal/capture/live_source_test.go::TestLiveSaturatedShutdown",
+      "make mutation",
+      "make check"
+    ],
+    "notes": "Saturated shutdown and cancellation mutation passed CI at 510c6a0."
+  },
+  {
+    "id": "loopback-capture",
+    "title": "Verify Linux live capture counters on isolated loopback",
+    "status": "done",
+    "plan": "plans/loopback-capture/plan.md",
+    "tests": [
+      "make test-loopback",
+      "make check"
+    ],
+    "notes": "Private network namespace and synthetic UDP only."
+  },
+  {
+    "id": "metadata-archive",
+    "title": "Allow metadata-only disk history",
+    "status": "done",
+    "plan": "plans/metadata-archive/plan.md",
+    "tests": [
+      "main_test.go",
+      "internal/store/archive_test.go",
+      "internal/ui/rewind_test.go",
+      "make check",
+      "make mutation",
+      "metadata_mutation_test.go",
+      "make performance-rate"
+    ],
+    "notes": "Raw history remains the default. Enable archive_metadata_only for future writes without raw bytes or summaries."
+  },
+  {
+    "id": "offline-browser",
+    "title": "Browse capture files without copying packets to disk",
+    "status": "done",
+    "plan": "plans/offline-browser/plan.md",
+    "tests": [
+      "go test -race ./internal/capture -run TestOfflineFrameReplacement",
+      "main_test.go",
+      "internal/capture/offline_test.go",
+      "internal/capture/offline_limits_test.go",
+      "make benchmark-offline-headers",
+      "make performance-offline",
+      "internal/capture/offline_fuzz_test.go",
+      "make fuzz",
+      "internal/capture/offline_reference_unix_test.go",
+      "internal/export/pcapng_test.go",
+      "internal/ui/offline_test.go",
+      "make test-offline",
+      "make test-offline-terminal",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Complete packet-block rereads with bounded option and header buffers, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed."
+  },
+  {
+    "id": "offline-dashboard",
+    "title": "Summarize offline protocol and capture quality across the current selection",
+    "status": "done",
+    "plan": "plans/offline-dashboard/plan.md",
+    "tests": [
+      "internal/ui/dashboard_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Metadata-only totals for filtered and flow selections."
+  },
+  {
+    "id": "offline-flow",
+    "title": "Follow filtered TCP and UDP conversations in saved captures",
+    "status": "done",
+    "plan": "plans/offline-flow/plan.md",
+    "tests": [
+      "internal/ui/flow_test.go",
+      "make test-flow",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keep filtered exports scoped to visible conversations."
+  },
+  {
+    "id": "offline-reference",
+    "title": "Validate offline keyboard workflows against independent captures",
+    "status": "done",
+    "plan": "plans/offline-reference/plan.md",
+    "tests": [
+      "internal/ui/offline_reference_unix_test.go",
+      "make check"
+    ],
+    "notes": "Compare indexed browsing and exported packets with libpcap BPF."
+  },
+  {
+    "id": "offline-signals",
+    "title": "Report observed TCP flags and UDP DNS results on the offline dashboard",
+    "status": "done",
+    "plan": "plans/offline-signals/plan.md",
+    "tests": [
+      "internal/capture/signals_test.go",
+      "internal/ui/dashboard_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "No connection or timeout inference from partial traces."
+  },
+  {
+    "id": "package-boundaries",
+    "title": "Enforce the production Go dependency graph",
+    "status": "done",
+    "plan": "plans/package-boundaries/plan.md",
+    "tests": [
+      "architecture_test.go",
+      "make architecture",
+      "make check"
+    ],
+    "notes": "Check layer imports with the existing pinned golangci-lint."
+  },
+  {
+    "id": "performance-evidence",
+    "title": "Measure capture and interaction under archive load",
+    "status": "done",
+    "plan": "plans/performance-evidence/plan.md",
+    "tests": [
+      "make benchmark",
+      "make performance",
+      "make performance-rate",
+      "make performance-stall",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Approved 50,000 queued frames and 64 MiB pending raw buffer capacity. Verify the final build."
+  },
+  {
+    "id": "quality-audit",
+    "title": "Audit combined mutation coverage and build the user guide",
+    "status": "blocked",
+    "plan": "plans/quality-audit/plan.md",
+    "tests": [
+      "go test -race ./internal/store -run TestRotationDefaultRecovery",
+      "make docs",
+      "make test-summary",
+      "make mutation",
+      "make check"
+    ],
+    "notes": "755 of 755 selected mutants killed at f14fa0c against cc189b0, 318 skipped by the tool. Strict docs passed. Material support decision pending."
+  },
+  {
+    "id": "quality-roadmap",
+    "title": "Verify capture reliability and improve diagnostic workflows",
+    "status": "planned",
+    "plan": "plans/quality-roadmap/plan.md",
+    "tests": [
+      "make check",
+      "make mutation",
+      "make test-loopback",
+      "make test-nic-stats",
+      "End-to-end capture and recovery benchmarks"
+    ],
+    "notes": "Split each milestone into independently tested changes before implementation."
+  },
+  {
+    "id": "release-provenance",
+    "title": "Validate and attest tagged release artifacts",
+    "status": "blocked",
+    "plan": "plans/release-provenance/plan.md",
+    "tests": [
+      "release_test.go",
+      "make test-static",
+      "make check",
+      "actionlint .github/workflows/release.yml"
+    ],
+    "notes": "Actual signing requires a tagged release."
+  },
+  {
+    "id": "remote-gaps",
+    "title": "Show SSH stream interruptions and recovery",
+    "status": "done",
+    "plan": "plans/remote-gaps/plan.md",
+    "tests": [
+      "internal/remote/ssh_test.go",
+      "internal/ui/pipeline_test.go",
+      "make test-ssh-replay",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Session boundaries do not estimate lost packets."
+  },
+  {
+    "id": "remote-list-boundary",
+    "title": "Keep truncated names out of remote discovery",
+    "status": "done",
+    "plan": "plans/remote-list-boundary/plan.md",
+    "tests": [
+      "internal/remote/interfaces_test.go",
+      "make test-discovery",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Preserve complete interfaces within the output cap."
+  },
+  {
+    "id": "remote-list-deadline",
+    "title": "Bound SSH interface discovery time",
+    "status": "done",
+    "plan": "plans/remote-list-deadline/plan.md",
+    "tests": [
+      "internal/remote/interfaces_test.go",
+      "make test-discovery",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Only discovery has a deadline."
+  },
+  {
+    "id": "rewind-index",
+    "title": "Index capture session rewind windows across timestamp jumps",
+    "status": "done",
+    "plan": "plans/rewind-index/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "make check",
+      "make mutation",
+      "make performance-binary"
+    ],
+    "notes": "Current-session rewind verified for both encodings. Indexed binary capture passed three rate trials."
+  },
+  {
+    "id": "session-isolation",
+    "title": "Scope archive rewind to the current capture session",
+    "status": "done",
+    "plan": "plans/session-isolation/plan.md",
+    "tests": [
+      "main_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Shared cap protects active segments. Rewind uses session-specific byte boundaries."
+  },
+  {
+    "id": "source-drops",
+    "title": "Show libpcap kernel and interface drop counters",
+    "status": "done",
+    "plan": "plans/source-drops/plan.md",
+    "tests": [
+      "internal/capture/drops_unix_test.go",
+      "internal/capture/interfaces_test.go",
+      "internal/capture/live_source_test.go",
+      "internal/ui/pipeline_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local follow-up to PR 27. Offline libpcap and synthetic counters tested. Live NIC unverified. Remote loss unavailable."
+  },
+  {
+    "id": "ssh-interruption",
+    "title": "Verify live SSH recovery across isolated Linux network endpoints",
+    "status": "done",
+    "plan": "plans/ssh-interruption/plan.md",
+    "tests": [
+      "make test-ssh-live",
+      "make test-ssh-replay",
+      "make check"
+    ],
+    "notes": "TCP half-close, silent replies and private link loss passed on one Linux host."
+  },
+  {
+    "id": "terminal-rate",
+    "title": "Measure scheduled keyboard input through terminal output during indexed capture",
+    "status": "in_progress",
+    "plan": "plans/terminal-rate/plan.md",
+    "tests": [
+      "go test -race ./internal/store -run TestArchiveEncoderPayload",
+      "go test ./internal/store -run TestArchiveEncoderBlocks",
+      "make performance-stall-live",
+      "make performance-offline-hdd",
+      "make performance-stall-reopen",
+      "go test -race ./internal/capture -run TestPipelineBatchWake",
+      "go test -race -tags=performance ./internal/capture -run TestStorageStallBurst",
+      "go test -race ./internal/ui -run TestSyncDeadline",
+      "make benchmark-index-append",
+      "go test -race . -run TestArchiveBuffered",
+      "go test -race ./internal/capture -run TestArchiveDropRuns",
+      "go test -race ./internal/capture -run TestPipelineQueueProfiles",
+      "go test -race ./internal/capture -run TestPendingSlot",
+      "make benchmark-encoder",
+      "go test -race ./internal/ui -run TestSyncTraffic",
+      "make performance-soak-defaults",
+      "make performance-soak-defaults-buffered",
+      "go test -race . -run TestWorkspace",
+      "go test -race ./internal/store ./internal/ui -run 'TestHistorySnapshot|TestHistoryAfterMiss'",
+      "go test -race ./internal/store -run TestArchiveReadAccessTime",
+      "go test -race ./internal/store -run TestArchiveDirectoryAccessTime",
+      "make performance-stall",
+      "internal/capture/stall_performance_test.go::TestStorageStallRecovery",
+      "make performance-rewind-preview-buffered",
+      "make performance-shared-buffered",
+      "make performance-soak-hdd-buffered",
+      "go test -race ./internal/store -run TestBufferedIndex",
+      "go test -race ./internal/capture -run TestIndependentWindow",
+      "go test -race ./internal/capture -run TestIndependentWindowQueued",
+      "go test -race ./internal/store -run TestRotatedHistory",
+      "go test -race ./internal/ui -run TestSnapshotLine",
+      "go test -race ./internal/store -run TestWriterRetention",
+      "go test -race ./internal/store -run TestRetirementDefaultPair",
+      "go test -race ./internal/store -run TestRotationDefaultBoundary",
+      "go test -race ./internal/ui -run TestPreviewReuse",
+      "make performance-rewind-preview-large",
+      "go test -race ./internal/ui -run TestLiveHistoryStall",
+      "make benchmark-ring",
+      "go test -race ./internal/store -run TestRingRangeStorage",
+      "go test -race ./internal/ui -run TestLiveHistory",
+      "make performance-soak-hdd-large",
+      "go test -race ./internal/capture -run TestPendingAllocation",
+      "go test -race ./internal/ui -run TestHistoryAfterMiss",
+      "go test -race ./internal/store -run TestRetirement",
+      "go test -race ./internal/ui -run TestArchiveHelp",
+      "go test -race ./internal/ui -run TestRewindBlockedWriter",
+      "go test -race ./internal/ui -run TestRewindArchiveLoss",
+      "make performance-terminal",
+      "make performance-retention",
+      "make performance-retention-entropy",
+      "make performance-retention-mixed",
+      "make test-detail",
+      "make benchmark",
+      "make benchmark-encoder",
+      "make benchmark-summary",
+      "make benchmark-rewind",
+      "make performance-rewind",
+      "make performance-rewind-preview",
+      "make performance-offline",
+      "internal/ui/offline_performance_test.go",
+      "make benchmark-archive-blocks",
+      "make benchmark-archive-partial",
+      "make benchmark-retention",
+      "make benchmark-retention-workspace",
+      "make benchmark-history",
+      "internal/store/rotation_test.go",
+      "make test-pipeline",
+      "make performance-detail",
+      "make performance-detail-binary",
+      "make performance-sustained",
+      "make performance-entropy",
+      "make performance-shared-hdd",
+      "make performance-shared-defaults",
+      "make performance-soak-hdd",
+      "go test -race ./internal/ui -run TestLoadWorkerDeadline",
+      "internal/ui/retained_test.go",
+      "internal/ui/pipeline_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Buffered capture recovered from 105,000 arrivals with continuous input. Offline HDD detail passed below 28 ms p95. Both formats reopened 201,168 frames with the test queue. Batch handoff reduced queue benchmark time 12%. Both buffered HDD runs passed after an earlier JSONL loss of 76,055 frames. Close-slot waits covered 99% of slow retention time in the JSONL repeat. Partial-batch replay verified. Test-only 256 MiB binary soak lost no frames but missed two competing syncs. Opt-in -archive-buffered passed binary but missed two JSONL disk reads. Blocked-writer preview measured 12.91 ms p95 through View. Complete 50,000-row rewind reached 83.54 ms p95 through the PTY. Queue metadata grows in reusable batches. The default queue and close limits remain unchanged. Two consecutive production HDD sets passed with 84 million total frames. Earlier extended stalls caused losses. Three-million-frame PCAP and PCAPNG browsing passed under 46 ms p95. Rewind blocks export for known session archive losses, including failed interface drains."
+  },
+  {
+    "id": "windows-archive-scan",
+    "title": "Distinguish invalid archive directories and Windows SSH lookup errors",
+    "status": "done",
+    "plan": "plans/windows-archive-scan/plan.md",
+    "tests": [
+      "internal/store/archive_test.go",
+      "internal/remote/interfaces_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local checks and mutation passed. Hosted platform results are tracked on PR 27."
+  }
+]

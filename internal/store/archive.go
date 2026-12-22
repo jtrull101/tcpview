@@ -2,24 +2,49 @@ package store
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
+// ArchiveSession scopes filenames and rewind to one capture invocation.
+// The zero value retains the directory-wide reader for existing offline archives.
+type ArchiveSession struct {
+	suffix string
+	index  *sessionIndex
+}
+
+// NewArchiveSession generates an opaque ID without recording SSH usernames or hostnames.
+func NewArchiveSession() ArchiveSession {
+	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{files: make(map[string][]recordGroup), owners: make(map[string]os.FileInfo)}}
+}
+
+// Reader limits history to files belonging to this session before time-based pruning.
+func (s ArchiveSession) Reader(dir string) *ArchiveReader {
+	return &ArchiveReader{dir: dir, session: s}
+}
+
 // ArchiveOptions configures a rotating, size-capped on-disk archive.
 type ArchiveOptions struct {
-	Dir string // directory archive files live in; created if missing
+	Binary       bool // Write versioned binary segments. Readers always accept JSONL too.
+	MetadataOnly bool // Omit raw frames and free-form summaries before encoding.
+	Session      ArchiveSession
+	Dir          string // directory archive files live in; created if missing
 
 	MaxFileAge    time.Duration // rotate once the current file is older than this; 0 => default
-	MaxFileBytes  int64         // rotate once the current file exceeds this size; 0 => default
+	MaxFileBytes  int64         // explicit rotation threshold; the default keeps complete records within 32 MiB when possible
 	MaxTotalBytes int64         // hard cap on combined size of all archive files; oldest deleted first; 0 => default
 }
 
@@ -51,15 +76,18 @@ func (o ArchiveOptions) withDefaults() ArchiveOptions {
 }
 
 const (
+	writerMarker      = "-writer-"
+	rotationSeparator = "~"
 	archivePrefix     = "tcpview-"
 	archiveSuffix     = ".jsonl"
 	archiveTimeLayout = "20060102T150405.000000000"
 )
 
 // Archive is a rotating, total-size-capped on-disk store for packets
-// evicted from a Ring. Each archive file is a newline-delimited JSON
-// stream of Packet values, named by the timestamp of its first packet so
-// files sort chronologically by filename alone. Safe for concurrent use.
+// evicted from a Ring. Each archive file is a JSONL or binary
+// stream with a fixed-width rotation number. Session segments use the first
+// packet time. Unscoped names also bound all previous records from this writer.
+// Safe for concurrent use.
 //
 // Deliberately not real pcap format: a Ring eviction only carries
 // tcpview's own decoded Packet (and, when available, the original frame in
@@ -68,17 +96,34 @@ const (
 // needing to track link-type per packet (a real concern once a user
 // switches interfaces, or uses the "any" pseudo-device, mid-session).
 type Archive struct {
-	mu          sync.Mutex
-	opts        ArchiveOptions
-	cur         *os.File
-	curBuf      *bufio.Writer
-	curOpenedAt time.Time
-	curBytes    int64
+	// Default 1 GiB retention holds 32 full segments plus the new active one.
+	retention      [33]archiveFileInfo
+	listing        directoryListing
+	retired        retirement
+	closeEvicted   func(*os.File) error
+	mu             sync.Mutex
+	opts           ArchiveOptions
+	defaultSize    bool
+	filenameSuffix string
+	cur            *os.File
+	curPath        string
+	curBuf         *bufio.Writer
+	curOpenedAt    time.Time
+	curBytes       int64
+	rotation       uint64
+	latest         time.Time
+	hasLatest      bool
+	acknowledged   uint64
+	scratch        []byte
+	line           bytes.Buffer
+	encoder        *json.Encoder
+	jsonInput      Packet
 }
 
-// NewArchive prepares (and creates, if needed) the archive directory. No
-// file is opened until the first Write.
+// NewArchive prepares the archive directory and scans retained rotation numbers.
+// Segment creation is deferred until the first Write.
 func NewArchive(opts ArchiveOptions) (*Archive, error) {
+	defaultSize := opts.MaxFileBytes <= 0
 	opts = opts.withDefaults()
 	if opts.Dir == "" {
 		return nil, fmt.Errorf("store: archive directory required")
@@ -86,58 +131,210 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	if err := os.MkdirAll(opts.Dir, 0o750); err != nil {
 		return nil, fmt.Errorf("store: create archive dir: %w", err)
 	}
-	return &Archive{opts: opts}, nil
+	files, err := listArchiveFiles(opts.Dir)
+	if err != nil {
+		return nil, err
+	}
+	a := &Archive{defaultSize: defaultSize, retired: newRetirement(), closeEvicted: (*os.File).Close, opts: opts, rotation: lastRotation(files)}
+	a.filenameSuffix = opts.Session.suffix
+	if a.filenameSuffix == "" {
+		a.filenameSuffix = writerMarker + rand.Text()
+	}
+	a.encoder = json.NewEncoder(&a.line)
+	return a, nil
 }
 
 // Write appends p to the current archive file, rotating first if needed
 // (first write ever, current file too old, or too large), then enforces
 // the total-size cap across the whole archive directory.
 func (a *Archive) Write(p Packet) error {
+	_, err := a.WriteBatch([]Packet{p})
+	return err
+}
+
+// WriteBatch flushes the segment and enforces directory retention before acknowledging the batch.
+// A previous background close failure rejects the next batch before append.
+// It returns the number of failed records and the last error, including a failed retention check.
+func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.retired.report(); err != nil {
+		return uint64(len(packets)), err
+	}
+	if idx := a.opts.Session.index; idx != nil {
+		idx.beginBatch(a.curPath)
+		defer idx.endBatch()
+	}
+	var failed uint64
+	var last error
+	for _, p := range packets {
+		if err := a.appendLocked(p); err != nil {
+			failed++
+			last = err
+		}
+	}
+	if a.cur != nil {
+		if err := a.curBuf.Flush(); err != nil {
+			return uint64(len(packets)), errors.Join(last, fmt.Errorf("store: flush archive: %w", err))
+		}
+	}
+	if err := errors.Join(a.enforceTotalCapLocked(), a.retired.report()); err != nil {
+		return uint64(len(packets)), errors.Join(last, err)
+	}
+	a.acknowledged += uint64(len(packets)) - failed
+	return failed, last
+}
 
+// Acknowledged counts records accepted by this writer after flush and retention checks,
+// including records since evicted. It does not measure durable storage.
+func (a *Archive) Acknowledged() uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.acknowledged
+}
+
+// appendLocked buffers one record under the archive writer lock.
+func (a *Archive) appendLocked(p Packet) error {
 	if a.cur == nil || time.Since(a.curOpenedAt) >= a.opts.MaxFileAge || a.curBytes >= a.opts.MaxFileBytes {
 		if err := a.rotateLocked(p.Time); err != nil {
 			return err
 		}
 	}
 
-	data, err := json.Marshal(p)
+	// Redact a value copy so the live ring and explicit exports retain their frames.
+	if a.opts.MetadataOnly {
+		p.Raw = nil
+		p.Summary = ""
+		p.MetadataOnly = true
+	}
+	data, err := a.encode(p)
 	if err != nil {
 		return fmt.Errorf("store: marshal archived packet: %w", err)
 	}
-	n, err := a.curBuf.Write(data)
-	if err == nil {
-		err = a.curBuf.WriteByte('\n')
+	// Keep two default segments within the 64 MiB retirement budget. An
+	// indivisible oversized record still gets one segment of its own.
+	if a.defaultSize && a.curBytes != 0 && int64(len(data)) > a.opts.MaxFileBytes-a.curBytes {
+		if err := a.rotateLocked(p.Time); err != nil {
+			return err
+		}
 	}
+	n, err := a.curBuf.Write(data)
 	if err != nil {
 		return fmt.Errorf("store: write archive: %w", err)
 	}
-	a.curBytes += int64(n) + 1
-
-	if err := a.curBuf.Flush(); err != nil {
-		return fmt.Errorf("store: flush archive: %w", err)
+	start := a.curBytes
+	a.curBytes += int64(n)
+	if a.opts.Session.index == nil {
+		if !a.hasLatest || p.Time.After(a.latest) {
+			a.latest, a.hasLatest = p.Time, true
+		}
+	} else {
+		a.opts.Session.index.add(a.curPath, p.Time, start, a.curBytes)
 	}
-
-	return a.enforceTotalCapLocked()
+	return nil
 }
 
+// encode returns storage owned by the writer until the next record.
+func (a *Archive) encode(p Packet) ([]byte, error) {
+	if a.opts.Binary {
+		record, err := encodeBinary(a.scratch, p)
+		a.scratch = record
+		return record, err
+	}
+	if record := appendLiveLine(a.scratch[:0], &p); record != nil {
+		a.scratch = record
+		return record, nil
+	}
+	a.line.Reset()
+	// Encode takes an interface. Keep its address stable under the writer
+	// lock so a packet copy does not escape on every call.
+	a.jsonInput = p
+	err := a.encoder.Encode(&a.jsonInput)
+	a.jsonInput = Packet{}
+	if err != nil {
+		return nil, err
+	}
+	return a.line.Bytes(), nil
+}
+
+// rotateLocked commits the previous segment before opening the next one.
 func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.cur != nil {
-		_ = a.curBuf.Flush()
-		_ = a.cur.Close()
+		if err := a.curBuf.Flush(); err != nil {
+			return err
+		}
+		a.opts.Session.index.seal(a.curPath, a.cur)
+		err := closeSegment(a.cur)
+		a.cur, a.curPath = nil, ""
+		if err != nil {
+			return err
+		}
 	}
 
-	name := archivePrefix + startTime.UTC().Format(archiveTimeLayout) + archiveSuffix
-	f, err := os.OpenFile(filepath.Join(a.opts.Dir, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // G304: the directory is the user's configured archive dir and name is generated here
+	suffix := archiveSuffix
+	if a.opts.Binary {
+		suffix = binarySuffix
+	}
+	dir, err := os.OpenRoot(filepath.Clean(a.opts.Dir))
 	if err != nil {
-		return fmt.Errorf("store: rotate archive: %w", err)
+		return fmt.Errorf("store: open archive directory: %w", err)
+	}
+	// Keep the writer’s filename upper bound for older readers.
+	if a.hasLatest && a.latest.After(startTime) {
+		startTime = a.latest
+	}
+	f, err := a.createSegment(dir, startTime, suffix)
+	if err != nil {
+		return errors.Join(fmt.Errorf("store: rotate archive: %w", err), dir.Close())
+	}
+	if err := errors.Join(pinSegment(f), dir.Close()); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err := a.opts.Session.index.bind(f); err != nil {
+		return errors.Join(err, closeSegment(f))
 	}
 	a.cur = f
-	a.curBuf = bufio.NewWriter(f)
+	// Root.OpenFile preserves a leading "./" while directory scans use filepath.Join.
+	a.curPath = filepath.Clean(f.Name())
+	// Keep a typical 128-frame batch of 1 KiB payloads in one write, including JSONL expansion.
+	const bufferSize = 256 << 10
+	if a.curBuf == nil {
+		a.curBuf = bufio.NewWriterSize(f, bufferSize)
+	} else {
+		// The previous segment has already been flushed and closed.
+		a.curBuf.Reset(f)
+	}
 	a.curOpenedAt = time.Now()
 	a.curBytes = 0
 	return nil
+}
+
+// lastRotation avoids reusing an evicted ordinal after restart. Legacy names
+// have no ordinal. Reserve the high bit so a parsed number can be incremented.
+func lastRotation(files []archiveFileInfo) uint64 {
+	var last uint64
+	for _, file := range files {
+		digits := rotationDigits(file.name)
+		if value, err := strconv.ParseUint(digits, 10, 63); err == nil {
+			last = max(last, value)
+		}
+	}
+	return last
+}
+
+// createSegment claims a fresh filename atomically. Fixed-width ordinals keep
+// equal timestamps in rotation order even after retention removes earlier files.
+func (a *Archive) createSegment(dir *os.Root, start time.Time, suffix string) (*os.File, error) {
+	const privateSegment = 0600
+	stem := archivePrefix + start.UTC().Format(archiveTimeLayout)
+	for {
+		a.rotation++
+		name := fmt.Sprintf("%s%s%020d%s%s", stem, rotationSeparator, a.rotation, a.filenameSuffix, suffix)
+		file, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, privateSegment)
+		if !errors.Is(err, fs.ErrExist) {
+			return file, err
+		}
+	}
 }
 
 // enforceTotalCapLocked deletes the oldest archive files (by filename,
@@ -146,48 +343,72 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 // deleted, even if that means briefly exceeding the cap - that's safer
 // than truncating or corrupting an in-flight write. Caller must hold a.mu.
 func (a *Archive) enforceTotalCapLocked() error {
-	files, err := a.listFilesLocked()
+	files, err := a.listFilesLocked(a.retention[:])
 	if err != nil {
 		return err
 	}
 
+	a.opts.Session.index.prune(files)
 	var total int64
 	for _, f := range files {
 		total += f.size
-	}
-
-	curPath := ""
-	if a.cur != nil {
-		curPath = a.cur.Name()
 	}
 
 	for _, f := range files {
 		if total <= a.opts.MaxTotalBytes {
 			break
 		}
-		if f.path == curPath {
+		if f.path == a.curPath {
 			continue
 		}
-		if err := os.Remove(f.path); err != nil && !os.IsNotExist(err) {
+		err := a.evictSegment(f.path)
+		if errors.Is(err, segmentBusy) {
+			continue
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("store: evict archive file %s: %w", f.path, err)
 		}
+		a.opts.Session.index.forget(f.path)
 		total -= f.size
 	}
 	return nil
 }
 
 type archiveFileInfo struct {
-	path string
-	name string
-	size int64
+	info     os.FileInfo
+	expected os.FileInfo
+	history  *historicalFile
+	groups   []recordGroup
+	path     string
+	name     string
+	size     int64
 }
 
-func (a *Archive) listFilesLocked() ([]archiveFileInfo, error) {
-	return listArchiveFiles(a.opts.Dir)
+// listFilesLocked borrows storage only for writer-local scans. Snapshots pass nil.
+func (a *Archive) listFilesLocked(reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	names := archiveNames
+	if a.cur != nil {
+		names = a.listing.names
+	}
+	files, err := listWithNames(a.opts.Dir, names, reuse)
+	// Windows directory metadata can lag writes until the file handle closes.
+	for i, f := range files {
+		if f.path == a.curPath {
+			files[i].size = max(f.size, a.curBytes)
+		}
+	}
+	return files, err
 }
 
+// listArchiveFiles accepts absent history but rejects a file in place of a directory.
 func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
-	entries, err := os.ReadDir(dir)
+	return listWithNames(dir, archiveNames, nil)
+}
+
+// listWithNames refreshes candidate metadata even when a writer can reuse directory names.
+func listWithNames(dir string, names func(string) ([]string, error), reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	// Windows can report an empty enumeration when asked to list a regular file.
+	info, err := os.Stat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -195,18 +416,80 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
 
-	out := make([]archiveFileInfo, 0, len(entries))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), archivePrefix) || !strings.HasSuffix(e.Name(), archiveSuffix) {
+	if !info.IsDir() {
+		return nil, &os.PathError{Op: "list archive directory", Path: dir, Err: os.ErrInvalid}
+	}
+	entries, err := names(dir)
+	if err != nil {
+		return nil, fmt.Errorf("store: list archive dir: %w", err)
+	}
+	if reuse != nil {
+		return inspectRetention(dir, entries, reuse)
+	}
+	return inspectArchiveEntries(dir, entries, reuse)
+}
+
+// archiveNames sorts bare names because retention needs fresh metadata after enumeration.
+func archiveNames(dir string) ([]string, error) {
+	f, err := openArchiveReadOnly(dir, ".")
+	if err != nil {
+		return nil, err
+	}
+	return readArchiveNames(f)
+}
+
+// readArchiveNames owns the directory handle and rejects partial reads or failed closes.
+func readArchiveNames(f *os.File) ([]string, error) {
+	names, readErr := f.Readdirnames(-1)
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return nil, err
+	}
+	// Other outputs must not inflate the sort or the segment metadata allocation.
+	names = slices.DeleteFunc(names, func(name string) bool {
+		return !strings.HasPrefix(name, archivePrefix) || (!strings.HasSuffix(name, archiveSuffix) && !strings.HasSuffix(name, binarySuffix))
+	})
+	slices.Sort(names)
+	return names, nil
+}
+
+// inspectArchiveEntries preserves filename order while checking each candidate's current metadata.
+// Reuse belongs to one archive directory. Only matching paths are reused. All metadata is read again.
+func inspectArchiveEntries(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	return inspectCandidates(dir, entries, reuse, func(path, _ string) (archiveFileInfo, bool, error) {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return archiveFileInfo{}, false, err
+		}
+		return archiveFileInfo{size: info.Size(), info: info}, info.Mode().IsRegular(), nil
+	})
+}
+
+// inspectCandidates refreshes every size and skips nonregular and concurrently removed entries.
+func inspectCandidates(dir string, entries []string, reuse []archiveFileInfo, inspect func(path, name string) (archiveFileInfo, bool, error)) ([]archiveFileInfo, error) {
+	out := reuse[:0]
+	if len(entries) > len(reuse) {
+		out = make([]archiveFileInfo, 0, len(entries))
+	}
+	for i, name := range entries {
+		var path string
+		if i < len(reuse) && reuse[i].name == name {
+			path = reuse[i].path
+		} else {
+			path = filepath.Join(dir, name)
+		}
+		entry, regular, err := inspect(path, name)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // A concurrent writer evicted the segment after enumeration.
+			}
+			return nil, fmt.Errorf("store: inspect archive segment: %w", err)
+		}
+		if !regular {
 			continue
 		}
-		info, err := e.Info()
-		if err != nil {
-			continue // file vanished between ReadDir and Info - fine to skip
-		}
-		out = append(out, archiveFileInfo{path: filepath.Join(dir, e.Name()), name: e.Name(), size: info.Size()})
+		entry.path, entry.name = path, name
+		out = append(out, entry)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, nil
 }
 
@@ -215,7 +498,7 @@ func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 func (a *Archive) TotalBytes() (int64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	files, err := a.listFilesLocked()
+	files, err := a.listFilesLocked(nil)
 	if err != nil {
 		return 0, err
 	}
@@ -227,16 +510,20 @@ func (a *Archive) TotalBytes() (int64, error) {
 }
 
 // Close flushes and closes the current archive file, if any. Safe to call
-// even if nothing has been written yet.
-func (a *Archive) Close() error {
+// even if nothing has been written yet. It waits for outstanding evictions.
+func (a *Archive) Close() (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	defer func() {
+		a.retired.collect(a.retired.count)
+		err = errors.Join(err, a.retired.report(), a.listing.close())
+	}()
 	if a.cur == nil {
 		return nil
 	}
 	flushErr := a.curBuf.Flush()
-	closeErr := a.cur.Close()
-	a.cur = nil
+	closeErr := closeSegment(a.cur)
+	a.cur, a.curPath = nil, ""
 	if flushErr != nil {
 		return fmt.Errorf("store: flush archive on close: %w", flushErr)
 	}
@@ -249,9 +536,45 @@ func (a *Archive) Close() error {
 // ArchiveReader reads archived packets back in chronological order, for
 // rewind queries once data has aged out of the in-memory Ring.
 type ArchiveReader struct {
-	dir string
+	writer    *Archive
+	historyMu sync.Mutex
+	history   map[string]*historicalFile
+	session   ArchiveSession
+	dir       string
 }
 
+// HistoricalReader snapshots all sessions between this writer's batches.
+// Other processes can still append or evict files independently.
+func (a *Archive) HistoricalReader() *ArchiveReader {
+	return &ArchiveReader{dir: a.opts.Dir, writer: a}
+}
+
+// listCommitted selects the session before opening handles for snapshot metadata.
+func (r *ArchiveReader) listCommitted() ([]archiveFileInfo, error) {
+	files, _, err := r.listAcknowledged()
+	return files, err
+}
+
+// listAcknowledged pairs visible file lengths with the writer's count before releasing its lock.
+func (r *ArchiveReader) listAcknowledged() ([]archiveFileInfo, uint64, error) {
+	if r.writer == nil {
+		files, err := listArchiveFiles(r.dir)
+		if err != nil {
+			return nil, 0, err
+		}
+		files = slices.DeleteFunc(files, func(f archiveFileInfo) bool {
+			return !strings.HasSuffix(segmentStem(f.name), r.session.suffix)
+		})
+		files, err = snapshotMetadata(files)
+		return files, 0, err
+	}
+	r.writer.mu.Lock()
+	defer r.writer.mu.Unlock()
+	files, err := r.writer.listFilesLocked(nil)
+	return files, r.writer.acknowledged, err
+}
+
+// NewArchiveReader reads all sessions for directory-wide offline inspection.
 func NewArchiveReader(dir string) *ArchiveReader {
 	return &ArchiveReader{dir: dir}
 }
@@ -270,74 +593,177 @@ func (e *CorruptLinesError) Error() string {
 }
 
 // Range returns archived packets with Time in [from, to], oldest first.
-// Files are named by their first packet's timestamp and read in that
-// order, so only files overlapping the window are read: a file is skipped
-// when the next one already starts before `from` (everything in it is
-// older still), and reading stops once a file starts after `to`. Without
-// that, every rewind query re-decoded the whole archive from its oldest
-// file - over a second per query on a ~80 MiB archive.
+// Session readers select indexed record groups by their actual timestamp extrema.
+// Directory-wide reads retain the chronological filename heuristic for legacy files.
 //
 // If some lines were corrupt, Range still returns every packet it could
 // decode, together with a *CorruptLinesError. Any other error means the
 // query itself failed and the packets are nil.
 func (r *ArchiveReader) Range(from, to time.Time) ([]Packet, error) {
-	files, err := listArchiveFiles(r.dir)
-	if err != nil {
-		return nil, err
-	}
+	return r.Snapshot()(from, to)
+}
 
+// Snapshot captures file lengths before releasing the writer. Decoding happens later.
+func (r *ArchiveReader) Snapshot() func(time.Time, time.Time) ([]Packet, error) {
+	read, _ := r.SnapshotWithCount()
+	return read
+}
+
+// SnapshotWithCount returns the frozen read and cumulative writer acknowledgments at that boundary.
+// Readers without an attached writer report zero. The count includes evicted records.
+func (r *ArchiveReader) SnapshotWithCount() (func(time.Time, time.Time) ([]Packet, error), uint64) {
+	files, count, err := r.listAcknowledged()
+	if r.session.index != nil {
+		err = errors.Join(err, r.session.index.snapshot(files))
+	} else {
+		r.attachHistory(files)
+	}
+	orderRotations(files)
+	return func(from, to time.Time) ([]Packet, error) {
+		if err != nil {
+			return nil, err
+		}
+		return r.readWindow(files, from, to)
+	}, count
+}
+
+// readWindow decodes only the byte ranges committed at the snapshot boundary.
+func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) ([]Packet, error) {
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
-		start, ok := parseArchiveFileStart(f.name)
-		if ok && start.After(to) {
-			break
-		}
-		if i+1 < len(files) {
-			if next, ok := parseArchiveFileStart(files[i+1].name); ok && next.Before(from) {
+		if legacySegment(f.name) {
+			if start, ok := parseArchiveFileStart(f.name); ok && start.After(to) {
 				continue
 			}
 		}
-		pkts, skipped, err := readArchiveFile(f.path)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue // evicted by the writer between listing and reading
+		if i+1 < len(files) && endsBefore(f.name, files[i+1].name, from) {
+			continue
+		}
+		pkts, skipped, err := f.readRange(from, to)
+		var damaged *CorruptLinesError
+		if err != nil && !errors.As(err, &damaged) {
+			// Directory scans are best effort. A session snapshot backs an export and must flag gaps.
+			if r.session.suffix == "" && errors.Is(err, fs.ErrNotExist) {
+				continue
 			}
 			return nil, err
 		}
 		corrupt += skipped
-		for _, p := range pkts {
-			if !p.Time.Before(from) && !p.Time.After(to) {
-				out = append(out, p)
-			}
+		if out == nil {
+			out = pkts
+		} else {
+			out = append(out, pkts...)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	if corrupt > 0 {
 		return out, &CorruptLinesError{Lines: corrupt}
 	}
 	return out, nil
 }
 
+// endsBefore trusts an advancing upper bound only within one writer or a legacy pair.
+func endsBefore(name, next string, from time.Time) bool {
+	if !legacySegment(name) || !legacySegment(next) {
+		_, id, found := strings.Cut(segmentStem(name), writerMarker)
+		if !found || !strings.HasSuffix(segmentStem(next), writerMarker+id) {
+			return false
+		}
+	}
+	start, _ := parseArchiveFileStart(name)
+	bound, ok := parseArchiveFileStart(next)
+	return ok && bound.After(start) && bound.Before(from)
+}
+
+// legacySegment identifies timestamp-only files whose neighbors bound the window.
+func legacySegment(name string) bool {
+	stem := segmentStem(strings.TrimPrefix(name, archivePrefix))
+	return !strings.ContainsAny(stem, "-"+rotationSeparator)
+}
+
+// rotationDigits returns the fixed-width rotation number without the optional session ID.
+func rotationDigits(name string) string {
+	_, tail, _ := strings.Cut(segmentStem(name), rotationSeparator)
+	digits, _, _ := strings.Cut(tail, "-")
+	return digits
+}
+
+// orderRotations restores capture order before stable timestamp sorting. Keep unnumbered
+// files in their original slots because legacy pruning depends on adjacent filenames.
+func orderRotations(files []archiveFileInfo) {
+	var slots []int
+	var numbered []archiveFileInfo
+	for i, file := range files {
+		if rotationDigits(file.name) != "" {
+			slots = append(slots, i)
+			numbered = append(numbered, file)
+		}
+	}
+	slices.SortStableFunc(numbered, func(a, b archiveFileInfo) int {
+		return strings.Compare(rotationDigits(a.name), rotationDigits(b.name))
+	})
+	for i, slot := range slots {
+		files[slot] = numbered[i]
+	}
+}
+
+// parseArchiveFileStart handles legacy and session-qualified segment timestamps.
 func parseArchiveFileStart(name string) (time.Time, bool) {
-	trimmed := strings.TrimSuffix(strings.TrimPrefix(name, archivePrefix), archiveSuffix)
-	t, err := time.ParseInLocation(archiveTimeLayout, trimmed, time.UTC)
+	trimmed := segmentStem(strings.TrimPrefix(name, archivePrefix))
+	stamp, _, _ := strings.Cut(trimmed, "-")
+	stamp, _, _ = strings.Cut(stamp, rotationSeparator)
+	t, err := time.ParseInLocation(archiveTimeLayout, stamp, time.UTC)
 	if err != nil {
 		return time.Time{}, false
 	}
 	return t, true
 }
 
-// readArchiveFile decodes every line of the archive file at path,
-// skipping (and counting) lines that aren't a valid Packet.
-func readArchiveFile(path string) (pkts []Packet, skipped int, err error) {
-	f, err := os.Open(path) //nolint:gosec // G304: path comes from listing the archive directory, not from user input
+// readSegment decodes each record of the archive file at path,
+// counting invalid records and stopping at an uncertain binary boundary.
+func readSegment(path string, size int64) ([]Packet, int, error) {
+	return readSection(path, 0, size, nil, nil, nil)
+}
+
+// readSection decodes complete records between the frozen snapshot boundaries.
+func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo, window *packetWindow) (pkts []Packet, skipped int, err error) {
+	f, err := openArchiveReadOnly(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }() // read-only handle; a close error here is inconsequential
 
-	scanner := bufio.NewScanner(f)
+	if expected != nil {
+		current, err := f.Stat()
+		if err != nil {
+			return nil, 0, err
+		}
+		if !os.SameFile(expected, current) {
+			return nil, 0, fmt.Errorf("store: session segment replaced: %s", path)
+		}
+	}
+	input := &io.LimitedReader{R: io.NewSectionReader(f, start, size), N: size}
+	pkts, skipped, err = decodeSection(path, input, idx, window)
+	if input.N != 0 && err == nil {
+		return nil, 0, io.ErrUnexpectedEOF
+	}
+	return pkts, skipped, err
+}
+
+// decodeSection dispatches one bounded byte range to its on-disk decoder.
+func decodeSection(path string, input io.Reader, idx *sessionIndex, window *packetWindow) (pkts []Packet, skipped int, err error) {
+	if strings.HasSuffix(path, binarySuffix) {
+		return decodeBinarySection(input, path, idx, window)
+	}
+	scanner := bufio.NewScanner(input)
+	var start, end int64
+	// Count actual delimiters, including CRLF and a missing final newline.
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, token, err := bufio.ScanLines(data, atEOF)
+		start, end = end, end+int64(advance)
+		return advance, token, err
+	})
 	scanner.Buffer(make([]byte, 64*1024), 16<<20) // allow for large payload packets
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -349,7 +775,10 @@ func readArchiveFile(path string) (pkts []Packet, skipped int, err error) {
 			skipped++
 			continue
 		}
-		pkts = append(pkts, p)
+		idx.add(path, p.Time, start, end)
+		if window.contains(p.Time) {
+			pkts = append(pkts, p)
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, 0, fmt.Errorf("store: scan archive file %s: %w", path, err)

@@ -12,14 +12,21 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 func newArchivedModel(t *testing.T) (Model, string) {
 	t.Helper()
+	return archivedModelWithFormat(t, false)
+}
+
+// archivedModelWithFormat exercises the same capture path with either on-disk encoding.
+func archivedModelWithFormat(t *testing.T, binary bool) (Model, string) {
+	t.Helper()
 	fs := newFakeSource()
 	m := NewModelWithSource("eth0", fs)
 	dir := t.TempDir()
-	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir})
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Binary: binary})
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
@@ -662,7 +669,7 @@ func TestRewind_ArchiveReadErrorSurfaced(t *testing.T) {
 	// Deliver a failed load directly: how the store's errors arise is
 	// platform-specific (and tested in store); this is about the UI
 	// surfacing one rather than dropping it.
-	m, _ = update(t, m, archiveWindowMsg{at: m.timeline.at, err: errors.New("disk on fire")})
+	m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, err: errors.New("disk on fire")})
 	if m.err == nil || !strings.Contains(m.err.Error(), "rewind: read archive: disk on fire") {
 		t.Fatalf("err = %v, want the archive read failure surfaced", m.err)
 	}
@@ -710,5 +717,562 @@ func TestModel_ExportWarnsWhenMixingLinkTypes(t *testing.T) {
 	entries, _ := os.ReadDir(m.exportDir)
 	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), ".pcapng") {
 		t.Fatalf("export dir = %v, want one .pcapng file", entries)
+	}
+}
+
+// TestRewindExportAvailability blocks premature exports and verifies recovery after navigation.
+func TestRewindExportAvailability(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		failure error
+		notice  string
+	}{
+		{"pending", nil, "loading history"},
+		{"unreadable", errors.New("read failure"), "incomplete history"},
+		{"corrupt", &store.CorruptLinesError{Lines: 1}, "incomplete history"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			m.SetExportDir(t.TempDir())
+			m, load := update(t, m, keyMsg("left"))
+			if tc.failure != nil {
+				m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, err: tc.failure})
+			}
+			m, _ = update(t, m, keyMsg("e"))
+			files, err := os.ReadDir(m.exportDir)
+			if err != nil || len(files) != 0 {
+				t.Errorf("unsafe export %v, err %v", files, err)
+			}
+			if !strings.Contains(m.View(), tc.notice) {
+				t.Errorf("missing %q", tc.notice)
+			}
+			if tc.failure != nil {
+				m, load = update(t, m, keyMsg("left"))
+			}
+			m, _ = update(t, m, load())
+			m, _ = update(t, m, keyMsg("e"))
+			if !strings.Contains(m.status, "exported 0 packet") || strings.Contains(m.View(), tc.notice) {
+				t.Fatalf("export did not recover: %s", m.View())
+			}
+		})
+	}
+}
+
+// TestExportAvailableWithoutHistoryRead checks live and memory-only views independently.
+func TestExportAvailableWithoutHistoryRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		rewind bool
+	}{
+		{"live with archive", false}, {"rewind without archive", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", newFakeSource())
+			if tc.rewind {
+				m, _ = update(t, m, keyMsg("left"))
+			} else {
+				m.archiveReader = store.NewArchiveReader(t.TempDir())
+			}
+			if reason := m.exportBlockReason(); reason != "" {
+				t.Fatal(reason)
+			}
+		})
+	}
+}
+
+// TestRewindExportBurst verifies repeated requests cannot export before the matching read.
+func TestRewindExportBurst(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	m.SetExportDir(t.TempDir())
+	m, stale := update(t, m, keyMsg("left"))
+	m, load := update(t, m, keyMsg("left"))
+	p := samplePacket(1)
+	p.Time = m.timeline.at
+	p.Raw = []byte("archived frame")
+	if err := m.archive.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = update(t, m, stale())
+	for range ringCapacity {
+		m, _ = update(t, m, keyMsg("e"))
+	}
+	m, _ = update(t, m, load())
+	m, _ = update(t, m, keyMsg("e"))
+	files, err := os.ReadDir(m.exportDir)
+	if err != nil || len(files) != 1 || !strings.Contains(m.status, "exported 1 packet") {
+		t.Fatalf("files %d, err %v, status %q", len(files), err, m.status)
+	}
+}
+
+// TestQuitArchive verifies one copy of every accepted packet across all keyboard exits.
+func TestQuitArchive(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		keys  []string
+		count int
+	}{
+		{"short live capture", []string{"q"}, 3},
+		{"filter editor interrupt", []string{"/", "ctrl+c"}, 1},
+		{"picker quit", []string{"i", "q"}, 2},
+		{"ring overflow and repeated quit", []string{"q", "q"}, ringCapacity + 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			source := m.source.(*fakeSource)
+			m.SetInterfaces([]capture.Interface{{Name: "eth0"}, {Name: "lo"}}, func(string) (capture.Source, error) { return newFakeSource(), nil }, "eth0")
+			base := time.Unix(1700000000, 0)
+			for i := range tc.count {
+				p := samplePacket(i)
+				p.Time = base.Add(time.Duration(i) * time.Millisecond)
+				p.Raw = []byte(p.Time.String())
+				m, _ = update(t, m, packetMsg(p))
+			}
+			var cmd tea.Cmd
+			for _, key := range tc.keys {
+				m, cmd = update(t, m, keyMsg(key))
+			}
+			if cmd == nil {
+				t.Fatal("no quit command")
+			}
+			if _, ok := cmd().(tea.QuitMsg); !ok {
+				t.Fatal("expected quit")
+			}
+			if !source.closed {
+				t.Error("source still open")
+			}
+			got, err := m.archiveReader.Range(base, base.Add(time.Hour))
+			if err != nil || len(got) != tc.count {
+				t.Fatalf("got %d packets, want %d: %v", len(got), tc.count, err)
+			}
+			for i, p := range got {
+				want := base.Add(time.Duration(i) * time.Millisecond)
+				if !p.Time.Equal(want) || string(p.Raw) != want.String() {
+					t.Fatalf("packet %d differs: %v", i, p)
+				}
+			}
+		})
+	}
+}
+
+// TestQuitArchiveFailure simulates a vanished destination while recent packets remain buffered.
+func TestQuitArchiveFailure(t *testing.T) {
+	t.Parallel()
+	m, dir := newArchivedModel(t)
+	m, _ = update(t, m, packetMsg(samplePacket(1)))
+	if err := os.Rename(dir, dir+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Rename(dir+"-offline", dir); err != nil {
+			t.Error(err)
+		}
+	}()
+	m, _ = update(t, m, keyMsg("q"))
+	if !errors.Is(m.err, os.ErrNotExist) || !errors.Is(m.ShutdownError(), os.ErrNotExist) {
+		t.Fatalf("missing archive failure: %v", m.err)
+	}
+}
+
+// TestQuitArchiveLoad verifies sustained eviction followed by a bounded full-ring flush.
+func TestQuitArchiveLoad(t *testing.T) {
+	t.Parallel()
+	const frames = 5 * ringCapacity
+	const budget = 10 * time.Second
+	m, _ := newArchivedModel(t)
+	base := time.Unix(1700000000, 0)
+	start := time.Now()
+	for i := range frames {
+		p := samplePacket(i)
+		p.Time = base.Add(time.Duration(i) * time.Millisecond)
+		p.Raw = []byte("synthetic frame")
+		m, _ = update(t, m, packetMsg(p))
+		if m.err != nil {
+			t.Fatal(m.err)
+		}
+	}
+	m, _ = update(t, m, keyMsg("ctrl+c"))
+	if err := m.ShutdownError(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > budget {
+		t.Fatalf("%d frames took %v, budget %v", frames, elapsed, budget)
+	}
+	got, err := m.archiveReader.Range(base, base.Add(time.Hour))
+	if err != nil || len(got) != frames {
+		t.Fatalf("saved %d of %d frames: %v", len(got), frames, err)
+	}
+}
+
+// TestQuitIgnoresLatePackets verifies detached source messages cannot repopulate a flushed ring.
+func TestQuitIgnoresLatePackets(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	source := m.source
+	m, _ = update(t, m, keyMsg("q"))
+	m, cmd := update(t, m, fromSourceMsg{source: source, msg: packetMsg(samplePacket(1))})
+	if m.ring.Len() != 0 || cmd != nil {
+		t.Fatal("processed a late packet after quit")
+	}
+}
+
+// TestMetadataOnlyExport prevents silent partial files when a rewind mixes live and redacted frames.
+func TestMetadataOnlyExport(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	m.SetExportDir(t.TempDir())
+	m, load := update(t, m, keyMsg("left"))
+	m, _ = update(t, m, load())
+	live := samplePacket(1)
+	live.Raw = []byte("frame")
+	m.displayed = []store.Packet{live, {MetadataOnly: true}}
+	m.exportCurrentView()
+	entries, err := os.ReadDir(m.exportDir)
+	if err != nil || len(entries) != 0 || !strings.Contains(m.View(), "metadata-only") {
+		t.Fatalf("mixed history export created %d files, err %v, reason %q", len(entries), err, m.exportBlockReason())
+	}
+	m.displayed = []store.Packet{live}
+	m.exportCurrentView()
+	if !strings.Contains(m.status, "exported 1 packet") {
+		t.Fatalf("export after filtering: %s, %v", m.status, m.err)
+	}
+}
+
+// TestMetadataShutdown checks both queued evictions and the final ring flush after an archive fault.
+func TestMetadataShutdown(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir, MetadataOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	reader := store.NewArchiveReader(dir)
+	source := newFakeSource()
+	const count = ringCapacity + 128
+	source.packets = make(chan store.Packet, count)
+	m := NewModelWithSource("eth0", source)
+	m.EnableArchive(a, reader)
+	start := time.Unix(1700000000, 0)
+	invalid := samplePacket(0)
+	invalid.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	invalid.Raw = []byte("secret")
+	if err := a.Write(invalid); err == nil {
+		t.Fatal("expected invalid timestamp to fail")
+	}
+	for i := range count {
+		p := samplePacket(i)
+		p.Time = start.Add(time.Duration(i) * time.Microsecond)
+		p.Raw = []byte("secret")
+		p.Summary = "sensitive text"
+		source.packets <- p
+	}
+	m, _ = update(t, m, keyMsg("q"))
+	if err := m.ShutdownError(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := reader.Range(start, start.Add(time.Second))
+	if err != nil || len(got) != count {
+		t.Fatalf("recovered %d packets, err %v", len(got), err)
+	}
+	for i, p := range got {
+		if !p.MetadataOnly || len(p.Raw) != 0 || p.Summary != "" {
+			t.Fatalf("record %d retained payload", i)
+		}
+	}
+}
+
+// TestRewindTimestampTies keeps archived packets first when the ring shares their timestamp.
+func TestRewindTimestampTies(t *testing.T) {
+	t.Parallel()
+	m := NewModelWithSource("test", nil)
+	at := time.Unix(1700000000, 0)
+	m.timeline = timelineState{active: true, at: at}
+	m.rewindArchiveAt = at
+	m.rewindArchive = []store.Packet{{Time: at, Length: 1}, {Time: at, Length: 2}}
+	m.ring.Add(store.Packet{Time: at, Length: 3})
+	got := m.packetsForDisplay()
+	if len(got) != 3 {
+		t.Fatal(len(got))
+	}
+	for i, p := range got {
+		if p.Length != i+1 {
+			t.Fatalf("position %d got frame %d", i, p.Length)
+		}
+	}
+}
+
+// TestBinaryRewindRecovery blocks incomplete exports and restores them after the segment is repaired.
+func TestBinaryRewindRecovery(t *testing.T) {
+	t.Parallel()
+	m, dir := archivedModelWithFormat(t, true)
+	at := time.Unix(1700000000, 0).UTC()
+	frame := samplePacket(1)
+	frame.Time = at
+	frame.Raw = []byte("first")
+	if err := m.archive.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	frame.Raw = []byte("second")
+	if err := m.archive.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || filepath.Ext(entries[0].Name()) != ".tv1" {
+		t.Fatalf("segments %v: %v", entries, err)
+	}
+	path := filepath.Join(dir, entries[0].Name())
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.timeline = timelineState{active: true, at: at}
+	output := t.TempDir()
+	m.SetExportDir(output)
+	prior := m.rewindMoved()()
+	load := func(t *testing.T) Model {
+		t.Helper()
+		cmd := m.rewindMoved()
+		latest := cmd()
+		view, _ := update(t, m, latest)
+		view, _ = update(t, view, prior)
+		prior = latest
+		view, _ = update(t, view, keyMsg("e"))
+		return view
+	}
+	run := chaos.Builder{
+		Name: "damaged binary tail",
+		Faults: []chaos.Fault{{
+			Inject: func() {
+				if err := os.Truncate(path, int64(len(data)-1)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			Remediate: func() {
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			view := load(t)
+			if len(view.displayed) != 1 || string(view.displayed[0].Raw) != "first" || !strings.Contains(view.View(), "corrupt archive") || view.exportBlockReason() == "" {
+				t.Fatal(view.View())
+			}
+			if files, err := os.ReadDir(output); err != nil || len(files) != 0 {
+				t.Fatalf("unexpected export %v: %v", files, err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			view := load(t)
+			if len(view.displayed) != 2 || string(view.displayed[1].Raw) != "second" || view.exportBlockReason() != "" || view.err != nil {
+				t.Fatal(view.View())
+			}
+			if files, err := os.ReadDir(output); err != nil || len(files) != 1 {
+				t.Fatalf("expected export %v: %v", files, err)
+			}
+		}},
+	}.Build()
+	run(t)
+}
+
+// TestQuitPartialBatch verifies invalid records do not discard the remainder of the final ring.
+func TestQuitPartialBatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, tc.binary)
+			base := time.Unix(1700000000, 0)
+			const damaged = ringCapacity / 2
+			for i := range ringCapacity {
+				frame := samplePacket(i)
+				frame.Time = base.Add(time.Duration(i) * time.Millisecond)
+				if i == damaged {
+					frame.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+				}
+				m.ring.Add(frame)
+			}
+			m, _ = update(t, m, keyMsg("q"))
+			got, err := m.archiveReader.Range(base, base.Add(time.Second))
+			if err != nil || len(got) != ringCapacity-1 {
+				t.Fatalf("retained %d valid frames, read error %v, shutdown %v", len(got), err, m.ShutdownError())
+			}
+			for i, p := range got {
+				index := i
+				if i >= damaged {
+					index++
+				}
+				if !p.Time.Equal(base.Add(time.Duration(index) * time.Millisecond)) {
+					t.Fatalf("incorrect order at %d", i)
+				}
+			}
+			if err := m.ShutdownError(); err == nil || !strings.Contains(err.Error(), "1 of 1000 buffered packets failed") {
+				t.Fatalf("missing failure count: %v", err)
+			}
+		})
+	}
+}
+
+// TestRewindRevisitedWindow delivers the first read before and after its replacement.
+func TestRewindRevisitedWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{
+		{"jsonl", false}, {"binary", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, tc.binary)
+			m.SetExportDir(t.TempDir())
+			m, first := update(t, m, keyMsg("left"))
+			stale := first().(archiveWindowMsg)
+			p := samplePacket(1)
+			p.Time = m.timeline.at
+			if err := m.archive.Write(p); err != nil {
+				t.Fatal(err)
+			}
+			m, _ = update(t, m, keyMsg("left"))
+			m, current := update(t, m, keyMsg("right"))
+			m, _ = update(t, m, stale)
+			if !strings.Contains(m.exportBlockReason(), "loading history") {
+				t.Fatal("old read unlocked pending export")
+			}
+			latest := current().(archiveWindowMsg)
+			m, _ = update(t, m, latest)
+			stale.err = errors.New("late disk failure")
+			m, _ = update(t, m, stale)
+			if m.err != nil || len(m.rewindArchive) != 1 || m.exportBlockReason() != "" {
+				t.Fatal("late read replaced current window")
+			}
+			latest.err = stale.err
+			m, _ = update(t, m, latest)
+			if m.err != nil {
+				t.Fatal("duplicate result accepted")
+			}
+		})
+	}
+}
+
+// TestRewindUnrequestedResult rejects unsolicited replies even before the first read.
+func TestRewindUnrequestedResult(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	m, _ = update(t, m, archiveWindowMsg{err: errors.New("unsolicited")})
+	if m.err != nil {
+		t.Fatal(m.err)
+	}
+}
+
+// TestRewindRevisitLoad checks that repeated navigation never admits a delayed read.
+func TestRewindRevisitLoad(t *testing.T) {
+	t.Parallel()
+	const visits = 1000
+	const budget = 10 * time.Second
+	m, _ := newArchivedModel(t)
+	m, first := update(t, m, keyMsg("left"))
+	stale := first()
+	start := time.Now()
+	var latest tea.Cmd
+	for range visits {
+		m, _ = update(t, m, keyMsg("left"))
+		m, latest = update(t, m, keyMsg("right"))
+		m, _ = update(t, m, stale)
+		if !m.rewindArchiveAt.IsZero() {
+			t.Fatal("unexpected archive result")
+		}
+	}
+	m, _ = update(t, m, latest())
+	if !m.rewindArchiveAt.Equal(m.timeline.at) || m.err != nil {
+		t.Fatal("current window unavailable")
+	}
+	if elapsed := time.Since(start); elapsed > budget {
+		t.Fatalf("%d revisits took %v", visits, elapsed)
+	}
+}
+
+// TestSnapshotViewport checks lazy formatting across navigation, resizing and selection.
+func TestSnapshotViewport(t *testing.T) {
+	t.Parallel()
+	m := NewModelWithSource("eth0", nil)
+	frames := make([]store.Packet, 200)
+	for i := range frames {
+		frames[i] = samplePacket(i)
+	}
+	m.timeline = timelineState{active: true, at: frames[0].Time}
+	m.pendingRewind = &m.timeline.at
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
+	m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, snapshot: true, pkts: frames})
+	height := m.table.Height()
+	rows := m.table.Rows()
+	if rows[height-1] == nil || rows[height] != nil {
+		t.Fatal("initial rows exceed or miss the viewport")
+	}
+	first := &rows[0][0]
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	if rows[height] == nil || first != &rows[0][0] {
+		t.Fatal("resize failed to extend and reuse formatted rows")
+	}
+	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+	last := len(frames) - 1
+	start := last - m.table.Height()
+	if rows[start-1] != nil || rows[start] == nil || !strings.Contains(m.View(), "10.0.0.1:1199") {
+		t.Fatal("end did not render the final viewport")
+	}
+	m, _ = update(t, m, keyMsg("enter"))
+	if m.selected.SrcPort != frames[last].SrcPort {
+		t.Fatal("selected the wrong packet")
+	}
+}
+
+// TestSnapshotLine verifies each direction prepares the newly exposed row and no farther.
+func TestSnapshotLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		fromEnd bool
+	}{{"down", false}, {"up", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", nil)
+			frames := make([]store.Packet, 200)
+			for i := range frames {
+				frames[i] = samplePacket(i)
+			}
+			m.timeline = timelineState{active: true, at: frames[0].Time}
+			m.pendingRewind = &m.timeline.at
+			m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
+			m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, snapshot: true, pkts: frames})
+			h := m.table.Height()
+			want, edge, spare := 1, h, h+1
+			if tc.fromEnd {
+				m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+				want = len(frames) - 2
+				edge, spare = want-h, want-h-1
+			}
+			m, _ = update(t, m, keyMsg(tc.name))
+			rows := m.table.Rows()
+			if m.table.Cursor() != want || rows[edge] == nil || rows[spare] != nil {
+				t.Fatalf("cursor %d, edge %d=%v spare %d=%v", m.table.Cursor(), edge, rows[edge], spare, rows[spare])
+			}
+			m, _ = update(t, m, keyMsg("enter"))
+			if m.selected.SrcPort != frames[want].SrcPort {
+				t.Fatal("wrong selection")
+			}
+		})
 	}
 }

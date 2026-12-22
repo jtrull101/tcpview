@@ -88,3 +88,42 @@ func TestPacket_String_DoesNotPanicOnExtremeValues(t *testing.T) {
 		}()
 	}
 }
+
+// BenchmarkPacketSummary measures the summary generated for each decoded frame.
+func BenchmarkPacketSummary(b *testing.B) {
+	for _, tc := range []struct{ name, src, dst string }{
+		{"IPv4", "192.0.2.1", "198.51.100.2"},
+		{"IPv6", "2001:db8::1", "fe80::1%eth0"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			packet := Packet{Time: time.Unix(42, 123).UTC(), SrcIP: netip.MustParseAddr(tc.src), DstIP: netip.MustParseAddr(tc.dst), SrcPort: 65535, DstPort: 443, Proto: ProtoUDP, Length: 1066}
+			for b.Loop() {
+				_ = packet.String()
+			}
+		})
+	}
+}
+
+// TestPacketSummary preserves the stored text across endpoint and timestamp boundaries.
+func TestPacketSummary(t *testing.T) {
+	t.Parallel()
+	const offset = 5*60*60 + 30*60
+	stamp := time.Unix(42, 123).In(time.FixedZone("local", offset))
+	zone := strings.Repeat("z", 512)
+	for _, tc := range []struct {
+		name   string
+		packet Packet
+		want   string
+	}{
+		{"missing addresses ignore ports", Packet{SrcPort: 1, DstPort: 65535, Length: -1}, "0001-01-01T00:00:00Z OTHER ? > ? len=-1"},
+		{"zero source port", Packet{Time: stamp, Proto: ProtoUDP, SrcIP: netip.MustParseAddr("192.0.2.1"), DstIP: netip.MustParseAddr("198.51.100.2"), DstPort: 65535, Length: 1066}, "1970-01-01T05:30:42.000000123+05:30 UDP 192.0.2.1 > 198.51.100.2:65535 len=1066"},
+		{"mapped and scoped", Packet{Time: time.Unix(0, 0).UTC(), Proto: ProtoTCP, SrcIP: netip.MustParseAddr("::ffff:192.0.2.1"), SrcPort: 1, DstIP: netip.MustParseAddr("fe80::1%" + zone)}, "1970-01-01T00:00:00Z TCP ::ffff:192.0.2.1:1 > fe80::1%" + zone + " len=0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.packet.String(); got != tc.want {
+				t.Fatalf("summary %q want %q", got, tc.want)
+			}
+		})
+	}
+}

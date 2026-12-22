@@ -2,6 +2,8 @@ BINARY     := tcpview
 VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS    := -s -w -X main.version=$(VERSION)
 FUZZTIME   := 10s
+# Only the test process writes fixtures on the workspace disk. Keep Go build files outside internal.
+WORKSPACE_EXEC := env "TMPDIR=$(CURDIR)/internal"
 # Pinned exact; run through `go run`, so they never enter go.mod. Bump deliberately.
 GOVULNCHECK_VERSION := v1.9.0
 GITLEAKS_VERSION    := v8.30.1
@@ -60,7 +62,9 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	go test ./internal/filter/... -run=^$$ -fuzz=FuzzParseExpression -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/filter/... -run=^$$ -fuzz=FuzzFilterMatches -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/capture/... -run=^$$ -fuzz=FuzzDecode -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
+	go test ./internal/capture/... -run=^$$ -fuzz=FuzzOfflineRoundTrip -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/store/... -run=^$$ -fuzz=FuzzReadArchiveFile -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
+	go test ./internal/store/... -run=^$$ -fuzz=FuzzArchiveEncoder -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/remote/... -run=^$$ -fuzz=FuzzParseTcpdumpList -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test . -run=^$$ -fuzz=FuzzParseCapEff -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 
@@ -89,7 +93,7 @@ security: ## Scan dependencies for known vulnerabilities (govulncheck) and the t
 	go run github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) dir . --no-banner --redact
 
 .PHONY: check
-check: fmt-check vet lint security test-race cover-check ## Run everything CI runs (fmt, vet, lint+gosec, security scans, race tests, coverage gate)
+check: fmt-check vet lint architecture security test-race cover-check ## Run everything CI runs (fmt, vet, lint+gosec, security scans, race tests, coverage gate)
 
 .PHONY: record-demos
 record-demos: ## Re-record the README demo GIFs (needs tmux, asciinema, agg, and a capability-granted ./tcpview-demo)
@@ -108,3 +112,293 @@ clean: ## Remove build/test/coverage artifacts
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+GREMLINS_VERSION := v0.9.2
+MUTATION_BASE ?= origin/main
+
+.PHONY: mutation
+mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
+	go test -race -tags=mutation . -run "^Test(Metadata|SyncDeadline)Mutations$$"
+	go test -race . -run "^Test(Installer|Release|Workspace)Mutations$$"
+	GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
+		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
+		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
+
+.PHONY: test-shutdown
+test-shutdown: ## Verify final archive flush, partial failures and packet ordering
+	go test -race -count=1 ./internal/ui -run 'Quit|Shutdown|ResetRing'
+
+.PHONY: test-pipeline
+test-pipeline: ## Exercise archive backpressure, rewind ordering and memory bounds
+	go test -race -count=1 ./internal/capture -run 'Pipeline|Pending|CumulativeBatch'
+
+.PHONY: benchmark-offline-headers
+benchmark-offline-headers: ## Measure offline header and packet verification costs
+	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOffline(Headers|PacketRead)$$" -benchmem
+
+.PHONY: benchmark-index-append
+benchmark-index-append: ## Measure session index updates during sequential archive writes
+	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexAppend$$" -benchmem
+
+.PHONY: benchmark-history
+benchmark-history: ## Measure cold binary and rotated JSONL and binary history lookups
+	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory)$$" -benchmem
+
+.PHONY: benchmark-retention benchmark-retention-workspace
+benchmark-retention: ## Measure archive scans using the default temporary directory
+benchmark-retention-workspace: ## Measure the same archive scans on the workspace filesystem
+benchmark-retention-workspace: retention_exec := -exec '$(WORKSPACE_EXEC)'
+benchmark-retention benchmark-retention-workspace:
+	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed|Writer)$$" -benchmem
+
+.PHONY: benchmark-archive-blocks
+benchmark-archive-blocks: ## Compare plain and compressed archive blocks with numbered and high-entropy payloads
+	go test -count=1 ./internal/store -run "^TestArchiveEncoderBlockInputs$$" -bench "^BenchmarkArchiveBlocks$$" -benchmem
+
+.PHONY: benchmark-archive-partial
+benchmark-archive-partial: ## Compare independent archive flushes at 1, 32 and 64 frames
+	go test -count=1 ./internal/store -run "^TestArchiveEncoderBlockInputs$$" -bench "^BenchmarkArchivePartialBlocks$$" -benchmem
+
+.PHONY: benchmark-rewind
+benchmark-rewind: ## Measure model updates during capture with a fixed 50,000-row rewind window
+	go test -count=1 ./internal/ui -run "^$$" -bench "^BenchmarkRewindRefresh$$" -benchmem
+.PHONY: benchmark-summary
+benchmark-summary: ## Measure summary formatting on the capture path
+	go test -count=1 ./internal/store -run "^TestPacket" -bench "^BenchmarkPacketSummary$$" -benchmem
+
+.PHONY: benchmark-queue
+benchmark-queue: ## Measure batch recovery and queue allocation from idle to saturation
+	go test -count=4 ./internal/capture -run '^$$' -bench '^BenchmarkPipeline(Backlog|Storage)$$' -benchmem
+
+.PHONY: benchmark-encoder
+benchmark-encoder: ## Measure per-record encoding time and allocations without file I/O
+	go test -count=1 ./internal/store -run "^TestArchiveEncoder" -bench "^BenchmarkArchiveEncoder$$" -benchmem
+
+.PHONY: benchmark
+benchmark: ## Measure synthetic acceptance latency and drained archive throughput
+	go test -v -count=1 ./internal/capture -run '^TestPipelineLoad$$' -bench '^BenchmarkPipeline' -benchmem
+
+.PHONY: test-discovery
+test-discovery: ## Test discovery against installed tcpdump and a stalled loopback SSH handshake
+	go test -race -count=1 -tags=integration ./internal/remote -run '^(TestLocalTcpdumpDiscovery|TestSSHDiscoveryDeadline)$$'
+
+.PHONY: test-ssh-replay
+test-ssh-replay: ## Replay a fixture through private OpenSSH sessions and tcpdump on Unix
+	go test -exec '$(WORKSPACE_EXEC)' -race -count=1 -tags=integration ./internal/remote -run '^TestAuthenticatedReplay$$'
+
+.PHONY: performance
+performance: ## Measure UI, heap and archive under steady and burst load on the workspace filesystem
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestArchivePerformance$$'
+
+.PHONY: profile-performance
+profile-performance: ## Profile TCP decoding and the archive at the target input rate
+	@dir=$$(mktemp -d) || exit 1; \
+    go test -exec '$(WORKSPACE_EXEC)' -v -tags=performance -cpuprofile="$$dir/cpu" -o "$$dir/ui.test" ./internal/ui -run '^TestTargetRate$$'; result=$$?; \
+    go tool pprof -top -cum -nodecount=30 "$$dir/ui.test" "$$dir/cpu" && exit "$$result"
+
+.PHONY: performance-rate
+performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloads per second on the workspace filesystem
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestTargetRate$$'
+
+.PHONY: performance-retention
+performance-retention: ## Reopen and verify retained TCP frames under sustained capture load
+	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRetentionTargetRate$$'
+	go test -tags=performance -count=1 -v ./internal/ui -run '^(TestTCPFrameSource|TestEntropyRetentionTargetRate)$$'
+
+.PHONY: performance-retention-mixed
+performance-retention-mixed: ## Verify TCP retention beside 4096 unrelated files on workspace storage
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestMixedRetentionTargetRate$$'
+
+.PHONY: performance-retention-entropy
+performance-retention-entropy: ## Verify six million distinct TCP frames using workspace storage
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance,sustained -count=1 -v ./internal/ui -run '^TestEntropyRetentionTargetRate$$'
+
+.PHONY: performance-binary
+performance-binary: ## Verify the same sustained rate and UI latency with opt-in binary archives
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestBinaryTargetRate$$'
+
+.PHONY: performance-rewind-preview
+performance-rewind-preview: ## Measure key-to-View response while a full archive queue waits for disk
+	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRewindPreviewLoad$$'
+
+.PHONY: performance-rewind-preview-buffered
+performance-rewind-preview-buffered: ## Measure key-to-View with 125,000 waiting frames
+	go test -tags=performance -count=1 -v ./internal/ui -run '^TestBufferedRewindPreviewLoad$$'
+
+.PHONY: performance-rewind-preview-large
+performance-rewind-preview-large: ## Measure key-to-View with a million frames waiting for archive I/O
+	go test -tags=performance -count=1 -v ./internal/ui -run '^TestLargeRewindPreviewLoad$$'
+
+.PHONY: performance-rewind
+performance-rewind: ## Measure scheduled rewind and live keys through complete PTY frames under TCP capture
+	@test "$$(go env GOOS)" = linux || { echo "performance-rewind requires Linux and /dev/ptmx" >&2; exit 1; }
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestRewindTargetRate$$'
+
+.PHONY: performance-terminal
+performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary capture on Linux
+	@test "$$(go env GOOS)" = linux || { echo "performance-terminal requires Linux and /dev/ptmx" >&2; exit 1; }
+	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestTerminalTargetRate$$'
+
+.PHONY: performance-stall-live
+performance-stall-live: ## Keep offering traffic during recovery from a blocked HDD writer
+	go test -v -tags=performance -count=1 -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestLiveStallRecovery$$'
+
+.PHONY: performance-stall-reopen
+performance-stall-reopen: ## Reopen every frame after a blocked archive writer drains on the workspace drive
+	go test -v -tags=performance -count=1 -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestStalledArchiveReopen$$'
+
+.PHONY: performance-stall
+performance-stall: ## Verify single and clustered archive stalls at the offered rate without wall-clock delays
+	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStall(Budget|Recovery|Burst)$$'
+
+.PHONY: performance-detail
+performance-detail: ## Measure live packet inspection and return to the table in a private Linux network namespace
+	@test "$$(go env GOOS)" = linux || { echo "performance-detail requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDetailTargetRate$$'
+
+.PHONY: performance-detail-binary
+performance-detail-binary: ## Measure live packet inspection with binary storage in a private Linux network namespace
+	@test "$$(go env GOOS)" = linux || { echo "performance-detail-binary requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestBinaryDetailTargetRate$$'
+
+.PHONY: performance-default
+performance-default: ## Exercise real libpcap, default JSONL archive and PTY in a private Linux network namespace
+	@test "$$(go env GOOS)" = linux || { echo "performance-default requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDefaultTargetRate$$'
+
+.PHONY: performance-loopback
+performance-loopback: ## Exercise real libpcap, indexed archive and PTY in a private Linux network namespace
+	@test "$$(go env GOOS)" = linux || { echo "performance-loopback requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestLoopbackTargetRate$$'
+
+.PHONY: test-nic-stats
+test-nic-stats: ## Compare libpcap counters on an authorized physical Linux TCPVIEW_TEST_NIC without reading packets
+	@test "$$(go env GOOS)" = linux || { echo "test-nic-stats requires Linux" >&2; exit 1; }
+	@test -n "$$TCPVIEW_TEST_NIC" || { echo "Set TCPVIEW_TEST_NIC to one physical interface name" >&2; exit 1; }
+	go test -v -count=1 -tags=nicstats ./internal/capture -run '^TestPhysicalNICStats$$'
+
+.PHONY: test-loopback
+test-loopback: ## Verify real libpcap counters with synthetic traffic in a private Linux network namespace
+	go test -v -count=1 -race -tags=loopback -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/capture -run '^TestIsolatedLoopback$$'
+
+.PHONY: performance-sustained
+performance-sustained: ## Exercise six million live frames per history, JSONL and binary inspection trial on Linux
+	@test "$$(go env GOOS)" = linux || { echo "performance-sustained requires Linux" >&2; exit 1; }
+	@result=0; for trial in History Detail BinaryDetail; do \
+		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+	done; exit $$result
+
+.PHONY: performance-shared-hdd
+performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB of synced workspace writes
+	@test "$$(go env GOOS)" = linux || { echo "performance-shared-hdd requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
+
+.PHONY: performance-soak-hdd-buffered performance-shared-buffered
+performance-soak-hdd-buffered: soak_args := -args -buffered-archive-queue
+performance-soak-hdd-buffered: ## Compare endurance with 125,000 slots and 128 MiB of pending payloads
+performance-shared-buffered: shared_args := -args -buffered-archive-queue
+performance-shared-buffered: ## Compare both archive formats with the 128 MiB opt-in queue
+
+.PHONY: performance-soak-hdd-large
+performance-soak-hdd-large: soak_args := -args -large-archive-queue
+performance-soak-hdd-large: performance-soak-hdd ## Compare the same endurance gates with a million slots and 1 GiB of pending payloads
+
+.PHONY: performance-soak-hdd
+performance-soak-hdd: ## Stress sustained history capture alongside 6.25 GiB of synced workspace writes
+performance-soak-hdd performance-soak-hdd-buffered:
+	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
+
+.PHONY: performance-shared-defaults performance-soak-defaults performance-soak-defaults-buffered
+performance-soak-defaults performance-soak-defaults-buffered: duration_tags := ,soak
+performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue
+performance-soak-defaults-buffered: ## Compare both 30-million-frame default retention trials with the 128 MiB opt-in queue
+performance-soak-defaults: ## Exercise both default retention formats for 30 million frames each on a shared HDD
+performance-shared-defaults: ## Compare JSONL and binary with default retention under synced HDD writes
+performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	@result=0; for trial in SharedJSONL SharedBinary; do \
+		go test -v -count=1 -tags=loopback,performance,sustained$(duration_tags) -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" $(shared_args) || result=1; \
+	done; exit $$result
+
+.PHONY: performance-entropy
+performance-entropy: ## Repeat the sustained Linux workloads with deterministic high-entropy UDP bodies
+	@test "$$(go env GOOS)" = linux || { echo "performance-entropy requires Linux" >&2; exit 1; }
+	@result=0; for trial in EntropyHistory EntropyDetail EntropyBinaryDetail; do \
+		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+	done; exit $$result
+
+.PHONY: performance-history
+performance-history: ## Verify live loopback throughput and PTY latency during historical queries and eviction
+	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
+
+.PHONY: test-export
+test-export: ## Check PCAPNG output and read-only round trips with the race detector
+	go test -race -count=1 ./internal/export ./internal/capture -run 'Export|Write|OfflineSections'
+
+.PHONY: test-flow
+test-flow: ## Exercise offline conversations and interface boundaries under the race detector
+	go test -race -count=1 ./internal/ui -run 'Flow'
+
+.PHONY: test-detail
+test-detail: ## Exercise packet inspection, scrolling and terminal bounds
+	go test -race -count=1 ./internal/ui -run 'Detail|HexDump'
+
+.PHONY: test-offline
+test-offline: ## Verify offline navigation, filtering and rendering under the race detector
+	go test -race -count=1 ./internal/ui ./internal/capture -run 'Offline'
+
+.PHONY: test-offline-terminal
+test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
+	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }
+	go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$' $(offline_args)
+
+.PHONY: test-summary
+test-summary: ## Verify headless reports including native executable exit codes
+	go test -count=1 -run '^TestSummary' .
+
+.PHONY: architecture
+architecture: ## Exercise dependency gates against valid and invalid Go modules
+	go test -count=1 -tags=architecture . -run '^Test(DependencyPolicy|PackagePlacement)$$'
+
+.PHONY: test-ssh-live
+test-ssh-live: ## Verify TCP interruption, silent replies and private link loss during Linux capture
+	@test "$$(go env GOOS)" = linux || { echo "test-ssh-live requires Linux" >&2; exit 1; }
+	go test -exec '$(WORKSPACE_EXEC)' -v -race -count=1 -tags=integration ./internal/remote -run '^TestLiveSSHInterruption$$'
+
+.PHONY: docs docs-serve
+docs: ## Build the locked user guide and fail on broken links
+	uv run --isolated --locked mkdocs build --strict
+
+docs-serve: ## Preview the locked user guide on localhost
+	uv run --isolated --locked mkdocs serve --strict
+
+.PHONY: performance-offline-hdd
+performance-offline-hdd: ## Measure detail reads after cache advice on workspace captures
+	@test "$$(go env GOOS)" = linux || { echo "performance-offline-hdd requires Linux" >&2; exit 1; }
+	@result=0; for trial in OfflineDiskDetail ClassicOfflineDiskDetail; do \
+		go test -count=1 -tags=performance -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
+	done; exit $$result
+
+.PHONY: performance-offline
+performance-offline: ## Measure filtering and seeking three million indexed frames per capture format through View
+	@result=0; for trial in OfflineResponse ClassicOfflineResponse; do \
+		go test -count=1 -tags=performance -v ./internal/ui -run "^Test$${trial}$$" || result=1; \
+	done; exit $$result
+
+.PHONY: benchmark-ring
+benchmark-ring: ## Measure live rewind allocations for empty, narrow and full windows
+	go test -count=1 ./internal/store -run '^$$' -bench '^BenchmarkRingRange$$' -benchmem
+
+.PHONY: test-static
+test-static: ## Build with pinned static libpcap and verify Linux linkage and offline browsing
+	@test "$$(go env GOOS)" = linux || { echo "test-static requires Linux" >&2; exit 1; }
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	.github/libpcap/build.sh "$$work/libpcap"; \
+	export CGO_ENABLED=1 CGO_CFLAGS="-I$$work/libpcap/include" CGO_LDFLAGS="-L$$work/libpcap/lib"; \
+	$(MAKE) build BINARY="$$work/tcpview"; \
+	links=$$(ldd "$$work/tcpview"); printf '%s\n' "$$links"; \
+	case "$$links" in *libpcap*) echo "tcpview still links libpcap dynamically" >&2; exit 1;; esac; \
+	go test ./...; \
+	$(MAKE) test-offline-terminal offline_args="-args -offline-executable=$$work/tcpview"

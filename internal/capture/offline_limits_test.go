@@ -1,0 +1,690 @@
+package capture
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// limitSection writes two IDBs and one packet using the section's own byte order.
+func limitSection(order binary.AppendByteOrder, kind, snap uint32, extra bool) []byte {
+	const (
+		firstSnap = 1
+		ethernet  = 1
+		wire      = 100
+		captured  = 4
+	)
+	var data []byte
+	block := func(blockType uint32, words ...uint32) {
+		size := uint32(len(words))*4 + 12
+		data = order.AppendUint32(data, blockType)
+		data = order.AppendUint32(data, size)
+		for _, word := range words {
+			data = order.AppendUint32(data, word)
+		}
+		data = order.AppendUint32(data, size)
+	}
+	// The first half of these fields is a uint16 followed by a zero uint16.
+	firstHalf := func(value uint16) uint32 {
+		if order == binary.BigEndian {
+			return uint32(value) << 16
+		}
+		return uint32(value)
+	}
+	block(sectionType, byteOrderMagic, firstHalf(1), ^uint32(0), ^uint32(0))
+	block(interfaceBlock, firstHalf(ethernet), firstSnap)
+	block(interfaceBlock, firstHalf(ethernet), snap)
+	const payload = 0xabababab
+	switch kind {
+	case simpleBlock:
+		if extra {
+			block(simpleBlock, wire, payload, payload)
+		} else {
+			block(simpleBlock, wire, payload)
+		}
+	case legacyBlock:
+		block(legacyBlock, firstHalf(1), 0, 1, captured, wire, payload)
+	case enhancedBlock:
+		block(enhancedBlock, 1, 0, 1, captured, wire, payload)
+	}
+	return data
+}
+
+// TestOfflineInterfaceLimits rejects bad second sections without publishing a partial index.
+func TestOfflineInterfaceLimits(t *testing.T) {
+	t.Parallel()
+	for _, order := range []binary.AppendByteOrder{binary.LittleEndian, binary.BigEndian} {
+		for _, tc := range []struct {
+			name       string
+			kind, snap uint32
+			extra      bool
+			want       string
+		}{
+			{"enhanced exact", enhancedBlock, 4, false, ""},
+			{"legacy unlimited", legacyBlock, 0, false, ""},
+			{"enhanced excess", enhancedBlock, 3, false, "exceeds declared snapshot length"},
+			{"legacy excess", legacyBlock, 3, false, "exceeds declared snapshot length"},
+			{"simple three padding bytes", simpleBlock, 4, false, ""},
+			{"simple excess word", simpleBlock, 4, true, "excess simple packet data"},
+		} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				data := limitSection(binary.LittleEndian, enhancedBlock, 64, false)
+				data = append(data, limitSection(order, tc.kind, tc.snap, tc.extra)...)
+				path := filepath.Join(t.TempDir(), "input.pcapng")
+				if err := os.WriteFile(path, data, 0400); err != nil {
+					t.Fatal(err)
+				}
+				file, err := OpenOffline(path)
+				if file != nil {
+					defer file.Close()
+				}
+				if tc.want != "" {
+					if file != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("expected rejection %q, got %v", tc.want, err)
+					}
+					return
+				}
+				if err != nil || file.Len() != 2 {
+					t.Fatalf("expected both sections: %v", err)
+				}
+				if tc.kind == simpleBlock && file.CapturedLength(1) != 1 {
+					t.Fatal("simple packet includes padding")
+				}
+				checkOfflineExport(t, file, []int{0, 1})
+			})
+		}
+	}
+}
+
+// TestOfflineInterfaceRecovery rejects a damaged tail and reopens every section after restoration.
+func TestOfflineInterfaceRecovery(t *testing.T) {
+	t.Parallel()
+	const sections = 10000
+	path := filepath.Join(t.TempDir(), "sections.pcapng")
+	prefix := bytes.Repeat(limitSection(binary.LittleEndian, enhancedBlock, 4, false), sections-1)
+	write := func(extra, truncate bool) func() {
+		return func() {
+			tail := limitSection(binary.BigEndian, simpleBlock, 4, extra)
+			const lengthOffset, headerSize = 16, 28
+			binary.BigEndian.PutUint64(tail[lengthOffset:], uint64(len(tail)-headerSize))
+			if truncate {
+				tail = tail[:headerSize]
+			}
+			if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	restore := write(false, false)
+	restore()
+	openAll := func(t *testing.T) {
+		t.Helper()
+		start := time.Now()
+		file, err := OpenOffline(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if file.Len() != sections || file.CapturedLength(sections-1) != 1 {
+			t.Fatalf("unexpected index of %d records", file.Len())
+		}
+		for i := range file.Len() {
+			frame, err := file.Packet(i)
+			if err != nil || len(frame.Raw) != file.CapturedLength(i) || len(frame.Raw) != int(frame.SnapLength) {
+				t.Fatalf("section %d: %v", i, err)
+			}
+		}
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Fatal(elapsed)
+		}
+	}
+	openAll(t)
+	for _, fault := range []struct {
+		name, want string
+		inject     func()
+	}{
+		{"oversized final simple packet", "excess simple packet data", write(true, false)},
+		{"missing final section body", "section length", write(false, true)},
+	} {
+		run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{
+			Inject: fault.inject, Remediate: restore,
+		}}, During: []func(*testing.T){func(t *testing.T) {
+			file, err := OpenOffline(path)
+			if file != nil {
+				file.Close()
+				t.Fatal("partial index exposed")
+			}
+			if err == nil || !strings.Contains(err.Error(), fault.want) {
+				t.Fatalf("unexpected validation error: %v", err)
+			}
+		}}, After: []func(*testing.T){openAll}}.Build()
+		run(t)
+	}
+}
+
+// TestOfflinePacketOptions keeps a final packet option from consuming the block trailer.
+func TestOfflinePacketOptions(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, kind := range []uint32{enhancedBlock, legacyBlock} {
+			for _, tc := range []struct {
+				name   string
+				length uint16
+				valid  bool
+			}{
+				{"one byte padded", 1, true}, {"exact fit", 4, true},
+				{"past boundary", 5, false}, {"includes trailer", 8, false},
+			} {
+				t.Run(fmt.Sprintf("%v/block-%d/%s", order, kind, tc.name), func(t *testing.T) {
+					t.Parallel()
+					const comment, packetSize, optionSize = 1, 36, 8
+					tail := limitSection(order, kind, 4, false)
+					packet := tail[len(tail)-packetSize:]
+					order.PutUint32(packet[4:], packetSize+optionSize)
+					tail = order.AppendUint16(tail[:len(tail)-trailerSize], comment)
+					tail = order.AppendUint16(tail, tc.length)
+					tail = append(tail, 'a', 0, 0, 0)
+					tail = order.AppendUint32(tail, packetSize+optionSize)
+					path := filepath.Join(t.TempDir(), "options.pcapng")
+					prefix := limitSection(binary.LittleEndian, enhancedBlock, 4, false)
+					if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
+						t.Fatal(err)
+					}
+					file, err := OpenOffline(path)
+					if file != nil {
+						defer file.Close()
+					}
+					if !tc.valid {
+						if err == nil || file != nil {
+							t.Fatal("published index with option extending into trailer")
+						}
+						return
+					}
+					if err != nil || file.Len() != 2 {
+						t.Fatalf("missing valid packet: %v", err)
+					}
+					checkOfflineExport(t, file, []int{0, 1})
+				})
+			}
+		}
+	}
+}
+
+// TestOfflineOptionAlignment checks consecutive options following an unaligned frame.
+func TestOfflineOptionAlignment(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		endLength uint16
+		valid     bool
+	}{
+		{"zero length terminator", 0, true},
+		{"nonempty terminator", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			order := binary.LittleEndian
+			const captured = 1
+			block := make([]byte, packetPrefix)
+			order.PutUint32(block[capturedOffset:], captured)
+			block = append(block, 1, 0, 0, 0)
+			block = append(block, 1, 0, 2, 0, 'o', 'k', 0, 0)
+			block = order.AppendUint16(block, 0)
+			block = order.AppendUint16(block, tc.endLength)
+			block = order.AppendUint32(block, uint32(len(block)+trailerSize))
+			b := ngBlocks{block: block, order: order}
+			err := b.validatePacketOptions()
+			if (err == nil) != tc.valid || err != nil && !strings.Contains(err.Error(), "invalid pcapng option terminator") {
+				t.Fatalf("valid %t: %v", tc.valid, err)
+			}
+		})
+	}
+}
+
+// TestOfflineMetadataOptions checks final section and interface comments against their own trailer.
+func TestOfflineMetadataOptions(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, tc := range []struct {
+			name         string
+			offset, size int
+		}{
+			{"section", 0, 28},
+			{"interface", 28, 20},
+		} {
+			t.Run(fmt.Sprintf("%v/%s", order, tc.name), func(t *testing.T) {
+				t.Parallel()
+				const comment, optionSize = 1, 8
+				path := filepath.Join(t.TempDir(), "metadata.pcapng")
+				prefix := limitSection(order, enhancedBlock, 4, false)
+				block := bytes.Clone(prefix[tc.offset : tc.offset+tc.size-trailerSize])
+				size := uint32(tc.size + optionSize)
+				order.PutUint32(block[4:], size)
+				write := func(code, length uint16) func() {
+					return func() {
+						tail := order.AppendUint16(block, code)
+						tail = order.AppendUint16(tail, length)
+						tail = append(tail, 'a', 'b', 'c', 0)
+						tail = order.AppendUint32(tail, size)
+						if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				restore := write(comment, 3)
+				restore()
+				check := func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					if file.Len() != 1 {
+						t.Fatalf("expected one packet, got %d", file.Len())
+					}
+					checkOfflineExport(t, file, []int{0})
+				}
+				check(t)
+				for _, fault := range []struct {
+					name         string
+					code, length uint16
+				}{
+					{"comment includes trailer", comment, 8},
+					{"bytes after terminator", 0, 0},
+					{"nonempty terminator", 0, 4},
+				} {
+					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{
+						Inject: write(fault.code, fault.length), Remediate: restore,
+					}}, During: []func(*testing.T){func(t *testing.T) {
+						file, err := OpenOffline(path)
+						if file != nil {
+							file.Close()
+							t.Fatal("published an index despite malformed metadata options")
+						}
+						if err == nil {
+							t.Fatal("missing option error")
+						}
+					}}, After: []func(*testing.T){check}}.Build()
+					run(t)
+				}
+			})
+		}
+	}
+}
+
+// TestOfflineWholeSeconds distinguishes an explicit decimal zero from the omitted default across sections.
+func TestOfflineWholeSeconds(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, kind := range []uint32{enhancedBlock, legacyBlock} {
+			t.Run(fmt.Sprintf("%v/block-%d", order, kind), func(t *testing.T) {
+				t.Parallel()
+				const secondInterface = 48
+				const optionOffset = secondInterface + 16
+				const optionSize = 8
+				const resolution = 9
+				const interfaceSize = 20
+				path := filepath.Join(t.TempDir(), "seconds.pcapng")
+				original := limitSection(order, kind, 4, false)
+				section := func(length uint16, value byte) []byte {
+					block := bytes.Clone(original[:optionOffset])
+					order.PutUint32(block[secondInterface+4:], interfaceSize+optionSize)
+					block = order.AppendUint16(block, resolution)
+					block = order.AppendUint16(block, length)
+					block = append(block, value, 0, 0, 0)
+					block = order.AppendUint32(block, interfaceSize+optionSize)
+					return append(block, original[secondInterface+interfaceSize:]...)
+				}
+				// Both packet formats store the timestamp as high and low 32-bit words.
+				timed := func(clock byte, high, low uint32) []byte {
+					data := section(1, clock)
+					const stamp = secondInterface + interfaceSize + optionSize + 12
+					order.PutUint32(data[stamp:], high)
+					order.PutUint32(data[stamp+4:], low)
+					return data
+				}
+				withOffset := func(clock byte, ticks uint32, width uint16, seconds uint64) []byte {
+					const offsetCode = 14
+					const optionHeader = 4
+					const trailer = secondInterface + interfaceSize + optionSize - trailerSize
+					data := timed(clock, 0, ticks)
+					block := bytes.Clone(data[:trailer])
+					block = order.AppendUint16(block, offsetCode)
+					block = order.AppendUint16(block, width)
+					value := order.AppendUint64(nil, seconds)
+					value = append(value, 0, 0, 0, 0)
+					block = append(block, value[:paddedSize(int(width))]...)
+					size := uint32(interfaceSize + optionSize + optionHeader + ((width + 3) &^ 3))
+					order.PutUint32(block[secondInterface+4:], size)
+					block = order.AppendUint32(block, size)
+					return append(block, data[trailer+trailerSize:]...)
+				}
+				duplicate := func(code uint16) []byte {
+					const offsetCode = 14
+					const offsetBytes = 12
+					const trailer = secondInterface + interfaceSize + optionSize + offsetBytes - trailerSize
+					data := withOffset(6, 1, 8, 1)
+					block := order.AppendUint16(bytes.Clone(data[:trailer]), code)
+					if code == offsetCode {
+						block = order.AppendUint16(block, 8)
+						block = order.AppendUint64(block, 2)
+					} else {
+						block = order.AppendUint16(block, 1)
+						block = append(block, 9, 0, 0, 0)
+					}
+					size := uint32(len(block) - secondInterface + trailerSize)
+					order.PutUint32(block[secondInterface+4:], size)
+					block = order.AppendUint32(block, size)
+					return append(block, data[trailer+trailerSize:]...)
+				}
+				const negativeSecond = ^uint64(0)
+				const maxSeconds = negativeSecond >> 1
+				valid := append(bytes.Clone(original), section(1, 0)...)
+				valid = append(valid, section(1, 9)...)
+				valid = append(valid, timed(0x8a, 0, 1536)...)
+				valid = append(valid, timed(0xa0, 1, 1<<31)...)
+				valid = append(valid, timed(20, ^uint32(0), ^uint32(0))...)
+				valid = append(valid, withOffset(6, 1500000, 8, negativeSecond)...)
+				valid = append(valid, withOffset(9, 1, 8, 1)...)
+				valid = append(valid, withOffset(9, 42, 8, negativeSecond)...)
+				const futureSeconds = 20000000000
+				valid = append(valid, withOffset(9, 43, 8, futureSeconds)...)
+				// Alternate interfaces in a single section to catch clock state leaking between IDs.
+				both := timed(0xc0, 1<<31, 0)
+				const firstSnap = secondInterface - 8
+				order.PutUint32(both[firstSnap:], 4)
+				first := bytes.Clone(original[secondInterface+interfaceSize:])
+				order.PutUint32(first[8:], 0)
+				valid = append(valid, both...)
+				valid = append(valid, first...)
+				valid = append(valid, both[secondInterface+interfaceSize+optionSize:]...)
+				valid = append(valid, timed(0xff, ^uint32(0), ^uint32(0))...)
+				valid = append(valid, withOffset(127, 1, 8, 2)...)
+				valid = append(valid, original...)
+				write := func(data []byte) func() {
+					return func() {
+						if err := os.WriteFile(path, data, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				check := func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					if file.Len() != 16 {
+						t.Fatalf("records %d", file.Len())
+					}
+					for i, want := range []time.Duration{time.Microsecond, time.Second, time.Nanosecond, 1500 * time.Millisecond, 1500 * time.Millisecond, 184467440 * time.Nanosecond, 500 * time.Millisecond, time.Second + time.Nanosecond} {
+						p, err := file.Packet(i)
+						if err != nil || p.Time.UnixNano() != int64(want) {
+							t.Errorf("packet %d got %v err %v want %v after epoch", i, p.Time, err, want)
+						}
+					}
+					for i, want := range []time.Time{time.Unix(-1, 42), time.Unix(futureSeconds, 43), time.Unix(0, 500000000), time.Unix(0, 1000), time.Unix(0, 500000000), time.Unix(0, 0), time.Unix(2, 0), time.Unix(0, 1000)} {
+						if got := file.Metadata(8 + i).Time; !got.Equal(want) {
+							t.Fatalf("extended time %v want %v", got, want)
+						}
+						checkOfflineExport(t, file, []int{8 + i})
+					}
+					checkOfflineExport(t, file, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15})
+					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
+						t.Fatalf("source changed: %v", err)
+					}
+				}
+				restore := write(valid)
+				restore()
+				check(t)
+				for _, fault := range []struct {
+					name string
+					data []byte
+				}{
+					{"duplicate resolution", duplicate(resolution)},
+					{"duplicate offset", duplicate(14)},
+					{"invalid resolution width", section(2, 0)},
+					{"short offset", withOffset(6, 1, 7, 1)},
+					{"long offset", withOffset(9, 1, 9, 1)},
+					{"microsecond overflow", withOffset(6, 1000000, 8, maxSeconds)},
+					{"nanosecond overflow", withOffset(9, 1000000000, 8, maxSeconds)},
+					{"unrepresentable seconds", timed(0x80, 1<<31, 0)},
+				} {
+					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(original), fault.data...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
+						file, err := OpenOffline(path)
+						if file != nil {
+							file.Close()
+							t.Fatalf("indexed malformed clock: %s", fault.name)
+						}
+						if err == nil {
+							t.Fatalf("missing clock error: %s", fault.name)
+						}
+					}}, After: []func(*testing.T){check}}.Build()
+					run(t)
+				}
+				const groups = 10000
+				const sections = 3 * groups
+				pair := append(timed(0xa0, 1, 1<<31), withOffset(6, 2500000, 8, negativeSecond)...)
+				group := append(pair, timed(0xc0, 1<<31, 0)...)
+				write(bytes.Repeat(group, groups))()
+				start := time.Now()
+				file, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer file.Close()
+				if file.Len() != sections {
+					t.Fatalf("indexed %d sections", file.Len())
+				}
+				for i := range sections {
+					want := time.Unix(1, 500000000)
+					if i%3 == 2 {
+						want = time.Unix(0, 500000000)
+					}
+					if got := file.Metadata(i).Time; !got.Equal(want) {
+						t.Fatalf("section %d: %v", i, got)
+					}
+				}
+				if elapsed := time.Since(start); elapsed > 10*time.Second {
+					t.Fatal(elapsed)
+				}
+
+			})
+		}
+	}
+}
+
+// TestOfflineResolutionScope checks that only the interface resolution option changes in memory.
+func TestOfflineResolutionScope(t *testing.T) {
+	t.Parallel()
+	const resolution, comment, offset = 9, 1, 14
+	for _, tc := range []struct {
+		name              string
+		kind              uint32
+		code, value, want byte
+	}{
+		{"explicit seconds", interfaceBlock, resolution, 0, 0x80},
+		{"binary seconds", interfaceBlock, resolution, 0x80, 0x80},
+		{"binary exponent 63", interfaceBlock, resolution, 0xbf, 0xbf},
+		{"binary exponent 64", interfaceBlock, resolution, 0xc0, 9},
+		{"decimal exponent 64", interfaceBlock, resolution, 64, 9},
+		{"maximum binary exponent", interfaceBlock, resolution, 0xff, 9},
+		{"decimal milliseconds", interfaceBlock, resolution, 3, 3},
+		{"comment", interfaceBlock, comment, 0, 0},
+		{"packet option", enhancedBlock, resolution, 0, 0},
+		{"packet option matching offset code", enhancedBlock, offset, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			blocks := ngBlocks{order: binary.LittleEndian}
+			data := []byte{tc.code, 0, 1, 0, tc.value, 0, 0, 0}
+			want := []byte{tc.code, 0, 1, 0, tc.want, 0, 0, 0}
+			if _, err := blocks.validateOptions(data, tc.kind); err != nil || !bytes.Equal(data, want) {
+				t.Fatalf("got %x, %v want %x", data, err, want)
+			}
+		})
+	}
+}
+
+// TestOfflineClockTerminator prevents bytes beyond the option list from overriding a declared clock.
+func TestOfflineClockTerminator(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		tail  []byte
+		valid bool
+	}{
+		{"implicit end", nil, true},
+		{"explicit end", []byte{0, 0, 0, 0}, true},
+		{"duplicate end", []byte{0, 0, 0, 0, 0, 0, 0, 0}, false},
+		{"resolution after end", []byte{0, 0, 0, 0, 9, 0, 1, 0, 6, 0, 0, 0}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := ngBlocks{order: binary.LittleEndian}
+			const binary64 = 0xc0
+			options := append([]byte{9, 0, 1, 0, binary64, 0, 0, 0}, tc.tail...)
+			clock, err := b.validateOptions(options, interfaceBlock)
+			if (err == nil) != tc.valid || tc.valid && clock != binary64 {
+				t.Fatalf("clock %d error %v valid %t", clock, err, tc.valid)
+			}
+		})
+	}
+}
+
+// TestOfflineSectionLength verifies the declared span before a section change and at EOF.
+func TestOfflineSectionLength(t *testing.T) {
+	t.Parallel()
+	const headerSize, lengthOffset = 28, 16
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		section := limitSection(order, enhancedBlock, 4, false)
+		exact := uint64(len(section) - headerSize)
+		const unknown = ^uint64(0)
+		for _, tc := range []struct {
+			name         string
+			length       uint64
+			empty, valid bool
+		}{
+			{"exact", exact, false, true}, {"unspecified", unknown, false, true}, {"empty", 0, true, true},
+			{"unexpected blocks", 0, false, false}, {"short", exact - 4, false, false}, {"long", exact + 4, false, false},
+			{"unaligned", exact + 1, false, false}, {"negative", unknown - 1, false, false},
+		} {
+			for _, next := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%v/%s/next=%t", order, tc.name, next), func(t *testing.T) {
+					t.Parallel()
+					prefix := limitSection(binary.BigEndian, enhancedBlock, 4, false)
+					body := bytes.Clone(section)
+					if tc.empty {
+						body = body[:headerSize]
+					}
+					order.PutUint64(body[lengthOffset:], tc.length)
+					data := append(prefix, body...)
+					want := 1
+					if !tc.empty {
+						want++
+					}
+					if next {
+						data = append(data, limitSection(binary.LittleEndian, enhancedBlock, 4, false)...)
+						want++
+					}
+					path := filepath.Join(t.TempDir(), "length.pcapng")
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+					file, err := OpenOffline(path)
+					if file != nil {
+						defer file.Close()
+					}
+					if !tc.valid {
+						if file != nil || err == nil || !strings.Contains(err.Error(), "section length") {
+							t.Fatalf("invalid section length %d returned index=%t error=%v", tc.length, file != nil, err)
+						}
+						return
+					}
+					if err != nil || file.Len() != want {
+						t.Fatalf("expected %d packets: %v", want, err)
+					}
+					checkOfflineExport(t, file, []int{want - 1})
+				})
+			}
+		}
+	}
+}
+
+// TestOfflineSectionBounds rejects inconsistent offsets before unsigned length comparison.
+func TestOfflineSectionBounds(t *testing.T) {
+	t.Parallel()
+	const headerSize = 28
+	blocks := ngBlocks{section: &captureHeader{size: headerSize}, block: make([]byte, headerSize-1)}
+	if err := blocks.checkSectionLength(); err == nil || !strings.Contains(err.Error(), "before its header") {
+		t.Fatalf("inverted section span: %v", err)
+	}
+}
+
+// TestOfflineRepeatedOptions keeps clock uniqueness local to each interface block.
+func TestOfflineRepeatedOptions(t *testing.T) {
+	t.Parallel()
+	const resolution, offset, comment = 9, 14, 1
+	for _, tc := range []struct {
+		name   string
+		kind   uint32
+		code   byte
+		reject bool
+	}{
+		{"duplicate resolution", interfaceBlock, resolution, true},
+		{"duplicate offset", interfaceBlock, offset, true},
+		{"repeated comments", interfaceBlock, comment, false},
+		{"packet resolution code", enhancedBlock, resolution, false},
+		{"packet offset code", enhancedBlock, offset, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := ngBlocks{order: binary.LittleEndian}
+			option := []byte{tc.code, 0, 1, 0, 6, 0, 0, 0}
+			if tc.code == offset {
+				option = []byte{offset, 0, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0}
+			}
+			if _, err := b.validateOptions(append(option, option...), tc.kind); (err != nil) != tc.reject {
+				t.Fatalf("reject=%t, got %v", tc.reject, err)
+			}
+		})
+	}
+}
+
+// TestOfflineDisplayName checks terminal-safe labels before the first frame is indexed.
+func TestOfflineDisplayName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, raw, want string }{
+		{"missing", "", "interface-7"},
+		{"terminal controls", "a\nb\x1b", "a?b?"},
+		{"printable Unicode", "東京", "東京"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var ref ngInterfaceRef
+			if got := ref.displayName(tc.raw, 7); got != tc.want {
+				t.Fatalf("label %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

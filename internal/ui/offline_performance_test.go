@@ -1,0 +1,170 @@
+//go:build performance
+
+package ui
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+// TestOfflineResponse times a key through View after the file has been indexed.
+func TestOfflineResponse(t *testing.T) {
+	t.Parallel()
+	measureOfflineResponse(t, "history.pcapng", writeNGHistory)
+}
+
+// writeNGHistory uses the regular export path to build the offline fixture.
+func writeNGHistory(t *testing.T, path string, frames []store.Packet) {
+	t.Helper()
+	if _, err := export.WritePcapNG(path, frames); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestClassicOfflineResponse applies the same browsing budgets to classic PCAP.
+func TestClassicOfflineResponse(t *testing.T) {
+	t.Parallel()
+	measureOfflineResponse(t, "history.pcap", writeClassicHistory)
+}
+
+// writeClassicHistory streams a nanosecond-resolution Ethernet capture to a private file.
+func writeClassicHistory(t *testing.T, path string, frames []store.Packet) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	const bufferSize = 256 << 10
+	out := bufio.NewWriterSize(file, bufferSize)
+	writer := pcapgo.NewWriterNanos(out)
+	if err := writer.WriteFileHeader(uint32(len(frames[0].Raw)), layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range frames {
+		info := gopacket.CaptureInfo{Timestamp: frame.Time, Length: frame.Length, CaptureLength: len(frame.Raw)}
+		if err := writer.WritePacket(info, frame.Raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := out.Flush(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// historyDigest checks the complete input with bounded memory outside the latency measurements.
+func historyDigest(t *testing.T, path string) string {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.New()
+	_, readErr := io.Copy(hash, file)
+	if err := file.Close(); err != nil {
+		t.Error(err)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	return string(hash.Sum(nil))
+}
+
+const offlineHistoryCount = targetRate * 30
+
+// openOfflineHistory checks the original bytes and directory after closing the indexed capture.
+func openOfflineHistory(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) (*capture.Offline, string) {
+	t.Helper()
+	const count = offlineHistoryCount
+	raw, err := tcpFrames(t, false)(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := make([]store.Packet, count)
+	start := time.Unix(1700000000, 0)
+	for i := range frames {
+		frames[i] = store.Packet{Time: start.Add(time.Duration(i) * (time.Second / targetRate)), Raw: raw, Length: len(raw), Iface: "eth0"}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, name)
+	write(t, path, frames)
+	before := historyDigest(t, path)
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+		if historyDigest(t, path) != before {
+			t.Error("browsing changed the input capture")
+		}
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || files[0].Name() != name {
+			t.Errorf("unexpected directory contents %v: %v", files, err)
+		}
+	})
+	return file, path
+}
+
+// measureOfflineResponse verifies rendering and read-only access for either file format.
+func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) {
+	t.Helper()
+	const count = offlineHistoryCount
+	const trials = 20
+	const rank = (trials*95 - 1) / 100
+	file, _ := openOfflineHistory(t, name, write)
+	m := NewOfflineModel("history", file)
+	for _, tc := range []struct {
+		key, query        string
+		matches, position int
+	}{
+		{"enter", "dport=443", count, 1},
+		{"enter", "dport=80", 0, 0},
+		{"enter", "", count, 1},
+		{"right", "", count, targetRate*10 + 1},
+	} {
+		var samples [trials]time.Duration
+		want := fmt.Sprintf("tcpview offline history • %d of %d matches • %d total\n", tc.position, tc.matches, count)
+		for i := range samples {
+			if tc.key == "enter" {
+				m, _ = update(t, m, keyMsg("/"))
+				m.filterBar.input.SetValue(tc.query)
+			} else {
+				m, _ = update(t, m, keyMsg("home"))
+			}
+			begin := time.Now()
+			m, _ = update(t, m, keyMsg(tc.key))
+			view := m.View()
+			samples[i] = time.Since(begin)
+			if !strings.HasPrefix(view, want) || file.Len() != count {
+				t.Fatalf("%s %q: expected %s, got %s", tc.key, tc.query, want, view)
+			}
+		}
+		slices.Sort(samples[:])
+		t.Logf("%s %q p95 %v", tc.key, tc.query, samples[rank])
+		if samples[rank] >= renderInterval {
+			t.Errorf("%s %q exceeded %v", tc.key, tc.query, renderInterval)
+		}
+	}
+}

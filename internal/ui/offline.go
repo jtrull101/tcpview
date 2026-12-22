@@ -1,0 +1,201 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/filter"
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+const offlinePageSize = 256
+const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last • ←/→ seek 10s\n/ filter • f toggle flow • d dashboard • enter detail • e export all matches • ? help • q quit"
+
+// offlineBrowser tracks the current position among matching file offsets.
+type offlineBrowser struct {
+	dashboard string
+	flow      *offlineFlow
+	file      *capture.Offline
+	matches   []int
+	position  int
+}
+
+// NewOfflineModel borrows the caller's indexed file without starting capture or timers.
+func NewOfflineModel(label string, file *capture.Offline) Model {
+	m := NewModelWithSource(label, nil)
+	m.offline.file = file
+	m.indexMatches()
+	return m
+}
+
+// indexMatches applies the active filter to every record, including those outside the page.
+func (m *Model) indexMatches() {
+	o := &m.offline
+	o.matches = matchingOffsets(o.file, m.filterBar.active)
+	o.flow = nil
+	o.position = 0
+	m.loadPage()
+}
+
+const maxFilterWorkers = 4
+
+// filterWorkers limits concurrency for small selections and caps CPU use on large files.
+func filterWorkers(count int) int {
+	const recordsPerWorker = 1 << 16
+	return min(maxFilterWorkers, 1+count/recordsPerWorker)
+}
+
+// matchingOffsets scans disjoint ranges and compacts their matches in file order.
+func matchingOffsets(file *capture.Offline, active filter.Filter) []int {
+	count := file.Len()
+	offsets := make([]int, count)
+	if active.IsZero() {
+		for i := range offsets {
+			offsets[i] = i
+		}
+		return offsets
+	}
+	workers := filterWorkers(count)
+	var parts [maxFilterWorkers][]int
+	var group sync.WaitGroup
+	for worker := range workers {
+		start, end := worker*count/workers, (worker+1)*count/workers
+		group.Go(func() {
+			matches := offsets[start:start:end]
+			for i := start; i < end; i++ {
+				if active.Matches(file.Metadata(i)) {
+					matches = append(matches, i)
+				}
+			}
+			parts[worker] = matches
+		})
+	}
+	group.Wait()
+	// Each range contributes at most its length, so compacting cannot overwrite a later range.
+	matches := offsets[:0]
+	for _, part := range parts[:workers] {
+		matches = append(matches, part...)
+	}
+	return matches
+}
+
+// loadPage limits table rendering to a fixed number of records.
+func (m *Model) loadPage() {
+	o := m.offline
+	start := o.position / offlinePageSize * offlinePageSize
+	end := min(start+offlinePageSize, len(o.matches))
+	indices := o.matches[start:end]
+	page := make([]store.Packet, len(indices))
+	for i, index := range indices {
+		page[i] = o.file.Metadata(index)
+	}
+	m.setRows(page)
+	m.table.SetCursor(o.position - start)
+}
+
+// seek skips untimed matches and falls back to the last timed match in file order.
+// Starting without a timestamp moves to the nearest timed match in that direction.
+func (o offlineBrowser) seek(forward bool) int {
+	step := -1
+	if forward {
+		step = 1
+	}
+	at := o.file.Metadata(o.matches[o.position]).Time
+	lastTimed := o.position
+	i := o.position
+	for {
+		next := i + step
+		if next < 0 || next >= len(o.matches) {
+			return lastTimed
+		}
+		i = next
+		candidate := o.file.Metadata(o.matches[i]).Time
+		if candidate.IsZero() {
+			continue
+		}
+		if at.IsZero() {
+			return i
+		}
+		lastTimed = i
+		delta := candidate.Sub(at)
+		if !forward {
+			delta = at.Sub(candidate)
+		}
+		if delta >= rewindStep {
+			return i
+		}
+	}
+}
+
+// handleOfflineKey navigates the filtered file independently of the live ring.
+func (m Model) handleOfflineKey(key string) Model {
+	o := &m.offline
+	if key == "d" {
+		o.dashboard = o.summarize()
+		m.state = viewDashboard
+		return m
+	}
+	if len(o.matches) == 0 {
+		return m
+	}
+	last := len(o.matches) - 1
+	pos := o.position
+	switch key {
+	case "f":
+		m.toggleFlow()
+		return m
+	case "enter":
+		p, err := o.file.Packet(o.matches[pos])
+		m.err = err
+		if err == nil {
+			m.selected = p
+			m.state = viewDetail
+		}
+		return m
+	case "up", "k":
+		pos--
+	case "down", "j":
+		pos++
+	case "pgup":
+		pos -= offlinePageSize
+	case "pgdown":
+		pos += offlinePageSize
+	case "home", "g":
+		pos = 0
+	case "end", "G":
+		pos = last
+	case "left":
+		pos = o.seek(false)
+	case "right":
+		pos = o.seek(true)
+	default:
+		return m
+	}
+	pos = max(0, min(pos, last))
+	changed := pos/offlinePageSize != o.position/offlinePageSize
+	o.position = pos
+	if changed {
+		m.loadPage()
+	} else {
+		m.table.SetCursor(pos % offlinePageSize)
+	}
+	return m
+}
+
+// viewOffline distinguishes filtered position from the total file size.
+func (m Model) viewOffline() string {
+	o := m.offline
+	var b strings.Builder
+	fmt.Fprintf(&b, "tcpview offline %s • %d of %d matches • %d total\n", m.label, min(o.position+1, len(o.matches)), len(o.matches), o.file.Len())
+	if o.flow != nil {
+		b.WriteString(o.flow.summary())
+	}
+	b.WriteString(m.table.View())
+	fmt.Fprintf(&b, "\n%s\n%s%s", offlineHelp, m.filterBar.view(), m.status)
+	if m.err != nil {
+		fmt.Fprintf(&b, "\n%v", m.err)
+	}
+	return b.String()
+}

@@ -1,0 +1,208 @@
+package store
+
+import (
+	"bufio"
+	"encoding/binary"
+	"errors"
+	"hash/crc32"
+	"io"
+	"net"
+	"slices"
+	"strings"
+)
+
+const binarySuffix = ".tv1"
+const maxBinarySize = 16 << 20
+const binarySignature = "TCPVIEW\x01"
+const binaryHeaderSize = 16
+const (
+	linkKnown byte = 1 << iota
+	metadataRecord
+)
+const (
+	checksumOffset = 4
+	versionOffset  = 8
+)
+
+var checksumTable = crc32.MakeTable(crc32.Castagnoli)
+
+// segmentStem strips the format extension from a segment name.
+func segmentStem(name string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(name, binarySuffix), archiveSuffix)
+}
+
+// field writes one bounded variable-length byte field.
+func field(out, data []byte) []byte {
+	return append(binary.AppendUvarint(out, uint64(len(data))), data...)
+}
+
+// encodeBinary serializes a frame with a bounded length and CRC32C.
+func encodeBinary(dst []byte, p Packet) ([]byte, error) {
+	out := dst[:0]
+	out = append(out, make([]byte, binaryHeaderSize)...)
+	ts, err := p.Time.MarshalText()
+	if err != nil {
+		return nil, err
+	}
+	// Zoned addresses may grow beyond these stack buffers.
+	var srcBuf, dstBuf [net.IPv6len]byte
+	src, err := p.SrcIP.AppendBinary(srcBuf[:0])
+	if err != nil {
+		return nil, err
+	}
+	dest, err := p.DstIP.AppendBinary(dstBuf[:0])
+	if err != nil {
+		return nil, err
+	}
+	for _, value := range [][]byte{ts, src, dest, []byte(p.Iface), []byte(p.Proto), []byte(p.Summary)} {
+		out = field(out, value)
+	}
+	out = binary.LittleEndian.AppendUint16(out, p.SrcPort)
+	out = binary.LittleEndian.AppendUint16(out, p.DstPort)
+	out = binary.LittleEndian.AppendUint16(out, p.LinkType)
+	out = binary.AppendVarint(out, int64(p.Length))
+	var flags byte
+	if p.HasLinkType {
+		flags = linkKnown
+	}
+	if p.MetadataOnly {
+		flags |= metadataRecord
+	}
+	out = append(out, flags)
+	out = append(out, p.Raw...)
+	body := out[binaryHeaderSize:]
+	size := len(body)
+	if size > maxBinarySize {
+		return nil, errors.New("oversized frame")
+	}
+	binary.LittleEndian.PutUint32(out, uint32(size))
+	copy(out[versionOffset:], binarySignature)
+	binary.LittleEndian.PutUint32(out[checksumOffset:], crc32.Checksum(body, checksumTable))
+	return out, nil
+}
+
+// decodeBinary validates the full record and returns only its timestamp for unmatched frames.
+func decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
+	var p Packet
+	var values [6][]byte
+	for i := range values {
+		size, n := binary.Uvarint(data)
+		if n <= 0 {
+			return Packet{}, false, errors.New("invalid field length")
+		}
+		data = data[n:]
+		if size > uint64(len(data)) {
+			return Packet{}, false, io.ErrUnexpectedEOF
+		}
+		values[i] = data[:size]
+		data = data[size:]
+	}
+	if err := p.Time.UnmarshalText(values[0]); err != nil {
+		return Packet{}, false, err
+	}
+	if err := p.SrcIP.UnmarshalBinary(values[1]); err != nil {
+		return Packet{}, false, err
+	}
+	if err := p.DstIP.UnmarshalBinary(values[2]); err != nil {
+		return Packet{}, false, err
+	}
+	const portBytes = 6 // Source, destination and link type are consecutive uint16 fields.
+	if len(data) < portBytes {
+		return Packet{}, false, io.ErrUnexpectedEOF
+	}
+	p.SrcPort = binary.LittleEndian.Uint16(data)
+	p.DstPort = binary.LittleEndian.Uint16(data[2:])
+	p.LinkType = binary.LittleEndian.Uint16(data[4:])
+	data = data[portBytes:]
+	length, n := binary.Varint(data)
+	if n <= 0 {
+		return Packet{}, false, errors.New("invalid packet length")
+	}
+	if n == len(data) {
+		return Packet{}, false, io.ErrUnexpectedEOF
+	}
+	if !window.contains(p.Time) {
+		return Packet{Time: p.Time}, false, nil
+	}
+	p.Iface, p.Proto, p.Summary = string(values[3]), Proto(values[4]), string(values[5])
+	p.Length = int(length)
+	flags := data[n]
+	p.HasLinkType, p.MetadataOnly = flags&linkKnown != 0, flags&metadataRecord != 0
+	raw := data[n+1:]
+	if len(raw) != 0 {
+		p.Raw = raw
+	}
+	return p, true, nil
+}
+
+// readBinary reads only complete frames within a fixed snapshot.
+func readBinary(input io.Reader) ([]Packet, int, error) {
+	return decodeBinarySection(input, "", nil, nil)
+}
+
+// decodeBinarySection tracks complete frame boundaries during historical scans.
+func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window *packetWindow) ([]Packet, int, error) {
+	var start int64
+	r := bufio.NewReaderSize(input, 128<<10)
+	var frames []Packet
+	if window != nil {
+		frames = slices.Grow(frames, window.reserved)
+	}
+	// Pack consecutive matches together. A retained frame pins at most one
+	// extra block, even when only a small part of the segment matches.
+	var body []byte
+	var header [binaryHeaderSize]byte
+	skipped := 0
+	corrupt := func() ([]Packet, int, error) { return frames, skipped + 1, &CorruptLinesError{Lines: skipped + 1} }
+	for {
+		if _, err := io.ReadFull(r, header[:]); err == io.EOF {
+			if skipped != 0 {
+				return frames, skipped, &CorruptLinesError{Lines: skipped}
+			}
+			return frames, 0, nil
+		} else if errors.Is(err, io.ErrUnexpectedEOF) {
+			return corrupt()
+		} else if err != nil {
+			return nil, 0, err
+		}
+		if string(header[versionOffset:]) != binarySignature {
+			return corrupt()
+		}
+		size := binary.LittleEndian.Uint32(header[:])
+		if size > maxBinarySize {
+			return corrupt()
+		}
+		body = recordBuffer(body, int(size))
+		if _, err := io.ReadFull(r, body); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return corrupt()
+		} else if err != nil {
+			return nil, 0, err
+		}
+		if crc32.Checksum(body, checksumTable) != binary.LittleEndian.Uint32(header[checksumOffset:]) {
+			skipped++
+			continue
+		}
+		frame, match, err := decodeBinary(body[:size:size], window)
+		if err != nil {
+			skipped++
+			continue
+		}
+		end := start + binaryHeaderSize + int64(size)
+		idx.add(path, frame.Time, start, end)
+		start = end
+		if match {
+			frames = append(frames, frame)
+			// Raw aliases this buffer. Reuse only bodies that never escape the decoder.
+			body = body[size:]
+		}
+	}
+}
+
+// recordBuffer reuses the unclaimed tail, allocating a fresh block only when necessary.
+func recordBuffer(tail []byte, size int) []byte {
+	const blockSize = 64 << 10
+	if cap(tail) < size {
+		tail = make([]byte, max(blockSize, size))
+	}
+	return tail[:size]
+}

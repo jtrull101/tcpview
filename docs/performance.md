@@ -1,0 +1,160 @@
+# Performance checks
+
+The target is at least 100,000 frames/s with 1 KiB payloads, zero loss and p95 key response below 100 ms. Throughput includes shutdown. The short check allows ten seconds for one million frames. The sustained check allows sixty seconds for six million frames per workload. Run benchmarks separately on an idle host with enough free space for the temporary archive.
+
+A rotational HDD is required for acceptance. SSD results are supplementary. Verify the checkout and temporary archive are on the HDD. Record the drive, queue settings and competing writes with each result. At the target rate, payloads alone require 102.4 MB/s before headers and encoding. A queue absorbs short stalls only. If the writer consistently falls behind, any finite queue will fill.
+
+## Linux capture benchmark
+
+```fish
+make performance-default
+make performance-loopback
+make performance-history
+```
+
+All three tests require libpcap, `unshare`, `ip`, unprivileged user namespaces and a pseudo-terminal. The test creates a private network namespace with only loopback. It sends numbered UDP datagrams, checks delivery order and archive losses, and measures scheduled key input through the final terminal cursor command. The source offers 105,000 frames/s to allow time for the final drain.
+
+The default test uses JSONL with the standard 1 GiB directory limit. On a Ryzen 7 3800X with 62 GiB usable RAM, Linux 7.3.6 and ext4, three trials sustained 102,109 to 102,825 frames/s including shutdown. The worst p95 across both views was 17.82 ms. All three verified one million consecutive datagrams without reported drops. The last two trials also matched the archive counter to the sizes of all 32 retained files.
+
+The other two tests enable binary storage. The history variant rotates 4 MiB binary segments under a 128 MiB cap. Every 75,000 packets it requests the previous sample twice, verifies one copy per lookup, and checks that the first sample eventually expires.
+
+| Linux history trial | Frames/s with drain | Help p95 | Live p95 |
+| --- | ---: | ---: | ---: |
+| 1 | 102,545 | 17.60 ms | 19.11 ms |
+| 2 | 102,580 | 17.27 ms | 18.28 ms |
+| 3 | 102,372 | 17.61 ms | 18.54 ms |
+
+The history trials used the opt-in binary archive. They exclude physical NIC delivery, graphical painting and remote transport. History measurements were recorded for commit `2486082`.
+
+## Sustained recording on Linux
+
+Acceptance requires lossless capture on a rotational HDD. SSD and memory-backed runs provide additional comparisons only. Run `make performance-sustained` to test three private-loopback workloads in sequence on the workspace filesystem. A fast UI can coexist with archive loss. Check the acknowledged count as well as the input rate and latency. Each trial must acknowledge all six million records, finish with no pending writes and pass both terminal latency checks.
+
+Run `make performance-entropy` for a second pass with deterministic pseudorandom payloads. Each 1 KiB datagram contains 1,016 pseudorandom bytes and the same eight-byte sequence number used by the original workload. The live verifier checks all 1,024 bytes of every incoming datagram before forwarding it. After shutdown the archive reader separately regenerates and verifies each retained payload. The two runs use identical limits. Run them separately to avoid competing for the same disk.
+
+Run `make performance-shared-hdd` separately on a Linux HDD with at least 2 GiB free in the workspace. This additional stress test uses the high-entropy history workload and a second temporary file on the same filesystem. A worker writes and syncs 16 MiB starting at frame zero and every 75,000 frames thereafter. All 80 syncs and capture shutdown must finish within the original deadline. The test checks the competing file's 1.25 GiB size, archive counts, live history, retained payloads and UI latency. Other applications sharing the drive can experience slower I/O during this test.
+
+Run `make performance-shared-defaults` on the same HDD with at least 3 GiB free to compare default JSONL against binary with only the format changed. Both trials use the default 32 MiB rotation and 1 GiB retention, with the same competing writes and acceptance checks as `make performance-shared-hdd`. Each trial runs in a separate process so the two captures do not compete with each other. Both must pass. Keep the 4 MiB rotation and 128 MiB retention test as a separate check for frequent eviction.
+
+Run `make performance-soak-hdd` for 30 million high-entropy frames in a single capture with a five-minute deadline. Allow 8 GiB free on the workspace drive. The competing file grows to 6.25 GiB over 400 syncs. This workload can cause significant I/O contention. The capture deadline also stops the competing writer. A filesystem call already in progress can still take longer to return. Once the worker observes cancellation it starts no further writes and gives no credit for a late sync. Every required sync must finish within the original budget.
+
+Run `make performance-soak-defaults` to test 30 million frames each in JSONL and binary with default queue limits. Run `make performance-soak-defaults-buffered` separately to compare the opt-in 125,000-slot queue with its 128 MiB pending payload limit. Both commands keep 32 MiB segments, 1 GiB retention and the same 400 competing syncs per format. Allow 8 GiB free and about ten minutes per command. Both formats must pass. Use `-archive-buffered` to select this queue during live capture.
+
+Each history trial checks the same sample through two independent paths every 75,000 frames. Disk history must return exactly one copy on both passes. Live rewind must return one complete copy and make the frame available within 100 ms at p95 through either the buffered preview or the complete query. The live timer starts at enqueue and excludes rendering. A separate worker handles previews while earlier complete reads wait for disk. The report gives p95 for preview processing, first availability and complete results. An empty preview counts toward first availability only when the complete query returns the requested frame. Compare the logged preview query numbers with disk misses. The keyboard-to-terminal gate remains separate.
+
+Run `make performance-stall-live` to block the buffered writer for the first 105,000 arrivals, then resume writes while offering 105,000 frames/s. Both formats run concurrently on the workspace drive. Each must read the frame 75,000 positions behind the 420,000-frame checkpoint before the final handoff, average at least 100,000 frames/s through shutdown and reopen all 500,000 payloads in order. Allow 2 GiB free on the drive. The recorded recovery time covers acknowledgment of the original backlog. It excludes any newer arrivals still pending at that point.
+
+Run `make performance-stall-reopen` to block the archive writer through source shutdown with 201,168 queued frames. Each has an independent 1 KiB payload. The test checks pending rewind, releases the writer, closes the archive and verifies every payload in order with a fresh reader. JSONL and binary run concurrently on the workspace drive using the test-only million-frame queue. Allow 1 GiB of workspace disk space and additional RAM for the two backlogs. This checks recovery without measuring sustained capture speed.
+
+Run `make benchmark-queue` to measure memory from idle through saturation and the cost of draining and replacing 128 queued frames. The writer and rewind share one set of pending records. A single notification wakes an idle writer, which takes up to 128 frames at a time without waiting for a full batch. Frames remain available for preview until the write completes.
+
+Run `make performance-soak-hdd-buffered` to compare 125,000 waiting frames plus 128 in flight with a 128 MiB pending payload ceiling. The same buffered profile is available for the default JSONL and binary retention trials via `make performance-shared-buffered` and for blocked-writer navigation via `make performance-rewind-preview-buffered`. Live previews do not count as successful disk reads. A larger backlog can preserve a frame in memory while both disk queries still miss it.
+
+Use `make performance-soak-hdd-large` to compare the same workload and assertions with a larger test queue. It permits 1,000,000 waiting frames plus 128 in flight and caps pending payloads at 1 GiB. Allow extra memory for queue metadata, summaries, live frames and the Go runtime. Packet records grow in batches and stay allocated until the pipeline is released. The normal application and the standard endurance test retain the limits below.
+
+Run `make performance-rewind-preview` and `make performance-rewind-preview-large` to measure repeated rewind keys through model rendering while archive writes are blocked. The tests use 50,001 and 1,000,001 queued frames respectively, including the first blocked write. Both require the complete preview count, a loading indicator, p95 below 100 ms and a lossless drain. The larger test uses the experimental queue and a fixed scrub point. Both reuse a synthetic payload and exclude terminal transport.
+
+During live recording press `?` to inspect archive losses. The queue drop total includes both full-queue and payload-limit rejections. The longest drop run counts consecutive rejected evictions. Accepting a frame into the queue ends the run, even if its write later fails. Failed writes count separately. These counters remain visible after the queue drains. Check the live screen for kernel and interface drops.
+
+Use the archive peaks to distinguish a quiet queue from a near miss after shutdown. By default, the frame peak includes up to 50,000 waiting frames plus 128 in the current write. The payload peak counts the backing buffer capacities of accepted frames against the selected payload limit. These peaks can occur at different times. Rejected frames contribute to drop counters only. A zero final pending count means the writer drained.
+
+A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.
+
+The ext4 HDD trials recorded at `67845d6` failed all three workloads. The worst terminal p95 was below 16.81 ms, but the archive queue filled in every trial.
+
+| Workload | Acknowledged records/s | Queue drops |
+| --- | ---: | ---: |
+| Binary history queries | 103,135 | 69,578 |
+| JSONL packet inspection | 83,144 | 1,222,797 |
+| Binary packet inspection | 101,657 | 183,989 |
+
+A repeat at `50fc385` on the shared HDD recorded all six million frames in history and JSONL inspection at 104,614 and 104,689 records/s. Binary inspection acknowledged 84,622 records/s and dropped 1,121,959 records. Worst p95 across the three trials was 23.22 ms. Larger binary segments passed once and lost records on repeat. Check the results on the intended storage under representative contention before relying on lossless capture.
+
+On the same shared HDD at `af7c6b3`, all three numbered trials passed. Two high-entropy trials filled the queue and had gaps in the retained data. Each trial received six million frames. The drive also served other applications, so the results do not isolate the effect of payload content.
+
+| Trial | Acknowledged/s | Peak pending | Queue drops | Worst UI p95 (ms, rounded up) |
+| --- | ---: | ---: | ---: | ---: |
+| Numbered, binary history | 104,825 | 2,329 | 0 | 16.83 |
+| Numbered, JSONL detail | 104,853 | 3,330 | 0 | 16.03 |
+| Numbered, binary detail | 104,861 | 12,839 | 0 | 16.72 |
+| High entropy, binary history | 93,580 | 50,128 | 597,997 | 17.41 |
+| High entropy, JSONL detail | 57,878 | 50,128 | 2,610,576 | 16.26 |
+| High entropy, binary detail | 104,592 | 41,117 | 0 | 16.18 |
+
+### Seven HDD trials at `9d18bbd`
+
+On Linux with a rotational workspace drive, each private-loopback trial acknowledged all six million 1 KiB datagrams. Every trial drained the archive queue, verified the retained payloads after rotation and reported zero archive failures, queue drops and sampled libpcap drops. Rates include shutdown. The latency column takes the slower p95 of opening help or packet detail and returning to live.
+
+| Trial | Acknowledged/s | Peak pending | Worst UI p95 (ms, rounded up) |
+| --- | ---: | ---: | ---: |
+| High entropy, binary history | 104,822 | 6,148 | 16.26 |
+| High entropy, JSONL detail | 104,829 | 3,989 | 15.94 |
+| High entropy, binary detail | 104,895 | 15,066 | 16.04 |
+| Numbered, binary history | 104,832 | 2,420 | 16.61 |
+| Numbered, JSONL detail | 104,836 | 1,050 | 16.74 |
+| Numbered, binary detail | 104,867 | 1,309 | 16.30 |
+| High entropy, binary history with competing synced writes | 104,813 | 1,331 | 15.94 |
+
+Each run covered about 57 seconds of input. History trials read records while the drive rotated segments. The separate `make performance-rewind` test measured 83.27 ms p95 opening 50,000 recently written rows during synthetic TCP capture. Cold reads and physical network interfaces remain unverified.
+
+### Uninterrupted HDD capture at `01b6ae0`
+
+The longer `make performance-soak-hdd` run failed the zero-loss requirement on Linux. It received all 30 million frames, acknowledged 29,834,104 and rejected 165,896 at the queue limit. History query 251 missed its target. The final 108,360 archived frames were contiguous. Checking only the retained suffix or the average acknowledgment rate of 104,387/s would have missed the loss.
+
+A separate diagnostic run counted queue rejections immediately before and after waits for a file close slot. Of 736,067 rejections, 652,218 occurred during those waits. The longest wait lasted 890 ms and coincided with 66,919 rejections. At 100,000 frames/s even an empty 50,128-frame queue can absorb only about 501 ms without writer progress. Both runs kept the two-file and 64 MiB close limits. Neither reported failed writes or sampled kernel or device drops.
+
+## Cross-platform retention
+
+`make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. The fixed and high-entropy trials check timestamps and compare every reopened frame with its expected bytes. The earlier fixed-payload [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.
+
+| Runner | Frames/s including drain | Model p95 |
+| --- | ---: | ---: |
+| Linux | 104,997 | 2.931 ms |
+| Windows | 104,957 | 3.090 ms |
+| macOS | 104,985 | 3.723 ms |
+
+These short runs used temporary storage. Latency ends when the model finishes rendering. Use the Linux terminal tests to include terminal I/O and live loopback capture.
+
+For mixed directories, compare the [Linux listing strategy](adr/0002-linux-archive-listings.md) with full scan costs. The workspace tests write temporary files under the checkout. Verify the checkout is on the intended disk. A small rotating archive can expire files before writeback, so also run the live sustained tests.
+
+## Offline response
+
+Run `make performance-offline` with at least 4 GiB of free temporary storage and several GiB of available memory. It indexes PCAPNG and classic PCAP in separate processes. Each file contains 30 seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. The test compares SHA-256 digests before indexing and after close and checks that no extra files remain in the capture directory. Each action has 20 samples and must stay below 100 ms at p95. The test applies a filter matching all records, applies one matching none, clears the filter and seeks forward ten seconds. Timing covers the key event through model rendering. Initial indexing and terminal output are outside this measurement.
+
+On Linux, run `make performance-offline-hdd` from a checkout on the drive under test. Allow 4 GiB free on that drive and several GiB of RAM. Each three-million-frame capture is indexed before the test requests eviction of that fixture from the filesystem cache. Linux may retain cached pages. The test measures Enter through packet detail rendering at 20 nonsequential positions, including the first and last records. It checks the selected timestamp and exact frame bytes, verifies the original file digest and requires p95 below 100 ms. Positioning, indexing and terminal transport are outside this timing.
+
+## Isolate a failure
+
+| Command | What it checks |
+| --- | --- |
+| `make performance-retention` | TCP model response and recovery of all retained frames after rotation |
+| `make performance-retention-entropy` | Six million distinct TCP frames through a 32 MiB rotating archive on workspace storage |
+| `make performance-retention-mixed` | One million distinct TCP frames beside 4,096 unrelated files on workspace storage |
+| `make benchmark-retention-workspace` | Full directory scan costs on workspace storage, including unrelated files |
+| `make performance-detail` | Live UDP capture with default JSONL storage, Enter through first hex row and back to the live table |
+| `make performance-terminal` | Synthetic Ethernet TCP decoding, binary archive and terminal response |
+| `make performance-rewind` | Open 50,000 indexed binary frames during one million synthetic TCP arrivals. Measure the scheduled key through the completed terminal frame for 20 rewind and live pairs. Recently written history may be in the filesystem cache. |
+| `make performance-rate` | Synthetic TCP workload with JSONL and model rendering |
+| `make performance-binary` | The same model workload with compact archive segments |
+| `make test-loopback` | Deliberate kernel overflow, drop reporting and recovery |
+| `make test-ssh-live` | SSH half-close, silent replies and isolated link loss |
+
+The Linux SSH test also requires OpenSSH client and server tools, tcpdump and `nsenter`. It uses ephemeral keys and synthetic traffic. The link-loss case connects two private network namespaces with a virtual Ethernet pair. It takes one end down and restores it after the client reports a timeout.
+
+## Archive encoding and payload entropy
+
+Run `make benchmark-archive-blocks` to compare JSONL and binary encoding with independent 128-record blocks. Each synthetic frame has 42 placeholder header bytes and a 1 KiB payload ending in an eight-byte sequence. The remaining payload bytes are either zeros or deterministic pseudorandom data. The test resets the DEFLATE dictionary between blocks and verifies the final compressed block against the original encoded bytes.
+
+Use bytes/frame to estimate the output rate for each distribution. For example, 1,156 bytes/frame at 100,000 frames/s requires 115.6 MB/s before filesystem overhead. The frames/s column measures encoding and optional compression in memory. Compression is an experiment only. The live HDD gate still exercises the original archive formats.
+
+## Linux physical adapter counters
+
+On an authorized Linux host with existing capture permissions, replace `eno1` with the intended adapter name.
+
+```fish
+env TCPVIEW_TEST_NIC=eno1 make test-nic-stats
+```
+
+The check requires a device entry under `/sys/class/net`. It opens libpcap without promiscuous mode, sets a one-byte snapshot length, installs a reject-all filter and compares a single statistics sample with tcpview's reported kernel and interface drops. It never calls a packet read, transmits traffic or writes a capture. The handle is active briefly before the filter is installed. A zero value does not establish that the driver reports losses. Host lifetime receive counters and per-capture statistics can differ.
+
+Use `make test-loopback` for an isolated Linux comparison with deliberate kernel drops. That test does not open the host adapter.

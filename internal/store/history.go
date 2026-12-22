@@ -1,0 +1,108 @@
+package store
+
+import (
+	"os"
+	"sync/atomic"
+	"time"
+)
+
+// packetWindow selects inclusive timestamps. A nil window requests the full segment.
+type packetWindow struct {
+	from, to time.Time
+	reserved int
+}
+
+// contains filters decoded records only after their validation and indexing.
+func (w *packetWindow) contains(at time.Time) bool {
+	return w == nil || (!at.Before(w.from) && !at.After(w.to))
+}
+
+// historicalFile shares immutable offsets between snapshots of one file generation.
+type historicalFile struct {
+	path   string
+	info   os.FileInfo
+	groups atomic.Pointer[[]recordGroup]
+}
+
+// matches rejects an append, rewrite or replacement since the directory listing.
+func (h *historicalFile) matches(info os.FileInfo) bool {
+	return os.SameFile(h.info, info) && h.info.Size() == info.Size() && h.info.ModTime().Equal(info.ModTime())
+}
+
+// bounds rechecks deferred snapshots because a query can outlive the directory listing.
+func (h *historicalFile) bounds() []recordGroup {
+	groups := h.groups.Load()
+	if groups == nil {
+		return nil
+	}
+	if !h.current() {
+		return nil
+	}
+	return *groups
+}
+
+// current checks the generation before publishing or reusing offsets.
+func (h *historicalFile) current() bool {
+	info, err := os.Lstat(h.path)
+	return err == nil && h.matches(info)
+}
+
+// attachHistory keeps only current numbered or session-qualified entries without mutating older snapshots.
+func (r *ArchiveReader) attachHistory(files []archiveFileInfo) {
+	r.historyMu.Lock()
+	defer r.historyMu.Unlock()
+	retained := make(map[string]*historicalFile)
+	for i, f := range files {
+		// A lagging directory entry cannot identify the writer’s committed generation.
+		if legacySegment(f.name) || f.size != f.info.Size() {
+			continue
+		}
+		entry := r.history[f.path]
+		if entry == nil || !entry.matches(f.info) {
+			entry = &historicalFile{path: f.path, info: f.info}
+			if r.writer != nil {
+				r.writer.opts.Session.index.seedHistory(entry)
+			}
+		}
+		retained[f.path] = entry
+		files[i].history = entry
+	}
+	r.history = retained
+}
+
+// readHistorical builds bounds only from a complete, undamaged first pass.
+func (h *historicalFile) readHistorical(window *packetWindow) ([]Packet, int, error) {
+	idx := &sessionIndex{files: make(map[string][]recordGroup)}
+	packets, skipped, err := readSection(h.path, 0, h.info.Size(), idx, nil, window)
+	if err == nil && skipped == 0 && h.current() {
+		groups := idx.files[h.path]
+		h.groups.Store(&groups)
+	}
+	return packets, skipped, err
+}
+
+// readRange uses a local copy so simultaneous snapshot queries can choose different spans.
+func (f archiveFileInfo) readRange(from, to time.Time) ([]Packet, int, error) {
+	window := &packetWindow{from: from, to: to}
+	if f.history != nil {
+		f.groups = f.history.bounds()
+		if len(f.groups) == 0 {
+			return f.history.readHistorical(window)
+		}
+	}
+	start, end, found := f.span(from, to)
+	if !found {
+		return nil, 0, nil
+	}
+	window.reserve(f.groups)
+	return readSection(f.path, start, end-start, nil, f.expected, window)
+}
+
+// reserve counts guaranteed matches only. Partially overlapping groups can span clock jumps.
+func (w *packetWindow) reserve(groups []recordGroup) {
+	for _, group := range groups {
+		if w.contains(group.first) && w.contains(group.last) {
+			w.reserved += group.count
+		}
+	}
+}

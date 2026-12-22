@@ -1,9 +1,12 @@
 package remote
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/jtrull101/tcpview/internal/capture"
 )
@@ -13,6 +16,12 @@ import (
 // is a misbehaving remote, not more interfaces worth showing.
 const maxListOutput = 1 << 20
 
+const (
+	discoveryTimeout = 30 * time.Second
+	pipeDrainTimeout = time.Second
+)
+
+// buildListCmd creates the SSH command for remote interface discovery.
 func (o Options) buildListCmd() *exec.Cmd {
 	if o.cmdFactory != nil {
 		return o.cmdFactory()
@@ -27,25 +36,59 @@ func (o Options) buildListCmd() *exec.Cmd {
 // tcpdump" requirement as capture itself, no agent needed. opts.Iface is
 // ignored.
 func ListInterfaces(opts Options) ([]capture.Interface, error) {
+	return listInterfaces(opts, discoveryTimeout)
+}
+
+// listInterfaces accepts a discovery budget for deterministic deadline tests.
+func listInterfaces(opts Options, timeout time.Duration) ([]capture.Interface, error) {
 	if err := validateHost(opts.Host); err != nil {
 		return nil, err
 	}
 	opts = opts.withDefaults()
 
 	cmd := opts.buildListCmd()
-	stdout := &boundedBuffer{maxLen: maxListOutput}
+	// One byte of lookahead distinguishes a complete final name from a cut prefix.
+	stdout := &boundedBuffer{maxLen: maxListOutput + 1}
 	stderr := &boundedBuffer{maxLen: maxStderrCapture}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
+	if err := runDiscovery(cmd, timeout); err != nil {
 		return nil, withStderr(fmt.Errorf("remote: list interfaces on %s: %w", opts.Host, err), stderr)
 	}
 
-	ifaces := parseTcpdumpList(stdout.buf.Bytes())
+	output := stdout.buf.Bytes()
+	if len(output) > maxListOutput {
+		end := bytes.LastIndexByte(output, '\n')
+		if end < 0 {
+			return nil, fmt.Errorf("remote: list interfaces on %s: first record exceeds %d bytes", opts.Host, maxListOutput)
+		}
+		output = output[:end]
+	}
+	ifaces := parseTcpdumpList(output)
 	if len(ifaces) == 0 {
 		return nil, withStderr(fmt.Errorf("remote: list interfaces on %s: tcpdump -D reported none", opts.Host), stderr)
 	}
 	return ifaces, nil
+}
+
+// runDiscovery reaps a stalled SSH client and bounds pipe draining if a descendant inherited stdout.
+func runDiscovery(cmd *exec.Cmd, timeout time.Duration) error {
+	cmd.WaitDelay = pipeDrainTimeout
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	killed := make(chan struct{})
+	timer := time.AfterFunc(timeout, func() {
+		// Wait may have already reaped the process when the deadline fires.
+		_ = cmd.Process.Kill()
+		close(killed)
+	})
+	err := cmd.Wait()
+	if !timer.Stop() {
+		<-killed
+		return context.DeadlineExceeded
+	}
+	return err
 }
 
 // parseTcpdumpList parses `tcpdump -D` output, one interface per line:

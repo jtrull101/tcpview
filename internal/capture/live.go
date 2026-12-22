@@ -1,8 +1,10 @@
 package capture
 
 import (
+	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gopacket/gopacket"
@@ -20,12 +22,13 @@ type Options struct {
 	Timeout     time.Duration // 0 => sensible default
 }
 
+// withDefaults fills unspecified capture settings.
 func (o Options) withDefaults() Options {
 	if o.SnapLen <= 0 {
 		o.SnapLen = 262144
 	}
 	if o.Timeout <= 0 {
-		o.Timeout = time.Second
+		o.Timeout = defaultReadTimeout
 	}
 	return o
 }
@@ -40,6 +43,9 @@ type Live struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	closeFn   func()
+	statsMu   sync.Mutex
+	requested atomic.Bool
+	sample    atomic.Pointer[pcap.Stats]
 }
 
 // NewLive opens iface for live capture and starts decoding in the
@@ -50,7 +56,7 @@ func NewLive(opts Options) (*Live, error) {
 	}
 	opts = opts.withDefaults()
 
-	handle, err := pcap.OpenLive(opts.Iface, opts.SnapLen, opts.Promiscuous, opts.Timeout)
+	handle, err := openLive(opts)
 	if err != nil {
 		return nil, fmt.Errorf("capture: open %s: %w", opts.Iface, err)
 	}
@@ -72,8 +78,55 @@ func newLiveFromSource(src gopacket.PacketDataSource, linkType layers.LinkType, 
 		done:    make(chan struct{}),
 		closeFn: closeFn,
 	}
+	if provider, ok := src.(interface{ Stats() (*pcap.Stats, error) }); ok {
+		l.requested.Store(true)
+		src = &statsReader{source: src, live: l, stats: provider.Stats}
+	}
 	go l.loop(src, linkType)
 	return l
+}
+
+// statsReader samples the handle on its packet reader goroutine between reads.
+type statsReader struct {
+	source gopacket.PacketDataSource
+	live   *Live
+	stats  func() (*pcap.Stats, error)
+}
+
+// ReadPacketData coalesces UI requests into one sample at a packet or read timeout.
+func (r *statsReader) ReadPacketData() ([]byte, gopacket.CaptureInfo, error) {
+	data, info, err := r.source.ReadPacketData()
+	if r.live.requested.Swap(false) {
+		r.sampleDrops()
+	}
+	return data, info, err
+}
+
+// sampleDrops serializes access with Close because libpcap stats require a valid handle.
+func (r *statsReader) sampleDrops() {
+	l := r.live
+	l.statsMu.Lock()
+	defer l.statsMu.Unlock()
+	select {
+	case <-l.done:
+		return
+	default:
+	}
+	stats, err := r.stats()
+	if err != nil {
+		stats = nil
+	}
+	l.sample.Store(stats)
+}
+
+// CaptureDrops returns the last handle counters and requests a refresh without waiting for I/O.
+func (l *Live) CaptureDrops() (kernel, device int, available bool) {
+	l.requested.Store(true)
+	stats := l.sample.Load()
+	if stats == nil {
+		return 0, 0, false
+	}
+	return stats.PacketsDropped, stats.PacketsIfDropped, true
 }
 
 // loop reads decoded packets until done fires or the underlying source ends.
@@ -91,7 +144,10 @@ func (l *Live) loop(src gopacket.PacketDataSource, linkType layers.LinkType) {
 	defer close(l.errs)
 
 	packetSrc := gopacket.NewPacketSource(src, linkType)
-	pkts := packetSrc.Packets()
+	// A saturated producer cannot observe handle closure while blocked on send.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pkts := packetSrc.PacketsCtx(ctx)
 	for {
 		select {
 		case <-l.done:
@@ -121,9 +177,12 @@ func (l *Live) loop(src gopacket.PacketDataSource, linkType layers.LinkType) {
 func (l *Live) Packets() <-chan store.Packet { return l.packets }
 func (l *Live) Errors() <-chan error         { return l.errs }
 
+// Close stops capture and prevents further statistics calls on the handle.
 func (l *Live) Close() error {
 	l.closeOnce.Do(func() {
 		close(l.done)
+		l.statsMu.Lock()
+		defer l.statsMu.Unlock()
 		if l.closeFn != nil {
 			l.closeFn()
 		}

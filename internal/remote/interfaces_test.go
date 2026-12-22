@@ -1,14 +1,19 @@
 package remote
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // listFactory fakes the remote `tcpdump -D` by printing out to stdout (and
@@ -209,5 +214,95 @@ func TestListInterfaces_Chaos_ConcurrentCallsAndDroppedSessions(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+// TestListInterfacesBoundary distinguishes EOF from a name cut by the byte limit.
+func TestListInterfacesBoundary(t *testing.T) {
+	t.Parallel()
+	const first = "1.lo\n"
+	const last = "2.eth0"
+	padding := strings.Repeat(" ", maxListOutput-len(first)-len(last)-1) + "\n"
+	for _, tc := range []struct {
+		name, output, wantLast string
+		count                  int
+		wantError              string
+	}{
+		{"exact EOF", first + padding + last, "eth0", 2, ""},
+		{"newline just outside cap", first + padding + last + "\n3.any", "eth0", 2, ""},
+		{"cut second name", first + padding + last + ".100\n", "lo", 1, ""},
+		{"cut first record", "1.eth0 (" + strings.Repeat("x", maxListOutput) + ")", "", 0, "first record exceeds"},
+		{"empty line before cut record", "\n1.eth0 (" + strings.Repeat("x", maxListOutput) + ")", "", 0, "reported none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ListInterfaces(Options{Host: "h", cmdFactory: listFactory(t, tc.output, "", 0)})
+			if len(got) != tc.count || (err != nil) != (tc.count == 0) {
+				t.Fatalf("got %d interfaces, err %v, want %d", len(got), err, tc.count)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("error = %v, want %q", err, tc.wantError)
+			}
+			if tc.count > 0 && got[tc.count-1].Name != tc.wantLast {
+				t.Fatalf("last name = %q, want %q", got[tc.count-1].Name, tc.wantLast)
+			}
+		})
+	}
+}
+
+// TestDiscoveryDeadline verifies that a blocked process is reaped before recovery.
+func TestDiscoveryDeadline(t *testing.T) {
+	t.Parallel()
+	const budget = 250 * time.Millisecond
+	const watchdog = 3 * time.Second
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	good := listFactory(t, modernTcpdumpD, "", 0)
+	opts := Options{Host: "h", cmdFactory: good}
+	blocked := helperCmd("blocked-list")
+	blocked.Stdin = reader
+	run := chaos.Builder{
+		Name: "blocked SSH listing",
+		Faults: []chaos.Fault{{
+			Inject:    func() { opts.cmdFactory = func() *exec.Cmd { return blocked } },
+			Remediate: func() { opts.cmdFactory = good },
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			guard := time.AfterFunc(watchdog, func() { writer.Close() })
+			defer guard.Stop()
+			start := time.Now()
+			got, err := listInterfaces(opts, budget)
+			if !errors.Is(err, context.DeadlineExceeded) || got != nil || time.Since(start) >= watchdog || blocked.ProcessState == nil || blocked.ProcessState.Success() {
+				t.Errorf("expected reaped timeout without partial results, got %v, %v, state %v", got, err, blocked.ProcessState)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			got, err := ListInterfaces(opts)
+			if err != nil || len(got) != 5 {
+				t.Errorf("recovery got %v, %v", got, err)
+			}
+		}},
+	}.Build()
+	run(t)
+}
+
+// TestDiscoveryStartFailure keeps missing executables distinct from timed-out clients.
+func TestDiscoveryStartFailure(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command(filepath.Join(t.TempDir(), "absent-ssh"))
+	want := os.ErrNotExist
+	// Windows resolves executable extensions before the process can start.
+	if runtime.GOOS == "windows" {
+		want = exec.ErrNotFound
+	}
+	if err := runDiscovery(cmd, discoveryTimeout); !errors.Is(err, want) {
+		t.Fatalf("missing SSH client returned %v", err)
+	}
+	if cmd.WaitDelay != pipeDrainTimeout {
+		t.Fatalf("pipe drain limit = %v", cmd.WaitDelay)
 	}
 }

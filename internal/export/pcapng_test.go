@@ -1,11 +1,17 @@
 package export
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"math/rand"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +20,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 func exportPacket(t time.Time, raw string) store.Packet {
@@ -391,5 +398,679 @@ func TestWritePcapNG_Stress_ManyDistinctInterfaces(t *testing.T) {
 		if fr.iface != pkts[i].Iface || uint16(fr.linkType) != pkts[i].LinkType {
 			t.Fatalf("frame %d tagged %s/%v, want %s/%v", i, fr.iface, fr.linkType, pkts[i].Iface, layers.LinkType(pkts[i].LinkType))
 		}
+	}
+}
+
+// TestExportPrivateCreation checks both file permissions and preservation of an existing capture.
+func TestExportPrivateCreation(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "capture.pcapng")
+	if _, err := WritePcapNG(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("permissions %o, want 0600", info.Mode().Perm())
+	}
+	if _, err := WritePcapNG(path, []store.Packet{exportPacket(time.Now(), "new")}); !errors.Is(err, os.ErrExist) {
+		t.Errorf("collision error %v, want file exists", err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || after.Size() != info.Size() {
+		t.Fatal("existing capture changed")
+	}
+}
+
+// TestExportLoad checks throughput and packet counts across consecutive full live views.
+func TestExportLoad(t *testing.T) {
+	t.Parallel()
+	const (
+		views  = 100
+		frames = 1000
+		budget = 10 * time.Second
+	)
+	dir := t.TempDir()
+	packets := make([]store.Packet, frames)
+	base := time.Unix(1000, 0)
+	for i := range packets {
+		packets[i] = exportPacket(base.Add(time.Duration(i)*time.Millisecond), "synthetic frame")
+	}
+	start := time.Now()
+	for i := range views {
+		path := filepath.Join(dir, fmt.Sprintf("%d.pcapng", i))
+		result, err := WritePcapNG(path, packets)
+		if err != nil || result.Packets != frames {
+			t.Fatalf("view %d exported %d packets: %v", i, result.Packets, err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > budget {
+		t.Fatalf("%d frames took %v, budget %v", views*frames, elapsed, budget)
+	}
+}
+
+// selectionFixture models a read error occurring after the first exported frame.
+type selectionFixture struct {
+	packets []store.Packet
+	failure error
+}
+
+// Metadata provides interface information independently of frame reads.
+func (f selectionFixture) Metadata(i int) store.Packet { return f.packets[i] }
+
+// Packet injects an interruption on the second source frame.
+func (f selectionFixture) Packet(i int) (store.Packet, error) {
+	if i == 1 && f.failure != nil {
+		return store.Packet{}, f.failure
+	}
+	return f.packets[i], nil
+}
+
+// TestWriteSelection checks selected order, interface fidelity and cleanup on interruption.
+func TestWriteSelection(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "selection")
+	at := time.Unix(1, 0)
+	source := selectionFixture{packets: []store.Packet{
+		withLinkType(exportPacket(at, "a"), "a", layers.LinkTypeEthernet),
+		withLinkType(exportPacket(at, "b"), "b", layers.LinkTypeLinuxSLL),
+		exportPacket(at, "c"),
+	}}
+	interrupted := selectionFixture{packets: source.packets, failure: os.ErrClosed}
+	result, err := WriteSelection(path, interrupted, []int{2, 1})
+	if !errors.Is(err, os.ErrClosed) || result.Packets != 1 {
+		t.Fatalf("partial %v %v", result, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial destination: %v", err)
+	}
+	result, err = WriteSelection(path, source, []int{1, 0})
+	if err != nil || result.Packets != 2 || result.LinkTypes != 2 {
+		t.Fatalf("selection %v %v", result, err)
+	}
+	frames := readBackFrames(t, path)
+	if len(frames) != 2 || string(frames[0].data) != "b" || string(frames[1].data) != "a" {
+		t.Fatal(frames)
+	}
+}
+
+// TestExportInterfaceIdentity distinguishes IDBs with identical names and link types.
+func TestExportInterfaceIdentity(t *testing.T) {
+	t.Parallel()
+	first := store.Packet{Iface: "eth0", InterfaceOffset: 28}
+	second := first
+	second.InterfaceOffset = 48
+	if keyOf(first) == keyOf(second) {
+		t.Fatal("merged distinct interface descriptions")
+	}
+}
+
+// TestExportEmptySelectionData checks that an empty lazy record still leaves a readable header.
+func TestExportEmptySelectionData(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "empty")
+	result, err := WriteSelection(path, selectionFixture{packets: []store.Packet{{}}}, []int{0})
+	if err != nil || result.Packets != 0 || len(readBackPcapNG(t, path)) != 0 {
+		t.Fatalf("empty selection %v: %v", result, err)
+	}
+}
+
+// TestExportBlockLength covers the complete unsigned PCAPNG length range.
+func TestExportBlockLength(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		n     int64
+		valid bool
+	}{
+		{"negative", -1, false}, {"zero", 0, true}, {"largest", math.MaxUint32, true}, {"overflow", math.MaxUint32 + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := blockLength(tc.n)
+			if (err == nil) != tc.valid || tc.valid && int64(got) != tc.n {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+// TestWriteSimple checks byte order, padding and both block lengths against a known encoding.
+func TestWriteSimple(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	if err := writeSimple(&out, 128, 3, []byte{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), []byte{3, 0, 0, 0, 20, 0, 0, 0, 128, 0, 0, 0, 1, 2, 3, 0, 20, 0, 0, 0}) {
+		t.Fatal(out.Bytes())
+	}
+	if err := writeSimple(io.Discard, -1, 0, nil); err == nil {
+		t.Fatal("negative length accepted")
+	}
+}
+
+// TestExportUntimedSections verifies selection order, interface scope and timestamp presence.
+func TestExportUntimedSections(t *testing.T) {
+	t.Parallel()
+	first := exportPacket(time.Unix(1, 0), "first")
+	first.Iface = "timed"
+	second := exportPacket(time.Time{}, "second")
+	third := exportPacket(time.Time{}, "third")
+	third.Iface = "another"
+	third.SectionOffset = 128
+	path := filepath.Join(t.TempDir(), "simple")
+	packets := []store.Packet{first, second, first, third}
+	if _, err := WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	transitions := 0
+	opts := pcapgo.DefaultNgReaderOptions
+	opts.SectionEndCallback = func([]pcapgo.NgInterface, pcapgo.NgSectionInfo) { transitions++ }
+	reader, err := pcapgo.NewNgReader(f, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range packets {
+		data, ci, err := reader.ReadPacketData()
+		if err != nil || !ci.Timestamp.Equal(p.Time) || !bytes.Equal(data, p.Raw) {
+			t.Fatalf("packet %d: %v %v", i, ci, err)
+		}
+		iface, err := reader.Interface(ci.InterfaceIndex)
+		if err != nil || iface.Name != p.Iface {
+			t.Fatal(iface, err)
+		}
+	}
+	if transitions != 1 {
+		t.Fatalf("section transitions %d want one", transitions)
+	}
+	third.SectionOffset = 0
+	invalid := filepath.Join(t.TempDir(), "invalid")
+	if _, err := WritePcapNG(invalid, []store.Packet{second, third}); err == nil {
+		t.Fatal("two untimed interfaces in one section")
+	}
+	if _, err := os.Stat(invalid); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial capture retained")
+	}
+}
+
+// TestExportUntimedOutage injects a failed destination and verifies a fresh export can drain.
+func TestExportUntimedOutage(t *testing.T) {
+	t.Parallel()
+	const count = 20000
+	const deadline = 10 * time.Second
+	packet := exportPacket(time.Time{}, "payload")
+	packet.Length = 1500
+	packet.SnapLength = uint32(len("payload"))
+	sink := io.Discard
+	run := chaos.Builder{Name: "closed untimed output", Faults: []chaos.Fault{{
+		Inject: func() {
+			r, w := io.Pipe()
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			sink = w
+			t.Cleanup(func() { w.Close() })
+		},
+		Remediate: func() { sink = io.Discard },
+	}}, During: []func(*testing.T){func(t *testing.T) {
+		stream := sectionWriter{output: sink}
+		if err := stream.write(packet, sectionPlan{reserve: true, untimed: keyOf(packet)}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("expected closed pipe, got %v", err)
+		}
+	}}, After: []func(*testing.T){func(t *testing.T) {
+		stream := sectionWriter{output: sink}
+		start := time.Now()
+		for range count {
+			if err := stream.write(packet, sectionPlan{reserve: true, untimed: keyOf(packet)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if time.Since(start) > deadline {
+			t.Fatal("untimed export exceeded load budget")
+		}
+	}}}.Build()
+	run(t)
+}
+
+// TestExportUntimedMismatch rejects lengths that would make readers consume padding as data.
+func TestExportUntimedMismatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		snap uint32
+	}{{"unlimited", 0}, {"too short", 2}, {"too long", 4}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := exportPacket(time.Time{}, "abc")
+			p.Length = 64
+			p.SnapLength = tc.snap
+			if _, err := WritePcapNG(filepath.Join(t.TempDir(), "invalid"), []store.Packet{p}); err == nil {
+				t.Fatal("inconsistent simple packet accepted")
+			}
+		})
+	}
+}
+
+// TestExportPublication installs a competing destination during the last frame read.
+func TestExportPublication(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		failure error
+		want    error
+	}{{"complete", nil, os.ErrExist}, {"interrupted", os.ErrClosed, os.ErrClosed}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "capture")
+			p := exportPacket(time.Unix(1, 0), "frame")
+			const other = "competing capture"
+			_, err := writeFrames(path, 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("partial export visible: %v", err)
+				}
+				if err := os.WriteFile(path, []byte(other), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return p, tc.failure
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("publication error %v, want %v", err, tc.want)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != other {
+				t.Fatalf("competing capture changed: %q %v", got, err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatalf("staging leak: %v %v", entries, err)
+			}
+		})
+	}
+}
+
+// TestExportFallback checks that only unsupported operations trigger linking.
+func TestExportFallback(t *testing.T) {
+	t.Parallel()
+	const stage, target = "stage", "target"
+	for _, tc := range []struct {
+		name      string
+		renameErr error
+		collision bool
+		want      error
+	}{
+		{"unsupported", errors.ErrUnsupported, false, nil},
+		{"link collision", errors.ErrUnsupported, true, os.ErrExist},
+		{"permission denied", os.ErrPermission, false, os.ErrPermission},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := root.WriteFile(stage, []byte(stage), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.collision {
+				if err := root.WriteFile(target, []byte(target), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = publishCapture(root, stage, target, func(*os.Root, string, string) error { return tc.renameErr })
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if _, err := root.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staging file remains: %v", err)
+			}
+			data, err := root.ReadFile(target)
+			switch {
+			case tc.collision:
+				if err != nil || string(data) != target {
+					t.Fatalf("overwrote destination: %q %v", data, err)
+				}
+			case tc.want != nil:
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unexpected publication: %v", err)
+				}
+			default:
+				if err != nil || string(data) != stage {
+					t.Fatalf("missing link: %q %v", data, err)
+				}
+			}
+		})
+	}
+}
+
+// TestExportContention requires a single complete capture from simultaneous publishers.
+func TestExportContention(t *testing.T) {
+	t.Parallel()
+	const writers = 32
+	dir := t.TempDir()
+	path := filepath.Join(dir, "capture")
+	ready := make(chan struct{}, writers)
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	for range writers {
+		go func() {
+			ready <- struct{}{}
+			<-start
+			_, err := WritePcapNG(path, []store.Packet{exportPacket(time.Unix(1, 0), "winner")})
+			results <- err
+		}()
+	}
+	for range writers {
+		<-ready
+	}
+	close(start)
+	wins := 0
+	for range writers {
+		if err := <-results; err == nil {
+			wins++
+		} else if !errors.Is(err, os.ErrExist) {
+			t.Error(err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("got %d successful publishers", wins)
+	}
+	if frames := readBackFrames(t, path); len(frames) != 1 || string(frames[0].data) != "winner" {
+		t.Fatal(frames)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("staging leak: %v %v", entries, err)
+	}
+}
+
+// TestExportPanic requires cleanup without publication when a frame provider panics.
+func TestExportPanic(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := exportPacket(time.Unix(1, 0), "frame")
+	defer func() {
+		if got := recover(); got != os.ErrClosed {
+			t.Fatalf("unexpected panic: %v", got)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("panic left output: %v %v", entries, err)
+		}
+	}()
+	_, err := writeFrames(filepath.Join(dir, "capture"), 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) { panic(os.ErrClosed) })
+	t.Fatalf("missing panic: %v", err)
+}
+
+// TestExportUnavailablePublication rejects unsupported media and verifies recovery without stale files.
+func TestExportUnavailablePublication(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const stage, target = "staged", "capture"
+	link := root.Link
+	publish := func(t *testing.T) error {
+		t.Helper()
+		if err := root.WriteFile(stage, []byte(stage), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return finishPublication(root, stage, target, errors.ErrUnsupported, link)
+	}
+	scenario := chaos.Builder{
+		Name: "exclusive rename and hard links unavailable",
+		Faults: []chaos.Fault{{
+			Inject:    func() { link = func(string, string) error { return errors.ErrUnsupported } },
+			Remediate: func() { link = root.Link },
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			if err := publish(t); !errors.Is(err, errors.ErrUnsupported) {
+				t.Fatalf("unsupported publication: %v", err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("output left behind: %v %v", entries, err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if err := publish(t); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := root.ReadFile(target); err != nil || string(got) != stage {
+				t.Fatalf("recovered capture: %q %v", got, err)
+			}
+			if _, err := root.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staging file remains: %v", err)
+			}
+		}},
+	}.Build()
+	scenario(t)
+}
+
+// TestExportClockRange checks neighboring times share an interface and large jumps preserve every tick.
+func TestExportClockRange(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		stamps     []time.Time
+		interfaces int
+	}{
+		{"adjacent window ticks", []time.Time{time.Unix(1<<33-1, 999999999), time.Unix(1<<33, 0)}, 1},
+		{"backward window ticks", []time.Time{time.Unix(1<<33, 0), time.Unix(1<<33-1, 999999999)}, 1},
+		{"epoch crossing", []time.Time{time.Unix(0, 1), time.Unix(-1, 999999999), time.Time{}}, 1},
+		{"future then untimed", []time.Time{time.Unix(20000000000, 42), time.Time{}}, 1},
+		{"far future", []time.Time{time.Unix(20000000000, 42), time.Unix(20000000001, 43)}, 1},
+		{"wide span", []time.Time{time.Unix(-1, 42), time.Unix(20000000000, 43), time.Unix(-1, 44)}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			packets := make([]store.Packet, len(tc.stamps))
+			for i, stamp := range tc.stamps {
+				packets[i] = exportPacket(stamp, "payload")
+			}
+			path := filepath.Join(t.TempDir(), "clocks.pcapng")
+			if _, err := WritePcapNG(path, packets); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range tc.stamps {
+				data, ci, err := reader.ReadPacketData()
+				if err != nil || !ci.Timestamp.Equal(want) || !bytes.Equal(data, packets[i].Raw) {
+					t.Fatalf("packet %d got %v want %v: %v", i, ci.Timestamp, want, err)
+				}
+			}
+			if reader.NInterfaces() != tc.interfaces {
+				t.Fatalf("interfaces %d want %d", reader.NInterfaces(), tc.interfaces)
+			}
+		})
+	}
+}
+
+// TestExportClockWindow checks the relative timestamp and the signed bits exposed by pcapgo.
+func TestExportClockWindow(t *testing.T) {
+	t.Parallel()
+	const window = 1 << 33
+	for _, tc := range []struct {
+		name            string
+		earliest, stamp time.Time
+		offset          uint64
+		relative        time.Time
+	}{
+		{"untimed section", time.Time{}, time.Time{}, 0, time.Time{}},
+		{"epoch", time.Unix(0, 0), time.Unix(0, 7), 0, time.Unix(0, 7)},
+		{"ordinary", time.Unix(1, 0), time.Unix(2, 3), 0, time.Unix(2, 3)},
+		{"last tick", time.Unix(window-1, 0), time.Unix(window-1, 999999999), 0, time.Unix(window-1, 999999999)},
+		{"next window", time.Unix(window, 0), time.Unix(window+1, 42), window, time.Unix(1, 42)},
+		{"future origin", time.Unix(window+3, 0), time.Unix(window+4, 5), window + 3, time.Unix(1, 5)},
+		{"negative origin", time.Unix(-2, 0), time.Unix(-1, 1), math.MaxUint64 - 1, time.Unix(1, 1)},
+		{"negative rollover", time.Unix(-1, 0), time.Unix(window+3, 5), window - 1, time.Unix(4, 5)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			epoch, relative := (clockRange{earliest: tc.earliest, latest: tc.stamp.Unix()}).clock(tc.stamp)
+			intf, err := ngInterface(ifaceKey{epoch: epoch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			offset := intf.TimestampOffset
+			if offset != tc.offset || !relative.Equal(tc.relative) {
+				t.Fatalf("offset %d relative %v want %d %v", offset, relative, tc.offset, tc.relative)
+			}
+		})
+	}
+}
+
+// TestExportIndependentClocks checks a separate interface's earlier clock cannot split an adjacent pair.
+func TestExportIndependentClocks(t *testing.T) {
+	t.Parallel()
+	const window = 1 << 33
+	for _, tc := range []struct {
+		name   string
+		origin int64
+	}{
+		{"unix origin", 0}, {"negative origin", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			boundary := tc.origin + window
+			packets := []store.Packet{
+				exportPacket(time.Unix(tc.origin, 0), "other"),
+				exportPacket(time.Unix(boundary-1, 999999999), "first"),
+				exportPacket(time.Unix(boundary, 0), "second"),
+				exportPacket(time.Time{}, "untimed"),
+			}
+			packets[0].InterfaceOffset = 1
+			path := filepath.Join(t.TempDir(), "independent.pcapng")
+			if _, err := WritePcapNG(path, packets); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range []int{1, 0, 0, 0} {
+				data, ci, err := reader.ReadPacketData()
+				if err != nil || ci.InterfaceIndex != want || !ci.Timestamp.Equal(packets[i].Time) || !bytes.Equal(data, packets[i].Raw) {
+					t.Fatalf("packet %d got interface %d time %v want interface %d time %v: %v", i, ci.InterfaceIndex, ci.Timestamp, want, packets[i].Time, err)
+				}
+			}
+		})
+	}
+}
+
+// TestExportInterfaceNameLimit verifies byte lengths on each interface creation path.
+func TestExportInterfaceNameLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		prepend, untimed bool
+	}{
+		{"first", false, false},
+		{"additional", true, false},
+		{"reserved", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "result.pcapng")
+			frame := exportPacket(time.Unix(1, 0), "packet")
+			if tc.untimed {
+				frame.Time = time.Time{}
+			}
+			const glyph = "界"
+			frame.Iface = strings.Repeat(glyph, math.MaxUint16/len(glyph))
+			packets := []store.Packet{frame}
+			if tc.prepend {
+				packets = append([]store.Packet{exportPacket(time.Unix(2, 0), "prefix")}, frame)
+			}
+			last := &packets[len(packets)-1]
+			export := func() (Result, error) {
+				if tc.prepend {
+					return WriteSelection(path, selectionFixture{packets: packets}, []int{0, 1})
+				}
+				return WritePcapNG(path, packets)
+			}
+			scenario := chaos.Builder{
+				Name:   "interface name exceeds option width by one byte",
+				Faults: []chaos.Fault{{Inject: func() { last.Iface += "x" }, Remediate: func() { last.Iface = frame.Iface }}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if _, err := export(); err == nil {
+						t.Fatal("published oversized interface name")
+					}
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+						t.Fatalf("export leaked files %v: %v", files, err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if _, err := export(); err != nil {
+						t.Fatal(err)
+					}
+					file, err := os.Open(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, p := range packets {
+						data, ci, err := reader.ReadPacketData()
+						if err != nil || !bytes.Equal(data, p.Raw) {
+							t.Fatalf("packet readback: %v", err)
+						}
+						iface, err := reader.Interface(ci.InterfaceIndex)
+						if err != nil || iface.Name != p.Iface {
+							t.Fatalf("interface length %d, want %d: %v", len(iface.Name), len(p.Iface), err)
+						}
+					}
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}
+
+// TestExportNameWidth checks the encoder boundary independently of disk publication.
+func TestExportNameWidth(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		size   int
+		reject bool
+	}{
+		{"empty", 0, false},
+		{"maximum", math.MaxUint16, false},
+		{"overflow", math.MaxUint16 + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			key := ifaceKey{name: strings.Repeat("x", tc.size)}
+			got, err := ngInterface(key)
+			if (err != nil) != tc.reject || (err == nil && got.Name != key.name) {
+				t.Fatalf("encoded %d bytes: %v", len(got.Name), err)
+			}
+		})
 	}
 }

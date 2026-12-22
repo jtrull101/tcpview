@@ -1,0 +1,255 @@
+# Read-only capture browser
+
+Open regular uncompressed PCAP and PCAPNG files with -read. Bypass device selection, privileges, SSH and archive setup. Index packet metadata and offsets in memory. Read raw bytes on demand and never write an automatic second copy.
+
+- [x] Reproduce missing CLI path with an isolated fixture.
+- [x] Index PCAP and mixed-interface PCAPNG and reject invalid or changed files.
+- [x] Browse the full capture, filter, inspect frames, navigate packet timestamps and export all matches explicitly.
+- [x] Verify read-only operation, large inputs, malformed and empty files, source interruption, sustained load, mutation and standard gates.
+
+Preserve file order and original lengths. Use bounded rendered pages and streamed export. Memory scales with frame metadata. No timed replay or implicit disk cache.
+
+## Verification
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | PCAPNG block bounds, packet offsets, independent timestamp and size changes | Passed |
+| Integration | Compare classic PCAP through libpcap BPF against PCAPNG export on Linux | Passed |
+| Positive | Full-file filters, forward and backward seeks, selection, mixed sections and link types | Passed |
+| Negative | Invalid flags, gzip, damaged headers and trailers, empty matches | Passed |
+| Stress | 2,001 frames across pages and 16 MiB record boundaries | Passed |
+| Chaos | Truncated source, closed descriptor and failure during streaming export | Passed |
+| Load | 10,000 frames with 1 KiB payloads indexed and read in reverse under ten seconds | Passed |
+| Mutation | Changed Go code from b81859c | Passed (122 of 122) |
+
+Seek uses a forward/backward choice because no other direction is valid. Pages allocate exactly the number of matching records being displayed. The direct export tests raised package coverage from 79.2% to 93.1%.
+
+## Compiled terminal workflow
+
+- [x] Launch the executable in a Linux PTY with read-only PCAP and PCAPNG fixtures.
+- [x] Type a filter, inspect detail and dashboard, exercise empty matches and quit. Compare input bytes and check for unintended files.
+- [x] Add the workflow to Linux CI and run make check locally.
+
+Integration and positive coverage use real terminal frames. Negative coverage includes empty selections. Existing browser unit, stress, chaos and load suites cover indexing and file failures. No production mutation applies to this integration test.
+
+On Linux the compiled CLI rendered five of ten TCP frames and two of four UDP frames in each PCAPNG byte order. Navigation, packet detail, dashboard, zero matches, keyboard exit and unchanged input bytes passed. The temporary directories contained only the original captures. The harness passed five repetitions under the race detector, tagged lint and make check. Hosted execution is pending.
+
+## Untimed navigation
+
+- [x] Reproduce incorrect dates and time jumps in mixed PCAPNG selections.
+- [x] Mark missing times in table and detail. Seek between timed matches, using the nearest timestamp in the requested direction when starting without a time.
+- [x] Verify filtered and all-untimed boundaries, repeated seeks, race checks, mutation and standard gates.
+
+Unit and integration use the actual seek routine with a real PCAPNG file. Positive cases include the exact ten-second boundary. Negative cases include leading and trailing untimed frames and no valid time. Stress and load exercise repeated cross-page scans. Existing interruption coverage verifies stale source reads fail.
+
+Before the fix, the table showed midnight, detail showed year 1 and backward navigation stopped on missing timestamps. The race-enabled mixed file and filtered selection tests passed, including 100 round trips across 4,095 untimed matches under ten seconds. A reverse-direction mutation required a new interior boundary case. The seven targeted overlays all failed as expected. Gremlins generated no mutants for this diff. The compiled terminal workflow and make check passed at 96.3% aggregate coverage. The default Linux loopback run reached 102,464 frames/s including shutdown with worst p95 under 17 ms.
+
+## Classic PCAP snapshot length
+
+- [x] Reproduce a lost snapshot length on a truncated frame and a header above the decoder limit.
+- [x] Preserve the declared value in metadata and PCAPNG exports independently of read limits.
+- [x] Verify unit boundaries, real file round trips, positive truncation, negative size violations, maximum snapshot length stress, source interruption, repeated reads and assignment mutations.
+
+Before the change each declared length reopened as zero. The reader now retains the original header while capping decoder input at 16 MiB. Some legacy writers exceed a nonzero advertised snapshot length. Those files now fail validation to prevent exporting an inconsistent interface. Zero remains unspecified. Exact, truncated, maximum and out-of-bounds cases passed. Independent libpcap confirmed exported lengths. A truncated 10,000-record source left no partial export, then reopened and verified all frames within the ten-second budget after restoration. Race checks, make check (96.3%), the clamping overlay and five Gremlins mutants passed.
+
+## PCAPNG capture limits
+
+- [x] Reproduce oversized enhanced and legacy records and excess simple packet data.
+- [x] Validate the capture length against the selected interface before publishing a record. Permit zero (no limit) and only alignment padding on simple packets.
+- [x] Verify unit boundaries, both byte orders, interface and section scoping, export round trips, invalid inputs, stress, source disruption, load, mutation and make check.
+
+Before validation, six malformed second sections in both byte orders were accepted. Both enhanced and legacy packet blocks now use the decoded interface limit. Simple packets allow at most three padding bytes. A declared limit of zero remains unrestricted by the interface, with the existing decoder size cap intact.
+
+Valid mixed sections exported and reopened. A 10,000-section fixture was read before and after restoring a damaged final packet. Each complete pass met the ten-second budget. During damage the reader rejected the entire index. The race-enabled capture and UI tests, compiled terminal workflow, all nine Gremlins mutations and make check passed (96.4% aggregate).
+
+### Transient writes during interactive browsing
+
+- [x] Inject a temporary sibling file that disappears before the final directory check.
+- [x] Monitor the private fixture directory from before launch until exit for writes, metadata changes and entry changes.
+- [x] Verify all three compiled PTY cases, the injected fault, offline stress and recovery tests, mutation and make check.
+
+Integration and positive coverage use the compiled browser. The negative mutation creates and removes a sibling. Existing unit, stress, chaos and load cases cover the reader. This adds Linux test instrumentation only.
+
+A Go overlay created and removed a sibling copy before the keyboard workflow. The original test passed all three cases with the fault. With inotify active all three rejected the fault and passed without it. The watch covers the private fixture directory and its direct children only. Race-enabled offline tests, 10,000-frame load, classic and multi-interface recovery, integration lint and make check passed (96.4% aggregate). Gremlins selected no production mutants for this test-only change.
+
+### In-place frame edits with restored modification time
+
+- [x] Reproduce same-size frame replacement in classic PCAP and PCAPNG.
+- [x] Compare requested frame bytes with the indexed digest before returning them.
+- [x] Verify direct reads, partial export cleanup, recovery, existing load and stress bounds, mutation and make check.
+
+Use generated two-frame captures and the chaos builder. Preserve the first frame, corrupt the second, restore the timestamp and require the failed selection to leave no output. Restore bytes and verify both frames. Exercise existing reader unit and load tests alongside compiled integration.
+
+Before the fix both formats returned 64 edited bytes with stale metadata and completed the export. The index now stores a 32-byte SHA-256 digest per captured frame. Each raw read verifies the returned buffer. Short reads return no partial bytes. This covers requested payloads only. Header-only changes with restored timestamps still require reopening the file.
+
+The race-enabled offline target now runs capture and UI cases. Short reads, both format faults, partial output cleanup, same-session recovery, 10,000-frame load, section stress and the compiled PTY cases passed. Gremlins killed both selected mutants. Make check passed with 96.4% aggregate coverage.
+
+### Packet option boundaries
+
+- [x] Test enhanced and legacy packets with options extending into the trailing block length.
+- [x] Reject damaged option boundaries before publishing the index. Keep valid padded options and cross-section byte orders readable.
+- [x] Verify format boundaries, partial index rejection, export, source recovery, stress, load, mutation and make check.
+
+Use both byte orders and a valid preceding section. Unit coverage checks option length and alignment. Integration exercises open and export. Existing offline stress and chaos checks cover damaged final sections and restored inputs.
+
+Four malformed legacy cases in both byte orders produced an index before validation. The reader now bounds each packet option against the space after the aligned payload and before the trailing length. The tests cover both packet types, padded and exact-fit values, overlong options and nonempty terminators. All valid selections reopened with the original frame bytes. Race-enabled offline tests, the compiled PTY, 10,000-frame load, 10,000-section stress and recovery, all 18 selected mutations and make check passed (96.5% aggregate).
+
+### Section and interface option boundaries
+
+- [x] Check whether a malformed metadata block at EOF publishes an incomplete index.
+- [x] Verify the decoder rejects comments overlapping the final block trailer.
+- [x] Exercise both byte orders, valid padded values, negative tail cases, unit boundaries, real exports, stress, load, recovery, mutation and make check.
+
+Keep the existing section and interface fixtures. Compare identical files with only the declared comment length changed and use the existing chaos recovery harness for tail damage.
+
+At e3f6642 the existing decoder rejected all four damaged tails. Valid padded comments passed before and after remediation, including selection export and reopen. No reader change was necessary. A temporary Go overlay that treated every packet read error as clean EOF failed all four cases. Gremlins selected no production mutants for the test-only change. The race suite including 10,000-frame load, 10,000-section recovery, compiled terminal tests and make check passed (96.5% aggregate).
+
+### Classic timestamp fraction validation
+
+- [x] Reproduce out-of-range timestamp fractions in each byte order and resolution, including a valid first record.
+- [x] Validate raw subsecond fields before conversion and preserve the last valid tick.
+- [x] Test truncated input, real files and read-only recovery, offline race, load and stress, terminal navigation, mutation and make check.
+
+A timestamp fraction that reaches the next second can roll forward or overflow during conversion. Use the existing decoder and bounded buffered input. Keep the existing zero snapshot compatibility policy and PCAPNG behavior unchanged.
+
+At 4895722 all four byte-order and resolution combinations accepted a second record whose subsecond field reached one full second. The reader now checks the original field before decoding. Valid last ticks, truncated headers, full-second and maximum integers, unchanged files and recovery after repair passed. See the [classic PCAP record layout](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcap-08.html#section-5) for timestamp units.
+
+The Linux race suite covered real files, record limits, 10,000 frames in each format with timestamps and bytes verified in reverse, and injected damage followed by recovery. All three compiled terminal cases and strict docs passed. The initial lint run rejected a narrowing conversion. Comparing in int64 passed make check with 96.4% aggregate coverage. Gremlins killed all five selected mutations, skipped 808 and reported no uncovered mutants.
+
+### Explicit whole-second interface resolution
+
+- [x] Reproduce incorrect times with real little- and big-endian captures and both timestamp-bearing packet formats.
+- [x] Preserve explicit decimal zero without changing the omitted microsecond default, other option values or any source bytes. Reject invalid resolution widths.
+- [x] Verify isolated option handling, mixed sections, valid and malformed input, recovery, offline stress and load, terminal navigation, mutation and make check.
+
+The [PCAPNG interface specification](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.2) defines decimal and binary negative exponents. Both zero exponents represent whole seconds. Only omission defaults to microseconds.
+
+At 136cbef all four combinations of byte order and legacy or enhanced packet format returned one microsecond for an explicit one-second tick and accepted a two-byte resolution. The decoder buffer now uses the equivalent binary zero exponent for decimal zero. The original bytes, omitted defaults, packet options and other valid resolutions remain intact.
+
+Unit scope, file integration, malformed width and repair, selection export and reopen, offline race tests including 10,000-frame load and multi-section stress, and all three compiled terminal cases passed. Gremlins killed all 14 selected mutants. make check passed with 96.5% aggregate coverage.
+
+### Fractional interface clocks
+
+- [x] Reproduce premature rounding in both timestamp-bearing block types and byte orders.
+- [x] Scale the raw timestamp once, preserving whole seconds, signed offsets and timestamp-less packets.
+- [x] Verify conversion boundaries (unit), mixed files and export (integration, positive), malformed metadata and repair (negative, chaos), large captures (stress, load), mutation and make check.
+
+Keep ordinary decimal microsecond and nanosecond files on the existing decoder path.
+
+At 01d17b2 a 1.5-second timestamp decoded as 1.499999744 seconds at 2^-10 resolution and 1.536870912 seconds at 2^-32. At 10^-20 maximum ticks decoded as 2.375235627 seconds instead of 0.184467440. For nonstandard clocks the browser now scales the full fraction using standard-library integer arithmetic. Ordinary microsecond and nanosecond files retain the decoder path. The pinned decoder still limits exponents to 63.
+
+Signed offsets, missing timestamps, subnanosecond truncation, both byte orders and packet formats, source integrity, export and reopen, and recovery after malformed width or seconds overflow passed. Each combination indexed 10,000 fractional-clock sections within ten seconds under race instrumentation. The offline load suite and three terminal cases passed. Gremlins killed all four selected mutants. Five temporary overlays independently broke the high word, scale, offset, overflow guard and clock base. The isolated test rejected all five. make check passed with 97.0% capture and 96.5% aggregate coverage.
+
+### Interface timestamp offsets
+
+- [x] Reproduce short and long offsets and signed-second overflow on ordinary decimal clocks.
+- [x] Check the eight-byte offset width before decoding and use checked arithmetic for nonzero offsets.
+- [x] Verify isolated option scope, both byte orders and packet formats, valid negative offsets, damaged metadata and recovery, stress and load, mutation and make check.
+
+Keep the common zero-offset path and read-only file contract unchanged.
+
+At 4f4abcc both byte orders and both packet formats accepted seven- and nine-byte offsets and signed-second overflow at microsecond and nanosecond resolution. All four faults now reject the entire file. Signed offsets round-trip through selection export without changing source bytes. The packet option with the same code is untouched.
+
+The offline race suite passed including remediation after each fault, 10,000-frame load and 20,000 alternating binary and offset clock sections per format and byte order. The three terminal cases passed, Gremlins killed all six selected mutants and make check passed with 96.5% aggregate coverage.
+
+### Full PCAPNG exponent range
+
+- [x] Reproduce the decoder limit above exponent 63 on valid little- and big-endian files.
+- [x] Keep the source resolution per interface and use exact tick conversion even when the decoder cannot store the denominator in 64 bits.
+- [x] Verify resolution boundaries and isolation (unit), read-only files and export (integration, positive), malformed clock width and repair (negative, chaos), repeated sections (stress, load), terminal, mutation and make check.
+
+The resolution option stores a seven-bit exponent and a base bit. The browser exposes nanosecond precision and truncates smaller fractions only after scaling the complete tick count.
+
+At 1c373b9 the eleventh packet failed with a decoder error for 2^-64 in all four combinations of byte order and packet format. Each interface now retains its clock separately. Only the private decoder buffer substitutes nanoseconds above the library limit. An explicit terminator followed by another option could override the clock, so reject trailing options and repeated terminators. An implicit end at the block boundary remains valid under the [PCAPNG option rules](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-3.5).
+
+Boundary and terminator unit tests, alternating interface IDs, section resets, export and reopen, source integrity, fault and repair, 10,000-frame load and 30,000-section stress passed under the Linux race detector. Three terminal cases passed. Gremlins killed all 11 selected mutants. make check passed at 96.6% aggregate coverage and 97.1% capture coverage.
+
+### Verify packet headers on deferred reads
+
+- [x] Reproduce edited packet timestamps and lengths with unchanged frame bytes, size and mtime.
+- [x] Bind the per-frame digest to its on-disk packet prefix and verify both in one read without retaining the original bytes.
+- [x] Check unit boundaries, real PCAP and PCAPNG exports, valid and damaged records, large files, fault repair, load, mutation and make check.
+
+- [x] Isolate the fixture writer's final close from the read-only terminal watch. A duplicated descriptor reproduced the same unexpected IN_CLOSE_WRITE event without launching the CLI. Keep all watched mutation events and exercise the negative control.
+
+At 5699230 same-size timestamp and wire-length changes with the original mtime returned stale metadata and allowed export in both formats. Packet reads now verify the packet prefix together with the captured bytes in one read and expose only the frame. The digest excludes file-level headers, interface descriptions, padding and trailing options. Index-only metadata remains a snapshot.
+
+Linux unit and integration tests passed for short reads, original capture browsing, correct exports and refusal of modified packets without leaving partial files. The chaos suite restored the originals and exported them successfully. Stress and load passed including 10,000 reverse-order reads per format within ten seconds. The initial terminal run observed a delayed writable close. Holding a duplicate fixture descriptor reproduced that exact event without a browser. Waiting for the fixture close before installing the original mutation watch passed eight parallel-case repetitions (24 cases). A temporary post-setup write failed all three cases. Gremlins killed all seven selected mutants. make check passed with 96.6% aggregate coverage.
+
+### Shared capture headers
+
+- [x] Reproduce undetected global, section and interface edits with matching size and mtime.
+- [x] Verify the headers used by each packet before display or export.
+- [x] Check unit and integration behavior, positive reads, negative edits, chaos recovery, stress, load and mutation coverage.
+
+At 4b1bf5b edits to the PCAP link type, PCAPNG section and interface returned both packets and allowed export. Packet reads now verify the global header or the corresponding section and interface blocks using fingerprints taken before clock normalization. Index-only metadata remains a snapshot. Verification rereads the shared blocks per packet with at most 32 KiB of scratch per block. Large option blocks may increase export time.
+
+Linux unit and terminal integration passed, including valid reads in both byte orders, closed descriptor errors, rejection of edited headers without partial exports and successful recovery after restoration. Offline stress and reverse-read load passed. The interface-loss mutation now targets the header field directly. All eight selected Gremlins mutations were killed. make check passed with 96.6% aggregate coverage.
+
+### Section option boundaries
+
+- [x] Exercise invalid section option endings after a valid packet in both byte orders and verify recovery without a partial index.
+- [x] Apply the existing option checks to section metadata where needed. Check unit, integration, positive, negative, chaos, stress, offline load, mutation and the repository suite.
+
+At 52575c1 both byte orders published a partial index when a final section contained bytes after the option terminator. Section options now pass through the existing aligned length and terminator checks before state changes. The unit and real-file suites passed valid comments, oversized comments, nonempty terminators, trailing bytes and successful export after each restoration for sections and interfaces. Race, stress, reverse-read load and three read-only Linux terminal cases passed. Gremlins killed all five selected mutants. make check passed at 96.6% aggregate coverage.
+
+### Declared section length
+
+- [x] Reproduce accepted PCAPNG length mismatches before EOF and another section. Cover both byte orders, exact, empty and unspecified lengths.
+- [x] Validate byte counts excluding the section header. Check unit, integration, positive, negative, file recovery, stress, load, terminal, mutation and repository checks.
+
+At 58ab578 all 20 invalid length cases returned an index. Following the [PCAPNG Section Header Block definition](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.1), the scanner now compares the declared span after the header with the byte count at the next header or EOF. The all-ones unspecified marker and empty sections remain valid.
+
+Unit and real-file checks passed all 32 combinations of length, byte order and boundary. The 10,000-section recovery test rejected the truncated final section, restored the file and read every packet. Stress, offline load, export and read-only terminal checks passed. The initial lint run flagged a signed conversion. A tested guard now rejects inverted spans. All 11 selected mutations died. make check passed at 96.7% aggregate coverage.
+
+### Portable round-trip properties
+
+- [x] Generate valid classic captures independently in both byte orders and timestamp units. Verify exact frame bytes, original wire lengths and timestamps through reverse selection, export and PCAPNG reopen. Compare the source after closing.
+- [x] Run fixed cases as ordinary tests across platform CI and exercise generated cases with the Linux fuzz suite. Check negative controls, offline stress, recovery, load, mutation and repository checks.
+
+At 95b6011 CI exercised arbitrary Ethernet decode inputs but lacked a generated full file round trip. Eight portable seeds now cover both classic byte orders, microsecond and nanosecond clocks, the first and last representable ticks, single-byte and 65,535-byte frames, truncation and reversed selection at identical timestamps. Each case checks the original file after closing. Linux make fuzz completed 181,237 executions of the new target in ten seconds. Native Windows and macOS seed runs await CI.
+
+Linux unit, real-file integration, positive, malformed input, stress, restoration, reverse-read load and terminal tests passed. A temporary selection-order mutation failed all eight seeds. Replacing wire length with capture length failed the four truncated seeds. make mutation passed metadata checks and selected no Gremlins targets for this test-only change. make check passed at 96.7% aggregate coverage.
+
+### Ambiguous interface clocks
+
+- [x] Reproduce conflicting resolution and offset options inside a single PCAPNG interface. Reject repeated clock fields before decoding and preserve repeated comments, packet options and independent interfaces.
+- [x] Check unit, real-file integration, valid and malformed blocks, repeated sections under load, chaos restoration, UI and mutation checks.
+
+At 0a104a1 direct option tests accepted both duplicated clock fields and the real-file test indexed a second resolution for both packet formats in both byte orders. Each interface now accepts at most one offset and one resolution, including when values repeat. The check resets for each block and ignores matching codes on packet blocks. Unit, real-file, positive, negative, 30,000-section stress and load, chaos restoration, Linux terminal and four changed-line mutation checks passed.
+
+### Shared interface labels
+
+- [x] Reproduce repeated allocation of sanitized interface labels per frame. Reuse one immutable label per interface description and reset it at each section boundary.
+- [x] Check missing, printable and control-containing names, section reuse, exact-limit names, offline load, recovery, malformed inputs and mutations.
+
+At e16c3aa both unnamed and control-containing labels retained a second backing string on frame 1. Labels now share one immutable string per interface. A temporary Linux benchmark opened and closed two sections of 512 frames each, the first with a 65,535-byte label starting with ESC and the second with a short name. Two five-iteration runs measured 39.60 MB allocated and 195–199 ms per index before, 1.92 MB and 2.43–2.63 ms after. This measures a worst-case label fixture and excludes file generation.
+
+Linux label unit, real-file indexing, positive, negative, repeated sections, stress, chaos restoration, load and offline terminal tests passed. Mutation killed 2/2 selected changes. make check passed at 96.6% aggregate coverage.
+
+### Header verification cost
+
+- [x] Benchmark the classic and PCAPNG header checks on each packet read, including large options. Keep every content check independent of timestamps and prior reads.
+- [x] Reduce transient allocation with bounded scratch storage. Verify exact chunk boundaries, corruption in later chunks, truncation, restoration, concurrent access, load, terminal and mutation gates.
+
+Linux make benchmark-offline-headers compared f7517c9 with an 8 KiB per-call buffer and a fixed count of reads. Classic, two-header and large-option checks went from 232, 512 and 33,216 heap bytes to zero each. Times fell from 1,224 to 590 ns, 2,772 to 1,155 ns and 79,221 to 38,037 ns respectively. These checks isolate header verification, excluding packet bytes and file stat.
+
+Removing a manual read increment in the first implementation timed out mutation. The final implementation derives each offset from a bounded chunk index and killed 8/8 mutations. Linux unit, parallel real-file, valid and corrupt header, truncation, restoration, offline stress, load and terminal tests passed. make check passed at 96.6% aggregate coverage.
+
+### Verify the complete packet block on reread
+
+- [x] Reproduce same-size edits to a packet trailer, padding and options with the original modification time. Require inspection and export to reject the edited frame and recover after restoration.
+- [x] Keep exported payloads exact and bounded. Verify classic and PCAPNG reading, large options, race, load, mutation and repository checks.
+
+At fee11af changes to padding, a 16 KiB comment and a trailer survived inspection and export when the file size and timestamp were restored. The index now includes every packet block byte in its fingerprint and stores the suffix length. One reread covers the whole block within the existing 16 MiB bound. The returned slice ends at the captured payload and has no extra capacity. Its backing allocation can retain the entire block while the frame is in use.
+
+Linux race tests rejected each edit without publishing a partial file and exported correctly after restoration. The compiled terminal passed classic PCAP and both PCAPNG byte orders. Three million frames per format reached worst filter or navigation p95 of 88.18 ms for PCAP and 57.01 ms for PCAPNG. Fuzzing, six selected mutations, strict documentation and make check passed with 97.0% aggregate coverage.
+
+### Bound packet option storage during full-block verification
+
+- [x] Measure real packet reads with 64-byte frames and increasing comment sizes. Keep normal reads in one record I/O.
+- [x] Stream excess options with fixed scratch space. Test short reads, same-time edits and restoration, compiled inspection, large files, mutation and repository checks.
+
+On Linux at 3fa9242 the benchmark read a 64-byte packet with no comment, 16 KiB and 1 MiB of comments. Allocations per read fell from 304, 18,640 and 1,056,988 bytes respectively to 304, 320 and 320 bytes. The payload allocation includes the record prefix and up to seven following bytes. An 8 KiB verification buffer handles the rest without retaining those bytes. The final plain-frame sample took 4.74 µs compared with 3.68 µs before and 3.19 µs in the first modified trial. No plain-frame speedup is established.
+
+The first mutation run left the one-read limit untested. Checking the inline byte count caught that fault and the final run killed 17 of 17 selected mutants. Race, first and last option chunk truncation, edit and restore, both PCAPNG byte orders in the terminal, fuzzing and make check passed. Worst filter and seek p95 across three million frames per format was 43.06 ms for PCAP and 40.37 ms for PCAPNG.

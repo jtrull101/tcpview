@@ -5,7 +5,70 @@ linters:
   enable:
     # SAST: Go security checks (hardcoded credentials, unsafe exec, weak crypto, file permissions, ...).
     - gosec
+    - depguard
   settings:
+    depguard:
+      rules:
+        # Production edges only. Integration tests connect layers using real files and decoders.
+        store:
+          list-mode: strict
+          files: ["**/internal/store/*.go", "!$test"]
+          allow:
+            - "$gostd"
+        filter:
+          list-mode: strict
+          files: ["**/internal/filter/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/store$"
+        capture:
+          list-mode: strict
+          files: ["**/internal/capture/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/gopacket/gopacket$"
+            - "github.com/gopacket/gopacket/layers$"
+            - "github.com/gopacket/gopacket/pcapgo$"
+            - "github.com/gopacket/gopacket/pcap$"
+        export:
+          list-mode: strict
+          files: ["**/internal/export/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/gopacket/gopacket$"
+            - "github.com/gopacket/gopacket/layers$"
+            - "github.com/gopacket/gopacket/pcapgo$"
+            # Exclusive publication uses the OS adapters enforced by TestPackagePlacement.
+            - "golang.org/x/sys/unix$"
+            - "golang.org/x/sys/windows$"
+        remote:
+          list-mode: strict
+          files: ["**/internal/remote/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/capture$"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/gopacket/gopacket$"
+            - "github.com/gopacket/gopacket/pcapgo$"
+        ui:
+          list-mode: strict
+          files: ["**/internal/ui/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/capture$"
+            - "github.com/jtrull101/tcpview/internal/export$"
+            - "github.com/jtrull101/tcpview/internal/filter$"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/charmbracelet/bubbles/table$"
+            - "github.com/charmbracelet/bubbles/textinput$"
+            - "github.com/charmbracelet/bubbletea$"
+        chaos:
+          list-mode: strict
+          files: ["**/internal/testsupport/chaos/*.go", "!$test"]
+          allow:
+            - "$gostd"
     errcheck:
       exclude-functions:
         - fmt.Fprintf

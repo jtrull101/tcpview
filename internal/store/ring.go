@@ -42,13 +42,17 @@ func NewRing(maxLen int, maxAge time.Duration) *Ring {
 // maxAge is exceeded, and returns whatever was evicted (oldest first, may be
 // empty, may be more than one when maxAge prunes a backlog).
 func (r *Ring) Add(p Packet) []Packet {
+	return r.AppendEvictions(p, nil)
+}
+
+// AppendEvictions inserts p and appends evictions to dst oldest first.
+// The ring never retains dst. Age pruning can exceed its capacity.
+func (r *Ring) AppendEvictions(p Packet, dst []Packet) []Packet {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	var evicted []Packet
-
 	if r.count == r.cap {
-		evicted = append(evicted, r.evictOldestLocked())
+		dst = append(dst, r.evictOldestLocked())
 	}
 
 	idx := (r.start + r.count) % r.cap
@@ -58,11 +62,11 @@ func (r *Ring) Add(p Packet) []Packet {
 	if r.maxAge > 0 {
 		cutoff := p.Time.Add(-r.maxAge)
 		for r.count > 0 && r.buf[r.start].Time.Before(cutoff) {
-			evicted = append(evicted, r.evictOldestLocked())
+			dst = append(dst, r.evictOldestLocked())
 		}
 	}
 
-	return evicted
+	return dst
 }
 
 // evictOldestLocked removes and returns the oldest packet. Caller must hold r.mu.
@@ -100,11 +104,24 @@ func (r *Ring) Snapshot() []Packet {
 
 // Range returns held packets with Time in [from, to], oldest first.
 func (r *Ring) Range(from, to time.Time) []Packet {
-	all := r.Snapshot()
-	out := make([]Packet, 0, len(all))
-	for _, p := range all {
-		if !p.Time.Before(from) && !p.Time.After(to) {
-			out = append(out, p)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	// Rewind usually targets older packets. Count in place so a miss copies nothing.
+	window := packetWindow{from: from, to: to}
+	count := 0
+	for i := range r.count {
+		if window.contains(r.buf[(r.start+i)%r.cap].Time) {
+			count++
+		}
+	}
+	out := make([]Packet, 0, count)
+	if count == 0 {
+		return out
+	}
+	for i := range r.count {
+		frame := &r.buf[(r.start+i)%r.cap]
+		if window.contains(frame.Time) {
+			out = append(out, *frame)
 		}
 	}
 	return out
