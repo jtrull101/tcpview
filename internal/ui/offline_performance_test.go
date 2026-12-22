@@ -169,7 +169,7 @@ func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, st
 	}
 
 	// Move to a distinct parent position each time so a repeat-selection cache cannot mask scan cost.
-	var selections [trials]time.Duration
+	var selections, dashboards [trials]time.Duration
 	for i := range selections {
 		position := i * (count / trials)
 		m.offline.position = position
@@ -182,10 +182,23 @@ func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, st
 		if f == nil || f.forward.frames != count || f.reverse.frames != 0 || m.offline.position != position || !strings.Contains(view, "Flow TCP") {
 			t.Fatalf("incorrect flow at %d", position)
 		}
+		begin = time.Now()
+		m, _ = update(t, m, keyMsg("d"))
+		view = m.View()
+		dashboards[i] = time.Since(begin)
+		if !strings.Contains(view, fmt.Sprintf("Selection dashboard • %d frames", count)) {
+			t.Fatalf("incorrect dashboard at %d", position)
+		}
+		m, _ = update(t, m, keyMsg("esc"))
 		m, _ = update(t, m, keyMsg("f"))
 		if m.offline.position != position || m.offline.flow != nil {
 			t.Fatalf("incorrect parent at %d", position)
 		}
+	}
+	slices.Sort(dashboards[:])
+	t.Logf("dashboard p95 %v", dashboards[rank])
+	if dashboards[rank] >= renderInterval {
+		t.Errorf("dashboard exceeded %v", renderInterval)
 	}
 	slices.Sort(selections[:])
 	t.Logf("flow selection p95 %v", selections[rank])

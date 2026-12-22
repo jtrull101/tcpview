@@ -75,37 +75,55 @@ type Diagnostics struct {
 func (o *Offline) Diagnostics(indices []int) Diagnostics {
 	var d Diagnostics
 	for _, i := range indices {
-		s := o.records[i].signals
-		if s.syn {
-			if s.ack {
-				d.SYNACK++
-			} else {
-				d.SYN++
-			}
-		}
-		if s.fin {
-			d.FIN++
-		}
-		if s.reset {
-			d.RST++
-		}
-		if s.truncated {
-			d.TruncatedDNS++
-		}
-		switch s.dns {
-		case noDNS:
-			continue
-		case queryDNS:
-			d.Queries++
-			continue
-		case missingDNS:
-			d.NXDomain++
-		case failureDNS:
-			d.ServFail++
-		case otherErrorDNS:
-			d.OtherErrors++
-		}
-		d.Responses++
+		d.observe(o.records[i].signals)
 	}
 	return d
+}
+
+// observe counts the flags and decoded DNS event for one indexed frame.
+func (d *Diagnostics) observe(s frameSignals) {
+	if s.syn {
+		if s.ack {
+			d.SYNACK++
+		} else {
+			d.SYN++
+		}
+	}
+	if s.fin {
+		d.FIN++
+	}
+	if s.reset {
+		d.RST++
+	}
+	if s.truncated {
+		d.TruncatedDNS++
+	}
+	switch s.dns {
+	case noDNS:
+		return
+	case queryDNS:
+		d.Queries++
+		return
+	case missingDNS:
+		d.NXDomain++
+	case failureDNS:
+		d.ServFail++
+	case otherErrorDNS:
+		d.OtherErrors++
+	}
+	d.Responses++
+}
+
+// merge combines independent observations from disjoint index ranges.
+func (d *Diagnostics) merge(other Diagnostics) {
+	d.SYN += other.SYN
+	d.SYNACK += other.SYNACK
+	d.FIN += other.FIN
+	d.RST += other.RST
+	d.Queries += other.Queries
+	d.Responses += other.Responses
+	d.NXDomain += other.NXDomain
+	d.ServFail += other.ServFail
+	d.OtherErrors += other.OtherErrors
+	d.TruncatedDNS += other.TruncatedDNS
 }

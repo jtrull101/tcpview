@@ -244,6 +244,7 @@
     "status": "done",
     "plan": "plans/offline-dashboard/plan.md",
     "tests": [
+      "make performance-offline",
       "internal/ui/dashboard_test.go",
       "make check",
       "make mutation"

@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"sync"
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
@@ -55,11 +56,67 @@ func (s *Summary) Observe(p store.Packet, captured int) {
 	}
 }
 
-// Summary aggregates file indices in the same order and scope as a filtered export.
+// merge adds independent wire and capture totals.
+func (s *TrafficTotals) merge(other TrafficTotals) {
+	s.Frames += other.Frames
+	s.Truncated += other.Truncated
+	s.Wire += other.Wire
+	s.Captured += other.Captured
+}
+
+// merge combines disjoint selections, excluding missing timestamps from the extrema.
+func (s *Summary) merge(other Summary) {
+	s.Total.merge(other.Total)
+	s.Missing += other.Missing
+	s.Signals.merge(other.Signals)
+	for proto, part := range other.Protocols {
+		totals := s.Protocols[proto]
+		totals.merge(part)
+		s.Protocols[proto] = totals
+	}
+	if other.First.IsZero() {
+		return
+	}
+	if s.First.IsZero() || other.First.Before(s.First) {
+		s.First = other.First
+	}
+	if s.Last.IsZero() || other.Last.After(s.Last) {
+		s.Last = other.Last
+	}
+}
+
+// summaryWorkers bounds concurrent scans and keeps small selections on the caller.
+func summaryWorkers(count int) int {
+	const perWorker = 1 << 16
+	return min(4, 1+count/perWorker)
+}
+
+// Summary combines independent portions of the filtered export selection.
 func (o *Offline) Summary(indices []int) Summary {
-	s := Summary{Protocols: make(map[store.Proto]TrafficTotals), Signals: o.Diagnostics(indices)}
+	workers := summaryWorkers(len(indices))
+	parts := make([]Summary, workers-1)
+	var group sync.WaitGroup
+	width := len(indices) / workers
+	for i := range parts {
+		group.Go(func() {
+			parts[i] = o.summarizeRange(indices[i*width : (i+1)*width])
+		})
+	}
+	result := o.summarizeRange(indices[len(parts)*width:])
+	group.Wait()
+	for _, part := range parts {
+		result.merge(part)
+	}
+	return result
+}
+
+// summarizeRange visits each record once and owns the resulting protocol map.
+func (o *Offline) summarizeRange(indices []int) Summary {
+	s := Summary{Protocols: make(map[store.Proto]TrafficTotals)}
 	for _, i := range indices {
-		s.Observe(o.Metadata(i), o.CapturedLength(i))
+		r := &o.records[i]
+		s.Observe(r.packet, r.size)
+		s.Signals.observe(r.signals)
 	}
 	return s
 }

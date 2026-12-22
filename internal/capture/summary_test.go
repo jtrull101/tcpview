@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -29,5 +30,81 @@ func TestSummarySelection(t *testing.T) {
 	direct.Observe(file.Metadata(0), file.CapturedLength(0))
 	if direct.Protocols[store.ProtoTCP] != direct.Total || direct.Total.Frames != 1 {
 		t.Fatal(direct)
+	}
+}
+
+// TestSummaryRanges compares all counters with serial observations across uneven selections.
+func TestSummaryRanges(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1700000000, 0).UTC()
+	file := Offline{records: []record{
+		{packet: store.Packet{Proto: store.ProtoTCP, Time: at, Length: 90}, size: 60, signals: frameSignals{syn: true, fin: true}},
+		{packet: store.Packet{Proto: store.ProtoTCP, Time: at.Add(time.Second), Length: 60}, size: 60, signals: frameSignals{syn: true, ack: true, reset: true}},
+		{packet: store.Packet{Proto: store.ProtoUDP, Length: 55}, size: 55, signals: frameSignals{dns: queryDNS}},
+		{packet: store.Packet{Proto: store.ProtoUDP, Time: at.Add(-time.Hour), Length: 80}, size: 70, signals: frameSignals{dns: missingDNS, truncated: true}},
+		{packet: store.Packet{Proto: store.ProtoUDP, Time: at.Add(time.Hour), Length: 80}, size: 80, signals: frameSignals{dns: failureDNS}},
+		{packet: store.Packet{Proto: store.ProtoUDP, Length: 80}, size: 80, signals: frameSignals{dns: otherErrorDNS}},
+	}}
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{"empty", 0}, {"single", 1}, {"uneven", 65537}, {"large", 262147},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			indices := make([]int, tc.count)
+			want := Summary{Protocols: make(map[store.Proto]TrafficTotals)}
+			for i := range indices {
+				index := i % file.Len()
+				indices[i] = index
+				want.Observe(file.Metadata(index), file.CapturedLength(index))
+			}
+			want.Signals = file.Diagnostics(indices)
+			if got := file.Summary(indices); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v want %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestSummaryWorkers verifies threshold boundaries independently of the result.
+func TestSummaryWorkers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		records, want int
+	}{
+		{"empty", 0, 1}, {"small", 65535, 1}, {"pair", 65536, 2}, {"three", 131072, 3}, {"four", 196608, 4}, {"capped", 3000000, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := summaryWorkers(tc.records); got != tc.want {
+				t.Fatalf("got %d workers, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSummaryTimeMerge exercises missing, earlier and later timestamp bounds.
+func TestSummaryTimeMerge(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1700000000, 0).UTC()
+	for _, tc := range []struct {
+		name                        string
+		original, part, first, last time.Time
+	}{
+		{"untimed part", at, time.Time{}, at, at}, {"untimed original", time.Time{}, at, at, at},
+		{"earlier", at, at.Add(-time.Hour), at.Add(-time.Hour), at},
+		{"later", at, at.Add(time.Hour), at, at.Add(time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := Summary{First: tc.original, Last: tc.original}
+			s.merge(Summary{First: tc.part, Last: tc.part})
+			if s.First != tc.first || s.Last != tc.last {
+				t.Fatalf("span %v to %v", s.First, s.Last)
+			}
+		})
 	}
 }

@@ -9,3 +9,12 @@ Summarize all matching indexed frames when the user presses d. Preserve the sele
 Unit and positive cases check exact counts. Negative cases cover zero timestamps and empty selections. Integration uses real capture files. Stress and load exercise repeated multi-page summaries. Chaos modifies the file after indexing and checks recovery. Mutation covers all changed production code.
 
 The independent UDP fixture yields 12,000 frames and 924,000 wire bytes, split between 8,000 frames on port 47808 and 4,000 on port 51000. The stress case includes 100 dashboard openings within ten seconds, preserving the cursor. A partial PCAP record verifies 64 captured bytes against a 1,500-byte original. The stale-file scenario checks the dashboard remains available from indexed metadata while detailed reads fail and recover. Gremlins killed 17 of 17 changed-code mutants against d7e9626.
+
+## Three-million-frame dashboard
+
+- [x] Time dashboard entry through View after a new selection on PCAP and PCAPNG. Verify the selection count, restoration and unchanged source.
+- [x] If the 100 ms p95 gate fails, reduce aggregate work and verify all signal counters, totals, time boundaries, malformed and stale files, race, load and mutation coverage.
+
+On Linux at 670b947 the new dashboard check failed at 150.35 ms for PCAPNG and 143.40 ms for PCAP. A single sequential scan still took 141.35 and 143.03 ms. Up to four independent ranges now compute their own protocol maps, counters and timestamps in one pass. The caller handles the final range and merges after all workers finish. Dashboard p95 reached 60.56 and 50.09 ms, then 46.35 and 48.35 ms under four-core affinity. Each trial timed 20 dashboard entries after fresh flow selections, through View. Index creation and terminal transport are outside the measurement.
+
+Serial comparison covered all counters, missing time, nonchronological data and uneven boundaries. Race, headless summary, stale-file recovery, terminal browsing, 50 of 50 selected mutants in a 4 GiB scope and make check passed locally with 97.3% aggregate coverage.
