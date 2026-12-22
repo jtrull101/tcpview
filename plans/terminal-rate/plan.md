@@ -1956,3 +1956,24 @@ Temporary overlays at f14fa0c kept the 500,000-frame test, independent 1 KiB UDP
 Both formats passed all three cases. At 225,500 arrivals both failed with 444 to 480 rejections observed. The active batch size varies.
 
 A separate overlay released writes at 105,000, 210,000 and 315,000 arrivals. It blocked again at the first batch boundary after 100,000 and 205,000 records written. Both profiles passed. Moving the blocks to 50,000 and 155,000 records caused the shipping buffered profile to reject 43,459 and 43,483 frames. The experimental profile passed both formats with peak pending at most 160,066 and at least 104,902 frames/s. These controlled writer stalls leave live NIC behavior and immediate history availability during a blockage unverified. Production profiles remain unchanged.
+
+## Reduce JSONL payload encoding cost
+
+- [x] Profile repeated stalls, then compare an 8 KiB lookup table with the standard encoder before changing storage code.
+- [x] Check every Base64 character pair in both positions, padding, empty and oversized inputs, buffer reuse, invalid timestamps, fuzz compatibility and cross-platform builds.
+- [x] Verify race, mutation, blocked-writer recovery, exact readback and full HDD endurance. Preserve all queue, retention and snapshot boundaries.
+
+The temporary CPU profile on 2d4ce75 with twenty two-second holds attributed 6.57 of 16.89 WriteBatch CPU seconds to Base64. A pair lookup prototype reduced the 1 KiB benchmark median across six measurements from 872 to 616 ns/record. Keep standard padding and generate the table with the standard library.
+
+A separate temporary fixture used a deterministic 1,066-byte pseudorandom frame. Six measurements per version gave median elapsed times of 894.7 ns before and 745.15 ns after, a 16.7% reduction. A temporary exhaustive comparison matched the standard library for all 16,777,216 complete triples. Permanent tests cover every pair in both positions and padded tails.
+
+The Linux shared rotational HDD run used the shipping buffered queue, 32 MiB segments, 1 GiB retention and 400 competing syncs per format. Each trial acknowledged all 30 million frames and passed 399 rewind queries. The UI column takes the slower of the help and live p95 measurements.
+
+| Format | Frames/s through shutdown | UI p95 ms | Rewind p95 ms | Peak pending |
+| --- | ---: | ---: | ---: | ---: |
+| JSONL | 104,963 | 15.99 | 6.74 | 2,007 |
+| Binary | 104,978 | 16.01 | 2.51 | 3,035 |
+
+The one-second writer hold passed in both formats with exact reopen of 500,000 frames each. Separate shutdown tests reopened 201,168 frames per format. Earlier experimental two-second recurring holds still lost JSONL records even with an enlarged queue. These loopback results measure a rotating archive on one drive. They do not establish sustained media flush throughput, physical NIC performance or lossless recovery from arbitrary stalls. SSD results are optional.
+
+Local checks passed with 97.1% aggregate coverage, eight fuzz targets, two of two changed-code mutants killed and a strict docs build. Store tests cross-compiled for Windows amd64 and macOS arm64. Native execution remains open.

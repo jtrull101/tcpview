@@ -451,6 +451,7 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/store -run TestArchiveEncoderPayload",
       "make performance-stall-live",
       "make performance-offline-hdd",
       "make performance-stall-reopen",

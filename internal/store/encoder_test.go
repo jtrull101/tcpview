@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/netip"
 	"reflect"
@@ -168,4 +169,42 @@ func FuzzArchiveEncoder(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestArchiveEncoderPayload covers both halves of every 24-bit group and all padding lengths.
+func TestArchiveEncoderPayload(t *testing.T) {
+	t.Parallel()
+	const combinations = 1 << 12
+	// Pair each high half with its complement so swapped halves cannot match.
+	var groups []byte
+	for high := range combinations {
+		low := combinations - 1 - high
+		groups = append(groups, byte(high>>4), byte(high<<4|low>>8), byte(low))
+	}
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{"empty", nil}, {"one byte", []byte{255}}, {"two bytes", []byte{0, 255}},
+		{"one group", []byte{0, 127, 255}}, {"all pairs", groups},
+		{"one padding byte", groups[1:]}, {"two padding bytes", groups[2:]},
+		{"large frame", bytes.Repeat(groups, 128)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const prefix = "payload:"
+			want := base64.StdEncoding.AppendEncode([]byte(prefix), tc.raw)
+			reuse := make([]byte, len(prefix), len(want))
+			copy(reuse, prefix)
+			for _, dst := range [][]byte{reuse, []byte(prefix)} {
+				got := appendPayload(dst, tc.raw)
+				if !bytes.Equal(got, want) {
+					t.Fatalf("wrong Base64 for %d bytes at capacity %d", len(tc.raw), cap(dst))
+				}
+			}
+			if got := appendPayload(reuse, tc.raw); &got[0] != &reuse[0] {
+				t.Fatal("allocated despite exact capacity")
+			}
+		})
+	}
 }

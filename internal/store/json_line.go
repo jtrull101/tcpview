@@ -2,8 +2,44 @@ package store
 
 import (
 	"encoding/base64"
+	"encoding/binary"
+	"slices"
 	"strconv"
 )
+
+// Each 12-bit half of a Base64 input group determines two output characters.
+const (
+	base64PairCount  = 1 << 12
+	base64GroupBytes = 3
+	halfByteBits     = 4
+)
+
+var base64Pairs = makeBase64Pairs()
+
+// makeBase64Pairs derives the packed character pairs from the standard alphabet.
+func makeBase64Pairs() [base64PairCount]uint16 {
+	var table [base64PairCount]uint16
+	var input [base64GroupBytes]byte
+	var encoded [4]byte
+	for i := range uint16(base64PairCount) {
+		binary.BigEndian.PutUint16(input[:], i<<halfByteBits)
+		base64.StdEncoding.Encode(encoded[:], input[:])
+		table[i] = binary.LittleEndian.Uint16(encoded[:])
+	}
+	return table
+}
+
+// appendPayload encodes full triples with two lookups and delegates padding to the standard library.
+func appendPayload(dst, raw []byte) []byte {
+	dst = slices.Grow(dst, base64.StdEncoding.EncodedLen(len(raw)))
+	for range len(raw) / base64GroupBytes {
+		high := base64Pairs[binary.BigEndian.Uint16(raw)>>halfByteBits]
+		low := base64Pairs[binary.BigEndian.Uint16(raw[1:])&(base64PairCount-1)]
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(high)|uint32(low)<<16)
+		raw = raw[base64GroupBytes:]
+	}
+	return base64.StdEncoding.AppendEncode(dst, raw)
+}
 
 // appendLiveText accepts ordinary ASCII summaries, including the escaped direction marker.
 // Delegate other JSON escaping and invalid UTF-8 handling to encoding/json.
@@ -53,7 +89,7 @@ func appendLiveLine(dst []byte, p *Packet) []byte {
 	if p.Raw == nil {
 		dst = append(dst, "null"...)
 	} else {
-		dst = base64.StdEncoding.AppendEncode(append(dst, '"'), p.Raw)
+		dst = appendPayload(append(dst, '"'), p.Raw)
 		dst = append(dst, '"')
 	}
 	if p.LinkType != 0 {

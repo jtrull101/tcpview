@@ -2,6 +2,8 @@
 
 The target is at least 100,000 frames/s with 1 KiB payloads, zero loss and p95 key response below 100 ms. Throughput includes shutdown. The short check allows ten seconds for one million frames. The sustained check allows sixty seconds for six million frames per workload. Run benchmarks separately on an idle host with enough free space for the temporary archive.
 
+A rotational HDD is required for acceptance. SSD results are supplementary. Verify the checkout and temporary archive are on the HDD. Record the drive, queue settings and competing writes with each result. At the target rate, payloads alone require 102.4 MB/s before headers and encoding. A queue absorbs short stalls only. If the writer consistently falls behind, any finite queue will fill.
+
 ## Linux capture benchmark
 
 ```fish
