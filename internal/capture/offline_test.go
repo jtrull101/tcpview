@@ -3,6 +3,7 @@ package capture
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -812,7 +813,7 @@ func TestOfflineHeaderReadError(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := indexHeader(0, []byte("header"), nil).verify(file); !errors.Is(err, os.ErrClosed) {
+	if err := indexHeader(0, []byte("header"), nil).verify(file, new(verificationBuffer)); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("closed header read: %v", err)
 	}
 }
@@ -905,7 +906,7 @@ func BenchmarkOfflineHeaders(b *testing.B) {
 			}
 			header := indexHeader(int64(tc.section), data[tc.section:], section)
 			for b.Loop() {
-				if err := header.verify(file); err != nil {
+				if err := header.verify(file, new(verificationBuffer)); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -942,7 +943,7 @@ func TestOfflineHeaderChunks(t *testing.T) {
 				}
 			}
 			check := func(t *testing.T) {
-				if err := header.verify(file); err != nil {
+				if err := header.verify(file, new(verificationBuffer)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -950,7 +951,7 @@ func TestOfflineHeaderChunks(t *testing.T) {
 			restore()
 			check(t)
 			scenario := chaos.Builder{Name: "edit last header byte", Faults: []chaos.Fault{{Inject: write(43), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
-				if err := header.verify(file); !errors.Is(err, errCaptureChanged) {
+				if err := header.verify(file, new(verificationBuffer)); !errors.Is(err, errCaptureChanged) {
 					t.Fatalf("changed tail: %v", err)
 				}
 			}}, After: []func(*testing.T){check}}
@@ -958,7 +959,7 @@ func TestOfflineHeaderChunks(t *testing.T) {
 			if err := file.Truncate(int64(start + tc.size - 1)); err != nil {
 				t.Fatal(err)
 			}
-			if err := header.verify(file); err == nil {
+			if err := header.verify(file, new(verificationBuffer)); err == nil {
 				t.Fatal("accepted truncated header")
 			}
 		})
@@ -1016,6 +1017,26 @@ func TestOfflineInlineSuffix(t *testing.T) {
 			r := record{suffix: tc.suffix}
 			if got := r.inlineSuffix(); got != tc.want {
 				t.Fatalf("inline bytes %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestOfflineBufferedDigest checks complete records without allowing a second file read.
+func TestOfflineBufferedDigest(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		data string
+		want error
+	}{
+		{"matching record", "abc", nil}, {"same length edit", "abd", errCaptureChanged}, {"missing bytes", "", errCaptureChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			digest := sha256.Sum256([]byte("abc"))
+			if err := new(verificationBuffer).verifyBytes(nil, []byte(tc.data), 0, 0, digest); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
 	}

@@ -47,10 +47,13 @@ func indexHeader(offset int64, data []byte, section *captureHeader) *captureHead
 // headerChunkSize bounds per-read scratch space regardless of the PCAPNG option size.
 const headerChunkSize = 8 << 10
 
+// verificationBuffer belongs to one packet read and is reused across its frame and headers.
+type verificationBuffer [headerChunkSize]byte
+
 // verify checks the shared headers governing this packet.
-func (h *captureHeader) verify(file *os.File) error {
+func (h *captureHeader) verify(file *os.File, scratch *verificationBuffer) error {
 	for ; h != nil; h = h.section {
-		if err := verifyBytes(file, nil, h.offset, h.size, h.digest); err != nil {
+		if err := scratch.verifyBytes(file, nil, h.offset, h.size, h.digest); err != nil {
 			return err
 		}
 	}
@@ -58,8 +61,13 @@ func (h *captureHeader) verify(file *os.File) error {
 }
 
 // verifyBytes hashes bytes already read followed by a bounded range of the original file.
-func verifyBytes(file *os.File, initial []byte, offset, size int64, want [sha256.Size]byte) error {
-	var scratch [headerChunkSize]byte
+func (scratch *verificationBuffer) verifyBytes(file *os.File, initial []byte, offset, size int64, want [sha256.Size]byte) error {
+	if size == 0 {
+		if sha256.Sum256(initial) != want {
+			return errCaptureChanged
+		}
+		return nil
+	}
 	var digest [sha256.Size]byte
 	hash := sha256.New()
 	hash.Write(initial)
@@ -149,10 +157,11 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 		return store.Packet{}, err
 	}
 	// An in-place edit can preserve size and modification time.
-	if err := verifyBytes(o.file, data, start+int64(len(data)), int64(r.suffix-inline), r.digest); err != nil {
+	var scratch verificationBuffer
+	if err := scratch.verifyBytes(o.file, data, start+int64(len(data)), int64(r.suffix-inline), r.digest); err != nil {
 		return store.Packet{}, err
 	}
-	if err := r.header.verify(o.file); err != nil {
+	if err := r.header.verify(o.file, &scratch); err != nil {
 		return store.Packet{}, err
 	}
 	// Exclude padding, options and the trailer even if a caller reslices Raw.

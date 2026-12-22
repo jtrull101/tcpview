@@ -253,3 +253,12 @@ Linux race tests rejected each edit without publishing a partial file and export
 On Linux at 3fa9242 the benchmark read a 64-byte packet with no comment, 16 KiB and 1 MiB of comments. Allocations per read fell from 304, 18,640 and 1,056,988 bytes respectively to 304, 320 and 320 bytes. The payload allocation includes the record prefix and up to seven following bytes. An 8 KiB verification buffer handles the rest without retaining those bytes. The final plain-frame sample took 4.74 µs compared with 3.68 µs before and 3.19 µs in the first modified trial. No plain-frame speedup is established.
 
 The first mutation run left the one-read limit untested. Checking the inline byte count caught that fault and the final run killed 17 of 17 selected mutants. Race, first and last option chunk truncation, edit and restore, both PCAPNG byte orders in the terminal, fuzzing and make check passed. Worst filter and seek p95 across three million frames per format was 43.06 ms for PCAP and 40.37 ms for PCAPNG.
+
+## Fully buffered packet verification
+
+- [x] Compare production and instrumented allocation profiles. Normal header verification allocates zero heap bytes. The race and atomic coverage build allocates an 8 KiB buffer per call.
+- [x] Hash the complete in-memory record directly when no unread suffix remains. Test exact digest matching, changed data, truncated options, concurrent reads, benchmarks, fuzz and mutation checks. Preserve raw slice bounds and independent header verification.
+
+One verification buffer per packet is reused for the option tail, interface and section. With race and atomic coverage, plain PCAPNG reads fell from 24,880 to 8,496 B/op and 1 MiB option reads from 24,896 to 8,512 B/op. Normal builds kept 304 and 320 B/op respectively. No production throughput claim follows from the instrumented comparison.
+
+Four-core race and atomic coverage passed with flow navigation at 4.06 s and whole-second variants at 3.90 to 5.35 s. Three-million-frame HDD detail p95 reached 9.43 ms for PCAPNG and 10.26 ms for PCAP. Terminal browsing, eight fuzz targets, all seven selected mutants under the 4 GiB limit and make check passed locally with 97.2% aggregate coverage.

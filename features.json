@@ -224,6 +224,7 @@
       "internal/capture/offline_test.go",
       "internal/capture/offline_limits_test.go",
       "make benchmark-offline-headers",
+      "go test -race ./internal/capture -run TestOfflineBufferedDigest",
       "make performance-offline",
       "internal/capture/offline_fuzz_test.go",
       "make fuzz",
