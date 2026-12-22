@@ -2023,3 +2023,22 @@ The existing CLI accepts `-archive-buffered -archive-cap-gib 0.25`. A temporary 
 | 1 GiB | Binary | 99,986 | 17.48 | 97,765 | 370 | 2 | Fail |
 
 On the final two runs the archive drained before the competing writer reached the deadline. JSONL query 223 and binary query 85 requested records beyond the acknowledged count at snapshot time. Both were available through preview. The original disk assertions failed. With 256 MiB, the retained suffix contained 138,110 JSONL frames or about 214,760 binary frames. At the offered 105,000/s that leaves about 1.32 or 2.05 seconds of rewind. Shared drive load varied. Keep the 1 GiB default and its acceptance checks intact.
+
+## Separate segment size and competing reads at 3bbdcfb
+
+Eight isolated Linux loopback trials used 1 GiB retention, the shipping buffered queue, 30 million 1 KiB payloads, and 400 competing synced 16 MiB writes on rotational ext4 sda4. The 24 MiB overlay changed the default file limit and matching lower bound for retained bytes. This kept the same pre-rotation behavior and required 43 retained segments. The 32 MiB runs retained 32 segments. No production changes were made.
+
+A separate overlay added direct reads of a synced 800 MiB fixture in the test directory at every 75,000-frame checkpoint. An independent worker read eight 256 KiB blocks or 64 32 KiB blocks per checkpoint. Block i read position (1327 × i) modulo the number of blocks. Each block had its ordinal checked. The same deadline included read completion. Read totals from sda were 0.839 to 0.840 decimal GB. Busy seconds and writes are whole-device counter deltas over each test process, including fixture creation and unrelated activity.
+
+| MiB per segment | Format | Direct reads | Records/s | Worst UI p95 ms | Peak pending | Busy s | Written GB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 24 | JSONL | 0 | 104,974 | 16.54 | 11,944 | 63.4 | 7.70 |
+| 32 | JSONL | 0 | 104,972 | 16.28 | 18,151 | 64.5 | 7.85 |
+| 32 | Binary | 0 | 104,978 | 16.24 | 11,604 | 75.1 | 9.22 |
+| 24 | Binary | 0 | 104,970 | 16.19 | 17,352 | 71.0 | 8.69 |
+| 32 | JSONL | 3,200 | 104,976 | 16.78 | 6,662 | 84.6 | 7.96 |
+| 32 | Binary | 3,200 | 104,977 | 17.06 | 5,718 | 85.3 | 7.69 |
+| 32 | Binary | 25,600 | 104,975 | 17.22 | 4,661 | 211.9 | 7.70 |
+| 32 | JSONL | 25,600 | 104,975 | 17.18 | 11,502 | 187.5 | 7.68 |
+
+All eight passed every gate, including both reads of each history target and zero loss. Smaller segments had mixed effects on pending depth. Retain the default. These trials did not reproduce the earlier missed deadlines. Device writes were much lower than logical archive volume because rotated pages can expire before writeback. No claim of durable capture follows from acknowledgment.
