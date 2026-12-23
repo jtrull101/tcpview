@@ -13,6 +13,13 @@ import (
 // pinSegment keeps other writers from evicting an open segment. The writer unlocks after its final flush.
 func pinSegment(file *os.File) error {
 	_, err := lockSegment(file)
+	// A fork can retain an evictor's lock after unlink. Check identity only
+	// to classify a failed pin, never to grant access without the lock.
+	if errors.Is(err, segmentBusy) {
+		if _, pathErr := pinnedSize(file); errors.Is(pathErr, os.ErrNotExist) {
+			return pathErr
+		}
+	}
 	return err
 }
 
@@ -24,7 +31,7 @@ func lockSegment(file *os.File) (int64, error) {
 	return pinnedSize(file)
 }
 
-// pinnedSize revalidates identity and size together while the advisory lock is held.
+// pinnedSize revalidates identity and size together and is authoritative only under the advisory lock.
 func pinnedSize(file *os.File) (int64, error) {
 	// A competing evictor can win between open and flock. Never write to a detached inode.
 	held, statErr := file.Stat()

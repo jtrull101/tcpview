@@ -95,3 +95,65 @@ func evictSegment(path string) error {
 	a := &Archive{retired: newRetirement(), closeEvicted: (*os.File).Close}
 	return errors.Join(a.evictSegment(path), a.Close())
 }
+
+// TestEvictionSharedDescriptor simulates a fork retaining the evictor's descriptor past close.
+func TestEvictionSharedDescriptor(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"removed", "replaced"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stale, err := os.CreateTemp(dir, "stale")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stale.Close()
+			closeFile := a.closeEvicted
+			var inherited *os.File
+			a.closeEvicted = func(file *os.File) error {
+				fd, err := unix.Dup(int(file.Fd()))
+				if err == nil {
+					inherited = os.NewFile(uintptr(fd), file.Name())
+				}
+				return errors.Join(err, closeFile(file))
+			}
+			if err := errors.Join(a.evictSegment(stale.Name()), a.Close()); err != nil {
+				t.Fatal(err)
+			}
+			defer inherited.Close()
+			if name == "replaced" {
+				if err := os.WriteFile(stale.Name(), []byte("replacement"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := pinSegment(stale); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stale pin after completed eviction: %v", err)
+			}
+		})
+	}
+}
+
+// TestPinBusySegment keeps the busy result when the locked file still owns its path.
+func TestPinBusySegment(t *testing.T) {
+	t.Parallel()
+	holder, err := os.CreateTemp(t.TempDir(), "owned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if err := pinSegment(holder); err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.Open(holder.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := pinSegment(other); !errors.Is(err, segmentBusy) {
+		t.Fatalf("active file: %v", err)
+	}
+}

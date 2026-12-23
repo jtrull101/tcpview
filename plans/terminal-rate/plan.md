@@ -2246,3 +2246,12 @@ All scopes reported zero memory stall time, page scans, file refaults and memory
 The temporary 30-million-frame trial sustained 104,979/s with snapshot p95 50.25 ms and live p95 16.31 ms. Host-wide sda counters increased by 36.63 GB written and 281.56 seconds busy during 289.19 seconds. The permanent target repeated at 104,974/s and 65.76/15.93 ms. Both had zero loss, 399 live queries, 1,428 transitions per view and clean reopen. This isolates the competing workload and does not close the shared HDD gate.
 
 The workspace test failed before the target existed. Race-enabled workspace checks caught wrong workload, duration and queue recipes. Bounded Gremlins selected zero production mutants. Tagged lint identified a conditional in the offline benchmark, now a switch. Tagged lint, make performance-offline, strict docs and make check passed (97.3% aggregate).
+
+### Eviction lock lifetime
+
+- [x] Reproduce TestSegmentPinRace failing with EWOULDBLOCK by keeping a duplicate descriptor through the real eviction close.
+- [x] Distinguish detached segments from busy live writers, preserve active writer locks, and verify async close limits, errors, recovery, concurrent repetitions, load and mutation.
+
+At f17cad9 the repository race suite reported EWOULDBLOCK instead of a stale path. Holding a duplicated descriptor across close reproduced both removed and replaced cases. A busy pin now checks the path solely to classify the failure. A locked live entry stays busy. Race tests passed 100 repetitions, including active writer protection. Both explicit mutation overlays failed as expected. Close limits, injected close failures and make check passed. Darwin store tests cross-compiled for both architectures.
+
+- [ ] Resolve intermittent loss on the dedicated HDD control. Two discarded explicit-unlock trials lost 311,918 and 114,943 frames. An original-close control passed at 104,969/s and 65.77 ms snapshot p95. The final busy-pin fix retains the original close path. Its 30-million-frame trial lost 137,921 to queue saturation with a longest run of 93,019, zero write failures and a timeout at snapshot 136. This leaves load coverage incomplete. Sequential comparisons cannot isolate host contention.
