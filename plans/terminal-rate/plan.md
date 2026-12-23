@@ -2191,3 +2191,7 @@ Both 256 MiB trials completed 285 recent snapshot openings and 79 independent hi
 systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 make performance-shared-recent
 systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 make performance-shared-recent shared_args='-args -buffered-archive-queue -shared-recent -quarter-gib-retention'
 ```
+
+### Reserve new HDD segments before use
+
+A temporary Linux overlay on 26b07d3 called fallocate with FALLOC_FL_KEEP_SIZE for each newly opened segment before binding its index. Existing 32 MiB rotation, 1 GiB retention, buffered queue and six-million-frame shared snapshot workload stayed unchanged. In a 4 GiB no-swap scope JSONL dropped 1,424,729 frames and completed 34/80 syncs. Binary dropped 174,081 and completed 53/80. The scope peaked at 2,617,315,328 bytes with no memory.max events or OOM kills. Device sectors written increased by 31,574,288 across both tests, including unrelated host traffic. No production change. Reserving new extents alone did not meet the gate.
