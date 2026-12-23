@@ -369,6 +369,7 @@ func TestOfflineSeekOrder(t *testing.T) {
 		{"short span reverse", ordered, []int{2, 3, 4}, 2, false, 0, true},
 		{"clock jump forward", []time.Time{base, end, base, boundary}, nil, 0, true, 1, false},
 		{"clock jump reverse", []time.Time{base, end, base, end}, nil, 3, false, 2, false},
+		{"clock jump reverse to first", []time.Time{base, end, boundary}, nil, 2, false, 0, false},
 		{"untimed first", []time.Time{{}, base, boundary, end}, nil, 0, true, 1, false},
 		{"untimed middle", []time.Time{base, {}, boundary, end}, nil, 0, true, 2, false},
 		{"untimed last", []time.Time{base, boundary, {}}, nil, 1, true, 1, false},
