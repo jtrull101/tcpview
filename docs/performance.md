@@ -84,8 +84,12 @@ Both queue settings handled 30 million frames per trial on a rotational ext4 HDD
 | Default | 4 GiB | 256 MiB | Binary | 104,978 | 49.48 ms | 16.16 ms |
 | Buffered | 16 GiB | 1 GiB | JSONL | 104,980 | 83.23 ms | 16.93 ms |
 | Buffered | 16 GiB | 1 GiB | Binary | 104,976 | 49.28 ms | 15.96 ms |
+| Buffered | 12 GiB | 1 GiB | JSONL | 104,973 | 82.87 ms | 16.40 ms |
+| Buffered | 12 GiB | 1 GiB | Binary | 104,978 | 49.18 ms | 15.79 ms |
 | Buffered | 4 GiB | 256 MiB | JSONL | 104,965 | 82.40 ms | 15.89 ms |
 | Buffered | 4 GiB | 256 MiB | Binary | 104,975 | 49.67 ms | 16.17 ms |
+
+At commit `5434a60`, the 12 GiB runs used separate no-swap scopes for each format on the same shared HDD. Both completed 399 live rewind queries and reopened the retained sequence without gaps. The ceiling limits each test process and its filesystem cache. These measurements do not establish a minimum RAM requirement or physical NIC performance.
 
 The default queue passed these trials. The buffered queue provides more room for short stalls. Neither setting guarantees lossless capture when disk throughput stays below the incoming rate.
 
@@ -99,6 +103,9 @@ make performance-soak-recent-compact shared_args='-args -quarter-gib-retention -
 # Buffered queue
 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent
 make performance-soak-recent-compact
+
+# Buffered queue with a separate 12 GiB scope per format
+make performance-soak-recent WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
 ```
 
 ### Estimate rewind time
