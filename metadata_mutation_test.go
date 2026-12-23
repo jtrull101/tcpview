@@ -64,6 +64,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"partial terminal output", "internal/ui/terminal_test.go", "if terminalFrameEnd.Match(span) {", "if matched {", "TestTerminalMarker", "want EOF"},
 		{"unrelated terminal output", "internal/ui/terminal_test.go", "if matched {", "if true {", "TestTerminalMarker", "want EOF"},
 		{"buffered precedence", "config.go", `!explicitFlags["archive-buffered"]`, `explicitFlags["archive-buffered"]`, "TestArchiveBuffered", "buffered queue want"},
+		{"replace remote host", "main.go", `singleInputFlag(fs, "remote",`, `fs.String("remote", "",`, "TestCaptureSourceArguments", "source selection returned 1"},
+		{"replace remote interface", "main.go", `singleInputFlag(fs, "remote-iface",`, `fs.String("remote-iface", "",`, "TestCaptureSourceArguments", "source selection returned 1"},
 		{"ignore buffered flag", "main.go", "buffered: *bufferedArchive,", "buffered: !*bufferedArchive,", "TestArchiveBuffered", "buffered queue want"},
 		{"ignore queue at startup", "internal/ui/model.go", "m.archive.WriteBatch, m.queueProfile", "m.archive.WriteBatch, capture.DefaultQueue", "TestBufferedArchiveAdmission", "queue admission session"},
 		{"binary precedence", "config.go", `!explicitFlags["archive-binary"]`, `explicitFlags["archive-binary"]`, cliTest, "unexpected binary archive"},

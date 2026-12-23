@@ -427,3 +427,46 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 		})
 	}
 }
+
+// TestCaptureSourceArguments rejects ambiguous input before live configuration or discovery.
+func TestCaptureSourceArguments(t *testing.T) {
+	t.Parallel()
+	exe := buildSummaryCLI(t)
+	badConfig := filepath.Join(t.TempDir(), "invalid.json")
+	if err := os.WriteFile(badConfig, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"bare capture", []string{"trace.pcap"}, "-read"},
+		{"path before flags", []string{"one.pcap", "-read", "two.pcap"}, "-read"},
+		{"remote extra capture", []string{"-remote=box", "trace.pcapng"}, "-read"},
+		{"two hosts", []string{"-remote=one", "--remote", "two"}, "specify -remote only once"},
+		{"empty first host", []string{"-remote=", "-remote=two"}, "specify -remote only once"},
+		{"two interfaces", []string{"-remote=box", "-remote-iface=eth0", "--remote-iface=eth1"}, "specify -remote-iface only once"},
+		{"empty host", []string{"-remote="}, "nonempty -remote"},
+		{"orphan interface", []string{"-remote-iface=eth0"}, "nonempty -remote"},
+		{"orphan command", []string{"-remote-tcpdump=tcpdump"}, "nonempty -remote"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out, diagnostic bytes.Buffer
+			args := append([]string{"-config", badConfig}, tc.args...)
+			if code := runWithOutput(args, &out, devNull(t)); code != 2 || out.Len() != 0 {
+				t.Errorf("source selection returned %d with %d bytes", code, out.Len())
+			}
+			cmd := exec.CommandContext(t.Context(), exe, args...)
+			cmd.Stdout, cmd.Stderr = &out, &diagnostic
+			if err := cmd.Run(); err == nil || cmd.ProcessState == nil {
+				t.Fatalf("expected usage error, got %v", err)
+			}
+			code := cmd.ProcessState.ExitCode()
+			if code != 2 || out.Len() != 0 || !strings.Contains(diagnostic.String(), tc.want) {
+				t.Fatalf("exit %d, stdout %d bytes, diagnostic %q", code, out.Len(), diagnostic.String())
+			}
+		})
+	}
+}

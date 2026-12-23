@@ -106,6 +106,7 @@
       "make test-summary",
       "go test -race . -run TestSummaryExecutable",
       "go test -race . -run TestOfflineMultipleInputs",
+      "go test -race . -run TestCaptureSourceArguments",
       "go test -race . -run TestSummaryFilterSelection",
       "internal/capture/summary_test.go",
       "internal/ui/dashboard_test.go",

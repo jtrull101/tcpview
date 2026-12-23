@@ -54,3 +54,22 @@ At b54d9d3 the two interactive cases attempted to open an input and three ambigu
 - [x] Verify CLI, fault recovery, load, mutation, docs and repository checks.
 
 At 558a227 all four duplicate cases returned 423-byte reports. Each now exits 2 with no report. The race-enabled summary and offline tests, compiled terminal and summary suites, strict docs, Windows amd64 test cross-compilation and make check (97.3% aggregate) passed. Gremlins selected zero mutants. All four duplicate cases killed a manual Go overlay that left the seen flag false. Native CI remains pending.
+
+## Reject ambiguous capture sources
+
+- [x] Reproduce a bare path, repeated remote selectors and missing hosts reaching live configuration.
+- [x] Reject ambiguity before loading configuration or invoking any capture source. Preserve valid single-source invocations.
+- [x] Check process exit, stream isolation, remote and local selection, malformed inputs, load, mutation and repository gates.
+
+At 08b443d nine ambiguous argument lists reached the invalid configuration fixture and exited 1. The invalid configuration prevented accidental live capture. All now exit 2 with empty stdout and a source diagnostic. Version output retains its existing early return.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Direct CLI dispatch for nine invalid source combinations | Passed |
+| Integration | Compiled CLI exit and stream checks, Linux private read-only terminal mounts | Passed |
+| Positive | Local picker, single host and interface, PCAP and PCAPNG | Passed |
+| Negative | Extra paths, empty host, repeated selectors, missing host for remote options | Passed |
+| Stress, load | Existing repeated 10,000-frame headless summaries and bounded output | Passed |
+| Chaos | Invalid config tripwire, truncated source and restoration | Passed |
+| Mutation | Two explicit remote-selector replacements detected, seven selected Gremlins mutations killed and 1,276 skipped | Passed |
+| Native verification | Windows x64 test binary cross-compiled. Native Windows and macOS execution awaits CI | Blocked |

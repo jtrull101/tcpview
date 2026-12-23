@@ -75,7 +75,7 @@ func run(args []string, stderr *os.File) int {
 	return runWithOutput(args, os.Stdout, stderr)
 }
 
-// singleInputFlag rejects duplicate offline arguments even when the first value was empty.
+// singleInputFlag rejects duplicate source and filter arguments even when the first value was empty.
 func singleInputFlag(fs *flag.FlagSet, name, usage string) *string {
 	var value string
 	var seen bool
@@ -97,9 +97,9 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	summary := fs.Bool("summary", false, "print a JSON summary of -read and exit")
 	expression := singleInputFlag(fs, "filter", "one display filter for -summary")
 	readPath := singleInputFlag(fs, "read", "browse one uncompressed PCAP or PCAPNG `file` read-only")
-	remoteHost := fs.String("remote", "", "capture on a remote host over SSH, e.g. user@host")
+	remoteHost := singleInputFlag(fs, "remote", "capture on a remote host over SSH, e.g. user@host")
 	remoteTcpdump := fs.String("remote-tcpdump", "tcpdump", `remote tcpdump command (with -remote), e.g. "sudo -n tcpdump" when the SSH user isn't root`)
-	remoteIface := fs.String("remote-iface", "", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
+	remoteIface := singleInputFlag(fs, "remote-iface", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
 	archiveDir := fs.String("archive-dir", defaultArchiveDir(), "directory for the on-disk rewind archive")
 	archiveCapGiB := fs.Float64("archive-cap-gib", 1.0, "max total disk space (GiB) the rewind archive may use")
 	bufferedArchive := fs.Bool("archive-buffered", false, "allow 125,000 waiting frames and 128 MiB of pending payloads for disk stalls")
@@ -119,16 +119,17 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
-	if explicit["read"] && fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "tcpview: -read accepts one capture and no positional arguments")
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "tcpview: unexpected positional argument, use -read FILE to open a capture")
 		return 2
 	}
 	if *summary && !explicit["read"] || explicit["filter"] && !*summary {
 		fmt.Fprintln(stderr, "tcpview: -summary requires -read and -filter requires -summary")
 		return 2
 	}
+	remoteRequested := explicit["remote"] || explicit["remote-iface"] || explicit["remote-tcpdump"]
 	if explicit["read"] {
-		if *readPath == "" || explicit["remote"] || explicit["remote-iface"] || explicit["remote-tcpdump"] {
+		if *readPath == "" || remoteRequested {
 			fmt.Fprintln(stderr, "tcpview: -read requires a file and cannot be combined with remote capture flags")
 			return 2
 		}
@@ -136,6 +137,10 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 			return runSummary(*readPath, *expression, stdout, stderr)
 		}
 		return runOffline(*readPath, stderr)
+	}
+	if remoteRequested && *remoteHost == "" {
+		fmt.Fprintln(stderr, "tcpview: remote capture requires a nonempty -remote host")
+		return 2
 	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {

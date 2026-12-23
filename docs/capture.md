@@ -2,12 +2,16 @@
 
 Run `tcpview` and select an interface. Local capture requires permission to capture on the chosen device. Press `i` to reopen the picker or Tab to switch to the next interface. Press `?` for help.
 
+Select one source per invocation. Use `tcpview -read trace.pcapng` to [inspect a capture](offline.md). A bare file path or another positional argument produces a usage error before live capture starts.
+
 ## Remote capture
 
 ```fish
 tcpview -remote user@host
 tcpview -remote user@host -remote-iface eth0
 ```
+
+Specify `-remote` and `-remote-iface` at most once each. Both `-remote-iface` and `-remote-tcpdump` require a nonempty `-remote` host. Use separate invocations for simultaneous sources.
 
 The remote account needs permission to run tcpdump. Without an interface argument, tcpview asks the remote host to list its interfaces. Discovery has a 30-second deadline. An established SSH stream ending unexpectedly increments the gap counter. Reconnection attempts continue until shutdown. A stream gap identifies an interruption but cannot tell how many packets were missed.
 
