@@ -565,7 +565,17 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 // startPipeline binds the current source's ring and optional archive.
 func (m *Model) startPipeline() {
 	if m.archive != nil {
-		m.pipeline = m.archiveGaps.Pipeline(m.ring, m.archive.WriteBatch, m.queueProfile)
+		writer := m.archive
+		write := writer.WriteBatch
+		var pipeline *capture.Pipeline
+		if writer.HDD() {
+			// Capture this source's pipeline even after the model switches interfaces.
+			write = func(batch []store.Packet) (uint64, error) {
+				return writer.WriteQueued(batch, pipeline.Progress().Pending)
+			}
+		}
+		pipeline = m.archiveGaps.Pipeline(m.ring, write, m.queueProfile)
+		m.pipeline = pipeline
 		return
 	}
 	m.pipeline = capture.NewPipeline(m.ring, nil)

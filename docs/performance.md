@@ -170,6 +170,20 @@ All four trials passed the history checks with zero dropped or failed archive re
 
 Earlier tracing with compact summaries found consecutive 376 ms and 240 ms requests while the gap between received and acknowledged counts grew from 35,050 to 94,471 records. A disk query targets a packet 75,000 frames behind capture. Limiting optional requests when behind gives the writer time to catch up. The threshold and segment size remain experimental. The trials used private loopback on one host. Qualification still requires independent repetitions, error handling and platform checks before changing the shipping writer.
 
+### Integrated HDD tests
+
+On Linux with the loopback prerequisites and a user systemd session, run `make performance-hdd-writeback` for six million frames or `make performance-soak-writeback` for 30 million. Allow 8 GiB free for the longer run. Both use the 4 GiB no-swap scope, 1 GiB rolling cap, buffered queue, binary format and competing synced writes. The integrated writer rotates before a record crosses the segment threshold.
+
+| Frames | Competing syncs | Acknowledged/s | Queue drops | Incomplete snapshots |
+| ---: | ---: | ---: | ---: | ---: |
+| 6,000,000 | 80/80 | 104,808 | 0 | 0/285 |
+| 30,000,000 | 338/400 | 93,547 | 1,933,143 | 139/1,428 |
+| 30,000,000 | 307/400 | 94,155 | 1,746,786 | 126/1,428 |
+
+The short trial passed with snapshot p95 of 49.29 ms. Both longer trials failed. Whole-device counters in the repeat recorded 37.00 GB written and 298.45 seconds busy. Writing all records plus the competing file would total about 43.51 GB before filesystem overhead. Rolling eviction can remove dirty data before physical writeback, so the device count alone cannot measure archive loss.
+
+A separate temporary full-archive test retained all six million payloads and passed at 100,104 frames/s including 2.67 seconds of explicit final sync. Snapshot p95 was 49.21 ms. This single run does not establish sustained performance on a shared drive.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.

@@ -2419,5 +2419,17 @@ The 4 GiB run failed 96 of 158 disk reads and 116 of 285 snapshots. The first mi
 
 - [x] Trace the acknowledgment backlog at writeback boundaries. A clustered stall crossed the 75,000-frame sample distance before the queue filled.
 - [x] Verify the existing binary format with 129 MiB segments and at most one 8 MiB request per batch below 3,072 pending records. See [full and rolling HDD results](../../docs/performance.md#deferring-writeback-during-backlog).
-- [ ] Integrate the candidate behind an explicit Linux configuration with bounded retention, platform checks, fault recovery and mutation coverage. Preserve current defaults.
-- [ ] Repeat through-sync and rolling tests against the integrated implementation, including competing writes and the 4 GiB ceiling.
+- [x] Integrate the candidate behind an explicit Linux configuration with bounded retention, platform checks, fault recovery and mutation coverage. Preserve current defaults.
+- [x] Repeat through-sync and rolling tests against the integrated implementation, including competing writes and the 4 GiB ceiling.
+
+### Linux HDD opt-in
+
+- [x] Reject incompatible live options. Keep read-only browsing independent of live setup.
+- [x] Use 129 MiB rotation with the normal cap clamp, one 8 MiB writeback request below 3,072 pending frames, and a fresh offset per segment.
+- [ ] Check unit boundaries, CLI and filesystem integration, positive round trips, negative settings, backlog stress, fault recovery, race detection, mutation and HDD load.
+
+
+The experimental branch passed Linux CLI and filesystem checks, exact queue and range boundaries, rotation, cap pressure, injected failure and recovery, the six-million-frame rolling gate and a separate through-sync test. The Windows and macOS storage tests cross-compiled. Native execution remains open. The bounded mutation run killed 16 of 16 generated mutants. Repository and documentation checks passed with 97.6% coverage.
+
+- [ ] Resolve the [sustained shared HDD failures](../../docs/performance.md#integrated-hdd-tests). Two 30-million-frame trials dropped 1,933,143 and 1,746,786 records. Keep the 400 competing syncs and all history gates.
+- [ ] Verify unsupported-platform rejection natively on Windows and macOS.

@@ -23,6 +23,7 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 | --- | --- |
 | Default | Retain JSONL history with frame bytes under a shared 1 GiB directory cap |
 | `-archive-buffered` | Raise the waiting queue to 125,000 frames and the pending payload limit to 128 MiB |
+| `-archive-hdd` | Experimental Linux writeback scheduling. Requires binary storage and the buffered queue |
 | `-archive-binary` | Write [compact binary segments](adr/0001-opt-in-binary-archive.md) for high-volume workloads |
 | `-archive-metadata-only` | Omit raw bytes and free-form summaries from disk history |
 | `-no-archive` | Keep history in memory only |
@@ -30,6 +31,8 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 | `-archive-cap-gib 2` | Set a 2 GiB cap across archive segments in that directory |
 
 Use `-archive-buffered` or set `"archive_buffered": true` in the JSON config for local or SSH capture. Override it with `-archive-buffered=false` to restore the default 50,000 waiting frames and 64 MiB. Both profiles allow up to 128 additional frames in flight within the payload limit. Metadata, summaries and the live ring need extra memory. Offline browsing and `-no-archive` bypass the archive queue.
+
+On Linux, try `tcpview -archive-binary -archive-buffered -archive-hdd` to schedule disk writes while the queue is short. The flag applies only to live capture. It uses 129 MiB segments, clamped to the configured cap, and the existing binary format. As with ordinary segments, a single oversized record can exceed a tiny cap. The kernel can block a writeback request. Writeback errors mark the batch as failed even if some bytes reached disk. Acknowledgment does not guarantee durability after power loss. The [shared HDD tests](performance.md#integrated-hdd-tests) observed drops during long runs.
 
 Press `?` to check the active option and drop counters. Buffering can absorb temporary stalls but cannot guarantee lossless operation. Pending frames can be available in live rewind before they reach disk.
 

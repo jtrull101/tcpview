@@ -288,6 +288,10 @@ func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.Archiv
 	limit, segmentSize := terminalArchiveLimit(opts), opts.MaxFileBytes
 	if segmentSize == 0 {
 		segmentSize = defaultSegment
+		if opts.HDD {
+			const hddSegment = 129 << 20
+			segmentSize = hddSegment
+		}
 	}
 	extension := ".jsonl"
 	if opts.Binary {

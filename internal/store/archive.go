@@ -38,6 +38,7 @@ func (s ArchiveSession) Reader(dir string) *ArchiveReader {
 
 // ArchiveOptions configures a rotating, size-capped on-disk archive.
 type ArchiveOptions struct {
+	HDD          bool // Request queue-aware writeback for a Linux binary archive.
 	Binary       bool // Write versioned binary segments. Readers always accept JSONL too.
 	MetadataOnly bool // Omit raw frames and free-form summaries before encoding.
 	Session      ArchiveSession
@@ -57,6 +58,11 @@ func (o ArchiveOptions) withDefaults() ArchiveOptions {
 	}
 	if o.MaxFileBytes <= 0 {
 		o.MaxFileBytes = 32 << 20 // 32 MiB
+		if o.HDD {
+			// Leave headroom after sixteen complete writeback ranges before rotation.
+			const hddSegmentBytes = 129 << 20
+			o.MaxFileBytes = hddSegmentBytes
+		}
 		// The currently-open file is exempt from the total-size cap (see
 		// enforceTotalCapLocked) - it can grow up to MaxFileBytes before
 		// rotation ever gives eviction a second file to work with. Found
@@ -96,6 +102,8 @@ const (
 // needing to track link-type per packet (a real concern once a user
 // switches interfaces, or uses the "any" pseudo-device, mid-session).
 type Archive struct {
+	submitted int64
+	request   func(*os.File, int64, int64) error
 	// Default 1 GiB retention holds 32 full segments plus the new active one.
 	retention      [33]archiveFileInfo
 	listing        directoryListing
@@ -125,6 +133,12 @@ type Archive struct {
 func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	defaultSize := opts.MaxFileBytes <= 0
 	opts = opts.withDefaults()
+	a := &Archive{defaultSize: defaultSize, opts: opts}
+	if opts.HDD {
+		if err := a.enableHDD(); err != nil {
+			return nil, err
+		}
+	}
 	if opts.Dir == "" {
 		return nil, fmt.Errorf("store: archive directory required")
 	}
@@ -135,7 +149,7 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Archive{defaultSize: defaultSize, retired: newRetirement(), closeEvicted: (*os.File).Close, opts: opts, rotation: lastRotation(files)}
+	a.retired, a.closeEvicted, a.rotation = newRetirement(), (*os.File).Close, lastRotation(files)
 	a.filenameSuffix = opts.Session.suffix
 	if a.filenameSuffix == "" {
 		a.filenameSuffix = writerMarker + rand.Text()
@@ -156,6 +170,15 @@ func (a *Archive) Write(p Packet) error {
 // A previous background close failure rejects the next batch before append.
 // It returns the number of failed records and the last error, including a failed retention check.
 func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
+	return a.WriteQueued(packets, 0)
+}
+
+// HDD reports whether this writer uses queue pressure to schedule writeback.
+func (a *Archive) HDD() bool { return a.opts.HDD }
+
+// WriteQueued samples pending records including this batch before the write.
+// Writeback requests do not guarantee durability. Retention still runs on failure.
+func (a *Archive) WriteQueued(packets []Packet, pending int) (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.retired.report(); err != nil {
@@ -173,16 +196,32 @@ func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 			last = err
 		}
 	}
+	var writebackErr error
 	if a.cur != nil {
 		if err := a.curBuf.Flush(); err != nil {
 			return uint64(len(packets)), errors.Join(last, fmt.Errorf("store: flush archive: %w", err))
 		}
+		writebackErr = a.writeback(pending)
 	}
-	if err := errors.Join(a.enforceTotalCapLocked(), a.retired.report()); err != nil {
+	if err := errors.Join(writebackErr, a.enforceTotalCapLocked(), a.retired.report()); err != nil {
 		return uint64(len(packets)), errors.Join(last, err)
 	}
 	a.acknowledged += uint64(len(packets)) - failed
 	return failed, last
+}
+
+// writeback submits at most one complete range per batch under the writer lock.
+func (a *Archive) writeback(pending int) error {
+	const stripe = 8 << 20
+	const pendingLimit = 3072
+	if a.request == nil || pending >= pendingLimit || a.curBytes-a.submitted < stripe {
+		return nil
+	}
+	if err := a.request(a.cur, a.submitted, stripe); err != nil {
+		return fmt.Errorf("store: writeback: %w", err)
+	}
+	a.submitted += stripe
+	return nil
 }
 
 // Acknowledged counts records accepted by this writer after flush and retention checks,
@@ -304,6 +343,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 		// The previous segment has already been flushed and closed.
 		a.curBuf.Reset(f)
 	}
+	a.submitted = 0
 	a.curOpenedAt = time.Now()
 	a.curBytes = 0
 	return nil

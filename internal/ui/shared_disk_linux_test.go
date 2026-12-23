@@ -71,3 +71,12 @@ func TestDedicatedBinaryTargetRate(t *testing.T) {
 	t.Parallel()
 	entropyUDP.runLoopback(t, recentReadyTrial, store.ArchiveOptions{Binary: true}, true)
 }
+
+// TestHDDTargetRate exercises binary HDD writeback under the regular shared disk history gates.
+func TestHDDTargetRate(t *testing.T) {
+	t.Parallel()
+	if !*sharedRecent || !*bufferedArchiveQueue {
+		t.Fatal("HDD load requires recent snapshots and buffered capture")
+	}
+	measureSharedDisk(t, store.ArchiveOptions{Binary: true, HDD: true})
+}

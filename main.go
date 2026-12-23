@@ -102,6 +102,7 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	remoteIface := singleInputFlag(fs, "remote-iface", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
 	archiveDir := fs.String("archive-dir", defaultArchiveDir(), "directory for the on-disk rewind archive")
 	archiveCapGiB := fs.Float64("archive-cap-gib", 1.0, "max total disk space (GiB) the rewind archive may use")
+	hddArchive := fs.Bool("archive-hdd", false, "schedule Linux HDD writeback (requires -archive-binary and -archive-buffered)")
 	bufferedArchive := fs.Bool("archive-buffered", false, "allow 125,000 waiting frames and 128 MiB of pending payloads for disk stalls")
 	binaryArchive := fs.Bool("archive-binary", false, "write compact binary rewind segments instead of JSONL")
 	metadataOnly := fs.Bool("archive-metadata-only", false, "omit frame bytes and free-form summaries from disk history")
@@ -153,6 +154,11 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 		explicit,
 		cfg,
 	)
+	ac.hdd = *hddArchive
+	if ac.hdd && (ac.disabled || !ac.binary || !ac.buffered) {
+		fmt.Fprintln(stderr, "tcpview: -archive-hdd requires enabled binary and buffered archiving")
+		return 2
+	}
 	if !ac.disabled && !ac.validCap() {
 		fmt.Fprintln(stderr, "tcpview: archive cap (-archive-cap-gib, or archive_cap_gib in the config file) must be at least 1 byte and less than 8 EiB, or use -no-archive to disable it")
 		return 2
@@ -167,6 +173,7 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 // archiveConfig bundles the CLI-configurable rewind-archive settings so
 // runLocal/runRemote share one setup path.
 type archiveConfig struct {
+	hdd          bool
 	buffered     bool
 	binary       bool
 	metadataOnly bool
@@ -200,6 +207,7 @@ func setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error
 	}
 	session := store.NewArchiveSession()
 	a, err := newArchiveFn(store.ArchiveOptions{
+		HDD:           ac.hdd,
 		Binary:        ac.binary,
 		MetadataOnly:  ac.metadataOnly,
 		Session:       session,
