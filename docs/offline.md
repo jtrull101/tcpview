@@ -1,6 +1,6 @@
 # Inspect a capture
 
-Open a regular, uncompressed PCAP or PCAPNG file. tcpview indexes packet metadata and byte offsets in memory. It reads original frame bytes on demand. Leave the input unchanged until you quit.
+Open one regular, uncompressed PCAP or PCAPNG file per invocation. Repeated `-read` flags and extra paths cause a usage error. Use separate invocations to inspect multiple files. tcpview indexes packet metadata and byte offsets in memory. It reads original frame bytes on demand. Leave the input unchanged until you quit.
 
 ```fish
 tcpview -read trace.pcapng

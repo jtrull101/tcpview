@@ -81,7 +81,14 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	fs.SetOutput(stderr)
 	summary := fs.Bool("summary", false, "print a JSON summary of -read and exit")
 	expression := fs.String("filter", "", "display filter for -summary")
-	readPath := fs.String("read", "", "browse an uncompressed PCAP or PCAPNG file read-only")
+	var readPath *string
+	fs.Func("read", "browse one uncompressed PCAP or PCAPNG `file` read-only", func(path string) error {
+		if readPath != nil {
+			return errors.New("specify -read only once")
+		}
+		readPath = &path
+		return nil
+	})
 	remoteHost := fs.String("remote", "", "capture on a remote host over SSH, e.g. user@host")
 	remoteTcpdump := fs.String("remote-tcpdump", "tcpdump", `remote tcpdump command (with -remote), e.g. "sudo -n tcpdump" when the SSH user isn't root`)
 	remoteIface := fs.String("remote-iface", "", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
@@ -104,8 +111,8 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
-	if *summary && fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "tcpview: unexpected positional arguments to -summary")
+	if explicit["read"] && fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "tcpview: -read accepts one capture and no positional arguments")
 		return 2
 	}
 	if *summary && !explicit["read"] || explicit["filter"] && !*summary {

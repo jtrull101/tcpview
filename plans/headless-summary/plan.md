@@ -39,3 +39,10 @@ The original CLI test accepted all three faulty builds. The strengthened test id
 At d51192b both reference files produced two matching UDP packets. Removing the final byte required exit 1, no stdout and a record 4 diagnostic even with an explicit archive path. All eleven executable cases passed under the Linux race suite. A temporary overlay returning the bare unexpected EOF reproduced false success in both damaged cases. The Windows amd64 root test executable cross-compiled. This does not establish native behavior.
 
 The bounded mutation target selected no production mutants for this test-only change. The explicit EOF fault failed both regression cases. Local make check passed at 97.3% aggregate coverage.
+
+## Ambiguous input selection
+
+- [x] Reproduce ignored capture paths in interactive and summary commands. Reject repeated read flags and positional extras before opening any input.
+- [x] Verify both modes, unchanged files, one-file summaries, load, injected faults, mutation and repository checks.
+
+At b54d9d3 the two interactive cases attempted to open an input and three ambiguous summaries exited successfully with 423 bytes each. All five now exit 2 without stdout. The race-enabled offline and summary suite, including repeated large reports and recovery from truncation and output errors, compiled terminal tests, strict docs and make check passed (97.3% aggregate). All three selected mutations were killed, with 1,204 skipped by the diff filter. Windows amd64 tests cross-compiled. Native CI remains pending.

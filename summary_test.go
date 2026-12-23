@@ -299,3 +299,28 @@ func TestSummaryTruncation(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineMultipleInputs prevents a summary or browser from silently omitting a requested capture.
+func TestOfflineMultipleInputs(t *testing.T) {
+	t.Parallel()
+	fixture := summaryFixture(t, "pcap/test_ethernet.pcap")
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"browser extra path", []string{"-read", missing, fixture}},
+		{"browser repeated flag", []string{"-read", fixture, "--read=" + missing}},
+		{"summary repeated flag", []string{"-summary", "-read", missing, "-read", fixture}},
+		{"empty first path", []string{"-read=", "-summary", "--read", fixture}},
+		{"same path twice", []string{"-summary", "-read", fixture, "-read", fixture}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			if code := runWithOutput(tc.args, &out, devNull(t)); code != 2 || out.Len() != 0 {
+				t.Fatalf("exit %d with %d output bytes, expected usage failure before reading", code, out.Len())
+			}
+		})
+	}
+}
