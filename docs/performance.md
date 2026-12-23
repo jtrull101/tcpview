@@ -80,6 +80,8 @@ Both queue settings handled 30 million frames per trial on a rotational ext4 HDD
 | --- | --- | --- | --- | ---: | ---: | ---: |
 | Default | 16 GiB | 1 GiB | JSONL | 104,974 | 82.74 ms | 16.31 ms |
 | Default | 16 GiB | 1 GiB | Binary | 104,969 | 49.22 ms | 15.84 ms |
+| Default | 12 GiB | 1 GiB | JSONL | 104,978 | 82.41 ms | 15.82 ms |
+| Default | 12 GiB | 1 GiB | Binary | 104,976 | 50.19 ms | 16.11 ms |
 | Default | 4 GiB | 256 MiB | JSONL | 104,977 | 82.40 ms | 15.88 ms |
 | Default | 4 GiB | 256 MiB | Binary | 104,978 | 49.48 ms | 16.16 ms |
 | Buffered | 16 GiB | 1 GiB | JSONL | 104,980 | 83.23 ms | 16.93 ms |
@@ -89,7 +91,7 @@ Both queue settings handled 30 million frames per trial on a rotational ext4 HDD
 | Buffered | 4 GiB | 256 MiB | JSONL | 104,965 | 82.40 ms | 15.89 ms |
 | Buffered | 4 GiB | 256 MiB | Binary | 104,975 | 49.67 ms | 16.17 ms |
 
-At commit `5434a60`, the 12 GiB runs used separate no-swap scopes for each format on the same shared HDD. Both completed 399 live rewind queries and reopened the retained sequence without gaps. The ceiling limits each test process and its filesystem cache. These measurements do not establish a minimum RAM requirement or physical NIC performance.
+The 12 GiB trials used the default queue at `178bb7a` and the buffered queue at `5434a60`. Each trial ran in a separate no-swap scope on the same shared HDD, completed 399 live rewind queries and reopened the retained sequence without gaps. The ceiling limits each test process and its filesystem cache. These measurements do not establish a minimum RAM requirement or physical NIC performance.
 
 The default queue passed these trials. The buffered queue provides more room for short stalls. Neither setting guarantees lossless capture when disk throughput stays below the incoming rate.
 
@@ -104,7 +106,8 @@ make performance-soak-recent-compact shared_args='-args -quarter-gib-retention -
 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent
 make performance-soak-recent-compact
 
-# Buffered queue with a separate 12 GiB scope per format
+# Default queue, then buffered queue, with a separate 12 GiB scope per format
+make performance-soak-recent shared_args='-args -shared-recent' WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
 make performance-soak-recent WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
 ```
 
