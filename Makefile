@@ -386,7 +386,9 @@ test-offline-readonly: ## Verify offline browsing on private read-only Linux mou
 .PHONY: test-offline-terminal
 test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
 	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }
-	go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$' $(offline_args)
+	sh scripts/require-pass.sh \
+	    '$(foreach format,PCAP PCAPNG_big_endian PCAPNG_little_endian,TestOfflineTerminal/$(format)/browse TestOfflineTerminal/$(format)/truncated)' \
+	    go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$' $(offline_args)
 
 .PHONY: test-summary
 test-summary: ## Verify headless reports including native executable exit codes
@@ -423,7 +425,7 @@ performance-offline-terminal: ## Measure offline PTY response on read-only Linux
 performance-offline-mixed performance-offline-terminal:
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	@result=0; for format in $(offline_formats); do \
-		go test -count=1 -tags=integration,performance -v -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)' ./internal/ui -run "^TestOfflineTerminalResponse$$/^$$format$$" -args -offline-readonly || result=1; \
+		sh scripts/require-pass.sh "TestOfflineTerminalResponse/$$format" go test -count=1 -tags=integration,performance -v -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)' ./internal/ui -run "^TestOfflineTerminalResponse$$/^$$format$$" -args -offline-readonly || result=1; \
 	done; exit $$result
 
 .PHONY: performance-offline
@@ -454,8 +456,8 @@ mutation-bounded: mutation ## Limit each mutation stage to 4 GiB on Linux and pl
 performance-soak-writeback: hdd_duration := ,soak
 performance-soak-writeback: performance-hdd-writeback ## Run 30 million frames with competing writes and Linux HDD writeback
 performance-hdd-writeback: ## Verify queue-aware HDD capture under a 4 GiB no-swap limit on Linux
-	go test -v -count=1 -tags=loopback,performance,sustained$(hdd_duration) -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHDDTargetRate$$' -args -buffered-archive-queue -shared-recent
+	sh scripts/require-pass.sh TestHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained$(hdd_duration) -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHDDTargetRate$$' -args -buffered-archive-queue -shared-recent
 
 .PHONY: performance-soak-writeback-dedicated
 performance-soak-writeback-dedicated: ## Measure 30 million frames with Linux HDD writeback without competing test writes
-	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedHDDTargetRate$$' -args -buffered-archive-queue
+	sh scripts/require-pass.sh TestDedicatedHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedHDDTargetRate$$' -args -buffered-archive-queue

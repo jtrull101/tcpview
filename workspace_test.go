@@ -110,11 +110,19 @@ func TestWorkspaceMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	script, err := os.ReadFile("scripts/require-pass.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const evidence = "^TestWorkspaceTrialEvidence$/^performance-offline-terminal$"
 	const dedicated = "performance-soak-dedicated requires Linux\" >&2; exit 1; }\n\tgo test -v -count=1 -tags=loopback,performance,sustained"
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"accept skipped trial", `$2 == "PASS:"`, `$2 == "SKIP:" || $2 == "PASS:"`, "missing", evidence},
+		{"ignore missing trial", "if (failed) exit 1", "if (failed) exit 0", "missing", evidence},
+		{"ignore failed command", `exit "$result"`, "exit 0", "status 1", evidence},
 		{"dedicated duration", dedicated + ",soak", dedicated, "missing", "^TestWorkspaceDedicated$"},
 		{"dedicated workload", "TestDedicatedBinaryTargetRate", "TestSharedBinaryTargetRate", "missing", "^TestWorkspaceDedicated$"},
 		{"dedicated queue", "TestDedicatedBinaryTargetRate$$' -args -buffered-archive-queue", "TestDedicatedBinaryTargetRate$$'", "missing", "^TestWorkspaceDedicated$"},
@@ -133,7 +141,18 @@ func TestWorkspaceMutations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			mutant := strings.Replace(string(source), tc.before, tc.after, 1)
+			mutant := string(source)
+			if tc.run == evidence {
+				if err := os.Mkdir(filepath.Join(dir, "scripts"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				changed := strings.Replace(string(script), tc.before, tc.after, 1)
+				if err := os.WriteFile(filepath.Join(dir, "scripts", "require-pass.sh"), []byte(changed), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				mutant = strings.Replace(mutant, tc.before, tc.after, 1)
+			}
 			if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte(mutant), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -296,5 +315,60 @@ func TestWorkspaceRetentionEmpty(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "No performance trials specified") {
 		t.Fatalf("empty suite: %v %s", err, out)
+	}
+}
+
+// TestWorkspaceTrialEvidence verifies named subtests even when the Go process succeeds.
+func TestWorkspaceTrialEvidence(t *testing.T) {
+	t.Parallel()
+	const terminal = "TestOfflineTerminal/"
+	const response = "TestOfflineTerminalResponse/"
+	for _, suite := range []struct {
+		target string
+		trials []string
+	}{
+		{"test-offline-terminal", []string{terminal + "PCAP/browse", terminal + "PCAP/truncated", terminal + "PCAPNG_big_endian/browse", terminal + "PCAPNG_big_endian/truncated", terminal + "PCAPNG_little_endian/browse", terminal + "PCAPNG_little_endian/truncated"}},
+		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
+		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
+		{"performance-hdd-writeback", []string{"TestHDDTargetRate"}},
+		{"performance-soak-writeback", []string{"TestHDDTargetRate"}},
+		{"performance-soak-writeback-dedicated", []string{"TestDedicatedHDDTargetRate"}},
+	} {
+		t.Run(suite.target, func(t *testing.T) {
+			t.Parallel()
+			const driver = `#!/bin/sh
+set -eu
+if [ "$1" = env ]; then echo linux; exit 0; fi
+echo '--- PASS: TestOfflineTerminal (0.01s)'
+echo '--- PASS: TestOfflineTerminalResponse (0.01s)'
+for trial in $TRIALS; do
+ if [ "$trial" = "$MISSING" ]; then
+  echo "    --- SKIP: $trial (0.00s)"
+  echo "    --- PASS: ${trial}Extra (0.01s)"
+ else
+  echo "    --- PASS: $trial (0.01s)"
+ fi
+done
+exit "$STATUS"
+`
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(driver), 0700); err != nil {
+				t.Fatal(err)
+			}
+			check := func(t *testing.T, missing, status string) {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), "make", suite.target)
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TRIALS="+strings.Join(suite.trials, " "), "MISSING="+missing, "STATUS="+status)
+				out, err := cmd.CombinedOutput()
+				if (err != nil) != (missing != "" || status != "0") || missing != "" && !strings.Contains(string(out), "Missing pass for "+missing) {
+					t.Fatalf("missing %q status %s: %v %s", missing, status, err, out)
+				}
+			}
+			check(t, "", "0")
+			check(t, "", "1")
+			for _, name := range suite.trials {
+				check(t, name, "0")
+			}
+		})
 	}
 }

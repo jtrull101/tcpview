@@ -494,6 +494,7 @@
       "make performance-soak-writeback",
       "make performance-soak-writeback-dedicated",
       "go test -race ./internal/ui -run TestHistoryAfterMiss",
+      "go test -race . -run TestWorkspaceTrialEvidence",
       "make performance-recent",
       "make performance-recent-ready",
       "make performance-shared-recent",

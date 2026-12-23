@@ -2448,3 +2448,12 @@ The [dedicated control](../../docs/performance.md#repeatability-on-a-rotational-
 - [x] Verify pre-loss and post-loss snapshots using deterministic progress samples and real loopback workloads.
 
 The [history checkpoint results](../../docs/performance.md#interpreting-a-missed-history-sample) distinguish pre-snapshot queue counters from acknowledgment counts. The deterministic test checks all four reads across a simulated loss transition. Shared six-million and 30-million runs passed. Temporary instrumented runs with 399 checkpoints per workload still lost records. No scheduling change or repeatability claim.
+
+### Explicit terminal and HDD results
+
+- [x] Reproduce successful exits for absent offline subtests and HDD trials. Require exact named successes without changing workload commands or exit propagation.
+- [x] Validate skipped, missing, unrelated, complete and late-failure outputs, then run the real workloads.
+
+At fe54ed1 the six runners accepted skipped trials when Go exited successfully. A shared check now requires exact names, including the six browse and truncation cases across PCAP and both PCAPNG byte orders. The read-only terminal tests passed, including all four large homogeneous and mixed format trials under 4 GiB. The highest measured action p95 was 67.56 ms. Injected skips, missing results, similarly named successes and a late command failure were rejected. The mutation suite caught acceptance of skipped trials, missing trials and failed commands.
+
+The HDD runners reported failures correctly. With 30 million frames and no competing test writer, the first disk pass for sequence 25,050,000 saw 25,045,216 acknowledged records. The repeat read found the frame. There were no drops, but one missed read fails the gate. The short and long shared tests lost 287,820 and 351,440 records respectively. Their first missed reads also preceded the first observed drops. Keep all gates in place.
