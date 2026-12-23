@@ -2282,3 +2282,20 @@ Seven deadline and timing mutations were exercised through the explicit mutation
 | 16 GiB | Binary | 0.647 | 11.593 | 80 | 0 | 0 |
 
 Each row used six million frames, 1 GiB retention, the shipping buffered queue and a fresh no-swap scope. The 16 GiB controls passed at 104,739 and 104,845 frames/s with p95 completed snapshot times of 82.58 and 50.23 ms respectively. The 4 GiB gate remains open. Both competing writers spent over 54 seconds in returned I/O calls, mostly Sync. More archive queue slots cannot restore the competing writer's missing syncs.
+
+### Binary metadata and payload-only disk control at 73faa10
+
+- [x] Compare a temporary private binary encoding under the shared six-million-frame workload. Keep 1 GiB retention, 32 MiB rotation, 1 KiB high-entropy UDP payloads, 125,000 waiting slots and all existing deadlines.
+- [x] Remove all non-payload bytes in a disk-only control to estimate headroom before investing in a format change. Verify the complete surviving suffix. Do not count this control toward application acceptance.
+
+The prototype changed the signature, packed the timestamp with Time.AppendBinary and omitted the generated summary only when it matched Packet.String exactly. The reader reconstructed that summary after matching. Race-enabled round trips verified 128 frames in each of three time zones, including custom and empty summaries. Generated records used 1,125 bytes compared with about 1,227 bytes in the standard workload. This experiment excluded migration and long-term compatibility with future renderers.
+
+| Scope | Encoding | Queued frames rejected | Syncs / 80 | Incomplete / 285 | Device GB written |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4 GiB | Current | 394,687 | 44 | 25 | 7.50 |
+| 4 GiB | Prototype | 93,320 | 51 | 6 | 7.33 |
+| 16 GiB | Prototype | 0 | 80 | 0 | 1.36 |
+
+The 16 GiB trial acknowledged 104,886/s with 65.85 ms snapshot p95. Runs were sequential, so differences in loss cannot be attributed solely to the encoding. The 4 GiB prototype missed both loss and sync budgets. Keep the current format.
+
+The separate 4 GiB disk control scheduled six million independently generated 1,024-byte payloads at 105,000/s in batches of 128 and issued 16 MiB competing writes followed by Sync on the same 75,000-frame cadence. It used 32 rotating 32 MiB files and excluded headers, metadata, capture, indexing, queries and rendering. The producer regenerated each scheduled batch without a queue, so lag measures estimated backlog, not actual drops. Submission finished in 57.143 s, but peak lag was 2.281 s (239,532 frames) and just 72/80 syncs met the 60 s deadline. All 1,019,264 surviving payloads matched after reopen. The device wrote 7.19 GB including unrelated activity. This single control does not establish a universal drive ceiling. It shows why even removing every metadata byte may leave the shared workload short of its target.

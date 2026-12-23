@@ -114,6 +114,8 @@ These durations divide the reopened frame count by 100,000. Actual retention cha
 
 To estimate your own workload, divide retained file bytes by retained frames and multiply by frames per second. The trials averaged 1,725 bytes per JSONL record and 1,227 bytes per binary record. That gives 172.5 and 122.7 MB/s respectively at the target rate, before competing writes. Physical drive traffic can differ because the filesystem can discard expired data before writing it. A drive speed rating alone cannot predict whether the queue will drain in time.
 
+The shared test also writes 16 MiB and requests a sync every 75,000 frames. Over the 60-second budget that adds 22.37 MB/s, bringing the combined logical demand to about 145 MB/s for binary or 195 MB/s for JSONL. At the offered rate of 105,000 frames/s the combined demand during input is about 152 MB/s or 205 MB/s respectively. Test with the expected concurrent writes and check that all 80 syncs finish. The benchmark reports cumulative time in returned write and sync calls. A call still blocked at the deadline is absent from those totals.
+
 ### Capture with limited memory
 
 Run `make performance-soak-compact` on a rotational HDD with the same prerequisites, disk space and time as the buffered endurance run. This additional Linux test requires a user systemd session with cgroup v2 memory controls. Each test process runs in its own scope with a 4 GiB memory limit and swap disabled. The scope includes the test generator and filesystem cache charged to it. The compiler runs outside the scope. The limit does not simulate every property of a physical 4 GiB machine.
