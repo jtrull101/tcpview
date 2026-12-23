@@ -414,6 +414,13 @@ performance-offline-hdd: ## Measure detail reads after cache advice on workspace
 		go test -count=1 -tags=performance -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
 	done; exit $$result
 
+.PHONY: performance-offline-terminal
+performance-offline-terminal: ## Measure offline PTY response on read-only Linux mounts under 4 GiB
+	@test "$$(go env GOOS)" = linux || { echo "performance-offline-terminal requires Linux" >&2; exit 1; }
+	@result=0; for format in pcap pcapng; do \
+		go test -count=1 -tags=integration,performance -v -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)' ./internal/ui -run "^TestOfflineTerminalResponse$$/^$$format$$" -args -offline-readonly || result=1; \
+	done; exit $$result
+
 .PHONY: performance-offline
 performance-offline: ## Measure filtering and seeking three million indexed frames per capture format through View
 	@result=0; for trial in OfflineResponse ClassicOfflineResponse DenseOfflineResponse DenseClassicOfflineResponse; do \

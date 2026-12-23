@@ -55,6 +55,11 @@ func (s Summary) MarshalJSON() ([]byte, error) {
 
 // Observe tracks timestamp extrema even if the capture clock jumps backward.
 func (s *Summary) Observe(p store.Packet, captured int) {
+	s.observePacket(&p, captured)
+}
+
+// observePacket reads indexed fields in place without copying the entire packet per frame.
+func (s *Summary) observePacket(p *store.Packet, captured int) {
 	if s.Protocols == nil {
 		s.Protocols = make(map[store.Proto]TrafficTotals)
 	}
@@ -134,8 +139,8 @@ func (o *Offline) Summary(indices []int) Summary {
 func (o *Offline) summarizeRange(indices []int) Summary {
 	s := Summary{Protocols: make(map[store.Proto]TrafficTotals)}
 	for _, i := range indices {
-		r := &o.records[i]
-		s.Observe(r.packet, r.size)
+		r := o.recordAt(i)
+		s.observePacket(&r.packet, r.size)
 		s.Signals.observe(r.signals)
 	}
 	return s

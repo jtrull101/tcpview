@@ -22,9 +22,9 @@ import (
 var offlineReadOnly = flag.Bool("offline-readonly", false, "require a private read-only fixture mount")
 var offlineExecutable = flag.String("offline-executable", "", "test a prebuilt tcpview executable instead of building one")
 
-// TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
-func TestOfflineTerminal(t *testing.T) {
-	t.Parallel()
+// offlineBinary builds a private executable unless the caller supplied one.
+func offlineBinary(t *testing.T) string {
+	t.Helper()
 	binary := *offlineExecutable
 	if binary == "" {
 		binary = filepath.Join(t.TempDir(), "tcpview")
@@ -32,6 +32,13 @@ func TestOfflineTerminal(t *testing.T) {
 			t.Fatalf("build: %v\n%s", err, output)
 		}
 	}
+	return binary
+}
+
+// TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
+func TestOfflineTerminal(t *testing.T) {
+	t.Parallel()
+	binary := offlineBinary(t)
 	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
 	if err != nil {
 		t.Fatal(err)

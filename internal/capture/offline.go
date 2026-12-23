@@ -30,6 +30,7 @@ type Offline struct {
 	closed        atomic.Bool
 	file          *os.File
 	initial       os.FileInfo
+	blocks        [][]record
 	records       []record
 	chronological bool
 }
@@ -128,7 +129,7 @@ func OpenOffline(path string) (*Offline, error) {
 	}
 	o := &Offline{file: f, initial: info, chronological: true}
 	if err := o.scan(); err != nil {
-		return nil, errors.Join(fmt.Errorf("capture: index record %d: %w", len(o.records)+1, err), f.Close())
+		return nil, errors.Join(fmt.Errorf("capture: index record %d: %w", o.Len()+1, err), f.Close())
 	}
 	return o, nil
 }
@@ -137,29 +138,38 @@ func OpenOffline(path string) (*Offline, error) {
 func (o *Offline) Close() error { o.closed.Store(true); return o.file.Close() }
 
 // Len reports the number of indexed records, including frames beyond the live ring.
-func (o *Offline) Len() int { return len(o.records) }
+func (o *Offline) Len() int { return len(o.blocks)*recordsPerBlock + len(o.records) }
+
+// recordAt resolves a file-order index in the completed blocks or the current tail.
+func (o *Offline) recordAt(i int) *record {
+	block := i / recordsPerBlock
+	if block == len(o.blocks) {
+		return &o.records[i%recordsPerBlock]
+	}
+	return &o.blocks[block][i%recordsPerBlock]
+}
 
 // Metadata returns decoded fields without frame bytes for an index in [0, Len).
-func (o *Offline) Metadata(i int) store.Packet { return o.records[i].packet }
+func (o *Offline) Metadata(i int) store.Packet { return o.recordAt(i).packet }
 
 // Chronological reports whether every frame is timed and file order is nondecreasing.
 func (o *Offline) Chronological() bool { return o.chronological }
 
 // Timestamp returns the indexed capture time and presence without copying the packet.
 func (o *Offline) Timestamp(i int) (time.Time, bool) {
-	p := &o.records[i].packet
+	p := &o.recordAt(i).packet
 	return p.Time, p.HasTime()
 }
 
 // CapturedLength returns the stored frame size without reading its payload.
-func (o *Offline) CapturedLength(i int) int { return o.records[i].size }
+func (o *Offline) CapturedLength(i int) int { return o.recordAt(i).size }
 
 // Packet reads the original bytes for an indexed frame, rejecting stale offsets after file changes.
 func (o *Offline) Packet(i int) (store.Packet, error) {
 	if err := o.verify(); err != nil {
 		return store.Packet{}, err
 	}
-	r := o.records[i]
+	r := o.recordAt(i)
 	p := r.packet
 	end := r.prefix + r.size
 	inline := r.inlineSuffix()
@@ -275,10 +285,6 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 	packet.Time = ci.Timestamp
 	// Only enhanced and legacy PCAPNG packet headers carry the full timestamp prefix.
 	packet.ExplicitTime = len(prefix) == packetPrefix
-	if o.chronological {
-		n := len(o.records)
-		o.chronological = packet.HasTime() && (n == 0 || !packet.Time.Before(o.records[n-1].packet.Time))
-	}
 	packet.InterfaceOffset = header.offset
 	if header.section != nil {
 		packet.SectionOffset = header.section.offset
@@ -294,11 +300,25 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 	h.Write(suffix)
 	var digest [sha256.Size]byte
 	h.Sum(digest[:0])
-	o.records = append(o.records, record{
+	o.appendRecord(record{
 		packet: packet, offset: offset, size: len(data), prefix: len(prefix), suffix: len(suffix),
 		signals: observeSignals(raw), digest: digest, header: header,
 	})
 	return nil
+}
+
+// appendRecord checks ordering against the previous tail before rolling over a full block.
+func (o *Offline) appendRecord(r record) {
+	if o.chronological {
+		n := len(o.records)
+		o.chronological = r.packet.HasTime() && (n == 0 || !r.packet.Time.Before(o.records[n-1].packet.Time))
+	}
+	// Avoid copying the entire index when a large capture outgrows its backing array.
+	if len(o.records) == recordsPerBlock {
+		o.blocks = append(o.blocks, o.records)
+		o.records = make([]record, 0, recordsPerBlock)
+	}
+	o.records = append(o.records, r)
 }
 
 const (
@@ -627,11 +647,12 @@ func (b *ngBlocks) packetTime(iface pcapgo.NgInterface, decoded time.Time) (time
 	return time.Unix(seconds.Int64(), fraction.Int64()).UTC(), nil
 }
 
+const recordsPerBlock = 32_768
+
 // initialIndexCapacity bounds speculative allocation even for sparse files and long options.
 func initialIndexCapacity(size int64) int64 {
 	const estimatedRecordBytes = 128
-	const maxInitialRecords = 32_768
-	return min(size/estimatedRecordBytes, maxInitialRecords)
+	return min(size/estimatedRecordBytes, recordsPerBlock)
 }
 
 // scanNG retains the interface and link type for each packet, including multi-section captures.

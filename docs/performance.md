@@ -227,6 +227,19 @@ When all timestamps are present and in chronological order, tcpview uses binary 
 
 On Linux, run `make performance-offline-hdd` from a checkout on the drive under test. Allow 4 GiB free on that drive and several GiB of RAM. Each three-million-frame capture is indexed before the test requests eviction of that fixture from the filesystem cache. Linux may retain cached pages. The test measures Enter through packet detail rendering at 20 nonsequential positions, including the first and last records. It checks the selected timestamp and exact frame bytes, verifies the original file digest and requires p95 below 100 ms. Positioning, indexing and terminal transport are outside this timing.
 
+### Read-only terminal response
+
+Run `make performance-offline-terminal` on Linux from a checkout on the intended disk with at least 4 GiB free. It requires a systemd user session, private user and mount namespaces, util-linux and a pseudo-terminal. Each format runs in its own 4 GiB no-swap scope, including fixture creation and the compiled browser. The test mounts the capture directory read-only and checks for transient writes and changes to the file digest.
+
+The three-million-frame workload measures key input through the last cursor command of the updated terminal frame. Each action has 20 samples and a p95 limit below 100 ms. Startup includes indexing and is measured separately. Results on the shared rotational HDD were as follows.
+
+| Format | First screen | Dashboard p95 | Multi-field filter p95 |
+| --- | ---: | ---: | ---: |
+| PCAP | 7.53 s | 83.72 ms | 83.19 ms |
+| PCAPNG | 8.36 s | 83.81 ms | 83.87 ms |
+
+The index stores metadata in blocks of 32,768 frames so growing it leaves completed blocks in place. Memory still grows with frame count. The 4 GiB test covers offline browsing. Live archiving has separate writeback and retention costs.
+
 ## Isolate a failure
 
 | Command | What it checks |

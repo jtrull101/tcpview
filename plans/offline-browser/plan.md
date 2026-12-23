@@ -297,3 +297,26 @@ Race checks, compiled summary and terminal tests, strict docs, all four three-mi
 - [x] Run the compiled PTY suite with each fixture directory, working directory and HOME on a private read-only bind mount. Keep the original writable-directory tests to detect transient changes.
 - [x] Require the actual mount to be read-only before launch and verify a writable mount fails the test.
 - [x] Verify both PCAPNG byte orders and classic PCAP, including truncated final records, with Linux user namespaces enabled.
+
+## Bound index growth on large captures
+
+- [x] Reproduce high peak memory on a three-million-frame classic capture. At 8320cc2 the compiled summary used 3,617,688 and 3,310,400 KiB peak RSS. The latter failed a 2 GiB diagnostic budget. The compiled terminal and generator together hit the 4 GiB scope limit.
+- [x] Keep completed blocks stable and test access on both sides of block boundaries.
+- [x] Verify identical summaries, malformed input, interrupted reads, race, load, real terminal, mutation and repository checks.
+
+The first growth test failed at record 32,769. The index now retains full blocks and a growing tail. Classic summary peak RSS fell from 3,310,400 to 1,425,752 KiB on the same 3,282,000,024-byte file, with identical output. The first segmented PCAPNG terminal run missed dashboard p95 at 100.72 ms. Reading packet fields in place avoided a full packet copy in the summary loop.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Count, timestamp, packet length and capture length across two rollovers | Passed |
+| Integration | Compiled Linux browser on private read-only mounts for PCAP and PCAPNG | Passed |
+| Positive | Exact summary, clock reset at rollover, packet bytes and file digest | Passed |
+| Negative | Truncated final record after rollover rejected at the correct absolute position | Passed |
+| Stress | Generator and browser share 4 GiB with swap disabled for three million records | Passed |
+| Chaos | File replacement, interrupted reads and repair, including malformed tail recovery | Passed |
+| Load | Four model trials, two disk trials and two terminal trials on the shared HDD | Passed |
+| Mutation | Bounded changed-code run selected and killed 13 mutants, 1,235 skipped | Passed |
+
+The new terminal gate completed 200 actions per format, with worst p95 of 83.87 ms. Windows cross-compilation passed. Native platform checks remain separate.
+
+The first concurrent coverage run exceeded the 10-second clock gate. The growth unit test now appends decoded records directly, leaving full decoding to the file-based rollover test. Two concurrent race and atomic coverage runs plus make check passed with unchanged deadlines and 97.5% aggregate coverage.

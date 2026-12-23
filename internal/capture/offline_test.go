@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -1127,5 +1128,81 @@ func TestOfflineChronological(t *testing.T) {
 				t.Fatalf("%d frames, chronological %v want %v", file.Len(), file.Chronological(), tc.want)
 			}
 		})
+	}
+}
+
+// TestOfflineIndexGrowth bounds the growing slice while checking access across completed blocks.
+func TestOfflineIndexGrowth(t *testing.T) {
+	t.Parallel()
+	const block = 32768
+	file := Offline{chronological: true}
+	start := time.Unix(1700000000, 0)
+	for i := range 2*block + 2 {
+		packet := store.Packet{Time: start.Add(time.Duration(i)), Length: i + 1}
+		file.appendRecord(record{packet: packet, size: 1})
+		if file.Len() != i+1 || len(file.records) > block {
+			t.Fatalf("after %d additions: count %d growing slice %d", i+1, file.Len(), len(file.records))
+		}
+	}
+	if !file.Chronological() {
+		t.Fatal("lost timestamp order")
+	}
+	for _, i := range []int{0, 1, block - 1, block, block + 1, 2*block - 1, 2 * block, 2*block + 1} {
+		stamp, ok := file.Timestamp(i)
+		if !ok || !stamp.Equal(start.Add(time.Duration(i))) || file.Metadata(i).Length != i+1 || file.CapturedLength(i) != 1 {
+			t.Fatalf("incorrect frame %d", i)
+		}
+	}
+}
+
+// TestOfflineIndexGrowthRecovery checks absolute error positions and reads across a clock reset at rollover.
+func TestOfflineIndexGrowthRecovery(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	writer := pcapgo.NewWriterNanos(&buf)
+	const size = 4
+	if err := writer.WriteFileHeader(size, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Unix(1700000000, 0)
+	const count = recordsPerBlock + 2
+	for i := range count {
+		ci := gopacket.CaptureInfo{Timestamp: base.Add(time.Duration(i % recordsPerBlock)), CaptureLength: size, Length: size}
+		if err := writer.WritePacket(ci, binary.LittleEndian.AppendUint32(nil, uint32(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "boundary.pcap")
+	if err := os.WriteFile(path, buf.Bytes()[:buf.Len()-1], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := OpenOffline(path); file != nil || err == nil || !strings.Contains(err.Error(), fmt.Sprintf("index record %d:", count)) {
+		t.Fatalf("truncated final record: %v", err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if file.Chronological() || file.Len() != count {
+		t.Fatalf("chronological %t length %d", file.Chronological(), file.Len())
+	}
+	indices := []int{0, recordsPerBlock - 1, recordsPerBlock, count - 1}
+	for _, i := range indices {
+		packet, err := file.Packet(i)
+		if err != nil || !bytes.Equal(packet.Raw, binary.LittleEndian.AppendUint32(nil, uint32(i))) {
+			t.Fatalf("record %d: %x %v", i, packet.Raw, err)
+		}
+	}
+	want := TrafficTotals{Frames: len(indices), Wire: int64(size * len(indices)), Captured: int64(size * len(indices))}
+	if got := file.Summary(indices).Total; got != want {
+		t.Fatalf("got %+v want %+v", got, want)
 	}
 }

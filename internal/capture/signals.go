@@ -75,7 +75,7 @@ type Diagnostics struct {
 func (o *Offline) Diagnostics(indices []int) Diagnostics {
 	var d Diagnostics
 	for _, i := range indices {
-		d.observe(o.records[i].signals)
+		d.observe(o.recordAt(i).signals)
 	}
 	return d
 }
