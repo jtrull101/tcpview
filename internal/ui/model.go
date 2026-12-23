@@ -1020,7 +1020,7 @@ func (m *Model) prepareSnapshot(cursor int) {
 // packetRow formats one frame for the five table columns.
 func packetRow(p store.Packet) table.Row {
 	return table.Row{
-		packetTime(p.Time, "15:04:05.000"),
+		packetTime(p, "15:04:05.000"),
 		string(p.Proto),
 		endpoint(p.SrcIP, p.SrcPort),
 		endpoint(p.DstIP, p.DstPort),

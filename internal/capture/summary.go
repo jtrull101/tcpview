@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -35,23 +36,41 @@ type Summary struct {
 	Missing   int                           `json:"missing_timestamps"`
 }
 
+// HasTime reports whether at least one frame supplied a timestamp.
+func (s Summary) HasTime() bool { return s.Total.Frames > s.Missing }
+
+// MarshalJSON omits bounds only when all selected packets are untimed.
+func (s Summary) MarshalJSON() ([]byte, error) {
+	type fields Summary
+	view := struct {
+		fields
+		First *time.Time `json:"first,omitempty"`
+		Last  *time.Time `json:"last,omitempty"`
+	}{fields: fields(s)}
+	if s.HasTime() {
+		view.First, view.Last = &s.First, &s.Last
+	}
+	return json.Marshal(view)
+}
+
 // Observe tracks timestamp extrema even if the capture clock jumps backward.
 func (s *Summary) Observe(p store.Packet, captured int) {
 	if s.Protocols == nil {
 		s.Protocols = make(map[store.Proto]TrafficTotals)
 	}
+	timed := s.HasTime()
 	s.Total.add(p.Length, captured)
 	totals := s.Protocols[p.Proto]
 	totals.add(p.Length, captured)
 	s.Protocols[p.Proto] = totals
-	if p.Time.IsZero() {
+	if !p.HasTime() {
 		s.Missing++
 		return
 	}
-	if s.First.IsZero() || p.Time.Before(s.First) {
+	if !timed || p.Time.Before(s.First) {
 		s.First = p.Time.UTC()
 	}
-	if s.Last.IsZero() || p.Time.After(s.Last) {
+	if !timed || p.Time.After(s.Last) {
 		s.Last = p.Time.UTC()
 	}
 }
@@ -66,6 +85,7 @@ func (s *TrafficTotals) merge(other TrafficTotals) {
 
 // merge combines disjoint selections, excluding missing timestamps from the extrema.
 func (s *Summary) merge(other Summary) {
+	timed := s.HasTime()
 	s.Total.merge(other.Total)
 	s.Missing += other.Missing
 	s.Signals.merge(other.Signals)
@@ -74,13 +94,13 @@ func (s *Summary) merge(other Summary) {
 		totals.merge(part)
 		s.Protocols[proto] = totals
 	}
-	if other.First.IsZero() {
+	if !other.HasTime() {
 		return
 	}
-	if s.First.IsZero() || other.First.Before(s.First) {
+	if !timed || other.First.Before(s.First) {
 		s.First = other.First
 	}
-	if s.Last.IsZero() || other.Last.After(s.Last) {
+	if !timed || other.Last.After(s.Last) {
 		s.Last = other.Last
 	}
 }

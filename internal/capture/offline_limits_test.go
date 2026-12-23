@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -455,6 +456,22 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
 						t.Fatalf("source changed: %v", err)
 					}
+				}
+				zero := time.Time{}
+				write(append(withOffset(9, 0, 8, uint64(zero.Unix())), original...))()
+				fileAtZero, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				only := []int{0}
+				report := fileAtZero.Summary(only)
+				data, err := json.Marshal(report)
+				if err != nil || report.Missing != 0 || bytes.Count(data, []byte("0001-01-01T00:00:00Z")) != 2 {
+					t.Errorf("explicit year one became untimed: %s %v", data, err)
+				}
+				checkOfflineExport(t, fileAtZero, []int{0, 1})
+				if err := fileAtZero.Close(); err != nil {
+					t.Fatal(err)
 				}
 				restore := write(valid)
 				restore()

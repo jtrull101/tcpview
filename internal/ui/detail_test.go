@@ -186,7 +186,7 @@ func TestPacketTime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := packetTime(tc.at, "15:04:05.000"); got != tc.want {
+			if got := packetTime(store.Packet{Time: tc.at}, "15:04:05.000"); got != tc.want {
 				t.Fatalf("time %q want %q", got, tc.want)
 			}
 		})

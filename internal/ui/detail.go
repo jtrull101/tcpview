@@ -4,23 +4,22 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
 // packetTime distinguishes absent capture times from genuine midnight timestamps.
-func packetTime(at time.Time, layout string) string {
-	if at.IsZero() {
+func packetTime(p store.Packet, layout string) string {
+	if !p.HasTime() {
 		return "untimed"
 	}
-	return at.Format(layout)
+	return p.Time.Format(layout)
 }
 
 // renderDetail formats the packet metadata without expanding its payload.
 func renderDetail(p store.Packet) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Time:     %s\n", packetTime(p.Time, "2006-01-02 15:04:05.000000"))
+	fmt.Fprintf(&b, "Time:     %s\n", packetTime(p, "2006-01-02 15:04:05.000000"))
 	fmt.Fprintf(&b, "Iface:    %s\n", p.Iface)
 	fmt.Fprintf(&b, "Protocol: %s\n", p.Proto)
 	if p.SrcIP.IsValid() {

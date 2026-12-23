@@ -86,6 +86,7 @@
     "status": "blocked",
     "plan": "plans/export-integrity/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run TestOfflineWholeSeconds",
       "internal/export/pcapng_test.go",
       "make test-export",
       "go test -race ./internal/ui -run 'Export|OfflineNavigation'",

@@ -314,3 +314,31 @@ func TestOfflineFilterWorkers(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineExplicitZero distinguishes timed year-one frames from adjacent simple blocks.
+func TestOfflineExplicitZero(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "year-one.pcapng")
+	raw := []byte{1, 2, 3, 4}
+	frames := []store.Packet{{Raw: raw}, {Raw: raw, ExplicitTime: true}, {Raw: raw}, {Raw: raw, Time: time.Unix(0, 0)}}
+	if _, err := export.WritePcapNG(path, frames); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := NewOfflineModel("year one", file)
+	flowPress(&m, "right")
+	if m.offline.position != 1 || m.table.Rows()[1][0] != "00:00:00.000" {
+		t.Fatalf("year one selection %d: %v", m.offline.position, m.table.Rows())
+	}
+	flowPress(&m, "enter")
+	if !strings.Contains(m.View(), "Time:     0001-01-01") {
+		t.Fatal(m.View())
+	}
+	if view := dashboardView(file.Summary([]int{0, 1, 2, 3})); !strings.Contains(view, "2 without timestamps") || !strings.Contains(view, "Start 0001-01-01T00:00:00Z") {
+		t.Fatal(view)
+	}
+}

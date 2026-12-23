@@ -98,18 +98,21 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		k := keyOf(p)
 		linkTypes[k.linkType] = true
 		plan := plans[p.SectionOffset]
-		if p.Time.IsZero() {
+		if !p.HasTime() {
 			plan.untimed = k
 			plan.reserve = true
 		} else {
 			if plan.clocks == nil {
 				plan.clocks = make(map[ifaceKey]clockRange)
 			}
-			clock := plan.clocks[k]
-			if clock.earliest.IsZero() || p.Time.Before(clock.earliest) {
-				clock.earliest = p.Time
+			clock, exists := plan.clocks[k]
+			second := p.Time.Unix()
+			if !exists {
+				clock = clockRange{earliest: second, latest: second}
+			} else {
+				clock.earliest = min(clock.earliest, second)
+				clock.latest = max(clock.latest, second)
 			}
-			clock.latest = max(clock.latest, p.Time.Unix())
 			plan.clocks[k] = clock
 		}
 		plans[p.SectionOffset] = plan
@@ -211,22 +214,19 @@ type sectionPlan struct {
 
 // clockRange determines whether a source interface needs a nonzero timestamp origin.
 type clockRange struct {
-	earliest time.Time
+	earliest int64
 	latest   int64
 }
 
 // clock returns a signed interface offset and a packet time safe for the writer's UnixNano conversion.
-func (plan clockRange) clock(stamp time.Time) (int64, time.Time) {
+func (plan clockRange) clock(stamp time.Time, timed bool) (int64, time.Time) {
 	// Each window fits 33 whole bits of seconds plus a full fractional second.
 	const windowMask = 1<<33 - 1
-	base := plan.earliest.Unix()
-	if plan.earliest.IsZero() {
-		return 0, stamp
-	}
+	base := plan.earliest
 	if plan.latest <= windowMask {
 		base = min(base, 0)
 	}
-	if stamp.IsZero() {
+	if !timed {
 		return base, stamp
 	}
 	relative := (stamp.Unix() - base) & windowMask
@@ -264,12 +264,12 @@ func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 		s.writer = nil
 	}
 	key := keyOf(p)
-	key.epoch, p.Time = plan.clocks[key].clock(p.Time)
+	key.epoch, p.Time = plan.clocks[key].clock(p.Time, p.HasTime())
 	if s.writer == nil {
 		first := key
 		if plan.reserve {
 			first = plan.untimed
-			first.epoch, _ = plan.clocks[first].clock(time.Time{})
+			first.epoch, _ = plan.clocks[first].clock(time.Time{}, false)
 		}
 		if err := s.begin(first); err != nil {
 			return err
@@ -290,7 +290,7 @@ func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 		s.index[key] = index
 	}
 	ci := gopacket.CaptureInfo{Timestamp: p.Time, CaptureLength: len(p.Raw), Length: max(p.Length, len(p.Raw)), InterfaceIndex: index}
-	if !p.Time.IsZero() {
+	if p.HasTime() {
 		return s.writer.WritePacket(ci, p.Raw)
 	}
 	if index != 0 {

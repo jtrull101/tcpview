@@ -38,7 +38,7 @@ func TestOfflineTimestamp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := file.Timestamp(tc.index); !got.Equal(tc.want) {
+			if got, timed := file.Timestamp(tc.index); !got.Equal(tc.want) || timed == tc.want.IsZero() {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})

@@ -61,7 +61,12 @@ type Packet struct {
 	HasLinkType bool   `json:",omitempty"`
 	// MetadataOnly identifies history intentionally saved without frame bytes.
 	MetadataOnly bool `json:",omitempty"`
+	// ExplicitTime preserves a PCAPNG timestamp even when its value equals Go's zero instant.
+	ExplicitTime bool `json:"-"`
 }
+
+// HasTime distinguishes a timed packet at the zero instant from a missing timestamp.
+func (p *Packet) HasTime() bool { return !p.Time.IsZero() || p.ExplicitTime }
 
 // Valid reports whether p looks like a populated Packet rather than a zero
 // value. Used defensively at store/archive boundaries to catch bugs early

@@ -923,7 +923,11 @@ func TestExportClockWindow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			epoch, relative := (clockRange{earliest: tc.earliest, latest: tc.stamp.Unix()}).clock(tc.stamp)
+			var plan clockRange
+			if !tc.earliest.IsZero() {
+				plan = clockRange{earliest: tc.earliest.Unix(), latest: tc.stamp.Unix()}
+			}
+			epoch, relative := plan.clock(tc.stamp, !tc.stamp.IsZero())
 			intf, err := ngInterface(ifaceKey{epoch: epoch})
 			if err != nil {
 				t.Fatal(err)

@@ -127,3 +127,24 @@ func TestPacketSummary(t *testing.T) {
 		})
 	}
 }
+
+// TestPacketTimePresence covers implicit, explicit and absent clock readings.
+func TestPacketTimePresence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		packet Packet
+		want   bool
+	}{
+		{"absent", Packet{}, false},
+		{"year one", Packet{ExplicitTime: true}, true},
+		{"epoch", Packet{Time: time.Unix(0, 0)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.packet.HasTime(); got != tc.want {
+				t.Fatalf("time present %v want %v", got, tc.want)
+			}
+		})
+	}
+}

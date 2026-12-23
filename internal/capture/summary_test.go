@@ -100,10 +100,36 @@ func TestSummaryTimeMerge(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := Summary{First: tc.original, Last: tc.original}
-			s.merge(Summary{First: tc.part, Last: tc.part})
+			var s, part Summary
+			s.Observe(store.Packet{Time: tc.original}, 0)
+			part.Observe(store.Packet{Time: tc.part}, 0)
+			s.merge(part)
 			if s.First != tc.first || s.Last != tc.last {
 				t.Fatalf("span %v to %v", s.First, s.Last)
+			}
+		})
+	}
+}
+
+// TestSummaryExplicitZero checks bounds across worker partitions and missing timestamps.
+func TestSummaryExplicitZero(t *testing.T) {
+	t.Parallel()
+	const count = 1 << 17
+	epoch := time.Unix(0, 0).UTC()
+	file := Offline{records: []record{{}, {packet: store.Packet{ExplicitTime: true}}, {packet: store.Packet{Time: epoch}}}}
+	for _, tc := range []struct {
+		name        string
+		first, last int
+	}{
+		{"early partition", 1, 2}, {"late partition", 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			indices := make([]int, count)
+			indices[0], indices[count-1] = tc.first, tc.last
+			s := file.Summary(indices)
+			if s.Missing != count-2 || !s.First.IsZero() || s.Last != epoch || !s.HasTime() {
+				t.Fatal(s)
 			}
 		})
 	}

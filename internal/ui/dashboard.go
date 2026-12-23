@@ -19,7 +19,7 @@ func (o offlineBrowser) summarize() string {
 func dashboardView(s capture.Summary) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Selection dashboard • %d frames\n%d wire bytes • %d captured bytes\n%d truncated • %d without timestamps\n", s.Total.Frames, s.Total.Wire, s.Total.Captured, s.Total.Truncated, s.Missing)
-	if !s.First.IsZero() {
+	if s.HasTime() {
 		fmt.Fprintf(&b, "Start %s • span %s\n", s.First.UTC().Format(time.RFC3339Nano), s.Last.Sub(s.First))
 	}
 	const row = "%-10s %10v %15v %15v %10v\n"

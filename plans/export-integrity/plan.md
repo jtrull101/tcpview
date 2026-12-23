@@ -91,3 +91,11 @@ At b57961c all three interface creation paths published a 65,536-byte name with 
 At 7f11437 failed writes, truncated input and a pending rewind left a previous export confirmation visible. The UI now tracks which notice belongs to an export and clears it before each attempt. Unrelated notices survive failed attempts. Fault injection covered a missing destination and recovery. Burst presses during a pending read, export load, race and read-only terminal checks passed.
 
 A separate tmux exercise ran the compiled CLI against private copies of PCAP and big- and little-endian PCAPNG fixtures. After a successful export, truncating the fixture caused a visible error without the old confirmation or a second file. Restoring the fixture bytes and modification time allowed a new export. The prior output remained byte-identical. Gremlins selected no mutants for the diff. Four memory-limited controls changing status ownership, clearing and the order of the availability check all failed the intended tests. Make check passed with 97.3% aggregate coverage.
+
+### Explicit timestamps at the Go zero instant
+
+- [x] Reproduce a signed offset landing exactly at the start of year one, in both byte orders and both timed packet types.
+- [x] Preserve presence through indexing, summary JSON, navigation, rendering and export while keeping simple blocks untimed.
+- [x] Check mixed selections, parallel reduction, signed clock boundaries, malformed-clock recovery, archive export load, race, mutation and repository gates.
+
+At f17cad9 all four signed-offset cases produced one missing timestamp and no time bounds. Explicit packet presence now survives seek, rendering, parallel reduction, JSON and PCAPNG round trips. Both byte orders and packet types passed. Simple blocks remain untimed. Malformed-clock recovery, race, compiled terminal, export load, summary, strict docs and three-million-frame benchmarks passed. Worst reverse seek p95 was 88.86 ms in the final trial. Bounded Gremlins killed all eight selected mutants, with 1,201 skipped. Updated UI fault overlays passed. Windows tests cross-compiled. Final make check passed at 97.3% aggregate. Native CI remains pending.

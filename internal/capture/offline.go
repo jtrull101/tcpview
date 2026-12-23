@@ -139,8 +139,11 @@ func (o *Offline) Len() int { return len(o.records) }
 // Metadata returns decoded fields without frame bytes for an index in [0, Len).
 func (o *Offline) Metadata(i int) store.Packet { return o.records[i].packet }
 
-// Timestamp returns the indexed capture time or zero for an untimed frame without copying the packet.
-func (o *Offline) Timestamp(i int) time.Time { return o.records[i].packet.Time }
+// Timestamp returns the indexed capture time and presence without copying the packet.
+func (o *Offline) Timestamp(i int) (time.Time, bool) {
+	p := &o.records[i].packet
+	return p.Time, p.HasTime()
+}
 
 // CapturedLength returns the stored frame size without reading its payload.
 func (o *Offline) CapturedLength(i int) int { return o.records[i].size }
@@ -264,6 +267,8 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 		return err
 	}
 	packet.Time = ci.Timestamp
+	// Only enhanced and legacy PCAPNG packet headers carry the full timestamp prefix.
+	packet.ExplicitTime = len(prefix) == packetPrefix
 	packet.InterfaceOffset = header.offset
 	if header.section != nil {
 		packet.SectionOffset = header.section.offset
