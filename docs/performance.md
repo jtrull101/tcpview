@@ -123,6 +123,20 @@ The writeback phase covers the range eligibility check, the Linux request when d
 
 Both 8 MiB runs verified all six million frames on reopen. In the first, live rewind p95 reached 208.16 ms. In the repeat, live rewind p95 was 65.46 ms, but the first disk-only read of sample 48 missed the frame. Its live preview succeeded. A fast preview, an immediate disk read and recovery after shutdown exercise different guarantees. All three remain required.
 
+### Disk activity during slow writeback
+
+Three further 4 GiB trials measured the 8 MiB inline requests that took at least 50 ms. The Linux test sampled whole-device sector counters before and after each slow request. The last two trials also measured process storage reads from `/proc/self/io`. Device counters include other processes. Process counters can include read-ahead and use slightly wider sampling intervals. Their difference cannot identify other workloads precisely.
+
+| Historical read path | Slow requests | Device reads | Process reads | Drops during slow requests | Total drops |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full active segment | 241 | 1,281 MB | Unmeasured | 860,981 | 861,792 |
+| Full active segment | 211 | 375 MB | 352 MB | 126,936 | 127,632 |
+| Private active index experiment | 300 | 1.90 MB | 1.06 MB | 1,263,872 | 1,317,388 |
+
+The longest request in the first trial took 1.43 seconds and overlapped 145,030 drops. Across 79 live point queries the longest measured commit lock wait was 52.90 ms. The slowest archive read took 344.34 ms after 0.55 ms of snapshot preparation. Live rewind p95 was 2.71 ms. A short p95 can coexist with a slow individual read and archive loss.
+
+The experimental reader copied timestamp groups for the current segment under the writer lock. It avoided scanning the entire active segment for each historical point lookup. With OS-managed writeback instead, that reader still lost 1,300,040 frames and final sync took 12.91 seconds. Keep the full validation path for active files. Reducing read traffic alone did not establish reliable capture, and the experiment did not prove safety under external file changes.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.

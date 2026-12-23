@@ -2402,3 +2402,9 @@ The 4 GiB run failed 96 of 158 disk reads and 116 of 285 snapshots. The first mi
 - [x] Sample the writer phase at each rejection in the 4 GiB full-stream control. See [queue timing results](../../docs/performance.md#where-the-archive-queue-filled).
 - [x] Check preallocation separately. Reserving 512 MiB segments with Linux KEEP_SIZE still lost 94,134 frames. Leave allocation unchanged.
 - [ ] Measure device activity during writeback stalls and distinguish waiting for acknowledged data from reading a cold segment. Preserve both disk reads and the live rewind deadline.
+
+### Device and process I/O during writeback
+
+- [x] Split live point lookup timing into snapshot preparation, commit lock wait within preparation and archive reads. Compare process reads with whole-device counters during slow requests. See [disk activity](../../docs/performance.md#disk-activity-during-slow-writeback).
+- [x] Isolate full active-segment scans using a temporary private index. Retain production validation because both writeback policies still lost records and generation checks remain necessary.
+- [ ] Measure sustained archive bytes per second with low read traffic and compare the on-disk record overhead with the available sequential bandwidth.
