@@ -66,18 +66,29 @@ The ceiling includes filesystem cache. Expired segments can leave the cache befo
 
 ### Completed snapshots under sustained capture
 
-The buffered queue handled 30 million frames per trial on a rotational ext4 HDD using private Linux loopback. Each trial completed all 400 competing writes and 1,428 snapshot openings with zero dropped or failed archive records. Snapshot timing includes loading and rendering the latest 250 ms. The return column measures switching back to live capture.
+Both queue settings handled 30 million frames per trial on a rotational ext4 HDD using private Linux loopback. Each trial completed all 400 competing writes and 1,428 snapshot openings with zero dropped or failed archive records. Snapshot timing includes loading and rendering the latest 250 ms. The return column measures switching back to live capture.
 
-| Memory ceiling | Archive cap | Format | Frames/s including shutdown | Snapshot p95 | Return p95 |
-| --- | --- | --- | ---: | ---: | ---: |
-| 16 GiB | 1 GiB | JSONL | 104,980 | 83.23 ms | 16.93 ms |
-| 16 GiB | 1 GiB | Binary | 104,976 | 49.28 ms | 15.96 ms |
-| 4 GiB | 256 MiB | JSONL | 104,965 | 82.40 ms | 15.89 ms |
-| 4 GiB | 256 MiB | Binary | 104,975 | 49.67 ms | 16.17 ms |
+| Queue | Memory ceiling | Archive cap | Format | Frames/s including shutdown | Snapshot p95 | Return p95 |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| Default | 16 GiB | 1 GiB | JSONL | 104,974 | 82.74 ms | 16.31 ms |
+| Default | 16 GiB | 1 GiB | Binary | 104,969 | 49.22 ms | 15.84 ms |
+| Default | 4 GiB | 256 MiB | JSONL | 104,977 | 82.40 ms | 15.88 ms |
+| Default | 4 GiB | 256 MiB | Binary | 104,978 | 49.48 ms | 16.16 ms |
+| Buffered | 16 GiB | 1 GiB | JSONL | 104,980 | 83.23 ms | 16.93 ms |
+| Buffered | 16 GiB | 1 GiB | Binary | 104,976 | 49.28 ms | 15.96 ms |
+| Buffered | 4 GiB | 256 MiB | JSONL | 104,965 | 82.40 ms | 15.89 ms |
+| Buffered | 4 GiB | 256 MiB | Binary | 104,975 | 49.67 ms | 16.17 ms |
+
+The default queue passed these trials. The buffered queue provides more room for short stalls. Neither setting guarantees lossless capture when disk throughput stays below the incoming rate.
 
 Allow ten minutes and 8 GiB free per command. The compact target applies its own 4 GiB ceiling and disables swap. It shortens rewind history. At 4 GiB with the default 1 GiB archive, both formats dropped frames and timed out waiting for a complete snapshot in shorter trials.
 
 ```fish
+# Default queue
+systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent shared_args='-args -shared-recent'
+make performance-soak-recent-compact shared_args='-args -quarter-gib-retention -shared-recent'
+
+# Buffered queue
 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent
 make performance-soak-recent-compact
 ```

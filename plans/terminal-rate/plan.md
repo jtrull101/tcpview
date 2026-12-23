@@ -2202,3 +2202,8 @@ A temporary Linux overlay on 26b07d3 called fallocate with FALLOC_FL_KEEP_SIZE f
 - [x] Expose named full and compact targets and verify generated recipes.
 
 The compact target passed both 30-million-frame trials at 4 GiB with 400/400 syncs per format and zero drops. JSONL reached 104,965 frames/s and 82.40 ms p95. Binary reached 104,975 and 49.67 ms. The generated full recipe uses the same duration and arguments as the successful 16 GiB comparison.
+
+### Default queue endurance at 54bf70b
+
+- [x] Remove only the buffered queue flag from both completed-snapshot workloads. In each of four runs all 30 million frames were acknowledged, all 400 competing writes synced and 399 live history queries passed. The 1,428 transitions per view measured through the completed snapshot and return to live. See docs/performance.md for the commands and results.
+- [x] Keep the 4 GiB full-retention issue open. The compact comparison trades retained time for a smaller disk footprint.
