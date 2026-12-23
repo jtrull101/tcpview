@@ -2332,3 +2332,19 @@ The same three-million-frame suite measured forward/reverse p95 of 0.774/0.920 m
 
 - [x] Compare the default queue at c45b6fd with the same 9 GiB ceiling, no swap and 1 GiB retention. Both failed. JSONL dropped 94,544 frames and binary dropped 1,863, all from full queues. Both missed the competing sync deadline. Keep the lossless requirement open.
 - [x] Trace runWithDiskLoad through measureTerminal and awaitTerminalFrame. Both queue profiles time scheduled input through the final cursor command, including the complete snapshot marker.
+
+### Separate slow flushes from rotation under the 4 GiB ceiling
+
+- [x] Time buffer flushes, rotation and retention calls lasting at least 50 ms in a temporary build of 3774209. Repeat with 64 MiB default segments and the matching retained-size check. Keep the two-file, 64 MiB close budget and the 1 GiB retention cap.
+- [x] Reject the larger segments. All four runs lost frames, returned incomplete snapshots and missed the competing sync deadline.
+
+Each invocation ran make performance-shared-recent in its own 4 GiB no-swap scope on rotational ext4. Each format received six million frames through private Linux loopback. The instrumented runs include scheduling delays. Rotation can include a flush, so times must not be added. The table counts only buffer flushes lasting at least 50 ms. The longest rotation column includes only rotations above the same threshold.
+
+| Segment MiB | Format | Slow flushes | Slow flush time s | Longest flush ms | Longest rotation ms | Queue drops | Syncs / 80 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | JSONL | 43 | 26.923 | 4,155 | 251 | 2,022,343 | 33 |
+| 32 | Binary | 66 | 20.603 | 2,093 | 1,658 | 1,807,562 | 43 |
+| 64 | JSONL | 18 | 26.499 | 4,156 | 169 | 2,302,248 | 36 |
+| 64 | Binary | 32 | 27.138 | 3,948 | 326 | 1,962,626 | 40 |
+
+At 105,000 arrivals/s the 125,000 queue slots cover about 1.19 seconds from empty. Every trial had a single flush longer than that. Fewer rotations cannot by themselves protect this queue against those stalls. The sequential runs do not isolate the cause of each delay or establish that segment size caused the change in losses.
