@@ -7,11 +7,17 @@ import "testing"
 // TestSyncDeadlineMutations checks the benchmark worker because Gremlins only edits production files.
 func TestSyncDeadlineMutations(t *testing.T) {
 	t.Parallel()
+	const full = "internal/ui/full_archive_linux_test.go"
 	const file = "internal/ui/sync_traffic_linux_test.go"
 	const check = "if err := ctx.Err(); err != nil {\n\t\t\treturn err\n\t\t}\n\t\t"
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"skip segment sync", full, "barrier(filepath.Join(dir, entry.Name()))", "nil", "TestFullArchiveSync", "archive barriers"},
+		{"skip directory sync", full, "errors.Join(failure, barrier(dir))", "failure", "TestFullArchiveSync", "archive barriers"},
+		{"stop timing before sync", full, "err := syncArchive(dir, barrier)\n\treturn now().Sub(start), err", "elapsed := now().Sub(start); return elapsed,syncArchive(dir,barrier)", "TestFullArchiveSync", "archive barriers"},
+		{"allow expired prefix", full, "err == nil && count != total", "err == nil && count > total", "TestFullArchiveSequence", "full sequence"},
+		{"allow missing first sample", "internal/ui/history_check_linux_test.go", "len(expired) != 1 || !bytes.Equal(expired[0].Raw, first.Raw)", "len(expired) > 1 || len(expired) == 1 && !bytes.Equal(expired[0].Raw, first.Raw)", "TestFullArchiveFirst", "first sample"},
 		{"lost write total", file, "s.writeNanos.Add", "s.writeNanos.Store", "TestSyncTiming", "wrong timing totals"},
 		{"lost sync total", file, "s.syncNanos.Add", "s.syncNanos.Store", "TestSyncTiming", "wrong timing totals"},
 		{"omit failed barriers", file, "s.syncNanos.Add(int64(now().Sub(started)))", "if err == nil { s.syncNanos.Add(int64(now().Sub(started))) }", "TestSyncTraffic", "wrong failed call timings"},

@@ -184,6 +184,20 @@ The short trial passed with snapshot p95 of 49.29 ms. Both longer trials failed.
 
 A separate temporary full-archive test retained all six million payloads and passed at 100,104 frames/s including 2.67 seconds of explicit final sync. Snapshot p95 was 49.21 ms. This single run does not establish sustained performance on a shared drive.
 
+### Full archive on a Linux HDD
+
+Run `make performance-hdd-full` with the same private loopback and user systemd prerequisites. Allow at least 9 GiB free on the workspace drive. The test uses the buffered binary HDD writer with an 8 GiB retention cap under a 4 GiB no-swap ceiling. It sends six million high-entropy 1 KiB UDP payloads without a competing test writer. It performs 79 live rewind queries and 158 independent disk reads. The first sample must remain available. The rolling targets still require eviction.
+
+The 60-second budget includes input, terminal interactions, shutdown and an explicit sync of every segment followed by the directory. The final sync time is part of shutdown. A separate untimed reopen checks every payload in order from zero through 5,999,999. A contiguous suffix fails. Allow several minutes for verification. These extra syncs apply to the benchmark only.
+
+| Run | Frames/s through sync | Snapshot p95 | Shutdown including sync | Reopened |
+| --- | ---: | ---: | ---: | ---: |
+| First | 94,013 | 105.64 ms | 6.45 s | 6,000,000 |
+| Repeat | 88,541 | 49.20 ms | 10.45 s | 6,000,000 |
+| Final runner | 98,980 | 49.21 ms | 3.44 s | 6,000,000 |
+
+All three runs missed throughput with zero queue drops and zero failed writes. The repeat spent 6.06 seconds in final sync and the final runner spent 2.72 seconds. A separate shared rolling trial lost 147,262 frames and failed retained sequence verification. Run both targets when evaluating a change to scheduling or retention.
+
 ### Repeatability on a rotational HDD
 
 Run `make performance-soak-writeback-dedicated` on the same Linux workspace drive as `make performance-soak-writeback`. Both use the buffered queue, binary HDD writer, 4 GiB no-swap scope, 1 GiB rolling cap and 30 million high-entropy frames. The dedicated control omits the competing test writer. Other host activity can still use the drive. Record both runs, including failures. Only the shared test exercises the 400 competing syncs.

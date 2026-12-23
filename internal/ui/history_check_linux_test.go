@@ -14,6 +14,7 @@ import (
 
 // historyProbe ties each sampled sequence to the same live pipeline as the disk reader.
 type historyProbe struct {
+	full     bool
 	stride   int
 	progress func() capture.Progress
 }
@@ -62,7 +63,11 @@ func (probe historyProbe) checkHistory(writer *store.Archive, samples <-chan sto
 		issues = append(issues, fmt.Errorf("got %d historical queries, want %d", queries, expected))
 	}
 	expired, err := reader.Range(first.Time, first.Time)
-	if err != nil || len(expired) != 0 {
+	if probe.full {
+		if err != nil || len(expired) != 1 || !bytes.Equal(expired[0].Raw, first.Raw) {
+			issues = append(issues, fmt.Errorf("first sample missing or altered: %v", err))
+		}
+	} else if err != nil || len(expired) != 0 {
 		issues = append(issues, fmt.Errorf("expected first sample eviction, found %d: %v", len(expired), err))
 	}
 	if len(issues) > 0 {

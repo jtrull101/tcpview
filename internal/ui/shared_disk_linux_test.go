@@ -63,7 +63,7 @@ func measureSharedDisk(t *testing.T, opts store.ArchiveOptions) {
 	if *sharedRecent {
 		overlay = recentReadyTrial
 	}
-	entropyUDP.runWithDiskLoad(t, overlay, opts, true, file)
+	entropyUDP.runWithDiskLoad(t, overlay, opts, true, diskLoad{competing: file})
 }
 
 // TestDedicatedBinaryTargetRate measures the binary archive without a competing file.
@@ -88,4 +88,15 @@ func TestDedicatedHDDTargetRate(t *testing.T) {
 		t.Fatal("HDD load requires buffered capture")
 	}
 	entropyUDP.runLoopback(t, recentReadyTrial, store.ArchiveOptions{Binary: true, HDD: true}, true)
+}
+
+// TestFullHDDTargetRate times the full stream through segment and directory sync.
+func TestFullHDDTargetRate(t *testing.T) {
+	t.Parallel()
+	const fullLimit = 8 << 30
+	const expected = 6_000_000
+	if !*bufferedArchiveQueue || workloadFrames != expected {
+		t.Fatal("full archive requires six million frames and buffered capture")
+	}
+	entropyUDP.runWithDiskLoad(t, recentReadyTrial, store.ArchiveOptions{Binary: true, HDD: true, MaxTotalBytes: fullLimit}, true, diskLoad{full: true})
 }

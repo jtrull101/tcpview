@@ -2466,3 +2466,13 @@ The HDD runners reported failures correctly. With 30 million frames and no compe
 The Linux store test blocked writeback after flushing an 8 MiB frame with the same timestamp as all previous records. At 255, 256 and 257 committed records the pending snapshot excluded the in-flight frame. It stayed unchanged after the writer recovered. A fresh query included the frame once. Three race-enabled repetitions passed. Removing the prefix length clamp leaked one pending record in every case. Removing boundary cleanup exposed a stale snapshot in every case. Both temporary mutations failed as expected.
 
 A separate prototype allowed one outstanding range request while continuing to acknowledge writes, waiting before rotation and shutdown. The injected stall test passed and shutdown surfaced a delayed error. However, the 30-million-frame shared run dropped 1,971,834 frames, missed 122 of 798 disk reads and completed 292 of 400 competing syncs. Keep synchronous error reporting and the current writer.
+
+### Reproducible full HDD archive
+
+- [x] Add an independent six-million-frame, 8 GiB retention trial with the existing buffered binary profile and all live disk queries. Preserve the rolling eviction gate.
+- [x] Include file and directory sync before the timing stop. Verify the first sample and complete reopened sequence after timing.
+- [x] Test partial histories, sync failures and recovery, exact runner evidence, race, mutation and the actual load.
+
+The [full archive target](../../docs/performance.md#full-archive-on-a-linux-hdd) checks all records and includes final sync. The unit and filesystem tests rejected a valid suffix, a gap, first-sample alteration and missing or duplicate first samples. Faults on the first segment, last segment and directory propagated without skipping later barriers. The next run recovered. Five injected changes were caught under the 4 GiB mutation limit.
+
+- [ ] Bring the full run below 60 seconds while preserving the existing 100 ms interaction limit. All three runs reopened all six million frames but missed throughput. The final runner took 60.62 seconds including 2.72 seconds of sync. Keep shared and dedicated rolling qualification separate.

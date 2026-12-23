@@ -117,13 +117,19 @@ func measureTCPArchive(t *testing.T, overlay viewState, opts store.ArchiveOption
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	frames := tcpFrames(t, false)
-	measureTerminal(t, source, overlay, opts, nil, nil, func(start time.Time, _ *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, opts, nil, archiveVerification{}, func(start time.Time, _ *store.Archive) <-chan error {
 		return offerTCP(ctx, start, frames, source.frames)
 	})
 }
 
+// archiveVerification pairs the timed sync policy with its post-run disk check.
+type archiveVerification struct {
+	full   bool
+	reopen func(*testing.T, *store.ArchiveReader, time.Time, time.Duration)
+}
+
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
-func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, history *liveHistory, verify func(*testing.T, *store.ArchiveReader, time.Time, time.Duration), offer func(time.Time, *store.Archive) <-chan error) {
+func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, history *liveHistory, verify archiveVerification, offer func(time.Time, *store.Archive) <-chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	session := store.NewArchiveSession()
@@ -232,12 +238,20 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		t.Fatal(errors.Join(verificationErr, err))
 	}
 	result := finishTerminal(controller, done)
+	full := verify.full
 	elapsed := time.Since(start)
+	if full {
+		var err error
+		beforeSync := elapsed
+		elapsed, err = timedArchiveEnd(start, dir, syncArchivePath, time.Now)
+		t.Logf("final file and directory sync %s", elapsed-beforeSync)
+		verificationErr = errors.Join(verificationErr, err)
+	}
 	t.Logf("input and interactions %s, shutdown %s", delivered, elapsed-delivered)
 	// Run independent disk checks after shutdown, even if a live gate fails.
-	defer checkTerminalArchive(t, writer, opts)
-	if verify != nil {
-		defer verify(t, store.NewArchiveReader(dir), start, elapsed)
+	defer checkTerminalArchive(t, writer, opts, full)
+	if verify.reopen != nil {
+		defer verify.reopen(t, store.NewArchiveReader(dir), start, elapsed)
 	}
 	failure := errors.Join(verificationErr, result.err)
 	if result.model.pipeline == nil {
@@ -283,7 +297,7 @@ func terminalArchiveLimit(opts store.ArchiveOptions) int64 {
 }
 
 // checkTerminalArchive checks rotation and disk usage independently of the writer's counters.
-func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.ArchiveOptions) {
+func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.ArchiveOptions, full bool) {
 	const defaultSegment = 32 << 20
 	limit, segmentSize := terminalArchiveLimit(opts), opts.MaxFileBytes
 	if segmentSize == 0 {
@@ -309,8 +323,12 @@ func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.Archiv
 		}
 		diskBytes += info.Size()
 	}
+	minimum := limit - segmentSize
+	if full {
+		minimum = int64(workloadFrames) * frameBytes
+	}
 	size, err := writer.TotalBytes()
-	if err != nil || size != diskBytes || size > limit || size < limit-segmentSize {
+	if err != nil || size != diskBytes || size > limit || size < minimum {
 		t.Fatalf("archive reports %d bytes, disk has %d: %v", size, diskBytes, err)
 	}
 	t.Logf("retained %d bytes in %d %s segments", size, len(segments), extension)

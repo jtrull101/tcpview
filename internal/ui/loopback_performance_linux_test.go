@@ -90,11 +90,18 @@ func TestEntropyHistoryTargetRate(t *testing.T) {
 // runLoopback confines the producer and capture handle to a private network namespace.
 func (pattern udpPattern) runLoopback(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool) {
 	t.Helper()
-	pattern.runWithDiskLoad(t, overlay, opts, history, nil)
+	pattern.runWithDiskLoad(t, overlay, opts, history, diskLoad{})
+}
+
+// diskLoad selects the optional competing writer and full-archive validation.
+type diskLoad struct {
+	competing *os.File
+	full      bool
 }
 
 // runWithDiskLoad optionally drives an independent file on the archive filesystem.
-func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool, competing *os.File) {
+func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts store.ArchiveOptions, history bool, load diskLoad) {
+	competing := load.competing
 	t.Helper()
 	interfaces, err := net.Interfaces()
 	if err != nil || len(interfaces) != 1 || interfaces[0].Name != "lo" || interfaces[0].Flags&net.FlagLoopback == 0 {
@@ -142,7 +149,11 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 		source.samples = make(chan store.Packet, workloadFrames/historyStride+1)
 		source.live = &liveHistory{requests: make(chan historyRequest, cap(source.samples)), reports: make(chan liveReport, 1)}
 	}
-	measureTerminal(t, source, overlay, opts, source.live, pattern.checkLoopbackArchive, func(start time.Time, writer *store.Archive) <-chan error {
+	verify := archiveVerification{full: load.full, reopen: pattern.checkLoopbackArchive}
+	if load.full {
+		verify.reopen = pattern.checkFullArchive
+	}
+	measureTerminal(t, source, overlay, opts, source.live, verify, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
 		sent := make(chan error, 1)
 		var checked, rewound chan error
@@ -155,7 +166,7 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 			}()
 			checked = make(chan error, 1)
 			go func() {
-				probe := historyProbe{stride: historyStride, progress: source.live.pipeline.Progress}
+				probe := historyProbe{full: load.full, stride: historyStride, progress: source.live.pipeline.Progress}
 				checked <- probe.checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, terminalArchiveLimit(opts))
 			}()
 		}
@@ -295,4 +306,13 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 		return errors.Join(payloadErr, <-sent)
 	}
 	return payloadErr
+}
+
+// checkFullArchive requires the complete ordered payload sequence after the timed barriers.
+func (pattern udpPattern) checkFullArchive(t *testing.T, reader *store.ArchiveReader, started time.Time, elapsed time.Duration) {
+	count, err := pattern.verifyFullUDP(reader, started, retainedEnd(started, captureDuration, elapsed), workloadFrames)
+	if err != nil {
+		t.Fatalf("reopened %d of %d frames: %v", count, workloadFrames, err)
+	}
+	t.Logf("reopened all %d frames", count)
 }

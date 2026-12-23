@@ -461,3 +461,8 @@ performance-hdd-writeback: ## Verify queue-aware HDD capture under a 4 GiB no-sw
 .PHONY: performance-soak-writeback-dedicated
 performance-soak-writeback-dedicated: ## Measure 30 million frames with Linux HDD writeback without competing test writes
 	sh scripts/require-pass.sh TestDedicatedHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedHDDTargetRate$$' -args -buffered-archive-queue
+
+.PHONY: performance-hdd-full
+performance-hdd-full: ## Verify six million HDD records through final sync and full reopen under 4 GiB
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	sh scripts/require-pass.sh TestFullHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDTargetRate$$' -args -buffered-archive-queue
