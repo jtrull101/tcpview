@@ -108,6 +108,21 @@ The full-stream experiment above then used 512 MiB segments. Temporary Linux bui
 
 Every trial failed at least one requirement. The first inline 16 GiB run verified all six million records on reopen with a 51.36 ms snapshot p95, but one of 158 live history reads missed its record. The repeat lost data despite spending under a second in final sync. Host I/O varied between trials. These results cannot isolate the effect of scheduling alone. Keep the existing writer and measure stalls during capture alongside disk contention before changing the writeback policy.
 
+### Where the archive queue filled
+
+Temporary Linux builds based on the same full-stream experiment added an atomic writer phase marker. Each queue rejection sampled the marker once. The following 4 GiB trials used 512 MiB segments, varying the size of each inline writeback request. All six million frames reached the capture pipeline in every run.
+
+| Range | Acknowledged/s through sync | Queue drops | During writeback phase | Failed disk reads out of 158 | Snapshot p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 MiB | 96,767 | 306,550 | 281,479 | 62 | Incomplete |
+| 8 MiB | 101,549 | 0 | 0 | 0 | 82.55 ms |
+| 8 MiB repeat | 103,527 | 0 | 0 | 1 | 66.29 ms |
+| 32 MiB | 99,761 | 137,177 | 132,194 | 27 | Incomplete |
+
+The writeback phase covers the range eligibility check, the Linux request when due and offset bookkeeping. It coincided with 91.8% and 96.4% of rejections at the two extremes. Retention checks coincided with 1,056 and 195 rejections respectively. These counters locate the writer when the queue filled. They cannot separate disk service time from scheduling delays or earlier backlog.
+
+Both 8 MiB runs verified all six million frames on reopen. In the first, live rewind p95 reached 208.16 ms. In the repeat, live rewind p95 was 65.46 ms, but the first disk-only read of sample 48 missed the frame. Its live preview succeeded. A fast preview, an immediate disk read and recovery after shutdown exercise different guarantees. All three remain required.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.

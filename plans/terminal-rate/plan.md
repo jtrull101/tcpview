@@ -2396,3 +2396,9 @@ The 4 GiB run failed 96 of 158 disk reads and 116 of 285 snapshots. The first mi
 
 - [x] Reproduce the 10-second whole-second indexing failure in all four byte-order and packet-block combinations with simultaneous race and atomic coverage instrumentation.
 - [x] Run the entire suite separately under each instrument. Keep race detection mandatory for coverage and preserve concurrent tests, timing limits and coverage floors.
+
+### Queue rejection timing
+
+- [x] Sample the writer phase at each rejection in the 4 GiB full-stream control. See [queue timing results](../../docs/performance.md#where-the-archive-queue-filled).
+- [x] Check preallocation separately. Reserving 512 MiB segments with Linux KEEP_SIZE still lost 94,134 frames. Leave allocation unchanged.
+- [ ] Measure device activity during writeback stalls and distinguish waiting for acknowledged data from reading a cold segment. Preserve both disk reads and the live rewind deadline.
