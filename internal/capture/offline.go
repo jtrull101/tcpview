@@ -716,7 +716,12 @@ func (ref *ngInterfaceRef) displayName(name string, index int) string {
 	if ref.label == "" {
 		ref.label = strings.Map(printable, name)
 		if ref.label == "" {
-			ref.label = fmt.Sprintf("interface-%d", index)
+			// Interface numbering restarts in each section, often with a single unnamed device.
+			const firstInterface = "interface-0"
+			ref.label = firstInterface
+			if index != 0 {
+				ref.label = fmt.Sprintf("interface-%d", index)
+			}
 		}
 	}
 	return ref.label

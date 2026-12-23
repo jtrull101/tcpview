@@ -982,3 +982,14 @@ func TestOfflineNames(t *testing.T) {
 		})
 	}
 }
+
+// BenchmarkOfflineDefaultLabel measures a new unnamed first interface in every section.
+func BenchmarkOfflineDefaultLabel(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		var ref ngInterfaceRef
+		if got := ref.displayName("", 0); got != "interface-0" {
+			b.Fatalf("label %q", got)
+		}
+	}
+}

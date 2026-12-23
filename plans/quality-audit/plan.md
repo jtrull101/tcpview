@@ -105,3 +105,18 @@ The original command returned success when the requested test was absent, skippe
 ## Combined offline performance changes
 
 - [x] Run `make mutation-bounded MUTATION_BASE=cc189b0` in a clean Linux checkout of ac96467 with 4 GiB per stage and no swap. Both race-enabled mutation suites passed. Gremlins killed all 959 selected mutants in 30 minutes 5 seconds. It skipped 303 and reported zero uncovered, timed out, nonviable or errored mutants. This excludes the uncommitted seek experiment.
+
+## Repeated unnamed PCAPNG interfaces
+
+- [x] Reproduce the 30,000-section failure at 8ba9fd9 (little-endian block 6, 10.116 seconds under race and atomic coverage).
+- [x] Measure fallback label allocation and avoid repeated formatting for unnamed interface zero.
+- [x] Check labels, indexing, concurrent race coverage, mutation and full repository gates without changing deadlines.
+
+The fallback benchmark fell from 106.4 ns and 16 B per call to 6.853 ns and zero allocations. Three race and atomic coverage repetitions passed. The isolated baseline also passed after the original failure, so the allocation gain does not establish a timing fix on loaded runners.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive, negative | Missing and named interfaces, control characters, Unicode and nonzero indices | Passed |
+| Integration, stress, load | Real PCAPNG files with 30,000 sections, both byte orders and packet types under the unchanged ten-second deadline | Passed |
+| Chaos | Existing malformed timestamp and recovery cases in TestOfflineWholeSeconds | Passed |
+| Mutation | Bounded run killed the selected branch inversion, 1,273 skipped | Passed |

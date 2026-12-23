@@ -346,6 +346,7 @@
       "go test -race ./internal/ui -run TestFlowReuse",
       "go test -race . -run TestWorkspaceFuzz",
       "make fuzz",
+      "go test ./internal/capture -run TestOfflineDisplayName -bench BenchmarkOfflineDefaultLabel -benchmem",
       "go test -race ./internal/capture -run '^(TestInitialIndexCapacity|TestOfflineWholeSeconds)$'",
       "go test -race ./internal/store -run TestRotationDefaultRecovery",
       "make docs",
