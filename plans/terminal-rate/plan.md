@@ -2173,3 +2173,21 @@ The permanent target in a 16 GiB scope on /dev/sda4 showed variability. JSONL sa
 The new test first exposed two rows instead of one after an overlapping flush in both formats. The pipeline now pairs the previous disk prefix with the pending queue only for the same writer buffer, length and generation. Rotation invalidates the shortcut. A changed generation returns to the existing serialized path.
 
 In the 16 GiB shared trial, JSONL sustained 104,458 frames/s at 82.56 ms snapshot p95 with all 80 competing syncs. Binary reached 51.43 ms p95 but failed at 99,942 frames/s with only 72 syncs by the deadline. Each format saved six million frames with zero failures or drops. The binary queue had drained at input completion. A single trial does not establish sustained reliability. Focused race tests and all 13 selected mutations passed against 5c966e0 with 1,178 skipped by the diff filter.
+
+### Shared HDD under memory pressure at d7338e8
+
+The same private loopback test ran on rotational ext4 under a 4 GiB systemd scope with swap disabled. Each row offered six million frames with 1 KiB payloads. The two retention settings ran sequentially, so external contention can vary. A timeout prevents a valid p95 result.
+
+| Retention MiB | Format | Dropped | Synced writes | Frames/s including shutdown | Snapshot p95 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1024 | JSONL | 1,320,508 | 29/80 | unavailable | timeout at response 30 |
+| 1024 | Binary | 337,132 | 53/80 | unavailable | timeout at response 122 |
+| 256 | JSONL | 0 | 80/80 | 104,831 | 82.37 ms |
+| 256 | Binary | 0 | 80/80 | 104,843 | 50.21 ms |
+
+Both 256 MiB trials completed 285 recent snapshot openings and 79 independent history queries. Reducing retention shortens rewind history. Preserve the 1 GiB default and keep the larger workload open.
+
+```fish
+systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 make performance-shared-recent
+systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 make performance-shared-recent shared_args='-args -buffered-archive-queue -shared-recent -quarter-gib-retention'
+```
