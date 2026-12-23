@@ -74,8 +74,8 @@ func TestStorageStallBudget(t *testing.T) {
 			p.Run(input)
 			after := p.Progress()
 			accepted := frames - tc.dropped
-			if before.PeakPayloadBytes != accepted*allocation || before.PeakPending != accepted || after.longestDropRun != uint64(tc.dropped) || after.payloadDrops != tc.payloadDrops || p.pendingBytes != 0 {
-				t.Fatalf("stalled %+v drained %+v remaining bytes %d", before, after, p.pendingBytes)
+			if before.PendingPayloadBytes != accepted*allocation || before.PeakPayloadBytes != accepted*allocation || before.PeakPending != accepted || after.longestDropRun != uint64(tc.dropped) || after.payloadDrops != tc.payloadDrops || after.PendingPayloadBytes != 0 {
+				t.Fatalf("stalled %+v drained %+v remaining bytes %d", before, after, after.PendingPayloadBytes)
 			}
 			if before.Pending != accepted || after.Pending != 0 || after.Dropped != uint64(tc.dropped) || after.Failed != 0 || (after.Loss() != nil) != (tc.dropped != 0) || written != accepted {
 				t.Fatalf("stalled %+v drained %+v written %d", before, after, written)
@@ -282,7 +282,7 @@ func TestStorageStallBurst(t *testing.T) {
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
 					stats := p.Progress()
-					if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != uint64(tc.drops) || p.pendingBytes != 0 || written != accepted+1 {
+					if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != uint64(tc.drops) || stats.PendingPayloadBytes != 0 || written != accepted+1 {
 						t.Fatalf("drained %+v written %d", stats, written)
 					}
 					for _, i := range []int{accepted - 1, tc.inFlight + waiting, arrivals - 1, arrivals} {

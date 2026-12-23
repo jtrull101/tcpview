@@ -178,6 +178,8 @@ Run `make performance-rewind-preview` and `make performance-rewind-preview-large
 
 During live recording press `?` to inspect archive losses. The queue drop total includes both full-queue and payload-limit rejections. The longest drop run counts consecutive rejected evictions. Accepting a frame into the queue ends the run, even if its write later fails. Failed writes count separately. These counters remain visible after the queue drains. Check the live screen for kernel and interface drops.
 
+Press `?` during capture to compare current pending frames and payload bytes with their independent peaks. The current byte count includes the batch being written. It measures the capacity of retained packet buffers, which can exceed the captured lengths. A rising count indicates that the archive writer is falling behind. Check the queue-full and payload-limit counters separately from source drops.
+
 Use the archive peaks to distinguish a quiet queue from a near miss after shutdown. By default, the frame peak includes up to 50,000 waiting frames plus 128 in the current write. The payload peak counts the backing buffer capacities of accepted frames against the selected payload limit. These peaks can occur at different times. Rejected frames contribute to drop counters only. A zero final pending count means the writer drained.
 
 A record counts as acknowledged after the writer flushes its batch to the OS and checks retention. Records that later expire still count. Acknowledgment does not guarantee recovery after power loss.

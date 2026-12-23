@@ -32,6 +32,7 @@ const (
 type Progress struct {
 	Received, Dropped, Failed uint64
 	Pending                   int
+	PendingPayloadBytes       int // Backing buffer capacity charged to queued and in-flight frames.
 	PeakPending               int // Most accepted frames awaiting completion, including the in-flight batch.
 	PeakPayloadBytes          int // Largest sum of backing buffer capacities held by pending frames.
 	LastError                 error
@@ -56,7 +57,6 @@ type Pipeline struct {
 	allocated    int // Occupied and reusable records, starting at head.
 	pending      []*store.Packet
 	dropRun      uint64
-	pendingBytes int
 	payloadLimit int
 	active       []store.Packet // Identity of the single writer buffer, protected by mu.
 	batches      uint64         // Completed writes, including failures, under mu.
@@ -200,7 +200,7 @@ func (p *Pipeline) accept(frame store.Packet) {
 			p.reject(old.Time)
 			continue
 		}
-		if cap(old.Raw) > p.payloadLimit-p.pendingBytes {
+		if cap(old.Raw) > p.payloadLimit-p.progress.PendingPayloadBytes {
 			p.progress.payloadDrops++
 			p.reject(old.Time)
 			continue
@@ -215,9 +215,9 @@ func (p *Pipeline) accept(frame store.Packet) {
 		}
 		*slot = old
 		p.progress.Pending++
-		p.pendingBytes += cap(old.Raw)
+		p.progress.PendingPayloadBytes += cap(old.Raw)
 		p.progress.PeakPending = max(p.progress.PeakPending, p.progress.Pending)
-		p.progress.PeakPayloadBytes = max(p.progress.PeakPayloadBytes, p.pendingBytes)
+		p.progress.PeakPayloadBytes = max(p.progress.PeakPayloadBytes, p.progress.PendingPayloadBytes)
 		p.waiting++
 		if p.waiting == 1 {
 			// A previous wake may still be buffered while the writer drains.
@@ -239,7 +239,7 @@ func (p *Pipeline) persist(batch []store.Packet) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, frame := range batch {
-		p.pendingBytes -= cap(frame.Raw)
+		p.progress.PendingPayloadBytes -= cap(frame.Raw)
 		// Move the cleared record behind all unused slots, including on wrap.
 		*p.pending[p.head] = store.Packet{}
 		tail := p.slot(p.allocated)

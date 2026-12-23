@@ -39,7 +39,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"unpublished index group", "internal/store/index.go", "idx.files[path] = groups", "", "TestIndexGroupPublication", "published 0 groups"},
 		{"omit last index group", "internal/store/index.go", "idx.files[path] = groups", "idx.files[path] = groups[:len(groups)-1]", "TestIndexGroupPublication", "published 0 groups"},
 		{"forget frame peak", "internal/capture/pipeline.go", "max(p.progress.PeakPending, p.progress.Pending)", "p.progress.Pending", "TestPendingPeaks", "unexpected peaks"},
-		{"forget payload peak", "internal/capture/pipeline.go", "max(p.progress.PeakPayloadBytes, p.pendingBytes)", "p.pendingBytes", "TestPendingPeaks", "unexpected peaks"},
+		{"forget payload peak", "internal/capture/pipeline.go", "max(p.progress.PeakPayloadBytes, p.progress.PendingPayloadBytes)", "p.progress.PendingPayloadBytes", "TestPendingPeaks", "unexpected peaks"},
 		{"spurious eviction", "internal/capture/pipeline.go", "scratch[:0]", "scratch[:1]", "TestPendingWrap", "window"},
 		{"missing time shown as midnight", "internal/ui/detail.go", "if !p.HasTime()", "if p.HasTime()", navigation, "row "},
 		{"untimed table row", "internal/ui/model.go", `packetTime(p, "15:04:05.000")`, `p.Time.Format("15:04:05.000")`, navigation, "row "},

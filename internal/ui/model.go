@@ -1108,8 +1108,8 @@ func (m Model) View() string {
 			if m.queueProfile == capture.BufferedQueue {
 				help = "Buffered archive queue (125,000 waiting frames, 128 MiB payload limit)\n" + help
 			}
-			return fmt.Sprintf("Archive pending %d frames | peaks %d frames, %d payload bytes\n%s\n%s",
-				m.progress.Pending, m.progress.PeakPending, m.progress.PeakPayloadBytes, m.progress.LossCounts(), help)
+			return fmt.Sprintf("Archive pending %d frames, %d payload bytes | peaks %d frames, %d payload bytes\n%s\n%s",
+				m.progress.Pending, m.progress.PendingPayloadBytes, m.progress.PeakPending, m.progress.PeakPayloadBytes, m.progress.LossCounts(), help)
 		}
 		return helpText
 	default:

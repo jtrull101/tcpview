@@ -87,7 +87,7 @@ func drainStalledArchive(t *testing.T, writer *store.Archive) {
 		}},
 		During: []func(*testing.T){func(t *testing.T) {
 			stats := pipeline.Progress()
-			if stats.Pending != stallRecords || stats.PeakPayloadBytes != stallRecords*stallAllocation || stats.Dropped != 0 || writer.Acknowledged() != 0 {
+			if stats.Pending != stallRecords || stats.PendingPayloadBytes != stallRecords*stallAllocation || stats.PeakPayloadBytes != stallRecords*stallAllocation || stats.Dropped != 0 || writer.Acknowledged() != 0 {
 				t.Fatalf("blocked archive: %+v", stats)
 			}
 			const target = stallRecords - 75_000
@@ -99,7 +99,7 @@ func drainStalledArchive(t *testing.T, writer *store.Archive) {
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
 			stats := pipeline.Progress()
-			if stats.Loss() != nil || stats.Pending != 0 || writer.Acknowledged() != stallRecords {
+			if stats.Loss() != nil || stats.Pending != 0 || stats.PendingPayloadBytes != 0 || writer.Acknowledged() != stallRecords {
 				t.Fatalf("drained archive: %+v, acknowledged %d", stats, writer.Acknowledged())
 			}
 		}},

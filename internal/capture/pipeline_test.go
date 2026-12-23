@@ -228,7 +228,9 @@ func TestCumulativeBatchFailures(t *testing.T) {
 	fault := errors.New("write failed")
 	p := NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) { return uint64(len(batch)) - 1, fault })
 	for i := range 8 {
-		p.accept(pipelineFrame(i))
+		frame := pipelineFrame(i)
+		frame.Raw = []byte{byte(i)}
+		p.accept(frame)
 	}
 	for _, size := range []int{3, 4} {
 		if p.waiting < size {
@@ -240,7 +242,7 @@ func TestCumulativeBatchFailures(t *testing.T) {
 		}
 		p.persist(batch)
 	}
-	if stats := p.Progress(); stats.Failed != 5 || stats.Pending != 0 || !errors.Is(stats.LastError, fault) {
+	if stats := p.Progress(); stats.Failed != 5 || stats.PendingPayloadBytes != 0 || stats.Pending != 0 || !errors.Is(stats.LastError, fault) {
 		t.Fatalf("partial commits: %+v", stats)
 	}
 }
@@ -253,13 +255,13 @@ func TestPendingPayloadBudget(t *testing.T) {
 	for _, size := range []int{budget - 1, 1, 1, 1} {
 		p.accept(store.Packet{Raw: make([]byte, size)})
 	}
-	if stats := p.Progress(); stats.Pending != 2 || stats.Dropped != 1 || p.pendingBytes != budget {
+	if stats := p.Progress(); stats.Pending != 2 || stats.Dropped != 1 || stats.PendingPayloadBytes != budget {
 		t.Fatalf("byte boundary: %+v", stats)
 	}
 	checkDropCauses(t, p.Progress(), 0, 1)
 	p.persist([]store.Packet{queuedFrame(t, p), queuedFrame(t, p)})
 	p.accept(store.Packet{})
-	if stats := p.Progress(); stats.Pending != 1 || stats.Dropped != 1 || p.pendingBytes != 1 {
+	if stats := p.Progress(); stats.Pending != 1 || stats.Dropped != 1 || stats.PendingPayloadBytes != 1 {
 		t.Fatalf("after drain: %+v", stats)
 	}
 }
@@ -484,8 +486,8 @@ func TestPipelineCombinedPressure(t *testing.T) {
 		if stats.PeakPending != ArchiveQueueCapacity || stats.PeakPayloadBytes != pendingPayloadLimit {
 			t.Fatalf("lost peaks after recovery: %+v", stats)
 		}
-		if stats.Pending != 0 || p.pendingBytes != 0 {
-			t.Fatalf("incomplete drain: %+v, %d bytes", stats, p.pendingBytes)
+		if stats.Pending != 0 || stats.PendingPayloadBytes != 0 {
+			t.Fatalf("incomplete drain: %+v, %d bytes", stats, stats.PendingPayloadBytes)
 		}
 	}}}.Build()
 	run(t)
@@ -718,7 +720,7 @@ func TestPipelineQueueProfiles(t *testing.T) {
 				p.accept(frame)
 			}
 			checkDropCauses(t, p.Progress(), 0, 1)
-			if p.Progress().PeakPayloadBytes != tc.megabytes*mib {
+			if stats := p.Progress(); stats.PendingPayloadBytes != tc.megabytes*mib || stats.PeakPayloadBytes != tc.megabytes*mib {
 				t.Fatal(p.Progress())
 			}
 			p.persist([]store.Packet{queuedFrame(t, p)})
@@ -727,8 +729,8 @@ func TestPipelineQueueProfiles(t *testing.T) {
 			close(input)
 			p.Run(input)
 			checkDropCauses(t, p.Progress(), 0, 1)
-			if written != tc.megabytes+1 || p.pendingBytes != 0 || p.Progress().Pending != 0 {
-				t.Fatalf("written %d pending bytes %d stats %+v", written, p.pendingBytes, p.Progress())
+			if stats := p.Progress(); written != tc.megabytes+1 || stats.PendingPayloadBytes != 0 || stats.Pending != 0 {
+				t.Fatalf("written %d pending bytes %d stats %+v", written, stats.PendingPayloadBytes, stats)
 			}
 		})
 	}

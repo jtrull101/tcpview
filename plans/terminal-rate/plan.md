@@ -2348,3 +2348,21 @@ Each invocation ran make performance-shared-recent in its own 4 GiB no-swap scop
 | 64 | Binary | 32 | 27.138 | 3,948 | 326 | 1,962,626 | 40 |
 
 At 105,000 arrivals/s the 125,000 queue slots cover about 1.19 seconds from empty. Every trial had a single flush longer than that. Fewer rotations cannot by themselves protect this queue against those stalls. The sequential runs do not isolate the cause of each delay or establish that segment size caused the change in losses.
+
+### Live pending payload pressure
+
+- [x] Separate current pending buffer capacity from historical peaks in archive help. Keep frame and payload limits unchanged.
+- [x] Verify exact boundaries, rejection, failure and recovery, shutdown, stalled writes, terminal load, race coverage, mutation and repository checks.
+
+The existing pending byte counter now lives in the progress snapshot under the same lock. The initial help test failed because only the frame count showed current usage. No changes to admission, drain, capacity or refresh cadence.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Help distinguishes 18,122 current bytes from a 64 MiB peak and omits pressure without an archive | Passed |
+| Negative | Rejections, partial writes and capacity accounting for short slices | Passed |
+| Integration, chaos | Block the writer with 201,168 frames, check current capacity, release, drain to zero and reopen every record in both formats | Passed |
+| Stress | Exact byte and frame boundaries, isolated and clustered stalls | Passed |
+| Load | One million synthetic frames on the HDD at 104,878/s, help p95 17.04 ms, return 17.16 ms, zero drops | Passed |
+| Mutation | Seven selected changes killed, 1,267 skipped, 4 GiB scope with no swap and GOTMPDIR=/tmp | Passed |
+
+The first mutation coverage setup hit the five-second TestSSH_CommandFailureIncludesRemoteStderr deadline. Five focused runs with TMPDIR=/var/tmp passed in 0.01–2.93 seconds. The cause remains unconfirmed. No deadlines changed.

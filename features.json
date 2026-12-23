@@ -543,6 +543,7 @@
       "go test -race ./internal/ui -run TestHistoryAfterMiss",
       "go test -race ./internal/store -run TestRetirement",
       "go test -race ./internal/ui -run TestArchiveHelp",
+      "go test -race ./internal/capture -run TestPendingPayloadBudget",
       "go test -race ./internal/ui -run TestRewindBlockedWriter",
       "go test -race ./internal/ui -run TestRewindArchiveLoss",
       "make performance-terminal",

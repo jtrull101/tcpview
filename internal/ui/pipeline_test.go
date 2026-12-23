@@ -48,7 +48,7 @@ func TestSourceIngestion(t *testing.T) {
 		}
 	}
 	m, _ = update(t, m, keyMsg("?"))
-	want := fmt.Sprintf("Archive pending 0 frames | peaks %d frames, %d payload bytes", m.progress.PeakPending, m.progress.PeakPayloadBytes)
+	want := fmt.Sprintf("Archive pending 0 frames, 0 payload bytes | peaks %d frames, %d payload bytes", m.progress.PeakPending, m.progress.PeakPayloadBytes)
 	if m.progress.PeakPending == 0 || !strings.Contains(m.View(), want) {
 		t.Fatalf("missing drained archive peaks %q", want)
 	}
@@ -331,8 +331,8 @@ func TestArchiveHelp(t *testing.T) {
 	t.Parallel()
 	m, _ := newArchivedModel(t)
 	m.state = viewHelp
-	m.progress = capture.Progress{Pending: 17, PeakPending: 50128, PeakPayloadBytes: 64 << 20}
-	if !strings.Contains(m.View(), "Archive pending 17 frames | peaks 50128 frames, 67108864 payload bytes") {
+	m.progress = capture.Progress{Pending: 17, PendingPayloadBytes: 18122, PeakPending: 50128, PeakPayloadBytes: 64 << 20}
+	if !strings.Contains(m.View(), "Archive pending 17 frames, 18122 payload bytes | peaks 50128 frames, 67108864 payload bytes") {
 		t.Error("missing archive pressure at capacity")
 	}
 	if !strings.Contains(m.View(), "queue full 0, payload limit 0") {
