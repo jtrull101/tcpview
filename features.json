@@ -260,6 +260,7 @@
     "status": "done",
     "plan": "plans/offline-dashboard/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run 'TestSummaryBlocks|TestOfflineBlockViews|TestBlockViewLimit'",
       "make performance-offline-mixed",
       "make performance-offline",
       "internal/ui/dashboard_test.go",

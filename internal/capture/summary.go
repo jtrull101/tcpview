@@ -2,6 +2,7 @@ package capture
 
 import (
 	"encoding/json"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -110,6 +111,63 @@ func (s *Summary) merge(other Summary) {
 	}
 }
 
+// recordBlock keeps a completed portion of the index and its immutable aggregate.
+type recordBlock struct {
+	records []record
+	views   []store.PacketView
+	summary Summary
+}
+
+// completeBlock computes the aggregate while the newly decoded records are still hot.
+func completeBlock(records []record) recordBlock {
+	// Only fields exposed by PacketView may be shared. Packet reads still use the original record.
+	type identity struct {
+		iface    string
+		offset   int64
+		proto    store.Proto
+		src, dst netip.AddrPort
+		length   int
+	}
+	var s Summary
+	views := make([]store.PacketView, len(records))
+	// Bound temporary storage even if every packet belongs to a different conversation.
+	const maxSharedViews = 256
+	seen := make(map[identity]store.PacketView)
+	for i := range records {
+		r := &records[i]
+		p := &r.packet
+		key := identity{iface: p.Iface, offset: p.InterfaceOffset, proto: p.Proto, src: netip.AddrPortFrom(p.SrcIP, p.SrcPort), dst: netip.AddrPortFrom(p.DstIP, p.DstPort), length: p.Length}
+		view, ok := seen[key]
+		if !ok {
+			view = p.View()
+			if len(seen) < maxSharedViews {
+				seen[key] = view
+			}
+		}
+		views[i] = view
+		s.Observe(r.packet, r.size)
+		s.Signals.observe(r.signals)
+	}
+	return recordBlock{records: records, views: views, summary: s}
+}
+
+// startsWithBlock checks every selected index so gaps and duplicates cannot expand a filter.
+func (o *Offline) startsWithBlock(indices []int) bool {
+	if len(indices) < recordsPerBlock {
+		return false
+	}
+	first := indices[0]
+	if first%recordsPerBlock != 0 || first/recordsPerBlock >= len(o.blocks) {
+		return false
+	}
+	for offset, index := range indices[:recordsPerBlock] {
+		if index != first+offset {
+			return false
+		}
+	}
+	return true
+}
+
 // summaryWorkers bounds concurrent scans and keeps small selections on the caller.
 func summaryWorkers(count int) int {
 	const perWorker = 1 << 16
@@ -135,15 +193,21 @@ func (o *Offline) Summary(indices []int) Summary {
 	return result
 }
 
-// summarizeRange visits each record once and owns the resulting protocol map.
+// summarizeRange merges complete blocks and scans the remaining records individually.
 func (o *Offline) summarizeRange(indices []int) Summary {
 	s := Summary{Protocols: make(map[store.Proto]TrafficTotals)}
 	// Each worker owns the counters. Copy them to the public map once per protocol.
 	counters := make(map[store.Proto]*TrafficTotals)
 	var proto store.Proto
 	var totals *TrafficTotals
-	for _, i := range indices {
-		r := o.recordAt(i)
+	for len(indices) != 0 {
+		if o.startsWithBlock(indices) {
+			s.merge(o.blocks[indices[0]/recordsPerBlock].summary)
+			indices = indices[recordsPerBlock:]
+			continue
+		}
+		r := o.recordAt(indices[0])
+		indices = indices[1:]
 		if totals == nil || r.packet.Proto != proto {
 			proto = r.packet.Proto
 			totals = counters[proto]
@@ -156,7 +220,9 @@ func (o *Offline) summarizeRange(indices []int) Summary {
 		s.Signals.observe(r.signals)
 	}
 	for name, counts := range counters {
-		s.Protocols[name] = *counts
+		total := s.Protocols[name]
+		total.merge(*counts)
+		s.Protocols[name] = total
 	}
 	return s
 }

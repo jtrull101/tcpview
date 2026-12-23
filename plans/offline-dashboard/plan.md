@@ -37,3 +37,20 @@ At be98253 the alternating workload measured 83.82 ms PCAP and 83.63 ms PCAPNG d
 | Chaos | Existing indexed-file replacement and recovery tests | Passed |
 | Load | Twenty samples per action across four workloads on the rotational HDD | Passed |
 | Mutation | Four selected mutants killed, 1,251 skipped by bounded changed-code run | Passed |
+
+## Summarize complete index blocks
+
+- [x] Reproduce a dense PCAP dashboard miss on two physical Linux cores (2,3) and a 4 GiB no-swap scope. At 05afc1e the 20-sample p95 was 100.445157 ms. Keep all four workloads and the strict 100 ms gate.
+- [x] Build immutable totals on rollover and require exact index continuity before reuse. Compare sparse selections, overlapping groups, holes, duplicates, time reversals and missing times against serial totals.
+- [x] Verify recovery, race, mutation, both formats on two cores, terminal and repository checks.
+
+The first block-only trial reduced dashboard p95 to 3.70–6.87 ms, but multi-field filtering took 107.29–118.67 ms and dense PCAPNG flow selection took 119.66 ms on the same two cores. Test a per-block index of repeated filter fields including interface identity and wire length. Preserve exact timestamps, payloads, capture lengths and file offsets on the original records.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Complete blocks and repeated views under race detection | Passed |
+| Negative | Gaps, duplicate indices and distinct interface fields | Passed |
+| Integration, load | Four model and four terminal workloads on two cores | Passed |
+| Stress | Three million distinct addresses, identical filtered totals | Passed |
+| Chaos | Existing offline read failure and recovery tests | Passed |
+| Mutation | Bounded changed-code run killed 21 of 21 selected, 1,252 skipped | Passed |

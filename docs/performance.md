@@ -242,7 +242,9 @@ Run `make performance-offline-terminal` on Linux from a checkout on the intended
 
 Run `make performance-offline-mixed` with the same prerequisites to alternate TCP and UDP frames with equal payload sizes and matching endpoints. The mixed trial verifies the UDP row shows 1,500,000 frames. Its filter selects both protocols by network, address and ports. The TCP-only trial adds the protocol constraint.
 
-Each three-million-frame workload measures key input through the last cursor command of the updated terminal frame. Each action has 20 samples and a p95 limit below 100 ms. Startup includes indexing and is measured separately. Results on the shared rotational HDD were as follows.
+Each three-million-frame workload measures key input through the last cursor command of the updated terminal frame. Each action has 20 samples and a p95 limit below 100 ms. Startup includes indexing and is measured separately. On two Linux cores (taskset -c 2,3) with 4 GiB and no swap, all four workloads passed on the rotational HDD after block reuse. Dashboard p95 ranged from 17.22 to 17.30 ms and filter p95 from 67.35 to 97.81 ms. The index adds one pointer per frame and shares up to 256 field combinations per block. A separate three-million-address comparison produced identical totals but took 3.13 s versus 2.93 s before reuse in one trial.
+
+Earlier results on the shared rotational HDD follow.
 
 | Capture and traffic | First screen | Dashboard p95 | Multi-field filter p95 |
 | --- | ---: | ---: | ---: |

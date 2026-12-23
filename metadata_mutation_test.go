@@ -56,7 +56,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"lose unsupported link failure", "internal/export/pcapng.go", "err = link(stage, target)", "err = nil", "TestExportUnavailablePublication", "unsupported publication"},
 		{"remove competing capture", "internal/export/pcapng.go", "errors.Join(err, dir.Remove(stage))\n}", "errors.Join(err, dir.Remove(target))\n}", "TestExportPublication", "competing capture changed"},
 		{"merged export interfaces", "internal/export/pcapng.go", "interfaceOffset: p.InterfaceOffset,", "", "TestExportInterfaceIdentity", "merged distinct interface descriptions"},
-		{"merged flow interfaces", "internal/ui/flow.go", "interfaceOffset: p.InterfaceOffset,", "", "TestFlowInterfaceIdentity", "reopened=false selected"},
+		{"merged flow interfaces", "internal/ui/flow.go", "interfaceOffset: p.InterfaceOffset(),", "", "TestFlowInterfaceIdentity", "reopened=false selected"},
 		{"missed gap", "internal/ui/terminal_test.go", "incomplete = true", "incomplete = false", "TestIncompleteSnapshotFrame", "want recent history incomplete"},
 		{"partial gap", "internal/ui/terminal_test.go", "incomplete = true", "return errIncompleteSnapshot", "TestIncompleteSnapshotFrame", "want EOF"},
 		{"gap outside snapshot", "internal/ui/terminal_test.go", "marker == recentSnapshotMarker && bytes.Contains", "bytes.Contains", "TestIncompleteSnapshotFrame", "want <nil>"},

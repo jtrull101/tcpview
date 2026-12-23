@@ -17,8 +17,8 @@ type flowKey struct {
 }
 
 // direction preserves port zero, which can occur in partial UDP traces.
-func direction(p store.Packet) flowKey {
-	return flowKey{interfaceOffset: p.InterfaceOffset, iface: p.Iface, proto: p.Proto, src: netip.AddrPortFrom(p.SrcIP, p.SrcPort), dst: netip.AddrPortFrom(p.DstIP, p.DstPort)}
+func direction(p store.PacketView) flowKey {
+	return flowKey{interfaceOffset: p.InterfaceOffset(), iface: p.Iface(), proto: p.Proto(), src: netip.AddrPortFrom(p.SrcIP(), p.SrcPort()), dst: netip.AddrPortFrom(p.DstIP(), p.DstPort())}
 }
 
 // supported excludes records lacking decoded transport endpoints.
@@ -63,7 +63,7 @@ func (m *Model) toggleFlow() {
 		return
 	}
 	selected := o.matches[o.position]
-	key := direction(o.file.Metadata(selected))
+	key := direction(o.file.View(selected))
 	if !key.supported() {
 		m.SetStatus("Flow requires a TCP or UDP packet with IP endpoints")
 		return
@@ -76,7 +76,7 @@ func (m *Model) toggleFlow() {
 	matches := scanOffsets(make([]int, len(f.parent)), func(worker, start, end int, matches []int) []int {
 		var local counts
 		for _, index := range f.parent[start:end] {
-			p := o.file.Metadata(index)
+			p := o.file.View(index)
 			var totals *flowTotals
 			switch direction(p) {
 			case key:
@@ -87,7 +87,7 @@ func (m *Model) toggleFlow() {
 				continue
 			}
 			totals.frames++
-			totals.bytes += int64(p.Length)
+			totals.bytes += int64(p.Length())
 			matches = append(matches, index)
 		}
 		parts[worker] = local

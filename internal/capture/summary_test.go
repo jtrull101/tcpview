@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"net/netip"
 	"reflect"
 	"testing"
 	"time"
@@ -164,5 +165,124 @@ func TestSummaryProtocolChanges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSummaryBlocks compares whole blocks and arbitrary selections against direct observations.
+func TestSummaryBlocks(t *testing.T) {
+	t.Parallel()
+	const count = 3 * recordsPerBlock
+	var file Offline
+	ids := make([]int, count)
+	for i := range ids {
+		ids[i] = i
+		packet := store.Packet{Proto: store.ProtoTCP, Length: i + 10}
+		if i%2 != 0 {
+			packet.Proto = store.ProtoUDP
+		}
+		if i%3 != 0 {
+			packet.Time = time.Unix(int64(count-i), 0)
+		}
+		file.appendRecord(record{packet: packet, size: i + 9, signals: frameSignals{syn: i%5 == 0}})
+	}
+	middle := ids[recordsPerBlock : 2*recordsPerBlock]
+	duplicate := append([]int(nil), middle...)
+	duplicate[len(duplicate)/2]++
+	for _, tc := range []struct {
+		name    string
+		indices []int
+		reuse   bool
+	}{
+		{"full first", ids[:recordsPerBlock], true},
+		{"full second", middle, true},
+		{"full tail", ids[2*recordsPerBlock:], false},
+		{"missing end", middle[:len(middle)-1], false},
+		{"shifted", ids[1 : recordsPerBlock+1], false},
+		{"duplicate in middle", duplicate, false},
+		{"partial then full", ids[recordsPerBlock-1 : 2*recordsPerBlock+1], false},
+		{"repeated block", append(append([]int(nil), middle...), middle...), true},
+		{"all", ids, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if file.startsWithBlock(tc.indices) != tc.reuse {
+				t.Fatal("wrong block reuse")
+			}
+			var want Summary
+			for _, i := range tc.indices {
+				want.Observe(file.Metadata(i), file.CapturedLength(i))
+			}
+			want.Signals = file.Diagnostics(tc.indices)
+			got := file.Summary(tc.indices)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v want %+v", got, want)
+			}
+			clear(got.Protocols)
+			if !reflect.DeepEqual(file.Summary(tc.indices), want) {
+				t.Error("result map aliases the index")
+			}
+		})
+	}
+}
+
+// TestOfflineBlockViews isolates each filter and flow field across completed and partial blocks.
+func TestOfflineBlockViews(t *testing.T) {
+	t.Parallel()
+	base := store.Packet{Iface: "eth0", InterfaceOffset: 28, Length: 100, Proto: store.ProtoTCP, SrcIP: netip.MustParseAddr("192.0.2.1"), DstIP: netip.MustParseAddr("192.0.2.2"), SrcPort: 1234, DstPort: 443}
+	cases := []struct {
+		name string
+		vary func(*store.Packet)
+	}{
+		{"same fields", func(*store.Packet) {}},
+		{"interface label", func(p *store.Packet) { p.Iface = "eth1" }},
+		{"interface offset", func(p *store.Packet) { p.InterfaceOffset++ }},
+		{"wire length", func(p *store.Packet) { p.Length++ }},
+		{"protocol", func(p *store.Packet) { p.Proto = store.ProtoUDP }},
+		{"source", func(p *store.Packet) { p.SrcIP = netip.MustParseAddr("2001:db8::1") }},
+		{"destination", func(p *store.Packet) { p.DstIP = netip.Addr{} }},
+		{"source port", func(p *store.Packet) { p.SrcPort = 0 }},
+		{"destination port", func(p *store.Packet) { p.DstPort = 0 }},
+	}
+	var file Offline
+	for i := range 2*recordsPerBlock + len(cases) {
+		p := base
+		p.Time = time.Unix(int64(i), 0)
+		cases[(i%recordsPerBlock)%len(cases)].vary(&p)
+		file.appendRecord(record{packet: p, size: 1 + i%80})
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, index := range []int{i, i + len(cases), recordsPerBlock + i, 2*recordsPerBlock + i} {
+				p := file.Metadata(index)
+				v := file.View(index)
+				if v.Iface() != p.Iface || v.InterfaceOffset() != p.InterfaceOffset || v.Length() != p.Length || v.Proto() != p.Proto || v.SrcIP() != p.SrcIP || v.DstIP() != p.DstIP || v.SrcPort() != p.SrcPort || v.DstPort() != p.DstPort {
+					t.Fatalf("view mismatch at %d", index)
+				}
+				if !p.Time.Equal(time.Unix(int64(index), 0)) || file.CapturedLength(index) != 1+index%80 {
+					t.Fatalf("shared non-filter fields at %d", index)
+				}
+			}
+			if file.View(i) != file.View(i+len(cases)) {
+				t.Fatal("identical view fields not shared")
+			}
+		})
+	}
+}
+
+// TestBlockViewLimit keeps the dictionary bounded without losing early hits or later fields.
+func TestBlockViewLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 256
+	records := make([]record, 2*(limit+1))
+	for i := range records {
+		records[i].packet.SrcPort = uint16(i % (limit + 1))
+	}
+	block := completeBlock(records)
+	for i := range limit + 1 {
+		a, b := block.views[i], block.views[i+limit+1]
+		if a.SrcPort() != uint16(i) || b.SrcPort() != uint16(i) || (a == b) != (i < limit) {
+			t.Fatalf("port %d returned %d and %d with shared=%t", i, a.SrcPort(), b.SrcPort(), a == b)
+		}
 	}
 }

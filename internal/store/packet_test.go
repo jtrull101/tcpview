@@ -157,14 +157,14 @@ func TestPacketView(t *testing.T) {
 		packet Packet
 	}{
 		{"absent", Packet{}},
-		{"IPv4 TCP", Packet{Iface: "eth0", Proto: ProtoTCP, SrcIP: netip.MustParseAddr("192.0.2.1"), DstIP: netip.MustParseAddr("192.0.2.2"), SrcPort: 1234, DstPort: 443}},
+		{"IPv4 TCP", Packet{Iface: "eth0", Length: 1024, InterfaceOffset: 48, Proto: ProtoTCP, SrcIP: netip.MustParseAddr("192.0.2.1"), DstIP: netip.MustParseAddr("192.0.2.2"), SrcPort: 1234, DstPort: 443}},
 		{"IPv6 UDP", Packet{Iface: "eth1", Proto: ProtoUDP, SrcIP: netip.MustParseAddr("2001:db8::2"), DstIP: netip.MustParseAddr("2001:db8::1"), SrcPort: 53, DstPort: 4567}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := tc.packet
 			v := p.View()
-			if v.Iface() != p.Iface || v.Proto() != p.Proto || v.SrcIP() != p.SrcIP || v.DstIP() != p.DstIP || v.SrcPort() != p.SrcPort || v.DstPort() != p.DstPort {
+			if v.Length() != p.Length || v.InterfaceOffset() != p.InterfaceOffset || v.Iface() != p.Iface || v.Proto() != p.Proto || v.SrcIP() != p.SrcIP || v.DstIP() != p.DstIP || v.SrcPort() != p.SrcPort || v.DstPort() != p.DstPort {
 				t.Fatalf("view %s %s %s:%d to %s:%d differs from %+v", v.Iface(), v.Proto(), v.SrcIP(), v.SrcPort(), v.DstIP(), v.DstPort(), p)
 			}
 		})

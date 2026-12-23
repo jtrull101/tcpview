@@ -40,7 +40,7 @@ func TestFlowKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := store.Packet{Proto: tc.proto, Iface: "eth0", SrcIP: tc.src, DstIP: tc.dst, DstPort: 53}
-			k := direction(p)
+			k := direction(p.View())
 			if k.supported() != tc.want || k.src.Addr() != tc.src || k.dst.Addr() != tc.dst || k.src.Port() != 0 || k.dst.Port() != 53 || k.iface != p.Iface || k.proto != p.Proto {
 				t.Fatal(k)
 			}

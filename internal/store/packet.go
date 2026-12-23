@@ -130,3 +130,9 @@ func (v PacketView) SrcPort() uint16 { return v.packet.SrcPort }
 
 // DstPort returns the destination port.
 func (v PacketView) DstPort() uint16 { return v.packet.DstPort }
+
+// InterfaceOffset distinguishes PCAPNG interface descriptions with the same name.
+func (v PacketView) InterfaceOffset() int64 { return v.packet.InterfaceOffset }
+
+// Length returns the original wire length, including uncaptured bytes.
+func (v PacketView) Length() int { return v.packet.Length }

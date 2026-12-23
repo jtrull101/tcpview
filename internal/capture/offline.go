@@ -30,7 +30,7 @@ type Offline struct {
 	closed        atomic.Bool
 	file          *os.File
 	initial       os.FileInfo
-	blocks        [][]record
+	blocks        []recordBlock
 	records       []record
 	chronological bool
 }
@@ -146,14 +146,20 @@ func (o *Offline) recordAt(i int) *record {
 	if block == len(o.blocks) {
 		return &o.records[i%recordsPerBlock]
 	}
-	return &o.blocks[block][i%recordsPerBlock]
+	return &o.blocks[block].records[i%recordsPerBlock]
 }
 
 // Metadata returns decoded fields without frame bytes for an index in [0, Len).
 func (o *Offline) Metadata(i int) store.Packet { return o.recordAt(i).packet }
 
 // View borrows filter fields at a file-order index in [0, Len).
-func (o *Offline) View(i int) store.PacketView { return o.recordAt(i).packet.View() }
+func (o *Offline) View(i int) store.PacketView {
+	block := i / recordsPerBlock
+	if block == len(o.blocks) {
+		return o.records[i%recordsPerBlock].packet.View()
+	}
+	return o.blocks[block].views[i%recordsPerBlock]
+}
 
 // Chronological reports whether every frame is timed and file order is nondecreasing.
 func (o *Offline) Chronological() bool { return o.chronological }
@@ -323,7 +329,7 @@ func (o *Offline) appendRecord(r record) {
 	}
 	// Avoid copying the entire index when a large capture outgrows its backing array.
 	if len(o.records) == recordsPerBlock {
-		o.blocks = append(o.blocks, o.records)
+		o.blocks = append(o.blocks, completeBlock(o.records))
 		o.records = make([]record, 0, recordsPerBlock)
 	}
 	o.records = append(o.records, r)
