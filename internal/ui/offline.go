@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -112,6 +113,23 @@ func (o offlineBrowser) seek(forward bool) int {
 		step = 1
 	}
 	at, timed := o.file.Timestamp(o.matches[o.position])
+	// Filter and flow selections retain file order, including ties.
+	if o.file.Chronological() {
+		count := len(o.matches)
+		if forward {
+			first := sort.Search(count, func(i int) bool {
+				stamp, _ := o.file.Timestamp(o.matches[i])
+				return stamp.Sub(at) >= rewindStep
+			})
+			return min(first, count-1)
+		}
+		// Find the first timestamp strictly after the target, then take its predecessor.
+		after := sort.Search(count, func(i int) bool {
+			stamp, _ := o.file.Timestamp(o.matches[i])
+			return at.Sub(stamp) < rewindStep
+		})
+		return max(0, after-1)
+	}
 	lastTimed := o.position
 	i := o.position
 	for {

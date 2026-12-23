@@ -342,3 +342,64 @@ func TestOfflineExplicitZero(t *testing.T) {
 		t.Fatal(view)
 	}
 }
+
+// TestOfflineSeekOrder compares tie handling and fallback behavior on real indexed captures.
+func TestOfflineSeekOrder(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1700000000, 0)
+	boundary := base.Add(rewindStep)
+	end := boundary.Add(rewindStep)
+	ordered := []time.Time{base, base.Add(time.Nanosecond), boundary, boundary, boundary.Add(time.Nanosecond), end}
+	for _, tc := range []struct {
+		name          string
+		stamps        []time.Time
+		matches       []int
+		from          int
+		forward       bool
+		want          int
+		chronological bool
+	}{
+		{"first forward tie", ordered, nil, 0, true, 2, true},
+		{"last reverse tie", ordered, nil, 5, false, 3, true},
+		{"past fractional boundary", ordered, nil, 1, true, 4, true},
+		{"reverse fractional boundary", ordered, nil, 4, false, 1, true},
+		{"filtered forward", ordered, []int{0, 1, 3, 5}, 0, true, 2, true},
+		{"filtered reverse", ordered, []int{0, 1, 2, 5}, 3, false, 2, true},
+		{"short span forward", ordered, []int{0, 1}, 0, true, 1, true},
+		{"short span reverse", ordered, []int{2, 3, 4}, 2, false, 0, true},
+		{"clock jump forward", []time.Time{base, end, base, boundary}, nil, 0, true, 1, false},
+		{"clock jump reverse", []time.Time{base, end, base, end}, nil, 3, false, 2, false},
+		{"untimed first", []time.Time{{}, base, boundary, end}, nil, 0, true, 1, false},
+		{"untimed middle", []time.Time{base, {}, boundary, end}, nil, 0, true, 2, false},
+		{"untimed last", []time.Time{base, boundary, {}}, nil, 1, true, 1, false},
+		{"year one", []time.Time{{}, base, boundary}, nil, 1, false, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			packets := make([]store.Packet, len(tc.stamps))
+			for i, at := range tc.stamps {
+				packets[i] = store.Packet{Time: at, ExplicitTime: tc.chronological, Raw: []byte{1, 2, 3, 4}}
+			}
+			path := filepath.Join(t.TempDir(), "seek.pcapng")
+			if _, err := export.WritePcapNG(path, packets); err != nil {
+				t.Fatal(err)
+			}
+			file, err := capture.OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			browser := NewOfflineModel("seek", file).offline
+			if tc.matches != nil {
+				browser.matches = tc.matches
+			}
+			browser.position = tc.from
+			if got := browser.seek(tc.forward); got != tc.want {
+				t.Fatalf("position %d want %d", got, tc.want)
+			}
+			if file.Chronological() != tc.chronological {
+				t.Fatalf("chronological %v want %v", file.Chronological(), tc.chronological)
+			}
+		})
+	}
+}

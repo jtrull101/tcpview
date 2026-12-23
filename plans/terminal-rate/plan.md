@@ -2299,3 +2299,13 @@ The prototype changed the signature, packed the timestamp with Time.AppendBinary
 The 16 GiB trial acknowledged 104,886/s with 65.85 ms snapshot p95. Runs were sequential, so differences in loss cannot be attributed solely to the encoding. The 4 GiB prototype missed both loss and sync budgets. Keep the current format.
 
 The separate 4 GiB disk control scheduled six million independently generated 1,024-byte payloads at 105,000/s in batches of 128 and issued 16 MiB competing writes followed by Sync on the same 75,000-frame cadence. It used 32 rotating 32 MiB files and excluded headers, metadata, capture, indexing, queries and rendering. The producer regenerated each scheduled batch without a queue, so lag measures estimated backlog, not actual drops. Submission finished in 57.143 s, but peak lag was 2.281 s (239,532 frames) and just 72/80 syncs met the 60 s deadline. All 1,019,264 surviving payloads matched after reopen. The device wrote 7.19 GB including unrelated activity. This single control does not establish a universal drive ceiling. It shows why even removing every metadata byte may leave the shared workload short of its target.
+
+### Chronological offline seeking
+
+- [x] Check forward and reverse ties, exact and fractional boundaries, filters, missing times and clock regressions. Reproduce the full-scan cost before optimization.
+- [x] Record whether every indexed frame is timed and nondecreasing. Use binary search only for such captures, preserving file order and the fallback scan.
+- [x] Verify race, malformed-input recovery, read-only terminal browsing, three-million-frame trials, mutation and repository checks.
+
+At ebe1394 the dense classic PCAP reverse seek reached 92.49 ms p95. All 14 real-file navigation cases passed the original scan before switching chronological captures to binary search. A single flag covers the entire file including section boundaries. Missing times or any clock regression preserve the scan for every selection. Four capture-level tests killed a surviving timestamp presence mutation. Bounded Gremlins killed all ten selected mutations and skipped 1,231. Race, fault recovery, compiled read-only terminal, summary, docs and make check passed at 97.4% aggregate. Windows test packages for the CLI, UI and capture cross-compiled.
+
+The same three-million-frame suite measured forward/reverse p95 of 0.774/0.920 ms for PCAPNG and 0.734/0.921 ms for classic PCAP over 30 seconds. Three-second inputs measured 0.536/0.709 and 0.527/0.721 ms respectively. Timings cover key input through View after indexing. All four trials verified unchanged file digests and directory contents.

@@ -27,10 +27,11 @@ import (
 
 // Offline indexes decoded fields in file order. Raw frames stay in the original file.
 type Offline struct {
-	closed  atomic.Bool
-	file    *os.File
-	initial os.FileInfo
-	records []record
+	closed        atomic.Bool
+	file          *os.File
+	initial       os.FileInfo
+	records       []record
+	chronological bool
 }
 
 // captureHeader binds packets to a shared global header or an interface and its section.
@@ -125,7 +126,7 @@ func OpenOffline(path string) (*Offline, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &Offline{file: f, initial: info}
+	o := &Offline{file: f, initial: info, chronological: true}
 	if err := o.scan(); err != nil {
 		return nil, errors.Join(fmt.Errorf("capture: index record %d: %w", len(o.records)+1, err), f.Close())
 	}
@@ -140,6 +141,9 @@ func (o *Offline) Len() int { return len(o.records) }
 
 // Metadata returns decoded fields without frame bytes for an index in [0, Len).
 func (o *Offline) Metadata(i int) store.Packet { return o.records[i].packet }
+
+// Chronological reports whether every frame is timed and file order is nondecreasing.
+func (o *Offline) Chronological() bool { return o.chronological }
 
 // Timestamp returns the indexed capture time and presence without copying the packet.
 func (o *Offline) Timestamp(i int) (time.Time, bool) {
@@ -271,6 +275,10 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 	packet.Time = ci.Timestamp
 	// Only enhanced and legacy PCAPNG packet headers carry the full timestamp prefix.
 	packet.ExplicitTime = len(prefix) == packetPrefix
+	if o.chronological {
+		n := len(o.records)
+		o.chronological = packet.HasTime() && (n == 0 || !packet.Time.Before(o.records[n-1].packet.Time))
+	}
 	packet.InterfaceOffset = header.offset
 	if header.section != nil {
 		packet.SectionOffset = header.section.offset

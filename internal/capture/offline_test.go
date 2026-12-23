@@ -1091,3 +1091,41 @@ func BenchmarkOfflineClock(b *testing.B) {
 		}
 	}
 }
+
+// TestOfflineChronological requires a complete ordered clock across section boundaries.
+func TestOfflineChronological(t *testing.T) {
+	t.Parallel()
+	order := binary.LittleEndian
+	timed := limitSection(order, enhancedBlock, 4, false)
+	later := bytes.Clone(timed)
+	const packetBytes = packetPrefix + 4 + trailerSize
+	const timestampLow = 16
+	order.PutUint32(later[len(later)-packetBytes+timestampLow:], 2)
+	missing := limitSection(order, simpleBlock, 4, false)
+	for _, tc := range []struct {
+		name     string
+		sections [][]byte
+		want     bool
+	}{
+		{"tied then increasing", [][]byte{timed, timed, later}, true},
+		{"backward then increasing", [][]byte{later, timed, later}, false},
+		{"missing first", [][]byte{missing, timed, later}, false},
+		{"missing last", [][]byte{timed, missing}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "sections.pcapng")
+			if err := os.WriteFile(path, bytes.Join(tc.sections, nil), 0600); err != nil {
+				t.Fatal(err)
+			}
+			file, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if file.Chronological() != tc.want || file.Len() != len(tc.sections) {
+				t.Fatalf("%d frames, chronological %v want %v", file.Len(), file.Chronological(), tc.want)
+			}
+		})
+	}
+}
