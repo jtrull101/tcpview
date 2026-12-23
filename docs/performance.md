@@ -184,6 +184,19 @@ The short trial passed with snapshot p95 of 49.29 ms. Both longer trials failed.
 
 A separate temporary full-archive test retained all six million payloads and passed at 100,104 frames/s including 2.67 seconds of explicit final sync. Snapshot p95 was 49.21 ms. This single run does not establish sustained performance on a shared drive.
 
+### Repeatability on a rotational HDD
+
+Run `make performance-soak-writeback-dedicated` on the same Linux workspace drive as `make performance-soak-writeback`. Both use the buffered queue, binary HDD writer, 4 GiB no-swap scope, 1 GiB rolling cap and 30 million high-entropy frames. The dedicated control omits the competing test writer. Other host activity can still use the drive. Record both runs, including failures. Only the shared test exercises the 400 competing syncs.
+
+| Dedicated control at `f465da2` | Acknowledged/s | Queue drops | Snapshot p95 | Device reads | Device writes | Device busy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | 104,974 | 0 | 49.76 ms | 0.05 GB | 35.90 GB | 208 s |
+| After two shared tests | 95,018 | 2,470,405 | Incomplete | 1.72 GB | 32.46 GB | 290 s |
+
+The first run reopened every retained frame from 29,219,160 through 29,999,999. The repeat received all frames with zero reported kernel or device drops, but the queue filled and 159 of 1,428 snapshots were incomplete. Whole-device counters cover the command including post-capture verification. They cannot attribute reads to the writer or establish why the runs differed.
+
+Three isolated shared-drive experiments also missed the target. Reserving segment space before writing dropped 2,211,242 records and completed 311 syncs. Omitting exactly reconstructible summaries dropped 1,073,143 and completed 342 syncs. Rotating at 65 MiB dropped 3,514,174 and completed 298 syncs. Each experiment changed one setting from the integrated writer. None qualified for use. Preserve the 129 MiB experimental profile and verify the target on the intended drive under sustained load.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.

@@ -2433,3 +2433,11 @@ The experimental branch passed Linux CLI and filesystem checks, exact queue and 
 
 - [ ] Resolve the [sustained shared HDD failures](../../docs/performance.md#integrated-hdd-tests). Two 30-million-frame trials dropped 1,933,143 and 1,746,786 records. Keep the 400 competing syncs and all history gates.
 - [ ] Verify unsupported-platform rejection natively on Windows and macOS.
+
+### Sustained HDD control
+
+- [x] Compare the same 30-million-frame workload without a competing test writer, preserving retention, memory, history and latency gates.
+
+The [dedicated control](../../docs/performance.md#repeatability-on-a-rotational-hdd) passed once at 104,974 frames/s and lost 2,470,405 records on repeat. Keep qualification open. Neither preallocation, smaller segments nor compact summaries passed the shared gate.
+
+- [ ] Correlate the first backlog increase with device traffic during capture separately from reopen, including process read counters. Verify both dedicated and shared workloads repeatedly.

@@ -80,3 +80,12 @@ func TestHDDTargetRate(t *testing.T) {
 	}
 	measureSharedDisk(t, store.ArchiveOptions{Binary: true, HDD: true})
 }
+
+// TestDedicatedHDDTargetRate isolates the same writeback policy without competing test writes.
+func TestDedicatedHDDTargetRate(t *testing.T) {
+	t.Parallel()
+	if !*bufferedArchiveQueue {
+		t.Fatal("HDD load requires buffered capture")
+	}
+	entropyUDP.runLoopback(t, recentReadyTrial, store.ArchiveOptions{Binary: true, HDD: true}, true)
+}

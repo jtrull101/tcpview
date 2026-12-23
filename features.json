@@ -492,6 +492,7 @@
       "go test -race . ./internal/store ./internal/ui -run HDD",
       "make performance-hdd-writeback",
       "make performance-soak-writeback",
+      "make performance-soak-writeback-dedicated",
       "make performance-recent",
       "make performance-recent-ready",
       "make performance-shared-recent",

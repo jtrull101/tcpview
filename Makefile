@@ -455,3 +455,7 @@ performance-soak-writeback: hdd_duration := ,soak
 performance-soak-writeback: performance-hdd-writeback ## Run 30 million frames with competing writes and Linux HDD writeback
 performance-hdd-writeback: ## Verify queue-aware HDD capture under a 4 GiB no-swap limit on Linux
 	go test -v -count=1 -tags=loopback,performance,sustained$(hdd_duration) -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHDDTargetRate$$' -args -buffered-archive-queue -shared-recent
+
+.PHONY: performance-soak-writeback-dedicated
+performance-soak-writeback-dedicated: ## Measure 30 million frames with Linux HDD writeback without competing test writes
+	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedHDDTargetRate$$' -args -buffered-archive-queue
