@@ -134,3 +134,35 @@ func TestSummaryExplicitZero(t *testing.T) {
 		})
 	}
 }
+
+// TestSummaryProtocolChanges preserves arbitrary protocol names when earlier groups resume.
+func TestSummaryProtocolChanges(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		protos []store.Proto
+	}{
+		{"empty protocol first", []store.Proto{"", store.ProtoTCP, "", store.ProtoUDP}},
+		{"custom and other", []store.Proto{"custom", store.ProtoOther, "custom", "custom", store.ProtoUDP}},
+		{"alternating", []store.Proto{store.ProtoTCP, store.ProtoUDP}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var file Offline
+			all := make([]int, len(tc.protos))
+			for i, proto := range tc.protos {
+				all[i] = i
+				file.appendRecord(record{packet: store.Packet{Proto: proto, Length: 100 + i}, size: 100})
+			}
+			for _, ids := range [][]int{all, {0, 1, 0, 1}, {1, 0, 0, 1, 0}, {0}, {}} {
+				want := Summary{Protocols: make(map[store.Proto]TrafficTotals)}
+				for _, i := range ids {
+					want.Observe(file.Metadata(i), file.CapturedLength(i))
+				}
+				if got := file.Summary(ids); !reflect.DeepEqual(got, want) {
+					t.Fatalf("selection %v got %+v want %+v", ids, got, want)
+				}
+			}
+		})
+	}
+}

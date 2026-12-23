@@ -138,23 +138,25 @@ func (o *Offline) Summary(indices []int) Summary {
 // summarizeRange visits each record once and owns the resulting protocol map.
 func (o *Offline) summarizeRange(indices []int) Summary {
 	s := Summary{Protocols: make(map[store.Proto]TrafficTotals)}
-	// Keep consecutive packets of one protocol out of the map update path.
+	// Each worker owns the counters. Copy them to the public map once per protocol.
+	counters := make(map[store.Proto]*TrafficTotals)
 	var proto store.Proto
-	var totals TrafficTotals
+	var totals *TrafficTotals
 	for _, i := range indices {
 		r := o.recordAt(i)
-		if r.packet.Proto != proto {
-			if totals.Frames != 0 {
-				s.Protocols[proto] = totals
-			}
+		if totals == nil || r.packet.Proto != proto {
 			proto = r.packet.Proto
-			totals = s.Protocols[proto]
+			totals = counters[proto]
+			if totals == nil {
+				totals = new(TrafficTotals)
+				counters[proto] = totals
+			}
 		}
-		s.observePacket(&r.packet, r.size, &totals)
+		s.observePacket(&r.packet, r.size, totals)
 		s.Signals.observe(r.signals)
 	}
-	if totals.Frames != 0 {
-		s.Protocols[proto] = totals
+	for name, counts := range counters {
+		s.Protocols[name] = *counts
 	}
 	return s
 }

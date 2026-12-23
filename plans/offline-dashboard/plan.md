@@ -18,3 +18,22 @@ The independent UDP fixture yields 12,000 frames and 924,000 wire bytes, split b
 On Linux at 670b947 the new dashboard check failed at 150.35 ms for PCAPNG and 143.40 ms for PCAP. A single sequential scan still took 141.35 and 143.03 ms. Up to four independent ranges now compute their own protocol maps, counters and timestamps in one pass. The caller handles the final range and merges after all workers finish. Dashboard p95 reached 60.56 and 50.09 ms, then 46.35 and 48.35 ms under four-core affinity. Each trial timed 20 dashboard entries after fresh flow selections, through View. Index creation and terminal transport are outside the measurement.
 
 Serial comparison covered all counters, missing time, nonchronological data and uneven boundaries. Race, headless summary, stale-file recovery, terminal browsing, 50 of 50 selected mutants in a 4 GiB scope and make check passed locally with 97.3% aggregate coverage.
+
+## Alternating TCP and UDP traffic
+
+- [x] Exercise a protocol change on every frame of both three-million-frame terminal workloads. Verify the UDP count, filter, seek, read-only and p95 checks.
+- [x] Compare full and filtered totals against serial observations, including empty and unknown protocols.
+- [x] Confirm the original TCP-only terminal tests, race, malformed inputs, recovery, mutation and repository checks.
+
+At be98253 the alternating workload measured 83.82 ms PCAP and 83.63 ms PCAPNG dashboard p95. Keep each worker's per-protocol counters in place and copy totals into the result once per protocol. A temporary 524,288-frame benchmark compared four runs per build in alternating order. Mean scan time fell from 10.24 to 8.48 ms with alternating protocols and from 7.53 to 6.70 ms with TCP. The change adds one allocation per distinct protocol per worker. Terminal timings vary with scheduling. The TCP-only PCAP dashboard reached 82.72 ms in this trial, above the previous 66.54 ms measurement. See docs/performance.md for all four results.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Compare arbitrary labels and repeated protocol groups with individual observations | Passed |
+| Integration | Compiled terminal on read-only Linux mounts for both formats | Passed |
+| Positive | All and selected indices with uneven partitions and returning protocols | Passed |
+| Negative | Empty results, empty protocol name, malformed captures | Passed |
+| Stress | Three million frames per trial under a 4 GiB ceiling | Passed |
+| Chaos | Existing indexed-file replacement and recovery tests | Passed |
+| Load | Twenty samples per action across four workloads on the rotational HDD | Passed |
+| Mutation | Four selected mutants killed, 1,251 skipped by bounded changed-code run | Passed |

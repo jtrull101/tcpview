@@ -238,12 +238,16 @@ On Linux, run `make performance-offline-hdd` from a checkout on the drive under 
 
 Run `make performance-offline-terminal` on Linux from a checkout on the intended disk with at least 4 GiB free. It requires a systemd user session, private user and mount namespaces, util-linux and a pseudo-terminal. Each format runs in its own 4 GiB no-swap scope, including fixture creation and the compiled browser. The test mounts the capture directory read-only and checks for transient writes and changes to the file digest.
 
-The three-million-frame workload measures key input through the last cursor command of the updated terminal frame. Each action has 20 samples and a p95 limit below 100 ms. Startup includes indexing and is measured separately. Results on the shared rotational HDD were as follows.
+Run `make performance-offline-mixed` with the same prerequisites to alternate TCP and UDP frames with equal payload sizes and matching endpoints. The mixed trial verifies the UDP row shows 1,500,000 frames. Its filter selects both protocols by network, address and ports. The TCP-only trial adds the protocol constraint.
 
-| Format | First screen | Dashboard p95 | Multi-field filter p95 |
+Each three-million-frame workload measures key input through the last cursor command of the updated terminal frame. Each action has 20 samples and a p95 limit below 100 ms. Startup includes indexing and is measured separately. Results on the shared rotational HDD were as follows.
+
+| Capture and traffic | First screen | Dashboard p95 | Multi-field filter p95 |
 | --- | ---: | ---: | ---: |
-| PCAP | 6.85 s | 66.54 ms | 83.09 ms |
-| PCAPNG | 7.03 s | 66.67 ms | 83.91 ms |
+| PCAP, TCP | 7.03 s | 82.72 ms | 82.97 ms |
+| PCAPNG, TCP | 7.39 s | 66.63 ms | 67.66 ms |
+| PCAP, alternating TCP and UDP | 9.89 s | 66.66 ms | 67.13 ms |
+| PCAPNG, alternating TCP and UDP | 6.74 s | 67.50 ms | 67.72 ms |
 
 The index stores metadata in blocks of 32,768 frames so growing it leaves completed blocks in place. Memory still grows with frame count. The 4 GiB test covers offline browsing. Live archiving has separate writeback and retention costs.
 
