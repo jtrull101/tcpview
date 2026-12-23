@@ -30,3 +30,12 @@ All five executable cases and make check passed on Linux. Windows amd64 tests cr
 - [x] Run compiled integration, positive and negative cases, output recovery, load and stress, direct mutation controls, cross-compilation and make check. Native CI remains separate.
 
 The original CLI test accepted all three faulty builds. The strengthened test identified each side effect independently. The child process uses private cache, home and temporary locations. A handle snapshot records source identity before launch because Windows can resolve path-based identities lazily. All seven executable cases, output failure and recovery, repeated 10,000-frame reports, and make check passed on Linux (96.6% aggregate). Gremlins selected no test-only mutants. Direct overlays detected added directories, identical-content replacement and changed modification times. The Windows amd64 suite cross-compiled. Updated native Windows and macOS runs await CI.
+
+## Native summary truncation controls
+
+- [x] Pair valid and truncated captures for both PCAPNG byte orders in the compiled summary command. Check the reported record, source identity and directory contents.
+- [x] Verify local runs, a negative control, race, cross-compilation and repository checks. Native platform checks remain pending.
+
+At d51192b both reference files produced two matching UDP packets. Removing the final byte required exit 1, no stdout and a record 4 diagnostic even with an explicit archive path. All eleven executable cases passed under the Linux race suite. A temporary overlay returning the bare unexpected EOF reproduced false success in both damaged cases. The Windows amd64 root test executable cross-compiled. This does not establish native behavior.
+
+The bounded mutation target selected no production mutants for this test-only change. The explicit EOF fault failed both regression cases. Local make check passed at 97.3% aggregate coverage.

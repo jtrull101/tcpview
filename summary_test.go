@@ -156,18 +156,24 @@ func TestSummaryExecutable(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
 	const classic = "pcap/test_ethernet.pcap"
+	const big = "pcapgo/tests/be/test001.pcapng"
+	const little = "pcapgo/tests/le/test001.pcapng"
 	for _, tc := range []struct {
 		name, fixture, filter string
 		code, frames          int
-		archive               bool
+		archive, truncated    bool
 	}{
-		{"classic outbound", classic, "proto=tcp dport=80", 0, 5, false},
-		{"explicit archive ignored", classic, "proto=tcp dport=80", 0, 5, true},
-		{"explicit archive invalid input", "", "proto=tcp", 1, 0, true},
-		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1, false},
-		{"empty selection", classic, "proto=udp", 0, 0, false},
-		{"malformed capture", "", "proto=tcp", 1, 0, false},
-		{"invalid filter", classic, "invalid", 2, 0, false},
+		{"classic outbound", classic, "proto=tcp dport=80", 0, 5, false, false},
+		{"explicit archive ignored", classic, "proto=tcp dport=80", 0, 5, true, false},
+		{"explicit archive invalid input", "", "proto=tcp", 1, 0, true, false},
+		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1, false, false},
+		{"empty selection", classic, "proto=udp", 0, 0, false, false},
+		{"malformed capture", "", "proto=tcp", 1, 0, false, false},
+		{"invalid filter", classic, "invalid", 2, 0, false, false},
+		{"big endian", big, "proto=udp dport=67", 0, 2, false, false},
+		{"little endian", little, "proto=udp dport=67", 0, 2, false, false},
+		{"truncated big endian", big, "proto=udp dport=67", 1, 0, true, true},
+		{"truncated little endian", little, "proto=udp dport=67", 1, 0, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -178,6 +184,9 @@ func TestSummaryExecutable(t *testing.T) {
 					t.Fatal(err)
 				}
 				input = data
+				if tc.truncated {
+					input = data[:len(data)-1]
+				}
 			}
 			dir := t.TempDir()
 			path := filepath.Join(dir, "saved traffic")
@@ -230,6 +239,9 @@ func TestSummaryExecutable(t *testing.T) {
 				t.Fatalf("unexpected summary directory contents %v: %v", entries, err)
 			}
 			if tc.code != 0 {
+				if tc.truncated && !strings.Contains(diagnostic.String(), "index record 4: incomplete pcapng block") {
+					t.Fatalf("missing final record diagnostic: %q", diagnostic.String())
+				}
 				if out.Len() != 0 || diagnostic.Len() == 0 {
 					t.Fatalf("stdout %q stderr %q", out.String(), diagnostic.String())
 				}

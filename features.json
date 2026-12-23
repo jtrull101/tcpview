@@ -103,12 +103,13 @@
     "tests": [
       "summary_test.go",
       "make test-summary",
+      "go test -race . -run TestSummaryExecutable",
       "internal/capture/summary_test.go",
       "internal/ui/dashboard_test.go",
       "make check",
       "make mutation"
     ],
-    "notes": "Seven read-only executable cases passed on Linux. Five earlier cases passed native CI. Expanded Windows and macOS checks await a push."
+    "notes": "Eleven read-only executable cases passed on Linux. Five earlier cases passed native CI. Expanded Windows and macOS checks await a push."
   },
   {
     "id": "historical-index",
