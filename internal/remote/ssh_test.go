@@ -14,6 +14,8 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // buildPcapFile writes n synthetic TCP packets to a pcap file on disk and
@@ -67,13 +69,6 @@ func failFactory() func() *exec.Cmd {
 	return func() *exec.Cmd { return helperCmd("fail") }
 }
 
-// sleepyFactory simulates a remote session that writes nothing further and
-// never exits on its own - the only way to end it is to kill the process,
-// exactly like a stalled/hung SSH connection.
-func sleepyFactory() func() *exec.Cmd {
-	return func() *exec.Cmd { return helperCmd("hang") }
-}
-
 func collectPackets(t *testing.T, s *SSH, want int, timeout time.Duration) int {
 	t.Helper()
 	got := 0
@@ -92,19 +87,20 @@ func collectPackets(t *testing.T, s *SSH, want int, timeout time.Duration) int {
 	return got
 }
 
-func drainErrors(s *SSH, stop <-chan struct{}) {
-	go func() {
-		for {
-			select {
-			case _, ok := <-s.Errors():
-				if !ok {
-					return
-				}
-			case <-stop:
-				return
+// awaitFailures requires each reconnect to report an actual command failure.
+func awaitFailures(t *testing.T, s *SSH, count int) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for i := range count {
+		select {
+		case err, ok := <-s.Errors():
+			if !ok || err == nil {
+				t.Fatalf("stream ended after %d of %d failures", i, count)
 			}
+		case <-deadline:
+			t.Fatalf("received %d of %d failures before deadline", i, count)
 		}
-	}()
+	}
 }
 
 // --- positive ---
@@ -230,14 +226,8 @@ func TestSSH_CommandFailureReportsErrorAndRetries(t *testing.T) {
 	}
 	defer s.Close()
 
-	select {
-	case _, ok := <-s.Errors():
-		if !ok {
-			t.Fatal("Errors() channel closed before reporting a failure")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for a reported error from a failing command")
-	}
+	const initialAndRetry = 2
+	awaitFailures(t, s, initialAndRetry)
 }
 
 // --- load ---
@@ -270,46 +260,80 @@ func TestSSH_Stress_RapidReconnectDoesNotHang(t *testing.T) {
 		t.Fatalf("New() error: %v", err)
 	}
 
-	stop := make(chan struct{})
-	drainErrors(s, stop)
-	time.Sleep(200 * time.Millisecond) // let many rapid fail/backoff cycles happen
-
-	closeDone := make(chan struct{})
-	go func() {
-		s.Close()
-		close(closeDone)
-	}()
-	select {
-	case <-closeDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close() did not return after rapid reconnect churn - possible hang/leak")
-	}
-	close(stop)
+	const reconnectFailures = 20
+	defer closeWithin(t, s, 5*time.Second)
+	awaitFailures(t, s, reconnectFailures)
 }
 
-// --- chaos ---
+// closeWithin bounds shutdown independently of command startup.
+func closeWithin(t *testing.T, s *SSH, budget time.Duration) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- s.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(budget):
+		t.Fatal("SSH shutdown exceeded its deadline")
+	}
+}
 
+// TestSSH_Chaos_CloseDuringBlockedReadUnsticksPromptly interrupts a live stream awaiting its next packet.
 func TestSSH_Chaos_CloseDuringBlockedReadUnsticksPromptly(t *testing.T) {
 	t.Parallel()
-	s, err := New(Options{Host: "fake-host", Iface: "eth0", cmdFactory: sleepyFactory()})
+	path := buildPcapFile(t, 1)
+	reader, writer, err := os.Pipe()
 	if err != nil {
-		t.Fatalf("New() error: %v", err)
+		t.Fatal(err)
 	}
-
-	// Give runOnce a moment to actually be blocked inside pcapgo.NewReader /
-	// ReadPacketData against the sleeping process's stdout.
-	time.Sleep(100 * time.Millisecond)
-
-	closeDone := make(chan struct{})
-	go func() {
-		s.Close()
-		close(closeDone)
-	}()
-	select {
-	case <-closeDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Close() did not return while a read was blocked on a stalled remote command")
-	}
+	defer reader.Close()
+	defer writer.Close()
+	var stream *SSH
+	run := chaos.Builder{
+		Name: "remote stops producing packets without exiting",
+		Faults: []chaos.Fault{{
+			Inject: func() {
+				opts := Options{Host: "fake-host", Iface: "eth0", cmdFactory: func() *exec.Cmd {
+					cmd := helperCmd("stream", path)
+					cmd.Stdin = reader
+					return cmd
+				}}
+				stream, err = New(opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			Remediate: func() {
+				if stream != nil {
+					closeWithin(t, stream, 10*time.Second)
+				}
+			},
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			if collectPackets(t, stream, 1, 5*time.Second) != 1 {
+				t.Fatal("stream closed before the first packet")
+			}
+			if active, gaps := stream.StreamStatus(); !active || gaps != 0 {
+				t.Fatalf("before shutdown: active=%t gaps=%d", active, gaps)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if active, gaps := stream.StreamStatus(); active || gaps != 0 {
+				t.Fatalf("after shutdown: active=%t gaps=%d", active, gaps)
+			}
+			select {
+			case _, open := <-stream.Packets():
+				if open {
+					t.Fatal("unexpected packet after shutdown")
+				}
+			default:
+				t.Fatal("packet channel remained open after shutdown")
+			}
+		}},
+	}.Build()
+	run(t)
 }
 
 func TestSSH_Chaos_ReconnectsAfterMidStreamDrop(t *testing.T) {

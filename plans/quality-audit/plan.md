@@ -120,3 +120,25 @@ The fallback benchmark fell from 106.4 ns and 16 B per call to 6.853 ns and zero
 | Integration, stress, load | Real PCAPNG files with 30,000 sections, both byte orders and packet types under the unchanged ten-second deadline | Passed |
 | Chaos | Existing malformed timestamp and recovery cases in TestOfflineWholeSeconds | Passed |
 | Mutation | Bounded run killed the selected branch inversion, 1,273 skipped | Passed |
+
+## Remote subprocess coverage
+
+- [x] Verify that shutdown tests reject a session which starts no command.
+- [x] Await reported failures and a live stream before testing shutdown. Keep all shutdown deadlines.
+- [x] Verify command stderr, recovery, load, concurrent coverage, fault injection and checks.
+
+At 1f6d644 a temporary overlay returned from runLoop before starting a command. Both the rapid reconnect and blocked read tests passed incorrectly. They now reject the overlay. A second overlay stopped after one command failure. The retry and stress tests both rejected it. Production code and deadlines are unchanged.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Process output and PCAP decoding | Passed |
+| Integration, negative | Real local child process emits a failure diagnostic, then exits | Passed |
+| Stress | Twenty reported failures before bounded shutdown | Passed |
+| Chaos | Stop packet delivery with an open pipe after one packet, close and verify no active stream or gap | Passed |
+| Load | Existing 5,000-packet subprocess case, five concurrent-suite repetitions with race and atomic coverage | Passed |
+| Mutation | Both injected session faults detected. Bounded Gremlins selected zero production changes and skipped 1,274 | Passed |
+| Native platforms | Windows x64 cross-compiled. macOS needs cgo and libpcap. Native execution requires runners | Blocked |
+
+The stderr test took 0.04–0.11 seconds in five runs on Linux. This does not establish the cause of the earlier five-second timeout under host I/O pressure.
+
+Repository gate at the default 16 logical CPUs failed under atomic coverage in TestOfflineWholeSeconds (up to 11.63 s), TestIndexLiveLoad (10.67 s) and TestCommittedRetention/JSONL (11.48 s). The remote package passed. GOMAXPROCS=4 make check passed with 97.5% aggregate coverage. Capture and store coverage ran fresh, and Go reused the passing remote result. This is evidence of timing variability. The default concurrency failures remain open.

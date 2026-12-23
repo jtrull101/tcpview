@@ -341,6 +341,7 @@
     "plan": "plans/quality-audit/plan.md",
     "tests": [
       "go test -race . -run TestWorkspaceOffline",
+      "go test -race ./internal/remote -run TestSSH_",
       "make performance-offline",
       "go test ./internal/capture -run TestOfflineFractionalClock -bench BenchmarkOfflineClock -benchmem",
       "go test -race ./internal/ui -run TestFlowReuse",

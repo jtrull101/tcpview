@@ -8,36 +8,23 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
-
-// The remote tests stand in for ssh and the remote tcpdump with child
-// processes. Rather than relying on cat, false, sleep or sh existing (they
-// don't on Windows), helperCmd re-runs this test binary itself, selecting
-// TestHelperProcess, which then behaves as the requested command - Go's
-// usual pattern for faking an exec'd program portably.
 
 const helperEnv = "TCPVIEW_REMOTE_TEST_HELPER"
 
-// helperCmd returns a command that acts as mode (see TestHelperProcess)
-// with the given arguments.
+// helperCmd starts a portable stand-in for the remote command.
 func helperCmd(mode string, args ...string) *exec.Cmd {
-	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestHelperProcess$", "--", mode}, args...)...)
+	cmd := exec.Command(os.Args[0], append([]string{"--", mode}, args...)...)
 	cmd.Env = append(os.Environ(), helperEnv+"=1")
 	return cmd
 }
 
-// TestHelperProcess isn't a test: it's the fake command helperCmd runs,
-// and skips straight away in a normal test run. No t.Parallel: it must
-// reach os.Exit with the fake command's own exit status.
-func TestHelperProcess(t *testing.T) {
-	if os.Getenv(helperEnv) != "1" {
-		t.Skip("only runs as a helper process")
+// TestMain dispatches subprocesses before the test runner can write to the capture stream.
+func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) != "1" || len(os.Args) < 2 || os.Args[1] != "--" {
+		os.Exit(m.Run())
 	}
-	args := os.Args
-	for len(args) > 0 && args[0] != "--" {
-		args = args[1:]
-	}
+	args := os.Args[1:]
 	if len(args) < 2 {
 		fmt.Fprintln(os.Stderr, "helper: no mode")
 		os.Exit(2)
@@ -61,9 +48,6 @@ func TestHelperProcess(t *testing.T) {
 	case "blocked-list":
 		fmt.Fprintln(os.Stdout, "1.partial")
 		_, _ = io.Copy(io.Discard, os.Stdin)
-		os.Exit(0)
-	case "hang": // never exit on its own, like a stalled SSH session
-		time.Sleep(time.Hour)
 		os.Exit(0)
 	case "script": // script STDOUT_FILE STDERR_TEXT CODE
 		if b, err := os.ReadFile(args[0]); err == nil {
