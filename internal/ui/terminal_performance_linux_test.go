@@ -194,10 +194,10 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 			arrival := start.Add(time.Duration(2*i+direction)*renderInterval + first)
 			<-time.After(time.Until(arrival))
 			if _, err := controller.WriteString(keys[direction]); err != nil {
-				t.Fatal(err)
+				t.Fatal(terminalFailure(err, m.pipeline))
 			}
 			if err := awaitTerminalFrame(reader, response); err != nil {
-				t.Fatalf("response %d %s: %v", i, response, err)
+				t.Fatalf("response %d %s: %v", i, response, terminalFailure(err, m.pipeline))
 			}
 			elapsed := time.Since(arrival)
 			if direction == 0 {

@@ -2207,3 +2207,10 @@ The compact target passed both 30-million-frame trials at 4 GiB with 400/400 syn
 
 - [x] Remove only the buffered queue flag from both completed-snapshot workloads. In each of four runs all 30 million frames were acknowledged, all 400 competing writes synced and 399 live history queries passed. The 1,428 transitions per view measured through the completed snapshot and return to live. See docs/performance.md for the commands and results.
 - [x] Keep the 4 GiB full-retention issue open. The compact comparison trades retained time for a smaller disk footprint.
+
+### Terminal failure counters
+
+- [x] Reproduce the missing information. At b37a25b an isolated 4 GiB, 1 GiB retention trial without the competing writer timed out at JSONL response 38. A diagnostic overlay at the same response showed 1,174,855 queue drops, zero write failures and 125,128 peak pending records. Binary passed at 104,885 frames/s and 65.75 ms p95. These are diagnostic runs only.
+- [x] Preserve terminal errors and include queue counters on failed history trials without waiting on the writer or disclosing its error text.
+
+The bare-error control missed both blocked and failed write counters. Five race-enabled repetitions passed with the new diagnostics. Both shared trials under 4 GiB with 1 GiB retention failed the original deadline. Peak pending reached 125,128 in each. All 1,477,204 JSONL drops and 396,383 binary drops came from full queues. There were zero payload-limit drops and zero failed writes. Progress excludes the initial UI handoff. The bounded mutation command selected no production changes. Local make check passed at 97.3%.

@@ -4,11 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/store"
 )
 
 const (
@@ -114,6 +118,51 @@ func TestSnapshotMarker(t *testing.T) {
 			stream := strings.NewReader(recentSnapshotMarker + "  (" + tc.label + frameEnd)
 			if err := awaitTerminalFrame(bufio.NewReader(stream), recentSnapshotMarker); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// terminalFailure retains the transport error when a trial cannot finish.
+func terminalFailure(err error, pipeline *capture.Pipeline) error {
+	if pipeline == nil {
+		return err
+	}
+	stats := pipeline.Progress()
+	return fmt.Errorf("%w (pipeline received %d, pending %d, peak pending %d, peak payload bytes %d, %s)", err, stats.Received, stats.Pending, stats.PeakPending, stats.PeakPayloadBytes, stats.LossCounts())
+}
+
+// TestTerminalFailure checks counters during a stalled write and after its failure.
+func TestTerminalFailure(t *testing.T) {
+	t.Parallel()
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	p := capture.NewPipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) {
+		close(entered)
+		<-release
+		return uint64(len(batch)), errors.New("private path")
+	})
+	input := make(chan store.Packet, 2)
+	input <- store.Packet{Raw: []byte{1}}
+	input <- store.Packet{}
+	close(input)
+	go func() { defer close(done); p.Run(input) }()
+	<-entered
+	stalled := terminalFailure(io.ErrClosedPipe, p)
+	close(release)
+	<-done
+	for _, tc := range []struct {
+		name string
+		got  error
+		want string
+	}{
+		{"no pipeline", terminalFailure(io.ErrClosedPipe, nil), io.ErrClosedPipe.Error()},
+		{"blocked", stalled, "received 2, pending 1, peak pending 1, peak payload bytes 1, archive queue dropped 0 (queue full 0, payload limit 0), writes failed 0"},
+		{"failed", terminalFailure(io.ErrClosedPipe, p), "received 2, pending 0, peak pending 1, peak payload bytes 1, archive queue dropped 0 (queue full 0, payload limit 0), writes failed 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if !errors.Is(tc.got, io.ErrClosedPipe) || !strings.Contains(tc.got.Error(), tc.want) || strings.Contains(tc.got.Error(), "private path") {
+				t.Fatal(tc.got)
 			}
 		})
 	}
