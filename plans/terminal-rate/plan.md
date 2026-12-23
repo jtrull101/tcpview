@@ -2366,3 +2366,12 @@ The existing pending byte counter now lives in the progress snapshot under the s
 | Mutation | Seven selected changes killed, 1,267 skipped, 4 GiB scope with no swap and GOTMPDIR=/tmp | Passed |
 
 The first mutation coverage setup hit the five-second TestSSH_CommandFailureIncludesRemoteStderr deadline. Five focused runs with TMPDIR=/var/tmp passed in 0.01–2.93 seconds. The cause remains unconfirmed. No deadlines changed.
+
+### Binary control with the same 1 GiB history at two memory ceilings
+
+- [x] Run make performance-soak-dedicated at 4e84cd2 on rotational ext4 sda4 with the default 4 GiB scope and then the same command with only MemoryMax changed to 16G via WORKSPACE_EXEC. Keep the buffered queue, no swap, 30 million high-entropy 1 KiB payloads, complete snapshots and private Linux loopback.
+- [x] Compare device sectors and busy milliseconds from /sys/block/sda/stat before and after each command. Use 512 bytes per sector, decimal GB and wall seconds. Device counters include unrelated workloads and cannot isolate the archive writer.
+
+The 4 GiB run received all frames but acknowledged only 23,620,298. The 125,128-frame peak consumed 133,386,448 payload bytes. All 6,379,702 drops came from full slots and the longest run was 388,619. Of 798 history reads, 339 failed. Snapshot p95 was unavailable because 439 of 1,428 were incomplete. The final 864,264 consecutive frames reopened, which alone would have missed the preceding losses.
+
+At 16 GiB there were no drops, failures or pending writes. Peak backlog was 38,396 frames and 40,930,136 bytes. All 399 rewind queries succeeded. The 1,428 transitions in each direction measured 51.06 ms snapshot and 17.28 ms live p95, with 871,183 retained frames reopened. Device writes were 25.08 GB versus 33.09 GB at 4 GiB. These sequential trials do not establish a minimum memory requirement or prove lossless performance with a competing writer.

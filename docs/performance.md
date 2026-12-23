@@ -70,6 +70,15 @@ Run `make performance-soak-dedicated` on Linux with a user systemd session, cgro
 
 On the development HDD, the target acknowledged all 30 million frames at 104,974 frames/s including shutdown. Across 1,428 transitions each way, p95 was 65.76 ms to open the complete recent snapshot and 15.93 ms to return to live capture. All 399 rewind queries passed and the archive reopened with 871,184 consecutive frames. A later 30-million-frame trial without the competing writer lost 137,921 records when the queue filled and timed out opening a snapshot. Repeat the control before relying on a dedicated drive. Under the same memory ceiling with competing writes, binary lost 342,054 of six million frames in a separate shared trial. Test the shared workload before deploying on a busy drive.
 
+At `4e84cd2` two more private loopback runs on the same rotational ext4 volume used the buffered queue and 1 GiB retention. Both received 30 million frames with zero sampled kernel and interface drops. The lower memory ceiling produced 439 incomplete snapshots, so it has no valid snapshot p95.
+
+| Memory ceiling | Acknowledged records/s | Queue drops | Snapshot p95 | Device writes | Device busy / elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 GiB | 82,646 | 6,379,702 | Unavailable | 33.09 GB | 290.45 / 291 s |
+| 16 GiB | 104,821 | 0 | 51.06 ms | 25.08 GB | 288.54 / 295 s |
+
+Device counters span the entire command, including other host activity. The passing run wrote less than the 30.72 GB of incoming payload alone. Its rolling archive benefited from cache and expiration. Use the result to assess short-term rewind. It cannot establish sustained storage of every frame on disk. Repeat on the intended volume with the expected background activity.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.
