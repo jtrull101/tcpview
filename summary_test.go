@@ -242,3 +242,48 @@ func TestSummaryExecutable(t *testing.T) {
 		})
 	}
 }
+
+// TestSummaryTruncation rejects partial reports and recovers after the final byte returns.
+func TestSummaryTruncation(t *testing.T) {
+	t.Parallel()
+	for _, order := range []string{"be", "le"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+			data, err := os.ReadFile(summaryFixture(t, "pcapgo/tests/"+order+"/test001.pcapng"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "input")
+			restore := func() {
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore()
+			valid := func(t *testing.T) {
+				t.Helper()
+				var out bytes.Buffer
+				var report capture.Summary
+				const expected = 4
+				if runSummary(path, "", &out, io.Discard) != 0 || json.Unmarshal(out.Bytes(), &report) != nil || report.Total.Frames != expected {
+					t.Fatal(out.String())
+				}
+			}
+			valid(t)
+			run := chaos.Builder{Name: "partial final packet", Faults: []chaos.Fault{{
+				Inject: func() {
+					if err := os.Truncate(path, int64(len(data)-1)); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Remediate: restore,
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				var out, diagnostic bytes.Buffer
+				if runSummary(path, "", &out, &diagnostic) != 1 || out.Len() != 0 || !strings.Contains(diagnostic.String(), "index record 4: incomplete pcapng block") {
+					t.Fatalf("partial summary %q, error %q", out.String(), diagnostic.String())
+				}
+			}}, After: []func(*testing.T){valid}}.Build()
+			run(t)
+		})
+	}
+}

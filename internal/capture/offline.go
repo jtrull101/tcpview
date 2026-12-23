@@ -335,8 +335,19 @@ func (b *ngBlocks) checkSectionLength() error {
 	return nil
 }
 
-// Read bounds each allocation and validates both block lengths before decoding options or data.
+// Read keeps a truncated block distinct from a clean end of capture.
 func (b *ngBlocks) Read(dst []byte) (int, error) {
+	n, err := b.readBlock(dst)
+	// pcapgo treats a bare unexpected EOF before the first delivered byte as clean EOF.
+	// We validate the entire block before delivering its first byte.
+	if err == io.ErrUnexpectedEOF {
+		return n, fmt.Errorf("incomplete pcapng block: %w", err)
+	}
+	return n, err
+}
+
+// readBlock bounds each allocation and validates both block lengths before decoding options or data.
+func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 	if b.remaining.Len() == 0 {
 		header, err := b.input.Peek(blockHeader)
 		if err != nil {

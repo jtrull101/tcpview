@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"flag"
 	"os"
 	"os/exec"
@@ -45,19 +46,52 @@ func TestOfflineTerminal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dir := t.TempDir()
-			path := filepath.Join(dir, "saved traffic")
-			writeOfflineFixture(t, path, original)
-			watchReadOnlyDirectory(t, dir)
-			driveOfflineTerminal(t, binary, path, tc.query, tc.total, tc.matches)
-			after, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(after, original) {
-				t.Fatalf("input changed or unavailable: %v", err)
-			}
-			if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
-				t.Fatalf("unexpected files %v: %v", files, err)
+			for _, truncated := range []bool{false, true} {
+				name, data := "browse", original
+				if truncated {
+					name, data = "truncated", original[:len(original)-1]
+				}
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					dir := t.TempDir()
+					path := filepath.Join(dir, "saved traffic")
+					writeOfflineFixture(t, path, data)
+					watchReadOnlyDirectory(t, dir)
+					if truncated {
+						rejectOfflineInput(t, binary, path, tc.total)
+					} else {
+						driveOfflineTerminal(t, binary, path, tc.query, tc.total, tc.matches)
+					}
+					after, err := os.ReadFile(path)
+					if err != nil || !bytes.Equal(after, data) {
+						t.Fatalf("input changed or unavailable: %v", err)
+					}
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+						t.Fatalf("unexpected files %v: %v", files, err)
+					}
+				})
 			}
 		})
+	}
+}
+
+// rejectOfflineInput verifies that a damaged final record fails before terminal startup.
+func rejectOfflineInput(t *testing.T, executable, path, record string) {
+	t.Helper()
+	dir := filepath.Dir(path)
+	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, "-read", path, "-archive-dir", filepath.Join(dir, "archive"))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "HOME="+dir)
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(out) != 0 {
+		t.Fatalf("expected rejection with empty stdout, got %q and %v", out, err)
+	}
+	want := "tcpview: capture: index record " + record + ": "
+	if !bytes.HasPrefix(exit.Stderr, []byte(want)) {
+		t.Fatalf("expected diagnostic starting with %q, got %q", want, exit.Stderr)
 	}
 }
 

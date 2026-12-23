@@ -221,6 +221,8 @@
     "plan": "plans/offline-browser/plan.md",
     "tests": [
       "go test -race ./internal/capture -run TestOfflineFrameReplacement",
+      "go test -race ./internal/capture -run TestOfflinePartialBlock",
+      "go test -race . -run TestSummaryTruncation",
       "main_test.go",
       "internal/capture/offline_test.go",
       "internal/capture/offline_limits_test.go",
@@ -232,6 +234,7 @@
       "internal/capture/offline_reference_unix_test.go",
       "internal/export/pcapng_test.go",
       "internal/ui/offline_test.go",
+      "internal/ui/offline_terminal_linux_test.go",
       "make test-offline",
       "make test-offline-terminal",
       "make check",

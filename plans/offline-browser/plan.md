@@ -262,3 +262,12 @@ The first mutation run left the one-read limit untested. Checking the inline byt
 One verification buffer per packet is reused for the option tail, interface and section. With race and atomic coverage, plain PCAPNG reads fell from 24,880 to 8,496 B/op and 1 MiB option reads from 24,896 to 8,512 B/op. Normal builds kept 304 and 320 B/op respectively. No production throughput claim follows from the instrumented comparison.
 
 Four-core race and atomic coverage passed with flow navigation at 4.06 s and whole-second variants at 3.90 to 5.35 s. Three-million-frame HDD detail p95 reached 9.43 ms for PCAPNG and 10.26 ms for PCAP. Terminal browsing, eight fuzz targets, all seven selected mutants under the 4 GiB limit and make check passed locally with 97.2% aggregate coverage.
+
+## Compiled browser rejection paths
+
+- [x] Run the compiled browser on each reference capture with its final byte removed. Require status 1, the affected record number on stderr, empty stdout and no transient or persistent filesystem changes.
+- [x] Verify valid browsing, race checks, summary mode, large HDD detail reads and repository checks.
+
+At 26b07d3 both byte orders of the pinned PCAPNG fixture reached terminal startup after removal of the final trailer byte. Six generated cases also exposed a partial index when the last packet block had only one byte present. The parser reads a complete block before handing bytes to pcapgo. Wrapping its unexpected EOF keeps the dependency from mistaking that failure for a clean block boundary while preserving errors.Is.
+
+After the fix, every one of 178 partial lengths was rejected for simple, legacy and enhanced packets across both byte orders. Exact boundaries opened correctly. The compiled browser passed all six valid and damaged input cases with no directory mutations. Headless summary tests produced no partial report, then recovered after restoration. Offline race tests, fuzz and the selected mutation passed (1 killed, 1,191 skipped by the diff filter). HDD detail p95 after cache advice was 8.97 ms on PCAPNG and 36.61 ms on PCAP with three million frames each.

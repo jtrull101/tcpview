@@ -3,7 +3,9 @@ package capture
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -704,5 +706,48 @@ func TestInitialIndexCapacity(t *testing.T) {
 				t.Fatalf("reserved %d records, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestOfflinePartialBlock accepts exact boundaries and rejects every incomplete final packet.
+func TestOfflinePartialBlock(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, kind := range []uint32{simpleBlock, legacyBlock, enhancedBlock} {
+			t.Run(fmt.Sprintf("%v/block-%d", order, kind), func(t *testing.T) {
+				t.Parallel()
+				const snap = 100
+				prefix := limitSection(order, kind, snap, false)
+				size := int(order.Uint32(prefix[len(prefix)-trailerSize:]))
+				data := append(prefix, prefix[len(prefix)-size:]...)
+				path := filepath.Join(t.TempDir(), "capture")
+				for n := 0; n <= size; n++ {
+					if err := os.WriteFile(path, data[:len(prefix)+n], 0600); err != nil {
+						t.Fatal(err)
+					}
+					file, err := OpenOffline(path)
+					if n > 0 && n < size {
+						if file != nil {
+							file.Close()
+							t.Fatalf("accepted %d/%d bytes of the last packet", n, size)
+						}
+						if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "index record 2:") {
+							t.Fatalf("partial %d/%d: %v", n, size, err)
+						}
+						continue
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					count := file.Len()
+					if err := file.Close(); err != nil || count != 1+n/size {
+						t.Fatalf("boundary %d: %d packets, %v", n, count, err)
+					}
+				}
+			})
+		}
 	}
 }
