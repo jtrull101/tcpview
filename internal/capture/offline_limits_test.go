@@ -1079,8 +1079,92 @@ func TestEnhancedOptionExtensions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if !validEnhancedOption(tc.code, tc.length) {
+			var seen enhancedOptions
+			if err := seen.validate(tc.code, tc.length); err != nil {
 				t.Fatal("rejected variable-width option")
+			}
+		})
+	}
+}
+
+// TestOfflineEnhancedMultiplicity rejects conflicting packet metadata before publishing an index.
+func TestOfflineEnhancedMultiplicity(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			const originalSize = 36
+			const flags, hash, drops, packetID, queue, verdict, processThread, comment, extension = 2, 3, 4, 5, 6, 7, 8, 1, 65535
+			type option struct {
+				name        string
+				code, width uint16
+			}
+			single := []option{{"flags", flags, 4}, {"drops", drops, 8}, {"ID", packetID, 8}, {"queue", queue, 4}, {"process", processThread, 8}}
+			repeat := []option{{"comment", comment, 4}, {"hash", hash, 2}, {"verdict", verdict, 2}, {"extension", extension, 1}}
+			packet := func(options []option) []byte {
+				data := limitSection(order, enhancedBlock, 4, false)
+				block := data[len(data)-originalSize : len(data)-trailerSize]
+				for i, opt := range options {
+					block = order.AppendUint16(block, opt.code)
+					block = order.AppendUint16(block, opt.width)
+					value := make([]byte, paddedSize(int(opt.width)))
+					value[0] = byte(i + 1)
+					if opt.code == hash || opt.code == verdict {
+						value[0] = 0xff // Opaque type, with distinct values on each occurrence.
+						value[1] = byte(i + 1)
+					}
+					block = append(block, value...)
+				}
+				size := uint32(len(block) + trailerSize)
+				order.PutUint32(block[4:], size)
+				return order.AppendUint32(block, size)
+			}
+			path := filepath.Join(t.TempDir(), "options.pcapng")
+			// Separate duplicates by enough valid options to cross buffered reads.
+			const groups = 1024
+			opts := single
+			for range groups {
+				opts = append(opts, repeat...)
+			}
+			data := limitSection(order, enhancedBlock, 4, false)
+			prefix := append(data[:len(data)-originalSize], packet(opts)...)
+			write := func(tail []byte) func() {
+				return func() {
+					if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for _, duplicate := range single {
+				run := chaos.Builder{
+					Name:   duplicate.name,
+					Faults: []chaos.Fault{{Inject: write(packet(append(opts, duplicate))), Remediate: write(packet(opts))}},
+					During: []func(*testing.T){func(t *testing.T) {
+						f, err := OpenOffline(path)
+						if f != nil {
+							f.Close()
+							t.Error("accepted conflicting options")
+						}
+						if err == nil || !strings.Contains(err.Error(), "index record 2: duplicate pcapng enhanced packet option") {
+							t.Errorf("unexpected diagnostic: %v", err)
+						}
+					}},
+					After: []func(*testing.T){func(t *testing.T) {
+						f, err := OpenOffline(path)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer f.Close()
+						if f.Len() != 2 {
+							t.Fatal(f.Len())
+						}
+						checkOfflineExport(t, f, []int{0, 1})
+					}},
+				}.Build()
+				run(t)
 			}
 		})
 	}

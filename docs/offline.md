@@ -12,7 +12,7 @@ If a PCAPNG file ends partway through a block, tcpview reports the record number
 
 For PCAPNG Name Resolution Blocks, tcpview checks the record boundaries, required end record, address and name fields, and DNS server address lengths. A malformed block stops browsing and summary output even after valid packets. The browser continues to show numeric addresses and does not retain the name mappings.
 
-For [Enhanced Packet Blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.3), tcpview checks the four-byte flags and queue fields and the eight-byte drop count, packet ID and combined process and thread IDs. Hash and verdict options must include a type byte. The reader does not verify the hash value or interpret the verdict. A length error stops indexing before any summary appears.
+For [Enhanced Packet Blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.3), tcpview checks the four-byte flags and queue fields and the eight-byte drop count, packet ID and combined process and thread IDs. Each of these fixed-width options may appear once per packet. A duplicate stops indexing even if both values agree. Hash and verdict options may repeat and must include a type byte. The reader does not verify the hash value or interpret the verdict. A length error stops indexing before any summary appears.
 
 When a PCAPNG file contains interface statistics, tcpview checks that each option fits inside its block and that the standard timestamps and counters occupy eight bytes each. Malformed statistics stop indexing even if earlier packets are readable.
 

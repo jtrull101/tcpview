@@ -553,23 +553,41 @@ func (b *ngBlocks) validatePacketOptions() error {
 	return err
 }
 
-// validEnhancedOption checks fixed widths and the required type byte of variable options.
-// Unknown extensions retain their own length semantics.
-func validEnhancedOption(code uint16, length int) bool {
+const enhancedProcessThread = 8
+
+// enhancedOptions tracks single-value fields for one Enhanced Packet Block.
+// Only the known fixed-width codes below index the array.
+type enhancedOptions [enhancedProcessThread + 1]bool
+
+// validate checks option widths and multiplicity while preserving opaque extensions.
+func (seen *enhancedOptions) validate(code uint16, length int) error {
 	const (
-		flags, hash, drops, packetID, queue, verdict, processThread = 2, 3, 4, 5, 6, 7, 8
-		wordBytes, doubleWordBytes                                  = 4, 8
+		flags, hash, drops, packetID, queue, verdict = 2, 3, 4, 5, 6, 7
+		wordBytes, doubleWordBytes                   = 4, 8
 	)
+	var width int
 	switch code {
 	case flags, queue:
-		return length == wordBytes
-	case drops, packetID, processThread:
-		return length == doubleWordBytes
+		width = wordBytes
+	case drops, packetID, enhancedProcessThread:
+		width = doubleWordBytes
 	case hash, verdict:
-		return length != 0
+		// Each occurrence must identify its own algorithm or verdict type.
+		if length == 0 {
+			return errors.New("invalid pcapng enhanced packet option length")
+		}
+		return nil
 	default:
-		return true
+		return nil
 	}
+	if length != width {
+		return errors.New("invalid pcapng enhanced packet option length")
+	}
+	if seen[code] {
+		return errors.New("duplicate pcapng enhanced packet option")
+	}
+	seen[code] = true
+	return nil
 }
 
 // validateOptions checks aligned option bounds and returns the interface clock before decoder adaptation.
@@ -583,6 +601,7 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	const lengthOffset = 2
 	const endOfOptions = 0
 	var seenResolution, seenOffset bool
+	var packetOptions enhancedOptions
 	for len(options) != 0 {
 		length := int(b.order.Uint16(options[lengthOffset:]))
 		code := b.order.Uint16(options)
@@ -593,8 +612,10 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 		if length > len(options) {
 			return 0, errors.New("pcapng option exceeds block")
 		}
-		if kind == enhancedBlock && !validEnhancedOption(code, length) {
-			return 0, errors.New("invalid pcapng enhanced packet option length")
+		if kind == enhancedBlock {
+			if err := packetOptions.validate(code, length); err != nil {
+				return 0, err
+			}
 		}
 		const dnsIPv4, dnsIPv6 = 3, 4
 		if kind == nameBlock && (code == dnsIPv4 && length != net.IPv4len || code == dnsIPv6 && length != net.IPv6len) {

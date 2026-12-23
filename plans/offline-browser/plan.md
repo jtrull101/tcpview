@@ -379,3 +379,22 @@ At 71d88f0 all 16 malformed second sections opened. A short flags field after fo
 | Chaos | Replace the second section with invalid metadata, reject the index, restore and reopen | Passed |
 | Load | All four offline model workloads passed the original 100 ms p95 threshold | Passed |
 | Mutation | All five selected changes killed in the bounded run, 1,277 skipped | Passed |
+
+## Enhanced packet option multiplicity
+
+- [x] Reproduce duplicate single-value fields in both byte orders.
+- [x] Require unique flags, queue, drop count, packet ID and process/thread pair per enhanced packet. Preserve repeated comments, hashes, verdicts and extensions.
+- [x] Verify restoration, independent blocks, summary, race, load, mutation and repository gates.
+
+At a49e73e the reader opened all ten conflicting fixtures. Per-block state now records only the five single-value option codes from the Enhanced Packet Block option table. The CLI fixtures repeat identical flags and the browser fixtures use conflicting values.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Per-code validation and opaque variable-width options | Passed |
+| Integration | Both byte orders through the compiled CLI, no partial report or source changes, private read-only terminal tests | Passed |
+| Positive | Independent packet fields, repeated comments, verdicts, hashes and unknown extensions | Passed |
+| Negative | Five duplicate option types in both byte orders | Passed |
+| Stress | Separate duplicates with 4,096 valid options | Passed |
+| Chaos | Damage the second block, reject the file, restore and export both frames | Passed |
+| Load | All four three-million-frame workloads passed the 100 ms p95 gate under 4 GiB without swap | Passed |
+| Mutation | Explicit state-loss fault caught. Five selected Gremlins changes killed, 1,277 skipped | Passed |

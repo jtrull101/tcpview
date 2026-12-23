@@ -375,12 +375,14 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name, endian string
 		order        binary.AppendByteOrder
-		packet       bool
+		flagWidths   []uint16
 	}{
-		{"names big", "be", binary.BigEndian, false},
-		{"names little", "le", binary.LittleEndian, false},
-		{"packet big", "be", binary.BigEndian, true},
-		{"packet little", "le", binary.LittleEndian, true},
+		{"names big", "be", binary.BigEndian, nil},
+		{"names little", "le", binary.LittleEndian, nil},
+		{"packet big", "be", binary.BigEndian, []uint16{3}},
+		{"packet little", "le", binary.LittleEndian, []uint16{3}},
+		{"duplicate big", "be", binary.BigEndian, []uint16{4, 4}},
+		{"duplicate little", "le", binary.LittleEndian, []uint16{4, 4}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -388,14 +390,17 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.packet {
-				const enhanced, size, flags, short = 6, 44, 2, 3
+			if tc.flagWidths != nil {
+				const enhanced, baseSize, flags, optionSize = 6, 36, 2, 8
+				size := uint32(baseSize + optionSize*len(tc.flagWidths))
 				for _, word := range []uint32{enhanced, size, 0, 0, 1, 4, 4, 0xabababab} {
 					data = tc.order.AppendUint32(data, word)
 				}
-				data = tc.order.AppendUint16(data, flags)
-				data = tc.order.AppendUint16(data, short)
-				data = tc.order.AppendUint32(data, 0)
+				for _, width := range tc.flagWidths {
+					data = tc.order.AppendUint16(data, flags)
+					data = tc.order.AppendUint16(data, width)
+					data = tc.order.AppendUint32(data, 0)
+				}
 				data = tc.order.AppendUint32(data, size)
 			} else {
 				const nameBlock, size = 4, 12
