@@ -2195,3 +2195,10 @@ systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 make performance-s
 ### Reserve new HDD segments before use
 
 A temporary Linux overlay on 26b07d3 called fallocate with FALLOC_FL_KEEP_SIZE for each newly opened segment before binding its index. Existing 32 MiB rotation, 1 GiB retention, buffered queue and six-million-frame shared snapshot workload stayed unchanged. In a 4 GiB no-swap scope JSONL dropped 1,424,729 frames and completed 34/80 syncs. Binary dropped 174,081 and completed 53/80. The scope peaked at 2,617,315,328 bytes with no memory.max events or OOM kills. Device sectors written increased by 31,574,288 across both tests, including unrelated host traffic. No production change. Reserving new extents alone did not meet the gate.
+
+## Completed snapshots throughout endurance capture
+
+- [x] Run 30 million private loopback frames per format at 68a205f with 1 GiB retention and a 16 GiB no-swap scope. All 400 competing syncs and 399 live queries passed per format. JSONL reopened sequences 29394994–29999999 and binary 29128816–29999999 with no gaps. The 4 GiB full-retention miss remains open.
+- [x] Expose named full and compact targets and verify generated recipes.
+
+The compact target passed both 30-million-frame trials at 4 GiB with 400/400 syncs per format and zero drops. JSONL reached 104,965 frames/s and 82.40 ms p95. Binary reached 104,975 and 49.67 ms. The generated full recipe uses the same duration and arguments as the successful 16 GiB comparison.

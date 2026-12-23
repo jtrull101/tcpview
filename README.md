@@ -338,6 +338,10 @@ make record-demos
 
 Two things worth knowing before re-recording. Capture runs on a real interface (`IFACE`, default `eth0`), so **whatever is on the wire during a take ends up in the GIF** - the script drives predictable HTTPS so the table is never empty, but it cannot suppress anything else the machine is doing. And `KEEP_CAST=1` keeps the `.cast` files, which are plain text: that is the practical way to audit what a recording actually captured before committing it, and to re-render at a different size without capturing again.
 
+### Linux mutation testing
+
+Run `make mutation-bounded` with a user systemd session and cgroup v2 memory controls. The command applies a 4 GiB ceiling without swap to each stage and uses `/var/tmp` for temporary files. Verify that directory is disk-backed first. RAM-backed test fixtures can exhaust the limit. The same mutation thresholds and `MUTATION_BASE` apply as for `make mutation`.
+
 ### CI / releases
 
 - `.github/workflows/ci.yml` checks pushes and pull requests targeting main or master. It runs the documentation build, Go build, `gofmt` check, `go vet`, `golangci-lint`, race-enabled tests, coverage gates (`scripts/coverage-gate.sh`: 90% aggregate, 85% per `internal/` package, 75% for the root package), `govulncheck`, and a fuzz smoke pass on Linux; race-enabled tests on macOS; tests on Windows (without real capture, since CI runners can't have Npcap); and the release's static-libpcap Linux build, so a break there shows up before a tag does.

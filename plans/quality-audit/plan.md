@@ -59,3 +59,10 @@ Local make check passed with 97.2% aggregate coverage. All eight fuzz targets an
 At ee3711e the Linux workflow omitted FuzzArchiveEncoder. TestWorkspaceFuzz failed against the old workflow and passed after switching to make fuzz. Three isolated controls removed the encoder, replaced the CI command and shortened FUZZTIME. Each failed the intended assertion. Workflow lint and make check passed with 97.3% aggregate statement coverage. The eight ten-second fuzz targets completed 3,011,381 executions, including 601,170 for the encoder.
 
 The production diff at ee3711e against cc189b0 killed all 820 selected mutants in a 4 GiB scope with swap disabled. Gremlins skipped 317 and reported no survivors, uncovered mutants, timeouts or errors. The CI-only changes were checked separately by the controls above. Three local runs with four Go processors, race detection and atomic coverage passed TestFlowNavigation in 1.49–1.62 seconds and TestOfflineWholeSeconds variants in 2.33–2.59 seconds. Native CI remains pending.
+
+## Disk-backed mutation runs
+
+- [x] At 68a205f against cc189b0, the 4 GiB scope ran out of memory with 2,192,629,760 bytes of shared memory and 1.9 GiB of Gremlins fixtures in tmpfs. A private directory under /var/tmp on ext4 with the same limits and two workers passed in 22m28s. All 878 selected mutations died, 317 skipped by the diff filter.
+- [x] Provide a bounded Linux command and verify equivalent test selection.
+
+Workspace tests failed on missing targets before implementation. Race-enabled command checks and injected changes to temporary storage and snapshot selection passed. The bounded command ran all stages against HEAD with no Go mutants selected for the tooling-only change. Strict docs and make check passed with 97.3% aggregate coverage.

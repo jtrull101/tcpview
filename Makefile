@@ -117,9 +117,9 @@ MUTATION_BASE ?= origin/main
 
 .PHONY: mutation
 mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
-	go test -race -tags=mutation . -run "^Test(Metadata|SyncDeadline)Mutations$$"
-	go test -race . -run "^Test(Installer|Release|Workspace)Mutations$$"
-	GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
+	$(MUTATION_EXEC) go test -race -tags=mutation . -run "^Test(Metadata|SyncDeadline)Mutations$$"
+	$(MUTATION_EXEC) go test -race . -run "^Test(Installer|Release|Workspace)Mutations$$"
+	$(MUTATION_EXEC) GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
 		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
 		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
 
@@ -308,7 +308,7 @@ performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB o
 performance-soak-hdd-buffered: soak_args := -args -buffered-archive-queue
 performance-soak-hdd-buffered: ## Compare endurance with 125,000 slots and 128 MiB of pending payloads
 .PHONY: performance-shared-recent
-performance-shared-recent: shared_args := -args -buffered-archive-queue -shared-recent
+performance-soak-recent performance-shared-recent: shared_args := -args -buffered-archive-queue -shared-recent
 performance-shared-recent: ## Measure completed snapshots during shared HDD writes in both formats
 performance-shared-buffered: shared_args := -args -buffered-archive-queue
 performance-shared-buffered: ## Compare both archive formats with the 128 MiB opt-in queue
@@ -323,18 +323,23 @@ performance-soak-hdd performance-soak-hdd-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
 	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
 
+.PHONY: performance-soak-recent performance-soak-recent-compact
+performance-soak-recent: ## Measure completed snapshots across 30 million frames per archive format
+performance-soak-recent-compact: ## Measure completed snapshots with 256 MiB retention in a 4 GiB scope
+
 .PHONY: performance-soak-compact
-performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
+performance-soak-recent-compact performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
 performance-soak-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention
+performance-soak-recent-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention -shared-recent
 performance-soak-compact: ## Measure 256 MiB rewind on a shared HDD in a 4 GiB Linux scope
 
 .PHONY: performance-shared-defaults performance-soak-defaults performance-soak-defaults-buffered
-performance-soak-compact performance-soak-defaults performance-soak-defaults-buffered: duration_tags := ,soak
+performance-soak-recent performance-soak-recent-compact performance-soak-compact performance-soak-defaults performance-soak-defaults-buffered: duration_tags := ,soak
 performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue
 performance-soak-defaults-buffered: ## Compare both 30-million-frame default retention trials with the 128 MiB opt-in queue
 performance-soak-defaults: ## Exercise both default retention formats for 30 million frames each on a shared HDD
 performance-shared-defaults: ## Compare JSONL and binary with default retention under synced HDD writes
-performance-shared-recent performance-soak-compact performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:
+performance-soak-recent performance-soak-recent-compact performance-shared-recent performance-soak-compact performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	@result=0; for trial in SharedJSONL SharedBinary; do \
 		go test -v -count=1 -tags=loopback,performance,sustained$(duration_tags) -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" $(shared_args) || result=1; \
@@ -421,3 +426,7 @@ test-static: ## Build with pinned static libpcap and verify Linux linkage and of
 	case "$$links" in *libpcap*) echo "tcpview still links libpcap dynamically" >&2; exit 1;; esac; \
 	go test ./...; \
 	$(MAKE) test-offline-terminal offline_args="-args -offline-executable=$$work/tcpview"
+
+.PHONY: mutation-bounded
+mutation-bounded: MUTATION_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env TMPDIR=/var/tmp
+mutation-bounded: mutation ## Limit each mutation stage to 4 GiB on Linux and place temporary files in /var/tmp

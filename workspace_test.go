@@ -18,6 +18,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
+		"performance-soak-recent", "performance-soak-recent-compact",
 		"performance-history", "test-ssh-replay", "test-ssh-live",
 	} {
 		t.Run(target, func(t *testing.T) {
@@ -53,6 +54,7 @@ func TestWorkspaceSoak(t *testing.T) {
 		{"performance-soak-defaults", false, false},
 		{"performance-soak-defaults-buffered", true, false},
 		{"performance-soak-compact", true, true},
+		{"performance-soak-recent", true, false}, {"performance-soak-recent-compact", true, true},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			t.Parallel()
@@ -71,6 +73,9 @@ func TestWorkspaceSoak(t *testing.T) {
 				if strings.Contains(recipe, part) != tc.compact {
 					t.Fatalf("wrong compact settings in %s", recipe)
 				}
+			}
+			if strings.Contains(recipe, "-shared-recent") != strings.HasPrefix(tc.target, "performance-soak-recent") {
+				t.Fatalf("wrong snapshot mode in %s", recipe)
 			}
 			if strings.Contains(recipe, "-args -buffered-archive-queue") != tc.buffered || strings.Contains(recipe, "-large-archive-queue") {
 				t.Fatalf("wrong queue in %s", recipe)
@@ -94,6 +99,8 @@ func TestWorkspaceMutations(t *testing.T) {
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"snapshot mode", "-buffered-archive-queue -shared-recent", "-buffered-archive-queue", "wrong snapshot mode", "^TestWorkspaceSoak$/^performance-soak-recent$"},
+		{"bounded temp", "TMPDIR=/var/tmp", "TMPDIR=/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},
 		{"fixtures on system disk", "TMPDIR=$(CURDIR)/internal", "TMPDIR=/tmp", "test must use workspace", fixture},
 		{"short duration", "performance-soak-defaults-buffered: duration_tags := ,soak", "performance-soak-defaults-buffered: duration_tags :=", "missing", soak},
@@ -139,5 +146,23 @@ func TestWorkspaceFuzz(t *testing.T) {
 	const encoder = "go test ./internal/store/... -run=^$ -fuzz=FuzzArchiveEncoder -fuzztime=10s -fuzzminimizetime=0"
 	if !strings.Contains("\n"+string(output), "\n"+encoder+"\n") {
 		t.Error("missing archive encoder fuzz smoke test")
+	}
+}
+
+// TestWorkspaceBoundedMutation requires identical mutation commands inside the Linux resource limits.
+func TestWorkspaceBoundedMutation(t *testing.T) {
+	t.Parallel()
+	recipe := func(target string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "make", "-n", target, "MUTATION_BASE=HEAD").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return string(out)
+	}
+	const prefix = "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env TMPDIR=/var/tmp "
+	regular, bounded := recipe("mutation"), recipe("mutation-bounded")
+	if strings.Count(bounded, prefix) != 3 || strings.ReplaceAll(bounded, prefix, "") != regular {
+		t.Fatalf("missing mutation limits or changed recipe: %s", bounded)
 	}
 }

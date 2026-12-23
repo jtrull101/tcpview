@@ -64,6 +64,24 @@ make performance-soak-defaults-buffered WORKSPACE_EXEC="systemd-run --user --sco
 
 The ceiling includes filesystem cache. Expired segments can leave the cache before reaching the platter. This measures rolling history and clean reopen on this host. It establishes neither a minimum RAM requirement nor power-loss durability. Under a 4 GiB ceiling with the same retention, even a 256 MiB Go runtime memory target left 1,431,182 JSONL and 185,682 binary records dropped in six million arrivals per format. Both queues filled while UI p95 stayed below 16 ms.
 
+### Completed snapshots under sustained capture
+
+The buffered queue handled 30 million frames per trial on a rotational ext4 HDD using private Linux loopback. Each trial completed all 400 competing writes and 1,428 snapshot openings with zero dropped or failed archive records. Snapshot timing includes loading and rendering the latest 250 ms. The return column measures switching back to live capture.
+
+| Memory ceiling | Archive cap | Format | Frames/s including shutdown | Snapshot p95 | Return p95 |
+| --- | --- | --- | ---: | ---: | ---: |
+| 16 GiB | 1 GiB | JSONL | 104,980 | 83.23 ms | 16.93 ms |
+| 16 GiB | 1 GiB | Binary | 104,976 | 49.28 ms | 15.96 ms |
+| 4 GiB | 256 MiB | JSONL | 104,965 | 82.40 ms | 15.89 ms |
+| 4 GiB | 256 MiB | Binary | 104,975 | 49.67 ms | 16.17 ms |
+
+Allow ten minutes and 8 GiB free per command. The compact target applies its own 4 GiB ceiling and disables swap. It shortens rewind history. At 4 GiB with the default 1 GiB archive, both formats dropped frames and timed out waiting for a complete snapshot in shorter trials.
+
+```fish
+systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent
+make performance-soak-recent-compact
+```
+
 ### Capture with limited memory
 
 Run `make performance-soak-compact` on a rotational HDD with the same prerequisites, disk space and time as the buffered endurance run. This additional Linux test requires a user systemd session with cgroup v2 memory controls. Each test process runs in its own scope with a 4 GiB memory limit and swap disabled. The scope includes the test generator and filesystem cache charged to it. The compiler runs outside the scope. The limit does not simulate every property of a physical 4 GiB machine.
