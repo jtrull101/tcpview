@@ -101,3 +101,7 @@ The original command returned success when the requested test was absent, skippe
 | Load | All four Linux trials under the original 100 ms p95 gate | Passed |
 | Mutation | Nine isolated command and workflow changes caught, including one removed step per native platform | Passed |
 | Native integration | Windows x64 test binary contains all four symbols. Hosted Windows and macOS results require a push and available runners | Blocked |
+
+## Combined offline performance changes
+
+- [x] Run `make mutation-bounded MUTATION_BASE=cc189b0` in a clean Linux checkout of ac96467 with 4 GiB per stage and no swap. Both race-enabled mutation suites passed. Gremlins killed all 959 selected mutants in 30 minutes 5 seconds. It skipped 303 and reported zero uncovered, timed out, nonviable or errored mutants. This excludes the uncommitted seek experiment.

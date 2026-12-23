@@ -354,7 +354,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "878 of 878 selected mutants killed at 8ee9830 against cc189b0, 317 skipped by the tool. All eight local fuzz targets passed. Hosted CI pending. Strict docs passed. Material support decision pending."
+    "notes": "959 of 959 selected mutants killed at ac96467 against cc189b0, 303 skipped by the tool. All eight local fuzz targets passed. Hosted CI pending. Strict docs passed. Material support decision pending."
   },
   {
     "id": "quality-roadmap",
