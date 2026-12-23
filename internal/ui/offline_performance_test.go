@@ -161,12 +161,13 @@ func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, st
 		var samples [trials]time.Duration
 		want := fmt.Sprintf("tcpview offline history • %d of %d matches • %d total\n", tc.position, tc.matches, count)
 		for i := range samples {
-			if tc.key == "enter" {
+			switch tc.key {
+			case "enter":
 				m, _ = update(t, m, keyMsg("/"))
 				m.filterBar.input.SetValue(tc.query)
-			} else if tc.key == "left" {
+			case "left":
 				m, _ = update(t, m, keyMsg("end"))
-			} else {
+			default:
 				m, _ = update(t, m, keyMsg("home"))
 			}
 			begin := time.Now()

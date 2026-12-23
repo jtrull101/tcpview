@@ -64,6 +64,12 @@ make performance-soak-defaults-buffered WORKSPACE_EXEC="systemd-run --user --sco
 
 The ceiling includes filesystem cache. Expired segments can leave the cache before reaching the platter. This measures rolling history and clean reopen on this host. It establishes neither a minimum RAM requirement nor power-loss durability. Under a 4 GiB ceiling with the same retention, even a 256 MiB Go runtime memory target left 1,431,182 JSONL and 185,682 binary records dropped in six million arrivals per format. Both queues filled while UI p95 stayed below 16 ms.
 
+### Dedicated HDD control
+
+Run `make performance-soak-dedicated` on Linux with a user systemd session, cgroup v2 memory controls and the loopback prerequisites above. Allow five minutes and 4 GiB of free HDD space. The test uses a 4 GiB memory ceiling with swap disabled, `-archive-binary -archive-buffered`, 1 GiB of rolling history and the default 32 MiB segments. Keep other disk activity low. This control omits the competing writer so you can measure its effect separately.
+
+On the development HDD, the target acknowledged all 30 million frames at 104,974 frames/s including shutdown. Across 1,428 transitions each way, p95 was 65.76 ms to open the complete recent snapshot and 15.93 ms to return to live capture. All 399 rewind queries passed and the archive reopened with 871,184 consecutive frames. Under the same memory ceiling with competing writes, binary lost 342,054 of six million frames in a separate shared trial. Test the shared workload before deploying on a busy drive.
+
 ### Completed snapshots under sustained capture
 
 Both queue settings handled 30 million frames per trial on a rotational ext4 HDD using private Linux loopback. Each trial completed all 400 competing writes and 1,428 snapshot openings with zero dropped or failed archive records. Snapshot timing includes loading and rendering the latest 250 ms. The return column measures switching back to live capture.

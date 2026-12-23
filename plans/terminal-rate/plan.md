@@ -2236,3 +2236,13 @@ The bare-error control missed both blocked and failed write counters. Five race-
 | 16 | Binary | 2673422336 | 1.36 | 10.97 | 0.63 / 0.47 | 0 | 80 | 104858 | 50.17 |
 
 All scopes reported zero memory stall time, page scans, file refaults and memory.max events. Both 4 GiB queues peaked at 125,128 pending records and every rejection was queue-full. The 8 GiB JSONL run missed both shutdown throughput and sync count despite zero loss. Binary passed here but missed one sync in a previous 8 GiB trial. Trials ran sequentially on rotational ext4 sda4. Device counters include unrelated activity and cleanup. Scope I/O stall totals include the competing writer. The contrast supports writeback pressure without proving which thread stalled.
+
+### Dedicated HDD control at a286002
+
+- [x] Run a temporary test overlay without the competing writer, retaining 1 GiB history and the completed snapshot workload.
+- [x] Add a separate repeatable target for the 4 GiB no-swap binary control with the buffered production queue. Preserve shared tests.
+- [x] Check workspace placement, target selection, duration and queue mutations, then run the real control, docs and repository checks. Existing archive fault tests cover writer failures.
+
+The temporary 30-million-frame trial sustained 104,979/s with snapshot p95 50.25 ms and live p95 16.31 ms. Host-wide sda counters increased by 36.63 GB written and 281.56 seconds busy during 289.19 seconds. The permanent target repeated at 104,974/s and 65.76/15.93 ms. Both had zero loss, 399 live queries, 1,428 transitions per view and clean reopen. This isolates the competing workload and does not close the shared HDD gate.
+
+The workspace test failed before the target existed. Race-enabled workspace checks caught wrong workload, duration and queue recipes. Bounded Gremlins selected zero production mutants. Tagged lint identified a conditional in the offline benchmark, now a switch. Tagged lint, make performance-offline, strict docs and make check passed (97.3% aggregate).

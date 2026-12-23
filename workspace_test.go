@@ -18,7 +18,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
-		"performance-soak-recent", "performance-soak-recent-compact",
+		"performance-soak-recent", "performance-soak-recent-compact", "performance-soak-dedicated",
 		"performance-history", "test-ssh-replay", "test-ssh-live",
 	} {
 		t.Run(target, func(t *testing.T) {
@@ -84,6 +84,21 @@ func TestWorkspaceSoak(t *testing.T) {
 	}
 }
 
+// TestWorkspaceDedicated keeps the dedicated HDD control at full duration and retention.
+func TestWorkspaceDedicated(t *testing.T) {
+	t.Parallel()
+	output, err := exec.CommandContext(t.Context(), "make", "-n", "performance-soak-dedicated").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	recipe := strings.Join(strings.Fields(string(output)), " ")
+	for _, part := range []string{"-count=1 -tags=loopback,performance,sustained,soak ", "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0", "scripts/loopback-test.sh", `-run '^TestDedicatedBinaryTargetRate$' -args -buffered-archive-queue`} {
+		if !strings.Contains(recipe, part) {
+			t.Fatalf("missing %q in %s", part, recipe)
+		}
+	}
+}
+
 // TestWorkspaceMutations checks fixture placement and the sustained workload.
 func TestWorkspaceMutations(t *testing.T) {
 	t.Parallel()
@@ -95,10 +110,14 @@ func TestWorkspaceMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const dedicated = "performance-soak-dedicated requires Linux\" >&2; exit 1; }\n\tgo test -v -count=1 -tags=loopback,performance,sustained"
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"dedicated duration", dedicated + ",soak", dedicated, "missing", "^TestWorkspaceDedicated$"},
+		{"dedicated workload", "TestDedicatedBinaryTargetRate", "TestSharedBinaryTargetRate", "missing", "^TestWorkspaceDedicated$"},
+		{"dedicated queue", "TestDedicatedBinaryTargetRate$$' -args -buffered-archive-queue", "TestDedicatedBinaryTargetRate$$'", "missing", "^TestWorkspaceDedicated$"},
 		{"snapshot mode", "-buffered-archive-queue -shared-recent", "-buffered-archive-queue", "wrong snapshot mode", "^TestWorkspaceSoak$/^performance-soak-recent$"},
 		{"bounded temp", "TMPDIR=/var/tmp", "TMPDIR=/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},

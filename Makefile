@@ -328,10 +328,15 @@ performance-soak-recent: ## Measure completed snapshots across 30 million frames
 performance-soak-recent-compact: ## Measure completed snapshots with 256 MiB retention in a 4 GiB scope
 
 .PHONY: performance-soak-compact
-performance-soak-recent-compact performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
+performance-soak-dedicated performance-soak-recent-compact performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
 performance-soak-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention
 performance-soak-recent-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention -shared-recent
 performance-soak-compact: ## Measure 256 MiB rewind on a shared HDD in a 4 GiB Linux scope
+
+.PHONY: performance-soak-dedicated
+performance-soak-dedicated: ## Measure 30 million binary records with 1 GiB history on a dedicated HDD
+	@test "$$(go env GOOS)" = linux || { echo "performance-soak-dedicated requires Linux" >&2; exit 1; }
+	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedBinaryTargetRate$$' -args -buffered-archive-queue
 
 .PHONY: performance-shared-defaults performance-soak-defaults performance-soak-defaults-buffered
 performance-soak-recent performance-soak-recent-compact performance-soak-compact performance-soak-defaults performance-soak-defaults-buffered: duration_tags := ,soak

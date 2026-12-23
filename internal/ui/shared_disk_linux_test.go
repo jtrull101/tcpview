@@ -65,3 +65,9 @@ func measureSharedDisk(t *testing.T, opts store.ArchiveOptions) {
 	}
 	entropyUDP.runWithDiskLoad(t, overlay, opts, true, file)
 }
+
+// TestDedicatedBinaryTargetRate measures the binary archive without a competing file.
+func TestDedicatedBinaryTargetRate(t *testing.T) {
+	t.Parallel()
+	entropyUDP.runLoopback(t, recentReadyTrial, store.ArchiveOptions{Binary: true}, true)
+}
