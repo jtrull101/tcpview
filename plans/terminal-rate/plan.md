@@ -2457,3 +2457,12 @@ The [history checkpoint results](../../docs/performance.md#interpreting-a-missed
 At fe54ed1 the six runners accepted skipped trials when Go exited successfully. A shared check now requires exact names, including the six browse and truncation cases across PCAP and both PCAPNG byte orders. The read-only terminal tests passed, including all four large homogeneous and mixed format trials under 4 GiB. The highest measured action p95 was 67.56 ms. Injected skips, missing results, similarly named successes and a late command failure were rejected. The mutation suite caught acceptance of skipped trials, missing trials and failed commands.
 
 The HDD runners reported failures correctly. With 30 million frames and no competing test writer, the first disk pass for sequence 25,050,000 saw 25,045,216 acknowledged records. The repeat read found the frame. There were no drops, but one missed read fails the gate. The short and long shared tests lost 287,820 and 351,440 records respectively. Their first missed reads also preceded the first observed drops. Keep all gates in place.
+
+### Disk reads during stalled HDD writeback
+
+- [x] Exercise the real writer with an injected blocked range submission. Check that live rewind sees exactly the committed prefix, then validate recovery and the deferred snapshot across a group boundary.
+- [x] Evaluate one background request per writer with a join at rotation and close. Preserve the existing acknowledgment contract if the experiment loses records.
+
+The Linux store test blocked writeback after flushing an 8 MiB frame with the same timestamp as all previous records. At 255, 256 and 257 committed records the pending snapshot excluded the in-flight frame. It stayed unchanged after the writer recovered. A fresh query included the frame once. Three race-enabled repetitions passed. Removing the prefix length clamp leaked one pending record in every case. Removing boundary cleanup exposed a stale snapshot in every case. Both temporary mutations failed as expected.
+
+A separate prototype allowed one outstanding range request while continuing to acknowledge writes, waiting before rotation and shutdown. The injected stall test passed and shutdown surfaced a delayed error. However, the 30-million-frame shared run dropped 1,971,834 frames, missed 122 of 798 disk reads and completed 292 of 400 competing syncs. Keep synchronous error reporting and the current writer.
