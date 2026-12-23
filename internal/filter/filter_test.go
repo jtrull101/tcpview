@@ -311,3 +311,34 @@ func TestFilter_Chaos_ConcurrentMatches(t *testing.T) {
 		t.Fatal("unexpected non-match under concurrent use")
 	}
 }
+
+// TestOfflineView checks every borrowed field independently, including missing packet addresses.
+func TestOfflineView(t *testing.T) {
+	t.Parallel()
+	p := samplePacket()
+	for _, tc := range []struct {
+		name  string
+		query Filter
+		want  bool
+	}{
+		{"all", Filter{}, true},
+		{"all fields", Filter{Iface: p.Iface, SrcIP: mustPrefix(t, "10.0.0.0/8"), DstIP: mustPrefix(t, "192.168.1.0/24"), SrcPort: p.SrcPort, DstPort: p.DstPort, Proto: p.Proto}, true},
+		{"interface", Filter{Iface: "other"}, false},
+		{"source", Filter{SrcIP: mustPrefix(t, "192.168.1.0/24")}, false},
+		{"destination", Filter{DstIP: mustPrefix(t, "10.0.0.0/8")}, false},
+		{"source port", Filter{SrcPort: p.DstPort}, false},
+		{"destination port", Filter{DstPort: p.SrcPort}, false},
+		{"protocol", Filter{Proto: store.ProtoUDP}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.query.MatchesView(p.View()); got != tc.want {
+				t.Fatalf("match %t want %t", got, tc.want)
+			}
+			var empty store.Packet
+			if got := tc.query.MatchesView(empty.View()); got != tc.query.IsZero() {
+				t.Fatalf("empty packet match %t", got)
+			}
+		})
+	}
+}

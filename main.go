@@ -316,7 +316,7 @@ func runSummary(path, expression string, stdout, stderr io.Writer) int {
 	if err == nil {
 		var matches []int
 		for i := range file.Len() {
-			if query.Matches(file.Metadata(i)) {
+			if query.MatchesView(file.View(i)) {
 				matches = append(matches, i)
 			}
 		}

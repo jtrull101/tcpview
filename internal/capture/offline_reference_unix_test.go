@@ -68,7 +68,11 @@ func TestOfflineReference(t *testing.T) {
 			}
 			var matches []int
 			for i := range indexed.Len() {
-				if query.Matches(indexed.Metadata(i)) {
+				match := query.MatchesView(indexed.View(i))
+				if match != query.Matches(indexed.Metadata(i)) {
+					t.Fatalf("filter disagrees on record %d", i)
+				}
+				if match {
 					matches = append(matches, i)
 				}
 			}

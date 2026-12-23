@@ -339,3 +339,24 @@ The revised decoder passed two concurrent full race and atomic coverage runs. Al
 | Chaos | Malformed clock, offset overflow, damaged interfaces and recovery | Passed |
 | Load | Six million private loopback frames per format with 12 GiB ceiling and competing syncs, zero drops | Passed |
 | Mutation | Seven selected mutants killed with 1,247 skipped by the bounded changed-code run | Passed |
+
+## Filter indexed packets in place
+
+- [x] Compare read-only field access and copying all metadata for multi-field, partial and empty selections.
+- [x] Keep the index immutable, share the live matching rules and verify order and bytes against libpcap.
+- [x] Check CLI summaries, keyboard workflows, failure recovery, stress, race, mutation and terminal load.
+
+At 34b7c3f a temporary benchmark scanned 524,288 indexed records with alternating TCP and UDP. Four observations per version in paired order measured mean scan times of 12.65 to 6.68 ms for an address and port query, 12.43 to 4.11 ms for TCP, and 11.68 to 2.75 ms for an absent port. Both variants allocated zero bytes in the loop. The read-only view exposes just the six filter values. The existing value-based API delegates to the same matching rules.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | All six fields, each mismatch, zero filter and empty packet | Passed |
+| Integration | Compare exported frames with libpcap and 48 CLI summaries with tcpdump | Passed |
+| Positive | Match all, half and the eleven frames adjacent to three block boundaries | Passed |
+| Negative | Absent port, missing addresses and invalid expressions | Passed |
+| Stress | Three million frames under a 4 GiB ceiling for both capture formats | Passed |
+| Chaos | Concurrent matching and indexed file replacement and recovery | Passed |
+| Load | Four model and four terminal trials. Multi-field filter p95 reached 63.48 ms in the model and 83.84 ms through the terminal | Passed |
+| Mutation | Bounded changed-code run killed all 14 selected mutants with 1,241 skipped | Passed |
+
+Terminal timings include key decoding, filtering, page construction and screen delivery. The isolated scan improvement did not translate to a consistent end-to-end speedup.

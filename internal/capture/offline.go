@@ -152,6 +152,9 @@ func (o *Offline) recordAt(i int) *record {
 // Metadata returns decoded fields without frame bytes for an index in [0, Len).
 func (o *Offline) Metadata(i int) store.Packet { return o.recordAt(i).packet }
 
+// View borrows filter fields at a file-order index in [0, Len).
+func (o *Offline) View(i int) store.PacketView { return o.recordAt(i).packet.View() }
+
 // Chronological reports whether every frame is timed and file order is nondecreasing.
 func (o *Offline) Chronological() bool { return o.chronological }
 

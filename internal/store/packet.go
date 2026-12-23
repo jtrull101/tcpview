@@ -106,3 +106,27 @@ func appendEndpoint(dst []byte, addr netip.Addr, port uint16) []byte {
 	}
 	return strconv.AppendUint(append(dst, ':'), uint64(port), 10)
 }
+
+// PacketView provides read-only access to filter fields while the underlying packet stays immutable.
+type PacketView struct{ packet *Packet }
+
+// View borrows filter fields without copying the packet or exposing a mutable pointer.
+func (p *Packet) View() PacketView { return PacketView{packet: p} }
+
+// Iface returns the capture interface.
+func (v PacketView) Iface() string { return v.packet.Iface }
+
+// Proto returns the decoded protocol.
+func (v PacketView) Proto() Proto { return v.packet.Proto }
+
+// SrcIP returns the source address.
+func (v PacketView) SrcIP() netip.Addr { return v.packet.SrcIP }
+
+// DstIP returns the destination address.
+func (v PacketView) DstIP() netip.Addr { return v.packet.DstIP }
+
+// SrcPort returns the source port.
+func (v PacketView) SrcPort() uint16 { return v.packet.SrcPort }
+
+// DstPort returns the destination port.
+func (v PacketView) DstPort() uint16 { return v.packet.DstPort }

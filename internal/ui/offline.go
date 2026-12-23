@@ -62,7 +62,7 @@ func matchingOffsets(file *capture.Offline, active filter.Filter) []int {
 	}
 	return scanOffsets(offsets, func(_, start, end int, matches []int) []int {
 		for i := start; i < end; i++ {
-			if active.Matches(file.Metadata(i)) {
+			if active.MatchesView(file.View(i)) {
 				matches = append(matches, i)
 			}
 		}
