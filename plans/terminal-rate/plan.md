@@ -2329,3 +2329,6 @@ The same three-million-frame suite measured forward/reverse p95 of 0.774/0.920 m
 ### Shared HDD at 9 GiB
 
 - [x] Run make performance-soak-recent at 8ba9fd9 under MemoryMax=9G and MemorySwapMax=0 with the 1 GiB archive. Both formats passed 30 million frames and 400 competing syncs each. Peak pending records reached 43,780 for JSONL and 25,368 for binary. Snapshot p95 reached 82.25 and 49.18 ms respectively. The 4 GiB full retention failures remain open.
+
+- [x] Compare the default queue at c45b6fd with the same 9 GiB ceiling, no swap and 1 GiB retention. Both failed. JSONL dropped 94,544 frames and binary dropped 1,863, all from full queues. Both missed the competing sync deadline. Keep the lossless requirement open.
+- [x] Trace runWithDiskLoad through measureTerminal and awaitTerminalFrame. Both queue profiles time scheduled input through the final cursor command, including the complete snapshot marker.

@@ -74,7 +74,7 @@ On the development HDD, the target acknowledged all 30 million frames at 104,974
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.
 
-Both queue settings handled 30 million frames per trial on a rotational ext4 HDD using private Linux loopback. Each trial completed all 400 competing writes and 1,428 snapshot openings with zero dropped or failed archive records. Snapshot timing includes loading and rendering the latest 250 ms. The return column measures switching back to live capture.
+The table lists passing 30-million-frame trials on a rotational ext4 HDD using private Linux loopback. Each listed trial completed all 400 competing writes and 1,428 snapshot openings with zero dropped or failed archive records. Snapshot timing includes loading and rendering the latest 250 ms. The return column measures switching back to live capture.
 
 | Queue | Memory ceiling | Archive cap | Format | Frames/s including shutdown | Snapshot p95 | Return p95 |
 | --- | --- | --- | --- | ---: | ---: | ---: |
@@ -99,14 +99,22 @@ The 12 GiB trials used the default queue at `178bb7a` and the buffered queue at 
 
 At `44b5e13` the 10 GiB buffered runs each completed 399 live rewind queries. JSONL had 31 competing syncs outstanding when input verification ended. Finishing those took another 5.96 seconds, included in throughput. Binary had one outstanding sync. Both reopened the retained records without gaps.
 
-At `8ba9fd9` both formats passed once in a shared 9 GiB no-swap scope on the rotational ext4 drive. Each acknowledged 30 million frames with zero drops, completed 399 live rewind queries and reopened its retained sequence. JSONL finished eight outstanding syncs in 3.14 seconds after input verification. Binary finished one in 17 ms. These private loopback results measure completed snapshots and return to live view. Physical NIC and keyboard-to-terminal latency need separate tests.
+At `8ba9fd9` both formats passed once in a shared 9 GiB no-swap scope on the rotational ext4 drive. Each acknowledged 30 million frames with zero drops, completed 399 live rewind queries and reopened its retained sequence. JSONL finished eight outstanding syncs in 3.14 seconds after input verification. Binary finished one in 17 ms. Timing starts at scheduled key arrival and ends when the Linux pseudo-terminal receives the final cursor command for the requested view. This includes rendering and terminal output. Physical NIC performance remains unverified.
 
-The default queue passed its tested configurations. The buffered queue provides more room for short stalls. Neither setting guarantees lossless capture when disk throughput stays below the incoming rate.
+At `c45b6fd` both default-queue trials failed in a shared 9 GiB no-swap scope with 1 GiB retention. Each received all 30 million frames with zero reported kernel or device drops. The archive queue filled in both runs. Incomplete snapshots invalidate the response p95.
+
+| Format | Acknowledged records/s | Archive drops | Incomplete snapshots | Competing syncs |
+| --- | ---: | ---: | ---: | ---: |
+| JSONL | 99,664 | 94,544 | 16 of 1,428 | 369 of 400 |
+| Binary | 99,983 | 1,863 | 2 of 1,428 | 326 of 400 |
+
+The buffered queue gives the writer more time to recover from short stalls. The runs used different disk loads in practice, so the earlier buffered pass cannot establish a reliable memory threshold. Test both settings with the expected competing writes and check the full archive count before relying on either.
 
 Allow ten minutes and 8 GiB free per command. The compact target applies its own 4 GiB ceiling and disables swap. It shortens rewind history. At 4 GiB with the default 1 GiB archive, both formats dropped frames and timed out waiting for a complete snapshot in shorter trials.
 
 ```fish
 # Default queue
+systemd-run --user --scope -p MemoryMax=9G -p MemorySwapMax=0 make performance-soak-recent shared_args='-args -shared-recent'
 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent shared_args='-args -shared-recent'
 make performance-soak-recent-compact shared_args='-args -quarter-gib-retention -shared-recent'
 
