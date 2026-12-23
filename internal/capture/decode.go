@@ -46,6 +46,13 @@ func Decode(raw gopacket.Packet, iface string) (store.Packet, error) {
 		Raw:    raw.Data(),
 	}
 
+	decodeLayers(raw, &p)
+	p.Summary = p.String()
+	return p, nil
+}
+
+// decodeLayers fills protocol and endpoint fields shared by live and indexed frames.
+func decodeLayers(raw gopacket.Packet, p *store.Packet) {
 	if net := raw.NetworkLayer(); net != nil {
 		src, dst := net.NetworkFlow().Endpoints()
 		if addr, ok := netip.AddrFromSlice(src.Raw()); ok {
@@ -78,7 +85,4 @@ func Decode(raw gopacket.Packet, iface string) (store.Packet, error) {
 	case raw.Layer(layers.LayerTypeARP) != nil:
 		p.Proto = store.ProtoARP
 	}
-
-	p.Summary = p.String()
-	return p, nil
 }

@@ -55,19 +55,19 @@ func (s Summary) MarshalJSON() ([]byte, error) {
 
 // Observe tracks timestamp extrema even if the capture clock jumps backward.
 func (s *Summary) Observe(p store.Packet, captured int) {
-	s.observePacket(&p, captured)
-}
-
-// observePacket reads indexed fields in place without copying the entire packet per frame.
-func (s *Summary) observePacket(p *store.Packet, captured int) {
 	if s.Protocols == nil {
 		s.Protocols = make(map[store.Proto]TrafficTotals)
 	}
+	totals := s.Protocols[p.Proto]
+	s.observePacket(&p, captured, &totals)
+	s.Protocols[p.Proto] = totals
+}
+
+// observePacket updates the selection and its current protocol without copying packet metadata.
+func (s *Summary) observePacket(p *store.Packet, captured int, totals *TrafficTotals) {
 	timed := s.HasTime()
 	s.Total.add(p.Length, captured)
-	totals := s.Protocols[p.Proto]
 	totals.add(p.Length, captured)
-	s.Protocols[p.Proto] = totals
 	if !p.HasTime() {
 		s.Missing++
 		return
@@ -138,10 +138,23 @@ func (o *Offline) Summary(indices []int) Summary {
 // summarizeRange visits each record once and owns the resulting protocol map.
 func (o *Offline) summarizeRange(indices []int) Summary {
 	s := Summary{Protocols: make(map[store.Proto]TrafficTotals)}
+	// Keep consecutive packets of one protocol out of the map update path.
+	var proto store.Proto
+	var totals TrafficTotals
 	for _, i := range indices {
 		r := o.recordAt(i)
-		s.observePacket(&r.packet, r.size)
+		if r.packet.Proto != proto {
+			if totals.Frames != 0 {
+				s.Protocols[proto] = totals
+			}
+			proto = r.packet.Proto
+			totals = s.Protocols[proto]
+		}
+		s.observePacket(&r.packet, r.size, &totals)
 		s.Signals.observe(r.signals)
+	}
+	if totals.Frames != 0 {
+		s.Protocols[proto] = totals
 	}
 	return s
 }

@@ -19,7 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gopacket/gopacket"
-
+	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/store"
@@ -267,6 +267,12 @@ func (o *Offline) scan() error {
 	return o.verify()
 }
 
+// shortEthernet detects captures too short for the decoder to expose any layers.
+func shortEthernet(link layers.LinkType, size int) bool {
+	const headerBytes = 14
+	return link == layers.LinkTypeEthernet && size < headerBytes
+}
+
 // add copies decoded metadata only. A timestamp-less simple packet must not inherit the wall clock.
 func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, iface pcapgo.NgInterface, offset int64, header *captureHeader) error {
 	if len(data) == 0 || len(data) > maxRecordSize || len(data) > ci.Length {
@@ -276,13 +282,14 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 	if iface.SnapLength != 0 && int64(len(data)) > int64(iface.SnapLength) {
 		return errors.New("captured frame exceeds declared snapshot length")
 	}
-	raw := gopacket.NewPacket(data, iface.LinkType, gopacket.NoCopy)
-	raw.Metadata().CaptureInfo = ci
-	packet, err := Decode(raw, iface.Name)
-	if err != nil {
-		return err
+	packet := store.Packet{Time: ci.Timestamp, Length: ci.Length, Iface: iface.Name, Proto: store.ProtoOther}
+	var signals frameSignals
+	if !shortEthernet(iface.LinkType, len(data)) {
+		raw := gopacket.NewPacket(data, iface.LinkType, gopacket.NoCopy)
+		raw.Metadata().CaptureInfo = ci
+		decodeLayers(raw, &packet)
+		signals = observeSignals(raw)
 	}
-	packet.Time = ci.Timestamp
 	// Only enhanced and legacy PCAPNG packet headers carry the full timestamp prefix.
 	packet.ExplicitTime = len(prefix) == packetPrefix
 	packet.InterfaceOffset = header.offset
@@ -290,8 +297,6 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 		packet.SectionOffset = header.section.offset
 	}
 	packet.SnapLength = iface.SnapLength
-	packet.Raw = nil
-	packet.Summary = ""
 	packet.LinkType, packet.HasLinkType = uint16(iface.LinkType), true
 	// Hash the original wire representation, including lengths and timestamp fields.
 	h := sha256.New()
@@ -302,7 +307,7 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 	h.Sum(digest[:0])
 	o.appendRecord(record{
 		packet: packet, offset: offset, size: len(data), prefix: len(prefix), suffix: len(suffix),
-		signals: observeSignals(raw), digest: digest, header: header,
+		signals: signals, digest: digest, header: header,
 	})
 	return nil
 }

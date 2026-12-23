@@ -2237,6 +2237,22 @@ The bare-error control missed both blocked and failed write counters. Five race-
 
 All scopes reported zero memory stall time, page scans, file refaults and memory.max events. Both 4 GiB queues peaked at 125,128 pending records and every rejection was queue-full. The 8 GiB JSONL run missed both shutdown throughput and sync count despite zero loss. Binary passed here but missed one sync in a previous 8 GiB trial. Trials ran sequentially on rotational ext4 sda4. Device counters include unrelated activity and cleanup. Scope I/O stall totals include the competing writer. The contrast supports writeback pressure without proving which thread stalled.
 
+### Rotation timing and dirty pages at 44b5e13
+
+- [x] Sample cgroup memory.stat and process I/O at segment creation in a temporary overlay. Keep six million private loopback frames, 1 GiB retention, the buffered queue and 80 competing syncs.
+- [x] Verify the 10 GiB result independently with the unmodified 30-million-frame terminal workload.
+
+| No-swap ceiling | Format | Peak sampled dirty MiB | Longest rotation interval ms | Canceled writes MiB at last sample | Drops | Syncs / 80 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 GiB | JSONL | 741 | 2,182 | 0 | 1,321,557 | 32 |
+| 4 GiB | Binary | 752 | 2,156 | 0 | 264,647 | 46 |
+| 10 GiB | JSONL | 1,056 | 369 | 4,312 | 0 | 80 |
+| 10 GiB | Binary | 1,052 | 388 | 2,568 | 0 | 80 |
+
+Intervals measure the time between opening successive 32 MiB files, including all encoding and writes. Process canceled writes include dirty pages discarded on unlink. These samples cannot attribute an individual stall to a syscall. Both 4 GiB scopes reported zero page scans at the final sample. All rejections came from full queues. The 10 GiB binary trial reported 81,577 page scans and still passed.
+
+The unmodified 10 GiB trials acknowledged 30 million frames each at 102,836/s JSONL and 104,973/s binary. Both passed all 400 syncs and 399 live queries. See docs/performance.md for the command and p95 results. Keep the 4 GiB full-retention issue open.
+
 ### Dedicated HDD control at a286002
 
 - [x] Run a temporary test overlay without the competing writer, retaining 1 GiB history and the completed snapshot workload.

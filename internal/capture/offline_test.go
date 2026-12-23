@@ -1206,3 +1206,45 @@ func TestOfflineIndexGrowthRecovery(t *testing.T) {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
 }
+
+// TestOfflineDecode compares indexed fields with live decoding at the Ethernet header boundary.
+func TestOfflineDecode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		link  layers.LinkType
+		size  int
+		short bool
+	}{
+		{"one byte", layers.LinkTypeEthernet, 1, true},
+		{"missing type byte", layers.LinkTypeEthernet, 13, true},
+		{"complete header", layers.LinkTypeEthernet, 14, false},
+		{"other link", layers.LinkTypeRaw, 13, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := bytes.Repeat([]byte{42}, tc.size)
+			ci := gopacket.CaptureInfo{Length: 100, CaptureLength: len(data), Timestamp: time.Unix(1700000000, 0)}
+			iface := pcapgo.NgInterface{Name: "fixture", LinkType: tc.link}
+			raw := gopacket.NewPacket(data, tc.link, gopacket.NoCopy)
+			raw.Metadata().CaptureInfo = ci
+			want, err := Decode(raw, iface.Name)
+			if err != nil || want.Summary != want.String() {
+				t.Fatalf("live decode: %+v %v", want, err)
+			}
+			want.Raw = nil
+			want.Summary = ""
+			want.LinkType, want.HasLinkType = uint16(tc.link), true
+			var file Offline
+			if err := file.add(nil, data, nil, ci, iface, 0, &captureHeader{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := file.Metadata(0); !reflect.DeepEqual(got, want) || file.recordAt(0).signals != observeSignals(raw) {
+				t.Fatalf("indexed %+v want %+v", got, want)
+			}
+			if shortEthernet(tc.link, len(data)) != tc.short {
+				t.Fatal("wrong decoder selection")
+			}
+		})
+	}
+}

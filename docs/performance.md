@@ -88,12 +88,16 @@ Both queue settings handled 30 million frames per trial on a rotational ext4 HDD
 | Buffered | 16 GiB | 1 GiB | Binary | 104,976 | 49.28 ms | 15.96 ms |
 | Buffered | 12 GiB | 1 GiB | JSONL | 104,973 | 82.87 ms | 16.40 ms |
 | Buffered | 12 GiB | 1 GiB | Binary | 104,978 | 49.18 ms | 15.79 ms |
+| Buffered | 10 GiB | 1 GiB | JSONL | 102,836 | 82.90 ms | 16.55 ms |
+| Buffered | 10 GiB | 1 GiB | Binary | 104,973 | 50.28 ms | 16.32 ms |
 | Buffered | 4 GiB | 256 MiB | JSONL | 104,965 | 82.40 ms | 15.89 ms |
 | Buffered | 4 GiB | 256 MiB | Binary | 104,975 | 49.67 ms | 16.17 ms |
 
 The 12 GiB trials used the default queue at `178bb7a` and the buffered queue at `5434a60`. Each trial ran in a separate no-swap scope on the same shared HDD, completed 399 live rewind queries and reopened the retained sequence without gaps. The ceiling limits each test process and its filesystem cache. These measurements do not establish a minimum RAM requirement or physical NIC performance.
 
-The default queue passed these trials. The buffered queue provides more room for short stalls. Neither setting guarantees lossless capture when disk throughput stays below the incoming rate.
+At `44b5e13` the 10 GiB buffered runs each completed 399 live rewind queries. JSONL had 31 competing syncs outstanding when input verification ended. Finishing those took another 5.96 seconds, included in throughput. Binary had one outstanding sync. Both reopened the retained records without gaps.
+
+The default queue passed its tested configurations. The buffered queue provides more room for short stalls. Neither setting guarantees lossless capture when disk throughput stays below the incoming rate.
 
 Allow ten minutes and 8 GiB free per command. The compact target applies its own 4 GiB ceiling and disables swap. It shortens rewind history. At 4 GiB with the default 1 GiB archive, both formats dropped frames and timed out waiting for a complete snapshot in shorter trials.
 
@@ -105,6 +109,9 @@ make performance-soak-recent-compact shared_args='-args -quarter-gib-retention -
 # Buffered queue
 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent
 make performance-soak-recent-compact
+
+# Buffered queue with a separate 10 GiB scope per format
+make performance-soak-recent WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
 
 # Default queue, then buffered queue, with a separate 12 GiB scope per format
 make performance-soak-recent shared_args='-args -shared-recent' WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
@@ -235,8 +242,8 @@ The three-million-frame workload measures key input through the last cursor comm
 
 | Format | First screen | Dashboard p95 | Multi-field filter p95 |
 | --- | ---: | ---: | ---: |
-| PCAP | 7.53 s | 83.72 ms | 83.19 ms |
-| PCAPNG | 8.36 s | 83.81 ms | 83.87 ms |
+| PCAP | 6.85 s | 66.54 ms | 83.09 ms |
+| PCAPNG | 7.03 s | 66.67 ms | 83.91 ms |
 
 The index stores metadata in blocks of 32,768 frames so growing it leaves completed blocks in place. Memory still grows with frame count. The 4 GiB test covers offline browsing. Live archiving has separate writeback and retention costs.
 

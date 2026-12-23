@@ -224,6 +224,7 @@
     "status": "done",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run TestOfflineDecode",
       "go test -race ./internal/capture -run TestOfflineIndexGrowth",
       "go test -race ./internal/capture -run TestOfflineFrameReplacement",
       "go test -race ./internal/capture -run TestOfflinePartialBlock",

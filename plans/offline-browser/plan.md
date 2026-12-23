@@ -320,3 +320,22 @@ The first growth test failed at record 32,769. The index now retains full blocks
 The new terminal gate completed 200 actions per format, with worst p95 of 83.87 ms. Windows cross-compilation passed. Native platform checks remain separate.
 
 The first concurrent coverage run exceeded the 10-second clock gate. The growth unit test now appends decoded records directly, leaving full decoding to the file-based rollover test. Two concurrent race and atomic coverage runs plus make check passed with unchanged deadlines and 97.5% aggregate coverage.
+
+## Avoid discarded decoding work
+
+- [x] Reproduce concurrent clock workload overruns. All four byte-order and packet-block cases exceeded the unchanged 10-second gate at 44b5e13 in make check, from 11.05 to 11.67 seconds. Two instrumented capture-only runs passed. Profiling identified block reads and per-frame metadata decoding as contributors.
+- [x] Keep live summaries and avoid formatting discarded offline summaries. Check short Ethernet captures against the decoder.
+- [x] Verify the original workload alongside other packages, clock faults, mixed link types, large read-only captures, race, mutation and full checks.
+
+The revised decoder passed two concurrent full race and atomic coverage runs. All eight clock cases completed in 5.33–8.15 seconds. The first compiled classic dashboard trial missed 100 ms at 100.025 ms p95. Accumulating consecutive frames of one protocol before updating its map entry reduced dashboard p95 to 66.54 ms for classic PCAP and 66.67 ms for PCAPNG on this workload.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Ethernet lengths 1, 13 and 14 plus a short raw IP frame against live decoding | Passed |
+| Integration | Compiled read-only terminal for both formats on the rotational HDD | Passed |
+| Positive | Six byte-identical summaries against 44b5e13 for 300,007 mixed TCP, UDP, ICMP and truncated frames | Passed |
+| Negative | Empty selection, incomplete Ethernet headers and truncated final records | Passed |
+| Stress | Three million indexed frames per format in separate 4 GiB scopes | Passed |
+| Chaos | Malformed clock, offset overflow, damaged interfaces and recovery | Passed |
+| Load | Six million private loopback frames per format with 12 GiB ceiling and competing syncs, zero drops | Passed |
+| Mutation | Seven selected mutants killed with 1,247 skipped by the bounded changed-code run | Passed |
