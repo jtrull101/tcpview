@@ -40,8 +40,10 @@ test-race: ## Run the test suite with the race detector
 	go test ./... -race
 
 .PHONY: cover
-cover: ## Run tests with coverage and print the per-function + aggregate summary
-	go test ./... -race -covermode=atomic -coverprofile=coverage.out
+# Keep both full-suite checks mandatory. Stacking race instrumentation on
+# atomic coverage distorts concurrent PCAPNG indexing timings.
+cover: test-race ## Run race tests and measure coverage in separate passes
+	go test ./... -covermode=atomic -coverprofile=coverage.out
 	go tool cover -func=coverage.out
 
 .PHONY: cover-html

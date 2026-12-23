@@ -90,6 +90,24 @@ A separate Linux experiment at `5db58fd` kept all six million 1 KiB UDP payloads
 
 At 16 GiB the archive occupied 7,360,666,798 bytes in 220 segments. Finishing within 60 seconds would require at least 122.68 MB/s of archive writes, before filesystem overhead. Input and interactions took 57.31 seconds. The full run through sync took 74.00 seconds. Neither trial met 100,000 frames/s through sync. Successful reopen after clean shutdown does not establish power-loss recovery.
 
+### HDD writeback trials
+
+At `4ae6ee3`, an unpaced sequential control wrote six million independent 1 KiB payloads to one file on the same rotational ext4 drive. Including file and directory sync, it sustained 127.26 MB/s at 4 GiB and 133.08 MB/s at 16 GiB. Every payload matched on reopen. This measures sequential writes alone. The 122.68 MB/s archive requirement leaves little margin for concurrent history reads, filesystem overhead or other disk activity.
+
+The full-stream experiment above then used 512 MiB segments. Temporary Linux builds requested writeback for complete 8 MiB ranges with `SYNC_FILE_RANGE_WRITE`. The inline version issued requests from the writer. The background version coalesced ranges while one request was outstanding and waited before closing each segment. All versions retained the final file and directory sync in the timed interval.
+
+| Writeback | Memory ceiling | Queue drops | Final sync | Acknowledged/s through sync | Incomplete snapshots of 285 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| OS default | 4 GiB | 1,485,578 | 9.271 s | 67,466 | 112 |
+| OS default | 16 GiB | 0 | 8.874 s | 90,618 | 0 |
+| Inline | 4 GiB | 169,791 | 0.188 s | 101,400 | 20 |
+| Inline | 16 GiB | 0 | 0.197 s | 104,221 | 0 |
+| Background | 4 GiB | 2,620,052 | 5.569 s | 52,262 | 138 |
+| Background | 16 GiB | 2,354,552 | 1.418 s | 61,872 | 119 |
+| Inline repeat | 16 GiB | 891,117 | 0.918 s | 86,885 | 105 |
+
+Every trial failed at least one requirement. The first inline 16 GiB run verified all six million records on reopen with a 51.36 ms snapshot p95, but one of 158 live history reads missed its record. The repeat lost data despite spending under a second in final sync. Host I/O varied between trials. These results cannot isolate the effect of scheduling alone. Keep the existing writer and measure stalls during capture alongside disk contention before changing the writeback policy.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.

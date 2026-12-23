@@ -2385,3 +2385,14 @@ At 16 GiB there were no drops, failures or pending writes. Peak backlog was 38,3
 The first experimental run inherited the rolling test's expectation that the first sample had expired. Discard it from the comparison. The corrected control required the first sample to remain and compared its full raw bytes. Both corrected trials received all six million frames with zero sampled kernel and device drops.
 
 The 4 GiB run failed 96 of 158 disk reads and 116 of 285 snapshots. The first missing sequence was 2,389,533, followed by 2,536,580. All 1,421,691 archive drops were queue-full. The 16 GiB run acknowledged and reopened every record. Peak pending reached 13,857 frames, all 79 live queries completed, snapshot and return p95 were 65.64 and 16.34 ms. Both missed the sync-inclusive throughput target. The temporary fixture changes are excluded from the branch. See docs/performance.md for sizes, timings and scope.
+
+### HDD writeback comparison
+
+- [x] Verify six million independent payloads after sequential writes and sync at both memory ceilings.
+- [x] Compare 512 MiB segments with default, inline and bounded background writeback through shutdown and reopen. See [HDD writeback trials](../../docs/performance.md#hdd-writeback-trials).
+- [ ] Correlate queue overflow with writer stalls and competing disk traffic. Keep the existing policy because neither experimental variant reliably preserved live history and all six million frames.
+
+### PCAPNG timing under instrumentation
+
+- [x] Reproduce the 10-second whole-second indexing failure in all four byte-order and packet-block combinations with simultaneous race and atomic coverage instrumentation.
+- [x] Run the entire suite separately under each instrument. Keep race detection mandatory for coverage and preserve concurrent tests, timing limits and coverage floors.
