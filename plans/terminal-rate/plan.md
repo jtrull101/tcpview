@@ -2155,3 +2155,11 @@ Each run completed all 400 competing syncs and 399 live rewind checks. All four 
 - [x] Verify exact rows, corruption and recovery, race, load, stress, mutation, docs and repository checks. Keep shared HDD contention separate.
 - [x] Require more than 1,000 visible rows so the live ring alone cannot pass. With one million synthetic TCP frames per format and 47 transitions each, JSONL reached 104,841 frames/s and 83.58 ms p95, binary 104,845 frames/s and 50.23 ms p95. Both drained without drops or failures. The earlier binary run at 166 ms and the competing-write miss remain evidence of sensitivity to disk stalls.
 - [x] Focused race tests, strict docs and all 31 selected mutations passed against 505d5bf with a 4 GiB mutation limit. The diff filter skipped 1,147 mutations.
+
+## Complete snapshots on a shared rotational drive
+
+- [x] Reproduce with the buffered queue, default retention, private loopback and synced writes. At fcd9607 the temporary experiment saved all six million frames per format. Binary passed at 101,580 frames/s, 86.37 ms p95 and 80/80 syncs. JSONL missed at 99,921 frames/s, 133.51 ms p95 and 77/80 syncs. Its queue had drained before the competing writer timed out.
+- [x] Make the workload reproducible without changing the help-view benchmark, input rate, time budget or disk verification.
+- [ ] Require both formats to pass with no lost frames, full competing traffic and completed archive views under 100 ms p95.
+
+The permanent target in a 16 GiB scope on /dev/sda4 showed variability. JSONL saved six million frames at 104,591 frames/s with 80/80 syncs but took 115.94 ms p95. Binary saved six million at 99,927 frames/s with 73/80 syncs and 199.06 ms p95. Neither lost records. Binary live return also took 115.66 ms p95. Measure the delay between scheduled and actual key delivery separately from rendering before attributing those misses to decoding.

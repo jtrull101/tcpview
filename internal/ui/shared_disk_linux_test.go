@@ -10,6 +10,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
+var sharedRecent = flag.Bool("shared-recent", false, "measure completed recent snapshots during competing writes")
 var quarterGiBRetention = flag.Bool("quarter-gib-retention", false, "measure the 0.25 GiB archive cap under memory pressure")
 
 const (
@@ -58,5 +59,9 @@ func measureSharedDisk(t *testing.T, opts store.ArchiveOptions) {
 		opts.MaxTotalBytes = compactRetention
 		t.Logf("shared disk retention %d bytes", opts.MaxTotalBytes)
 	}
-	entropyUDP.runWithDiskLoad(t, viewHelp, opts, true, file)
+	overlay := viewHelp
+	if *sharedRecent {
+		overlay = recentReadyTrial
+	}
+	entropyUDP.runWithDiskLoad(t, overlay, opts, true, file)
 }

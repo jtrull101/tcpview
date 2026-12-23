@@ -307,6 +307,9 @@ performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB o
 .PHONY: performance-soak-hdd-buffered performance-shared-buffered
 performance-soak-hdd-buffered: soak_args := -args -buffered-archive-queue
 performance-soak-hdd-buffered: ## Compare endurance with 125,000 slots and 128 MiB of pending payloads
+.PHONY: performance-shared-recent
+performance-shared-recent: shared_args := -args -buffered-archive-queue -shared-recent
+performance-shared-recent: ## Measure completed snapshots during shared HDD writes in both formats
 performance-shared-buffered: shared_args := -args -buffered-archive-queue
 performance-shared-buffered: ## Compare both archive formats with the 128 MiB opt-in queue
 
@@ -331,7 +334,7 @@ performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue
 performance-soak-defaults-buffered: ## Compare both 30-million-frame default retention trials with the 128 MiB opt-in queue
 performance-soak-defaults: ## Exercise both default retention formats for 30 million frames each on a shared HDD
 performance-shared-defaults: ## Compare JSONL and binary with default retention under synced HDD writes
-performance-soak-compact performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:
+performance-shared-recent performance-soak-compact performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	@result=0; for trial in SharedJSONL SharedBinary; do \
 		go test -v -count=1 -tags=loopback,performance,sustained$(duration_tags) -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" $(shared_args) || result=1; \
