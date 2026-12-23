@@ -197,6 +197,14 @@ The first run reopened every retained frame from 29,219,160 through 29,999,999. 
 
 Three isolated shared-drive experiments also missed the target. Reserving segment space before writing dropped 2,211,242 records and completed 311 syncs. Omitting exactly reconstructible summaries dropped 1,073,143 and completed 342 syncs. Rotating at 65 MiB dropped 3,514,174 and completed 298 syncs. Each experiment changed one setting from the integrated writer. None qualified for use. Preserve the 129 MiB experimental profile and verify the target on the intended drive under sustained load.
 
+### Interpreting a missed history sample
+
+Each failed disk read reports the requested sequence, pending frames, cumulative drops and failed writes sampled just before requesting the snapshot. It also reports acknowledgment counts at the snapshot and after reading. Both attempts still run. On a lossless ordered stream, sequence N requires at least N + 1 acknowledgments. Once a gap occurs, the count alone cannot locate a record. Queue counters and the disk boundary are separate observations. The writer can advance between them.
+
+A temporary trace at `85ae93f` sampled Linux device and process I/O during the 399 live rewind requests, before reopening history. Over the two intervals ending with the first observed drops, the dedicated run went from 55,465 pending frames to 125,128 in 1.43 seconds. The device wrote 3.03 MB/s and was busy throughout. The shared run went from 29,585 to 125,128 in 0.93 seconds at 49.2 MB/s. Process storage read bytes stayed flat in both intervals. These samples locate congestion during capture but cannot identify the source of other device activity.
+
+With the new failure reporting and no device trace, the shared 30-million-frame trial passed at 104,976 frames/s with zero drops, 400 completed competing syncs and 101,053 peak pending frames. Snapshot p95 was 66.87 ms and live rewind p95 was 2.49 ms. The diagnostics do not change the writer. Prior losses still prevent a repeatability claim.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.

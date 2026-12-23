@@ -155,7 +155,8 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 			}()
 			checked = make(chan error, 1)
 			go func() {
-				checked <- checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, terminalArchiveLimit(opts))
+				probe := historyProbe{stride: historyStride, progress: source.live.pipeline.Progress}
+				checked <- probe.checkHistory(writer, source.samples, (workloadFrames-1)/historyStride, terminalArchiveLimit(opts))
 			}()
 		}
 		// Leave the teardown margin for terminal shutdown even if Sync stalls.

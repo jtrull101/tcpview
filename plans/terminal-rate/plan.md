@@ -2441,3 +2441,10 @@ The experimental branch passed Linux CLI and filesystem checks, exact queue and 
 The [dedicated control](../../docs/performance.md#repeatability-on-a-rotational-hdd) passed once at 104,974 frames/s and lost 2,470,405 records on repeat. Keep qualification open. Neither preallocation, smaller segments nor compact summaries passed the shared gate.
 
 - [ ] Correlate the first backlog increase with device traffic during capture separately from reopen, including process read counters. Verify both dedicated and shared workloads repeatedly.
+
+### History miss diagnostics
+
+- [x] Report the sampled sequence number, pending frames, cumulative drops and failed writes just before each failed disk snapshot. Preserve both passes and the existing acknowledgment counts.
+- [x] Verify pre-loss and post-loss snapshots using deterministic progress samples and real loopback workloads.
+
+The [history checkpoint results](../../docs/performance.md#interpreting-a-missed-history-sample) distinguish pre-snapshot queue counters from acknowledgment counts. The deterministic test checks all four reads across a simulated loss transition. Shared six-million and 30-million runs passed. Temporary instrumented runs with 399 checkpoints per workload still lost records. No scheduling change or repeatability claim.
