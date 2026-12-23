@@ -9,13 +9,16 @@ import (
 	"syscall"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
-// syncProgress counts completed barriers independently of the file length.
+// syncProgress times returned calls, including errors, separately from credited barriers.
 type syncProgress struct {
-	completed atomic.Uint64
+	completed             atomic.Uint64
+	clock                 func() time.Time
+	writeNanos, syncNanos atomic.Int64
 }
 
 // syncTarget exposes the two filesystem operations that can cross a deadline.
@@ -26,6 +29,10 @@ type syncTarget interface {
 
 // syncTraffic issues one write and persistence barrier per source milestone.
 func (s *syncProgress) syncTraffic(ctx context.Context, file syncTarget, events <-chan struct{}, block []byte) error {
+	now := s.clock
+	if now == nil {
+		now = time.Now
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -39,13 +46,19 @@ func (s *syncProgress) syncTraffic(ctx context.Context, file syncTarget, events 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := file.Write(block); err != nil {
+		started := now()
+		_, err := file.Write(block)
+		s.writeNanos.Add(int64(now().Sub(started)))
+		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := file.Sync(); err != nil {
+		started = now()
+		err = file.Sync()
+		s.syncNanos.Add(int64(now().Sub(started)))
+		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
@@ -92,7 +105,8 @@ func TestSyncTraffic(t *testing.T) {
 				events <- struct{}{}
 			}
 			close(events)
-			var progress syncProgress
+			var tick time.Time
+			progress := syncProgress{clock: func() time.Time { tick = tick.Add(time.Millisecond); return tick }}
 			target := file
 			scenario := chaos.Builder{
 				Name: tc.name,
@@ -114,6 +128,13 @@ func TestSyncTraffic(t *testing.T) {
 				During: []func(*testing.T){func(t *testing.T) {
 					if err := progress.syncTraffic(t.Context(), target, events, block); !errors.Is(err, tc.want) || len(events) != count-1 {
 						t.Fatalf("failure %v, remaining %d", err, len(events))
+					}
+					wantSync := time.Millisecond
+					if tc.want == os.ErrClosed {
+						wantSync = 0
+					}
+					if progress.writeNanos.Load() != int64(time.Millisecond) || progress.syncNanos.Load() != int64(wantSync) {
+						t.Fatal("wrong failed call timings")
 					}
 					if n := progress.completed.Load(); n != 0 {
 						t.Fatalf("counted %d failed barriers", n)
@@ -343,6 +364,44 @@ func TestSyncDeadlineInFlight(t *testing.T) {
 			}
 			if err := progress.syncTraffic(t.Context(), file, events, []byte{1}); err != nil || progress.completed.Load() != 1 {
 				t.Fatalf("recovery syncs %d: %v", progress.completed.Load(), err)
+			}
+		})
+	}
+}
+
+// TestSyncTiming uses deterministic operation boundaries around real file writes and barriers.
+func TestSyncTiming(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{{"one", 1}, {"soak", 400}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, err := os.CreateTemp(t.TempDir(), "blocks")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			events := make(chan struct{}, tc.count)
+			for range tc.count {
+				events <- struct{}{}
+			}
+			close(events)
+			var calls int
+			const writeTime, syncTime = 3 * time.Millisecond, 17 * time.Millisecond
+			clock := func() time.Time {
+				at := time.Unix(0, 0).Add(time.Duration(calls/4) * time.Second)
+				offset := [...]time.Duration{0, writeTime, time.Second / 2, time.Second/2 + syncTime}
+				calls++
+				return at.Add(offset[(calls-1)%len(offset)])
+			}
+			progress := syncProgress{clock: clock}
+			if err := progress.syncTraffic(t.Context(), f, events, []byte{1}); err != nil {
+				t.Fatal(err)
+			}
+			if time.Duration(progress.writeNanos.Load()) != time.Duration(tc.count)*writeTime || time.Duration(progress.syncNanos.Load()) != time.Duration(tc.count)*syncTime || progress.completed.Load() != uint64(tc.count) {
+				t.Fatalf("wrong timing totals: writes %d syncs %d completed %d", progress.writeNanos.Load(), progress.syncNanos.Load(), progress.completed.Load())
 			}
 		})
 	}

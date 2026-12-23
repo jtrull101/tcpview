@@ -498,6 +498,7 @@
       "go test -race ./internal/capture -run TestPendingSlot",
       "make benchmark-encoder",
       "go test -race ./internal/ui -run TestSyncTraffic",
+      "go test -race ./internal/ui -run TestSyncTiming",
       "make performance-soak-defaults",
       "make performance-soak-defaults-buffered",
       "go test -race . -run TestWorkspace",

@@ -2265,3 +2265,20 @@ At f17cad9 the repository race suite reported EWOULDBLOCK instead of a stale pat
 Three regression cases failed before the change. A later real snapshot could even conceal an earlier gap. Five race repetitions passed after the change. The explicit mutation suite caught missed gaps, premature acceptance of partial output, unrelated views and both prior terminal faults. Gremlins selected no production mutations. An injected banner on every ready snapshot correctly failed both million-frame trials at 47/47 incomplete despite zero packet loss and full acknowledgment. Performance-tagged lint, strict docs and make check passed at 97.3% aggregate.
 
 At 4 GiB with 1 GiB retention the shared HDD workload still failed. JSONL lost 1,521,864 frames and reported 94/285 incomplete snapshots. Binary lost 345,318 and reported 23/285. Both processed all six million inputs, shut down by keyboard in under 43 ms and detected gaps on reopen. No valid snapshot p95 was available. At 16 GiB both passed all 285 transitions per view with zero loss. JSONL reached 104,786/s and 82.33 ms snapshot p95. Binary reached 104,833/s and 49.43 ms.
+
+### Account for competing I/O under constrained writeback
+
+- [x] Compare a temporary 500,000-slot, 512 MiB queue at d9b88c0 in 4 GiB scopes. Shared JSONL dropped 1,123,669 frames and completed 21/80 syncs. Binary dropped 15,407 and completed 32/80. Peak memory was 3,745,787,904 and 3,583,668,224 bytes. Both hit the slot limit. Dedicated binary passed 30 million frames at 104,979/s with snapshot p95 66.57 ms but peaked at just 52,118 pending. Do not enlarge the shipping queue based on this evidence.
+- [x] Separate cumulative write and sync times on every shared trial, including calls returning errors. Preserve deadline checks and successful sync accounting.
+- [x] Test deterministic timing, failures, recovery, backlog, mutation, race and both HDD formats under load.
+
+Seven deadline and timing mutations were exercised through the explicit mutation suite, including overwritten write and sync totals and missing failed barriers. Bounded Gremlins selected zero production mutants. Race tests covered real failures, recovery, cancellation and 400 queued writes. Tagged lint passed. Time excludes calls still blocked when the deadline expires.
+
+| Scope | Format | Competing write s | Competing sync s | Completed / 80 | Archive drops | Incomplete snapshots / 285 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 GiB | JSONL | 16.695 | 38.503 | 25 | 1,490,994 | 91 |
+| 4 GiB | Binary | 11.197 | 43.259 | 45 | 372,906 | 23 |
+| 16 GiB | JSONL | 0.622 | 11.295 | 80 | 0 | 0 |
+| 16 GiB | Binary | 0.647 | 11.593 | 80 | 0 | 0 |
+
+Each row used six million frames, 1 GiB retention, the shipping buffered queue and a fresh no-swap scope. The 16 GiB controls passed at 104,739 and 104,845 frames/s with p95 completed snapshot times of 82.58 and 50.23 ms respectively. The 4 GiB gate remains open. Both competing writers spent over 54 seconds in returned I/O calls, mostly Sync. More archive queue slots cannot restore the competing writer's missing syncs.

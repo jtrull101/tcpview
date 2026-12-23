@@ -199,6 +199,7 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 				if failure := awaitLoadWorker(deadline, synced); failure != nil {
 					err = errors.Join(err, fmt.Errorf("competing disk sync: %w", failure))
 				}
+				t.Logf("competing I/O time in returned calls: write %v, sync %v", time.Duration(progress.writeNanos.Load()), time.Duration(progress.syncNanos.Load()))
 				completed := progress.completed.Load()
 				if completed != uint64(historySamples) {
 					err = errors.Join(err, fmt.Errorf("completed %d competing syncs, want %d", completed, historySamples))
