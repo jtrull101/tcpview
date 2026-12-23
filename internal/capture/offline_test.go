@@ -281,6 +281,7 @@ func TestOfflineBlockBounds(t *testing.T) {
 		{"short header", 0, 8, 0, false}, {"minimum header", 0, 12, 0, true}, {"maximum block", 0, maxRecordSize, 0, true},
 		{"short section", sectionType, 24, 0, false}, {"section", sectionType, 28, 0, true},
 		{"short interface", 1, 16, 0, false}, {"interface", 1, 20, 0, true},
+		{"short statistics", 5, 20, 0, false}, {"minimum statistics", 5, 24, 0, true},
 		{"short simple", simpleBlock, 12, 0, false}, {"simple", simpleBlock, 16, maxRecordSize, true}, {"oversize simple", simpleBlock, 16, maxRecordSize + 1, false},
 		{"short enhanced", enhancedBlock, 28, 0, false}, {"empty enhanced", enhancedBlock, 32, 0, true}, {"past trailer", enhancedBlock, 36, 5, false}, {"exact legacy", legacyBlock, 36, 4, true},
 	} {

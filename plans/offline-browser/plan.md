@@ -271,3 +271,13 @@ Four-core race and atomic coverage passed with flow navigation at 4.06 s and who
 At 26b07d3 both byte orders of the pinned PCAPNG fixture reached terminal startup after removal of the final trailer byte. Six generated cases also exposed a partial index when the last packet block had only one byte present. The parser reads a complete block before handing bytes to pcapgo. Wrapping its unexpected EOF keeps the dependency from mistaking that failure for a clean block boundary while preserving errors.Is.
 
 After the fix, every one of 178 partial lengths was rejected for simple, legacy and enhanced packets across both byte orders. Exact boundaries opened correctly. The compiled browser passed all six valid and damaged input cases with no directory mutations. Headless summary tests produced no partial report, then recovered after restoration. Offline race tests, fuzz and the selected mutation passed (1 killed, 1,191 skipped by the diff filter). HDD detail p95 after cache advice was 8.97 ms on PCAPNG and 36.61 ms on PCAP with three million frames each.
+
+## PCAPNG interface statistics
+
+- [x] Test both byte orders after a valid packet. Cover the fixed fields, padded options, timestamps, counters, malformed data and restoration.
+- [x] Reject incomplete statistics before publishing the packet index. Preserve valid optional and unknown fields.
+- [x] Verify unit, real-file, positive, negative, stress, chaos, load, race, mutation and repository checks.
+
+At 65ff624 the reader accepted a 20-byte statistics block and published an index for malformed timestamps and counters in both byte orders. Boundary tests now require at least 24 bytes and check option framing, seven fixed-width values, unknown options and restoration. The 10,000-section recovery test includes statistics in the preceding 9,999 sections. Offline race checks, the compiled terminal, summaries and strict docs passed. All 14 selected mutations were killed under a 4 GiB limit, with 1,192 skipped by the diff filter.
+
+The static Linux build passed the same six compiled browser cases. Under a two-CPU quota with race and atomic coverage, the four whole-second clock cases took 2.10–3.10 seconds each and flow navigation took 2.21 seconds. The full local make check passed at 97.3% aggregate coverage. Hosted CI on this revision is still outstanding.

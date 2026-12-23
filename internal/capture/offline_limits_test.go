@@ -111,7 +111,10 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 	t.Parallel()
 	const sections = 10000
 	path := filepath.Join(t.TempDir(), "sections.pcapng")
-	prefix := bytes.Repeat(limitSection(binary.LittleEndian, enhancedBlock, 4, false), sections-1)
+	section := limitSection(binary.LittleEndian, enhancedBlock, 4, false)
+	const received, counterSize = 4, 8
+	section = append(section, statisticsFixture(binary.LittleEndian, received, counterSize, counterSize)...)
+	prefix := bytes.Repeat(section, sections-1)
 	write := func(extra, truncate bool) func() {
 		return func() {
 			tail := limitSection(binary.BigEndian, simpleBlock, 4, extra)
@@ -749,5 +752,95 @@ func TestOfflinePartialBlock(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// statisticsFixture constructs one option with independent declared and available lengths.
+func statisticsFixture(order binary.AppendByteOrder, code, length uint16, space int) []byte {
+	const stats, fixed, optionHeader, iface = 5, 24, 4, 1
+	size := uint32(fixed + optionHeader + space)
+	block := order.AppendUint32(nil, stats)
+	block = order.AppendUint32(block, size)
+	block = order.AppendUint32(block, iface)
+	block = order.AppendUint64(block, 0)
+	block = order.AppendUint16(block, code)
+	block = order.AppendUint16(block, length)
+	block = append(block, make([]byte, space)...)
+	return order.AppendUint32(block, size)
+}
+
+// TestOfflineStatistics checks that malformed trailing statistics invalidate the whole index.
+func TestOfflineStatistics(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.BigEndian, binary.LittleEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			prefix := limitSection(order, enhancedBlock, 4, false)
+			path := filepath.Join(t.TempDir(), "stats.pcapng")
+			write := func(code, length uint16, space int) func() {
+				return func() {
+					block := statisticsFixture(order, code, length, space)
+					if err := os.WriteFile(path, append(prefix, block...), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			valid := func(t *testing.T) {
+				t.Helper()
+				f, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if f.Len() != 1 {
+					t.Fatal(f.Len())
+				}
+				if _, err := f.Packet(0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Unrecognized statistics options may have other widths.
+			write(9, 1, 4)()
+			valid(t)
+			for _, tc := range []struct {
+				name         string
+				code, length uint16
+				space        int
+			}{
+				{"short start time", 2, 4, 4},
+				{"short end time", 3, 7, 8},
+				{"wide received count", 4, 9, 12},
+				{"short drop count", 5, 1, 4},
+				{"short filter count", 6, 4, 4},
+				{"short OS drops", 7, 4, 4},
+				{"short delivered", 8, 4, 4},
+				{"comment exceeds block", 1, 5, 4},
+				{"bad terminator", 0, 1, 4},
+			} {
+				restore := write(tc.code, 8, 8)
+				if tc.code < 2 {
+					restore = write(1, 3, 4)
+				}
+				restore()
+				valid(t)
+				run := chaos.Builder{
+					Name:   tc.name,
+					Faults: []chaos.Fault{{Inject: write(tc.code, tc.length, tc.space), Remediate: restore}},
+					During: []func(*testing.T){func(t *testing.T) {
+						f, err := OpenOffline(path)
+						if f != nil {
+							f.Close()
+							t.Errorf("%s: published a partial index", tc.name)
+						}
+						if err == nil || !strings.Contains(err.Error(), "index record 2:") {
+							t.Errorf("%s: %v", tc.name, err)
+						}
+					}}, After: []func(*testing.T){valid}}.Build()
+				run(t)
+			}
+		})
 	}
 }

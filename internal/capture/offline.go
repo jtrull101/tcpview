@@ -287,16 +287,17 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 }
 
 const (
-	sectionType    = 0x0a0d0d0a
-	byteOrderMagic = 0x1a2b3c4d
-	interfaceBlock = 1
-	simpleBlock    = 3
-	enhancedBlock  = 6
-	legacyBlock    = 2
-	blockHeader    = 12
-	packetPrefix   = 28
-	capturedOffset = 20
-	trailerSize    = 4
+	sectionType     = 0x0a0d0d0a
+	byteOrderMagic  = 0x1a2b3c4d
+	interfaceBlock  = 1
+	simpleBlock     = 3
+	statisticsBlock = 5
+	enhancedBlock   = 6
+	legacyBlock     = 2
+	blockHeader     = 12
+	packetPrefix    = 28
+	capturedOffset  = 20
+	trailerSize     = 4
 )
 
 // ngInterfaceRef keeps the display label, source clock and file position local to one section.
@@ -400,6 +401,14 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 				return 0, err
 			}
 			b.interfaces = append(b.interfaces, ngInterfaceRef{header: header, resolution: resolution})
+		case statisticsBlock:
+			const statisticsPrefix = 20 // Block header, interface ID and timestamp.
+			if size < statisticsPrefix+trailerSize {
+				return 0, io.ErrUnexpectedEOF
+			}
+			if _, err := b.validateOptions(b.block[statisticsPrefix:len(b.block)-trailerSize], statisticsBlock); err != nil {
+				return 0, err
+			}
 		case simpleBlock:
 			if size < blockHeader+trailerSize || b.order.Uint32(b.block[8:]) > maxRecordSize {
 				return 0, errors.New("invalid simple packet")
@@ -452,6 +461,11 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 		options = options[word:]
 		if length > len(options) {
 			return 0, errors.New("pcapng option exceeds block")
+		}
+		// The two timestamps and five standard counters each occupy eight bytes.
+		const startTime, delivered, statisticSize = 2, 8, 8
+		if kind == statisticsBlock && code >= startTime && code <= delivered && length != statisticSize {
+			return 0, errors.New("invalid pcapng statistics option length")
 		}
 		if kind == interfaceBlock && code == offsetCode {
 			if seenOffset {
