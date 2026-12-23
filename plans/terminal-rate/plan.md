@@ -2325,3 +2325,7 @@ The separate 4 GiB disk control scheduled six million independently generated 1,
 At ebe1394 the dense classic PCAP reverse seek reached 92.49 ms p95. All 14 real-file navigation cases passed the original scan before switching chronological captures to binary search. A single flag covers the entire file including section boundaries. Missing times or any clock regression preserve the scan for every selection. Four capture-level tests killed a surviving timestamp presence mutation. Bounded Gremlins killed all ten selected mutations and skipped 1,231. Race, fault recovery, compiled read-only terminal, summary, docs and make check passed at 97.4% aggregate. Windows test packages for the CLI, UI and capture cross-compiled.
 
 The same three-million-frame suite measured forward/reverse p95 of 0.774/0.920 ms for PCAPNG and 0.734/0.921 ms for classic PCAP over 30 seconds. Three-second inputs measured 0.536/0.709 and 0.527/0.721 ms respectively. Timings cover key input through View after indexing. All four trials verified unchanged file digests and directory contents.
+
+### Shared HDD at 9 GiB
+
+- [x] Run make performance-soak-recent at 8ba9fd9 under MemoryMax=9G and MemorySwapMax=0 with the 1 GiB archive. Both formats passed 30 million frames and 400 competing syncs each. Peak pending records reached 43,780 for JSONL and 25,368 for binary. Snapshot p95 reached 82.25 and 49.18 ms respectively. The 4 GiB full retention failures remain open.

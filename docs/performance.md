@@ -90,12 +90,16 @@ Both queue settings handled 30 million frames per trial on a rotational ext4 HDD
 | Buffered | 12 GiB | 1 GiB | Binary | 104,978 | 49.18 ms | 15.79 ms |
 | Buffered | 10 GiB | 1 GiB | JSONL | 102,836 | 82.90 ms | 16.55 ms |
 | Buffered | 10 GiB | 1 GiB | Binary | 104,973 | 50.28 ms | 16.32 ms |
+| Buffered | 9 GiB | 1 GiB | JSONL | 103,840 | 82.25 ms | 15.84 ms |
+| Buffered | 9 GiB | 1 GiB | Binary | 104,969 | 49.18 ms | 15.84 ms |
 | Buffered | 4 GiB | 256 MiB | JSONL | 104,965 | 82.40 ms | 15.89 ms |
 | Buffered | 4 GiB | 256 MiB | Binary | 104,975 | 49.67 ms | 16.17 ms |
 
 The 12 GiB trials used the default queue at `178bb7a` and the buffered queue at `5434a60`. Each trial ran in a separate no-swap scope on the same shared HDD, completed 399 live rewind queries and reopened the retained sequence without gaps. The ceiling limits each test process and its filesystem cache. These measurements do not establish a minimum RAM requirement or physical NIC performance.
 
 At `44b5e13` the 10 GiB buffered runs each completed 399 live rewind queries. JSONL had 31 competing syncs outstanding when input verification ended. Finishing those took another 5.96 seconds, included in throughput. Binary had one outstanding sync. Both reopened the retained records without gaps.
+
+At `8ba9fd9` both formats passed once in a shared 9 GiB no-swap scope on the rotational ext4 drive. Each acknowledged 30 million frames with zero drops, completed 399 live rewind queries and reopened its retained sequence. JSONL finished eight outstanding syncs in 3.14 seconds after input verification. Binary finished one in 17 ms. These private loopback results measure completed snapshots and return to live view. Physical NIC and keyboard-to-terminal latency need separate tests.
 
 The default queue passed its tested configurations. The buffered queue provides more room for short stalls. Neither setting guarantees lossless capture when disk throughput stays below the incoming rate.
 
@@ -107,6 +111,7 @@ systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-
 make performance-soak-recent-compact shared_args='-args -quarter-gib-retention -shared-recent'
 
 # Buffered queue
+systemd-run --user --scope -p MemoryMax=9G -p MemorySwapMax=0 make performance-soak-recent
 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-soak-recent
 make performance-soak-recent-compact
 
