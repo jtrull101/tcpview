@@ -229,6 +229,8 @@ A separate diagnostic run counted queue rejections immediately before and after 
 
 ## Cross-platform retention
 
+The Linux, macOS and Windows jobs require explicit passes for fixed payloads, the TCP frame generator and high-entropy payloads. Each runs in its own process. Use `make performance-retention` on Linux or macOS, or `CGO_ENABLED=0 sh scripts/retention.sh` from Git Bash on Windows. A missing or skipped test fails the suite. The remaining workloads still run.
+
 `make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. The fixed and high-entropy trials check timestamps and compare every reopened frame with its expected bytes. The earlier fixed-payload [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.
 
 | Runner | Frames/s including drain | Model p95 |

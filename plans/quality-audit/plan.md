@@ -161,3 +161,22 @@ Three runs of BenchmarkRotationOrder for 32 numbered segments at f78f85d measure
 | Mutation | Three selected changes killed in the bounded run, 1,274 skipped | Passed |
 
 Default make check passed at 97.6% aggregate coverage with fresh capture and store tests. Keep the previous timing failures open for hosted verification.
+
+## Require explicit retention results on all platforms
+
+- [x] Reproduce false success for an absent or skipped retention test.
+- [x] Share explicit named pass detection with the offline benchmarks. Require fixed, source and entropy checks across all native jobs.
+- [x] Verify command faults, real load, workflow mutations, docs and repository gates.
+
+At fce7ebd an unmatched Go performance test exited successfully with a PASS banner. The old retention recipe also accepted the injected missing case. The shared runner now checks the named pass and process exit for each trial. The Windows job uses Git Bash and retains CGO_ENABLED=0.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Exact command sequence for both suites and command placement in each job | Passed |
+| Integration, positive | Run the actual shell drivers and Go workloads on Linux. ShellCheck and actionlint | Passed |
+| Negative | Empty suite, missing result, skip and unrelated test output | Passed |
+| Chaos | Fail after a pass line. Keep the failure and run the remaining trials | Passed |
+| Stress | Four separate three-million-frame offline trials under 4 GiB without swap | Passed |
+| Load | Million-frame fixed and entropy retention at 104,968 and 104,935 frames/s, model p95 4.47 and 4.06 ms, zero loss on temporary storage | Passed |
+| Mutation | Caught nine script changes and one omitted retention step per native job. Bounded Gremlins selected no production Go changes and skipped 1,282 | Passed |
+| Native CI | Windows and macOS execution requires publication and runners | Blocked |

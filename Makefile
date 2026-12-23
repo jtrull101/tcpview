@@ -201,8 +201,7 @@ performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloa
 
 .PHONY: performance-retention
 performance-retention: ## Reopen and verify retained TCP frames under sustained capture load
-	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRetentionTargetRate$$'
-	go test -tags=performance -count=1 -v ./internal/ui -run '^(TestTCPFrameSource|TestEntropyRetentionTargetRate)$$'
+	sh scripts/retention.sh
 
 .PHONY: performance-retention-mixed
 performance-retention-mixed: ## Verify TCP retention beside 4096 unrelated files on workspace storage

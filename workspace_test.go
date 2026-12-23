@@ -189,14 +189,26 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 // TestWorkspaceOfflinePlatforms keeps the same offline response suite in all three native jobs.
 func TestWorkspaceOfflinePlatforms(t *testing.T) {
 	t.Parallel()
+	checkPerformanceJobs(t, "make performance-offline", "sh scripts/offline-response.sh")
+}
+
+// TestWorkspaceRetentionPlatforms requires all three jobs to run the same retention checks.
+func TestWorkspaceRetentionPlatforms(t *testing.T) {
+	t.Parallel()
+	checkPerformanceJobs(t, "make performance-retention", "sh scripts/retention.sh")
+}
+
+// checkPerformanceJobs scopes each command check to its own CI job.
+func checkPerformanceJobs(t *testing.T, native, windows string) {
+	t.Helper()
 	data, err := os.ReadFile(".github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ job, command string }{
-		{"test", "make performance-offline"},
-		{"test-macos", "make performance-offline"},
-		{"test-windows", "sh scripts/offline-response.sh"},
+		{"test", native},
+		{"test-macos", native},
+		{"test-windows", windows},
 	} {
 		t.Run(tc.job, func(t *testing.T) {
 			t.Parallel()
@@ -212,7 +224,7 @@ func TestWorkspaceOfflinePlatforms(t *testing.T) {
 					return
 				}
 			}
-			t.Fatalf("missing offline gate in %s", tc.job)
+			t.Fatalf("missing %s in %s", tc.command, tc.job)
 		})
 	}
 }
@@ -220,6 +232,18 @@ func TestWorkspaceOfflinePlatforms(t *testing.T) {
 // TestWorkspaceOfflineRunner injects command outcomes and verifies exact selections and failure propagation.
 func TestWorkspaceOfflineRunner(t *testing.T) {
 	t.Parallel()
+	checkPerformanceRunner(t, "performance-offline", []string{"OfflineResponse", "ClassicOfflineResponse", "DenseOfflineResponse", "DenseClassicOfflineResponse"})
+}
+
+// TestWorkspaceRetentionRunner rejects missing source verification even when both timed runs pass.
+func TestWorkspaceRetentionRunner(t *testing.T) {
+	t.Parallel()
+	checkPerformanceRunner(t, "performance-retention", []string{"RetentionTargetRate", "TCPFrameSource", "EntropyRetentionTargetRate"})
+}
+
+// checkPerformanceRunner faults the middle command and checks that all later trials still run.
+func checkPerformanceRunner(t *testing.T, target string, trials []string) {
+	t.Helper()
 	for _, tc := range []struct {
 		name, output string
 		fail         bool
@@ -237,15 +261,15 @@ func TestWorkspaceOfflineRunner(t *testing.T) {
 set -eu
 printf '%s\n' "$*" >> "$TRACE"
 trial=$(printf '%s' "$7" | tr -d '^$')
-if [ "$trial" = TestClassicOfflineResponse ]; then
+if [ "$trial" = "$FAULT" ]; then
 `
 			body := driver + tc.output + "\nelse\necho \"--- PASS: $trial (0.01s)\"\nfi\n"
 			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(body), 0700); err != nil {
 				t.Fatal(err)
 			}
 			trace := filepath.Join(dir, "trace")
-			cmd := exec.CommandContext(t.Context(), "make", "performance-offline")
-			cmd.Env = append(os.Environ(), "TRACE="+trace, "PATH="+dir+":"+os.Getenv("PATH"))
+			cmd := exec.CommandContext(t.Context(), "make", target)
+			cmd.Env = append(os.Environ(), "FAULT=Test"+trials[1], "TRACE="+trace, "PATH="+dir+":"+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			if (err != nil) != tc.fail {
 				t.Fatalf("failure expected %t: %v %s", tc.fail, err, out)
@@ -255,12 +279,22 @@ if [ "$trial" = TestClassicOfflineResponse ]; then
 				t.Fatal(err)
 			}
 			var want strings.Builder
-			for _, name := range []string{"OfflineResponse", "ClassicOfflineResponse", "DenseOfflineResponse", "DenseClassicOfflineResponse"} {
+			for _, name := range trials {
 				want.WriteString("test -count=1 -tags=performance -v ./internal/ui -run ^Test" + name + "$\n")
 			}
 			if string(calls) != want.String() {
-				t.Fatalf("unexpected offline commands %q", calls)
+				t.Fatalf("unexpected performance commands %q", calls)
 			}
 		})
+	}
+}
+
+// TestWorkspaceRetentionEmpty rejects a runner invocation with every trial omitted.
+func TestWorkspaceRetentionEmpty(t *testing.T) {
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), "sh", "scripts/performance-trials.sh")
+	out, err := cmd.CombinedOutput()
+	if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "No performance trials specified") {
+		t.Fatalf("empty suite: %v %s", err, out)
 	}
 }

@@ -168,14 +168,11 @@ jobs:
           CGO_ENABLED: "0"
         run: go test ./...
 
-      - name: Verify TCP retention under load
+      - name: Verify fixed and high-entropy TCP retention under load
+        shell: bash
         env:
           CGO_ENABLED: "0"
-        run: go test -tags=performance -count=1 -v ./internal/ui -run '^TestRetentionTargetRate$'
-      - name: Verify high-entropy TCP retention under load
-        env:
-          CGO_ENABLED: "0"
-        run: go test -tags=performance -count=1 -v ./internal/ui -run '^(TestTCPFrameSource|TestEntropyRetentionTargetRate)$'
+        run: sh scripts/retention.sh
 
       - name: Verify offline PCAP and PCAPNG response
         shell: bash
