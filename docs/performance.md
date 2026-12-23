@@ -137,6 +137,24 @@ The longest request in the first trial took 1.43 seconds and overlapped 145,030 
 
 The experimental reader copied timestamp groups for the current segment under the writer lock. It avoided scanning the entire active segment for each historical point lookup. With OS-managed writeback instead, that reader still lost 1,300,040 frames and final sync took 12.91 seconds. Keep the full validation path for active files. Reducing read traffic alone did not establish reliable capture, and the experiment did not prove safety under external file changes.
 
+### Binary record overhead
+
+The standard binary archive used about 1,227 bytes per frame for the 1 KiB UDP workload. An isolated test build at `0be5d52` omitted a stored summary only when the packet fields reproduced it exactly. A flag in the checksummed body requested reconstruction on read. A separate experimental signature kept the format distinct. Focused race tests checked canonical, empty and custom summaries, frame bytes and timestamps.
+
+The compact run retaining all six million records used 6,869,333,184 bytes, about 1,145 bytes per frame. That reduces the sustained disk requirement at 100,000 frames/s from 122.68 to 114.49 MB/s before filesystem overhead. These private loopback trials used the buffered queue and a 4 GiB no-swap ceiling. The 8 MiB column value denotes inline writeback requests. Every run included final file and directory sync.
+
+| Encoding | Segment | Writeback | Acknowledged/s | Queue drops | Missed disk reads of 158 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Standard | 32 MiB | OS | 84,879 | 530,559 | 38 |
+| Compact | 32 MiB | OS | 86,924 | 208,941 | 18 |
+| Standard | 128 MiB | 8 MiB | 100,149 | 194,838 | 19 |
+| Compact | 128 MiB | 8 MiB | 101,475 | 0 | 6 |
+| Compact | 512 MiB | 8 MiB | 101,719 | 113,817 | 9 |
+
+With compact 128 MiB segments, all six million payloads matched on reopen. Snapshot p95 was 65.67 ms, return p95 15.78 ms and live rewind p95 3.94 ms. Each failed disk snapshot preceded acknowledgment of the requested sequence. For example, query 49 required 3,675,001 records and the first snapshot covered 3,649,146. The backlog exceeded the disk query deadline by 25,855 records even though the live view could use pending frames.
+
+Host activity varied between runs. The byte savings are measurable, but these trials cannot establish a reliable throughput gain. The experiment failed the disk gate and lacks compatibility with existing readers. The shipping binary format remains unchanged.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.

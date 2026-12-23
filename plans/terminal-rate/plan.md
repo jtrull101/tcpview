@@ -2408,3 +2408,9 @@ The 4 GiB run failed 96 of 158 disk reads and 116 of 285 snapshots. The first mi
 - [x] Split live point lookup timing into snapshot preparation, commit lock wait within preparation and archive reads. Compare process reads with whole-device counters during slow requests. See [disk activity](../../docs/performance.md#disk-activity-during-slow-writeback).
 - [x] Isolate full active-segment scans using a temporary private index. Retain production validation because both writeback policies still lost records and generation checks remain necessary.
 - [ ] Measure sustained archive bytes per second with low read traffic and compare the on-disk record overhead with the available sequential bandwidth.
+
+### Archive size and acknowledgment lag
+
+- [x] Compare current and compact summaries with 32 and 128 MiB segments, then check the 512 MiB compact case. See [binary record overhead](../../docs/performance.md#binary-record-overhead).
+- [x] Compare failed disk samples to the actual acknowledgment frontier in the zero-loss trial. All six misses preceded acknowledgment.
+- [ ] Measure how the writer builds backlog before a miss. Keep the 75,000-frame sample stride and both disk reads unchanged.
