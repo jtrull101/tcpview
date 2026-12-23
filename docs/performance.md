@@ -155,6 +155,21 @@ With compact 128 MiB segments, all six million payloads matched on reopen. Snaps
 
 Host activity varied between runs. The byte savings are measurable, but these trials cannot establish a reliable throughput gain. The experiment failed the disk gate and lacks compatibility with existing readers. The shipping binary format remains unchanged.
 
+### Deferring writeback during backlog
+
+A temporary Linux build based on `e1bd89d` used the existing binary format and buffered queue with a 4 GiB no-swap ceiling on the rotational ext4 HDD. Before each batch it sampled pending records. Below 3,072 pending records it requested asynchronous Linux writeback for at most one complete 8 MiB range after flushing. At or above that threshold it left writeback to the OS for the batch. A 129 MiB rotation threshold left room to request the sixteenth range before rotation. No queue capacity, disk sample interval or latency threshold changed.
+
+| Trial | Frames | Acknowledged/s | Peak pending | Snapshot p95 | Return p95 | Live rewind p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full archive through sync | 6,000,000 | 101,370 | 34,259 | 49.40 ms | 16.12 ms | 5.33 ms |
+| Rolling | 6,000,000 | 104,837 | 46,539 | 49.42 ms | 16.14 ms | 1.36 ms |
+| Rolling with competing writes | 6,000,000 | 104,732 | 40,974 | 50.04 ms | 16.89 ms | 2.23 ms |
+| Rolling with competing writes | 30,000,000 | 104,978 | 43,336 | 49.35 ms | 16.12 ms | 2.30 ms |
+
+All four trials passed the history checks with zero dropped or failed archive records. The full archive used an 8 GiB cap and verified every payload after reopening. Its timed shutdown included 1.92 seconds of file and directory sync. The rolling trials used a 1 GiB cap and timed normal shutdown. The longest run completed 400 competing synced writes, 1,428 transitions per view and 399 live rewind queries. Reopening verified the retained suffix from sequence 29,219,430 through 29,999,999.
+
+Earlier tracing with compact summaries found consecutive 376 ms and 240 ms requests while the gap between received and acknowledged counts grew from 35,050 to 94,471 records. A disk query targets a packet 75,000 frames behind capture. Limiting optional requests when behind gives the writer time to catch up. The threshold and segment size remain experimental. The trials used private loopback on one host. Qualification still requires independent repetitions, error handling and platform checks before changing the shipping writer.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.
