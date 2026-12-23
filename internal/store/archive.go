@@ -162,7 +162,7 @@ func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
 		return uint64(len(packets)), err
 	}
 	if idx := a.opts.Session.index; idx != nil {
-		idx.beginBatch(a.curPath)
+		idx.beginBatch(a.curPath, packets)
 		defer idx.endBatch()
 	}
 	var failed uint64

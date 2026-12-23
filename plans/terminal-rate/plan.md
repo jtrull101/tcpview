@@ -2163,3 +2163,13 @@ Each run completed all 400 competing syncs and 399 live rewind checks. All four 
 - [ ] Require both formats to pass with no lost frames, full competing traffic and completed archive views under 100 ms p95.
 
 The permanent target in a 16 GiB scope on /dev/sda4 showed variability. JSONL saved six million frames at 104,591 frames/s with 80/80 syncs but took 115.94 ms p95. Binary saved six million at 99,927 frames/s with 73/80 syncs and 199.06 ms p95. Neither lost records. Binary live return also took 115.66 ms p95. Measure the delay between scheduled and actual key delivery separately from rendering before attributing those misses to decoding.
+
+### In-flight snapshot boundary
+
+- [x] Trace the shared workload. Slow binary openings spent about 100 ms freezing the view and 28 ms reading it in the ordered trace sample. A JSON metadata-only decoding prototype took 8.7–9.4 µs per row against 8.4–9.3 µs normally and allocated more. Discard it.
+- [x] Reproduce a stalled overlapping write. Use the saved complete prefix only for the exact batch still owned by the pipeline. Reject stale, replaced, truncated and rotated segments.
+- [x] Validate both formats, ties, ordering, failure recovery, races and bounded mutations. Measure the original shared workload without tracing.
+
+The new test first exposed two rows instead of one after an overlapping flush in both formats. The pipeline now pairs the previous disk prefix with the pending queue only for the same writer buffer, length and generation. Rotation invalidates the shortcut. A changed generation returns to the existing serialized path.
+
+In the 16 GiB shared trial, JSONL sustained 104,458 frames/s at 82.56 ms snapshot p95 with all 80 competing syncs. Binary reached 51.43 ms p95 but failed at 99,942 frames/s with only 72 syncs by the deadline. Each format saved six million frames with zero failures or drops. The binary queue had drained at input completion. A single trial does not establish sustained reliability. Focused race tests and all 13 selected mutations passed against 5c966e0 with 1,178 skipped by the diff filter.

@@ -463,6 +463,7 @@
       "make performance-recent",
       "make performance-recent-ready",
       "make performance-shared-recent",
+      "go test -race ./internal/store -run TestPendingSnapshot",
       "go test -race ./internal/ui -run TestCaptureDropDisplay",
       "go test -race ./internal/ui -run TestOfflineUntimed",
       "go test -race ./internal/ui -run Recent",

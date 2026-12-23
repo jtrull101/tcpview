@@ -199,3 +199,76 @@ func TestIndependentWindowQueued(t *testing.T) {
 		})
 	}
 }
+
+// prefixReader controls when the pending batch reaches disk relative to a real session snapshot.
+type prefixReader struct {
+	*store.ArchiveReader
+	batch  []store.Packet
+	finish func()
+}
+
+// PendingSnapshot releases the writer only after freezing the preceding disk rows.
+func (r prefixReader) PendingSnapshot(batch []store.Packet) func(time.Time, time.Time) ([]store.Packet, error) {
+	if len(batch) != len(r.batch) || &batch[0] != &r.batch[0] {
+		return nil
+	}
+	read := r.IndexedSnapshot()
+	r.finish()
+	return read
+}
+
+// TestPendingWindow rejects a changed queue generation and includes ties exactly once.
+func TestPendingWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		advance bool
+	}{{"pending", false}, {"already reclaimed", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := store.NewArchiveSession()
+			writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			older := pipelineFrame(1)
+			if err := writer.Write(older); err != nil {
+				t.Fatal(err)
+			}
+			p := NewPipeline(store.NewRing(1, 0), writer.WriteBatch)
+			for _, i := range []int{2, 3, 4} {
+				frame := pipelineFrame(i)
+				frame.Time = older.Time
+				p.accept(frame)
+			}
+			batch := make([]store.Packet, ArchiveBatchSize)
+			batch = batch[:p.take(batch)]
+			reader := prefixReader{session.Reader(dir), batch, func() {
+				if tc.advance {
+					p.persist(batch)
+				}
+			}}
+			read, tail := p.independentWindow(reader, older.Time, older.Time)
+			if tc.advance {
+				if read != nil || tail != nil {
+					t.Fatal("stale prefix accepted")
+				}
+			} else {
+				if read == nil || len(tail) != 3 || tail[0].Length != 2 || tail[1].Length != 3 || tail[2].Length != 4 {
+					t.Fatal("pending ties missing or reordered")
+				}
+				rows, err := read(older.Time, older.Time)
+				if err != nil || len(rows) != 1 || rows[0].Length != 1 {
+					t.Fatal(rows, err)
+				}
+				p.persist(batch)
+			}
+			rows, err := p.Window(reader.ArchiveReader, older.Time, older.Time)
+			if err != nil || len(rows) != 4 {
+				t.Fatal(rows, err)
+			}
+		})
+	}
+}

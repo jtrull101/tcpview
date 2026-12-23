@@ -21,6 +21,7 @@ type recordGroup struct {
 
 // batchBoundary shares immutable full groups and copies the mutable last group.
 type batchBoundary struct {
+	batch  []Packet
 	owner  os.FileInfo
 	prefix []recordGroup
 	last   recordGroup
@@ -47,6 +48,7 @@ func (idx *sessionIndex) bind(file *os.File) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	path := filepath.Clean(file.Name())
+	idx.boundary.batch = nil // Rotation may expose another segment in the same write.
 	idx.owners[path] = info
 	delete(idx.files, path)
 	idx.rotated = true
@@ -119,13 +121,13 @@ func (idx *sessionIndex) prune(files []archiveFileInfo) {
 }
 
 // beginBatch preserves the last visible record while buffered appends advance the live index.
-func (idx *sessionIndex) beginBatch(path string) {
+func (idx *sessionIndex) beginBatch(path string, batch []Packet) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	groups := idx.files[path]
 	if len(groups) != 0 {
 		last := len(groups) - 1
-		idx.boundary = batchBoundary{owner: idx.owners[path], prefix: groups[:last], last: groups[last]}
+		idx.boundary = batchBoundary{batch: batch, owner: idx.owners[path], prefix: groups[:last], last: groups[last]}
 	}
 }
 
@@ -141,6 +143,11 @@ func (idx *sessionIndex) snapshot(files []archiveFileInfo) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
+	return idx.snapshotLocked(files)
+}
+
+// snapshotLocked copies record groups under the same lock that selected the byte boundary.
+func (idx *sessionIndex) snapshotLocked(files []archiveFileInfo) error {
 	for i, f := range files {
 		if !os.SameFile(idx.owners[f.path], f.info) {
 			return fmt.Errorf("store: session segment replaced: %s", f.path)
@@ -224,4 +231,39 @@ func (r *ArchiveReader) IndexedSnapshot() func(time.Time, time.Time) ([]Packet, 
 	return func(from, to time.Time) ([]Packet, error) {
 		return r.readWindow(files, from, to)
 	}
+}
+
+// PendingSnapshot excludes an exact in-flight batch whose records the caller retains in memory.
+// A nil result requires the caller to use its normal synchronized snapshot.
+func (r *ArchiveReader) PendingSnapshot(batch []Packet) func(time.Time, time.Time) ([]Packet, error) {
+	idx := r.session.index
+	if idx == nil || len(batch) == 0 {
+		return nil
+	}
+	files, err := r.listCommitted()
+	if err != nil || !idx.freezePrefix(files, batch) {
+		return nil
+	}
+	orderRotations(files)
+	return func(from, to time.Time) ([]Packet, error) { return r.readWindow(files, from, to) }
+}
+
+// freezePrefix matches by buffer identity and length without reading mutable packet data.
+func (idx *sessionIndex) freezePrefix(files []archiveFileInfo, batch []Packet) bool {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	saved := idx.boundary
+	if len(saved.batch) != len(batch) || &saved.batch[0] != &batch[0] {
+		return false
+	}
+	for i, f := range files {
+		if os.SameFile(saved.owner, f.info) {
+			if f.size < saved.last.end {
+				return false
+			}
+			files[i].size = saved.last.end
+			return idx.snapshotLocked(files) == nil
+		}
+	}
+	return false
 }

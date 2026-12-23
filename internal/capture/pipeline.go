@@ -58,7 +58,8 @@ type Pipeline struct {
 	dropRun      uint64
 	pendingBytes int
 	payloadLimit int
-	batches      uint64 // Completed writes, including failures, under mu.
+	active       []store.Packet // Identity of the single writer buffer, protected by mu.
+	batches      uint64         // Completed writes, including failures, under mu.
 	commit       sync.Mutex
 	reclaim      sync.Mutex // Protects slot reuse without spanning disk I/O.
 }
@@ -122,6 +123,7 @@ func (p *Pipeline) take(batch []store.Packet) int {
 	for i := range batch {
 		batch[i] = *p.pendingAt(start + i)
 	}
+	p.active = batch
 	p.waiting -= len(batch)
 	return len(batch)
 }
@@ -244,6 +246,7 @@ func (p *Pipeline) persist(batch []store.Packet) {
 		p.pending[p.head], p.pending[tail] = p.pending[tail], p.pending[p.head]
 		p.head = p.slot(1)
 	}
+	p.active = nil
 	p.batches++
 	p.progress.Pending -= len(batch)
 	p.scanPrefix = max(0, p.scanPrefix-len(batch))
@@ -308,13 +311,30 @@ func (p *Pipeline) windowSnapshot(reader *store.ArchiveReader, from, to time.Tim
 	return reader.Snapshot(), tail
 }
 
+// windowReader offers only snapshots that can be checked against the pending queue.
+type windowReader interface {
+	PendingSnapshot([]store.Packet) func(time.Time, time.Time) ([]store.Packet, error)
+	IndexedSnapshot() func(time.Time, time.Time) ([]store.Packet, error)
+}
+
 // independentWindow keeps disk I/O outside the preview locks. The pending queue
 // still covers any in-flight write if no batch completed during the directory scan.
-func (p *Pipeline) independentWindow(reader *store.ArchiveReader, from, to time.Time) (func(time.Time, time.Time) ([]store.Packet, error), []store.Packet) {
+func (p *Pipeline) independentWindow(reader windowReader, from, to time.Time) (func(time.Time, time.Time) ([]store.Packet, error), []store.Packet) {
 	p.mu.Lock()
-	before := p.batches
+	before, batch := p.batches, p.active
 	p.mu.Unlock()
-	read := reader.IndexedSnapshot()
+	read := reader.PendingSnapshot(batch)
+	if read != nil {
+		tail := p.BufferedWindow(from, to)
+		p.mu.Lock()
+		unchanged := before == p.batches
+		p.mu.Unlock()
+		if unchanged {
+			return read, tail
+		}
+		return nil, nil
+	}
+	read = reader.IndexedSnapshot()
 	if read == nil {
 		return nil, nil
 	}
