@@ -233,6 +233,13 @@ performance-recent: ## Measure scheduled recent and live keys through complete P
 	@test "$$(go env GOOS)" = linux || { echo "performance-recent requires Linux and /dev/ptmx" >&2; exit 1; }
 	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestRecentTargetRate$$'
 
+.PHONY: performance-recent-ready
+performance-recent-ready: ## Measure the completed recent window for JSONL and binary during TCP capture
+	@test "$$(go env GOOS)" = linux || { echo "performance-recent-ready requires Linux and /dev/ptmx" >&2; exit 1; }
+	@result=0; for trial in RecentJSONLReady RecentBinaryReady; do \
+		go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run "^Test$${trial}$$" || result=1; \
+	done; exit $$result
+
 .PHONY: performance-rewind
 performance-rewind: ## Measure scheduled rewind and live keys through complete PTY frames under TCP capture
 	@test "$$(go env GOOS)" = linux || { echo "performance-rewind requires Linux and /dev/ptmx" >&2; exit 1; }

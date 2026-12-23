@@ -906,7 +906,13 @@ func TestRecentArchive(t *testing.T) {
 				if cmd == nil || old == nil {
 					t.Fatal("recent archive request missing")
 				}
+				if !strings.Contains(m.View(), "tcpview - recent preview: eth0") {
+					t.Fatalf("missing preview header: %s", m.View())
+				}
 				m, _ = update(t, m, cmd())
+				if !strings.Contains(m.View(), "tcpview - recent snapshot: eth0  (2 packets shown)") {
+					t.Fatalf("missing snapshot header: %s", m.View())
+				}
 				m, _ = update(t, m, old())
 				if len(m.displayed) != 2 || m.displayed[0].SrcPort != 1002 || m.displayed[1].SrcPort != 1003 || !strings.Contains(m.View(), "RECENT") {
 					t.Fatalf("recent selection: %v", m.displayed)

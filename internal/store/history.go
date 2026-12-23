@@ -10,6 +10,7 @@ import (
 type packetWindow struct {
 	from, to time.Time
 	reserved int
+	groups   []recordGroup
 }
 
 // contains filters decoded records only after their validation and indexing.
@@ -94,6 +95,7 @@ func (f archiveFileInfo) readRange(from, to time.Time) ([]Packet, int, error) {
 	if !found {
 		return nil, 0, nil
 	}
+	window.groups = f.groups
 	window.reserve(f.groups)
 	return readSection(f.path, start, end-start, nil, f.expected, window)
 }

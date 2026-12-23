@@ -461,6 +461,7 @@
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "make performance-recent",
+      "make performance-recent-ready",
       "go test -race ./internal/ui -run TestCaptureDropDisplay",
       "go test -race ./internal/ui -run TestOfflineUntimed",
       "go test -race ./internal/ui -run Recent",

@@ -2146,3 +2146,12 @@ Strict docs and make check passed with 97.3% aggregate coverage.
 | Default | Binary | 104,967 | 3,020 | 15.91 | 2.27 | 29,128,815 |
 
 Each run completed all 400 competing syncs and 399 live rewind checks. All four acknowledged every frame, drained to zero pending, reported no write failures or drops and reopened through sequence 29,999,999. Last sampled libpcap kernel and device drops were zero on isolated loopback. These measurements exclude physical adapters and do not resolve the 4 GiB full-retention failures.
+
+## Complete recent archive response
+
+- [x] Distinguish the first preview from the completed recent window in a temporary PTY trial. At 505d5bf the serial JSONL trial timed out waiting for response 42. Binary reached 66.53 ms p95 without competing traffic. A separate six-million-frame binary trial under shared HDD load missed 21 competing syncs and measured 299.28 ms recent p95 despite zero drops.
+- [x] Keep first-response coverage and add a timed PTY check through the loaded snapshot for both formats. Avoid reporting blocked or incomplete history as ready.
+- [x] Decode large indexed JSONL windows concurrently on one verified file, preserving line boundaries, damaged-record counts, order, short reads and the original binary path.
+- [x] Verify exact rows, corruption and recovery, race, load, stress, mutation, docs and repository checks. Keep shared HDD contention separate.
+- [x] Require more than 1,000 visible rows so the live ring alone cannot pass. With one million synthetic TCP frames per format and 47 transitions each, JSONL reached 104,841 frames/s and 83.58 ms p95, binary 104,845 frames/s and 50.23 ms p95. Both drained without drops or failures. The earlier binary run at 166 ms and the competing-write miss remain evidence of sensitivity to disk stalls.
+- [x] Focused race tests, strict docs and all 31 selected mutations passed against 505d5bf with a 4 GiB mutation limit. The diff filter skipped 1,147 mutations.

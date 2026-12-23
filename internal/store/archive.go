@@ -743,6 +743,14 @@ func readSection(path string, start, size int64, idx *sessionIndex, expected os.
 			return nil, 0, fmt.Errorf("store: session segment replaced: %s", path)
 		}
 	}
+	if window.parallelJSON(path) {
+		return readIndexedJSON(f, path, start, start+size, window)
+	}
+	return decodeRange(f, path, start, size, idx, window)
+}
+
+// decodeRange rejects a short snapshot even when the truncated bytes end on a record boundary.
+func decodeRange(f io.ReaderAt, path string, start, size int64, idx *sessionIndex, window *packetWindow) (pkts []Packet, skipped int, err error) {
 	input := &io.LimitedReader{R: io.NewSectionReader(f, start, size), N: size}
 	pkts, skipped, err = decodeSection(path, input, idx, window)
 	if input.N != 0 && err == nil {
@@ -755,6 +763,9 @@ func readSection(path string, start, size int64, idx *sessionIndex, expected os.
 func decodeSection(path string, input io.Reader, idx *sessionIndex, window *packetWindow) (pkts []Packet, skipped int, err error) {
 	if strings.HasSuffix(path, binarySuffix) {
 		return decodeBinarySection(input, path, idx, window)
+	}
+	if window != nil {
+		pkts = slices.Grow(pkts, window.reserved)
 	}
 	scanner := bufio.NewScanner(input)
 	var start, end int64

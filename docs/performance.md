@@ -170,6 +170,7 @@ On Linux, run `make performance-offline-hdd` from a checkout on the drive under 
 | `make performance-detail` | Live UDP capture with default JSONL storage, Enter through first hex row and back to the live table |
 | `make performance-terminal` | Synthetic Ethernet TCP decoding, binary archive and terminal response |
 | `make performance-recent` | Press `r` to view the latest 250 ms and `L` to return live during one million synthetic TCP arrivals. Measures the first terminal response, which may show a preview while disk reads finish. The arrows step by 250 ms until live mode resumes. Older rows are available only while retained. |
+| `make performance-recent-ready` | Measure the completed 250 ms snapshot in separate binary and JSONL runs on Linux. Each run offers one million synthetic TCP frames. The timer includes archive decoding and terminal rendering. A preview does not count. |
 | `make performance-rewind` | Open 50,000 indexed binary frames during one million synthetic TCP arrivals. Measure the scheduled key through the completed terminal frame for 20 rewind and live pairs. Recently written history may be in the filesystem cache. |
 | `make performance-rate` | Synthetic TCP workload with JSONL and model rendering |
 | `make performance-binary` | The same model workload with compact archive segments |

@@ -1194,8 +1194,14 @@ func (m Model) viewPicker() string {
 
 func (m Model) viewLiveTail() string {
 	var b strings.Builder
+	reason := m.exportBlockReason()
 	modeLabel := "live"
-	if m.timeline.active {
+	switch {
+	case m.timeline.recent && reason != "":
+		modeLabel = "recent preview"
+	case m.timeline.recent:
+		modeLabel = "recent snapshot"
+	case m.timeline.active:
 		modeLabel = "rewound"
 	}
 	current := m.label
@@ -1217,7 +1223,7 @@ func (m Model) viewLiveTail() string {
 	fmt.Fprintf(&b, "\n%s\n", m.dropStatus)
 	b.WriteString(m.table.View())
 	b.WriteString("\n\n")
-	if reason := m.exportBlockReason(); reason != "" {
+	if reason != "" {
 		fmt.Fprintln(&b, reason)
 	}
 	if m.shutdownErr != nil {

@@ -6,14 +6,16 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 const (
-	liveMarker = "tcpview - live: eth0"
-	helpMarker = "tcpview - keybindings"
-	frameEnd   = "\x1b[40;H"
+	recentSnapshotMarker = "tcpview - recent snapshot: eth0"
+	liveMarker           = "tcpview - live: eth0"
+	helpMarker           = "tcpview - keybindings"
+	frameEnd             = "\x1b[40;H"
 )
 
 // Bubble Tea's alternate-screen renderer ends a frame by positioning the cursor on its last line.
@@ -27,7 +29,7 @@ func awaitTerminalFrame(r *bufio.Reader, marker string) error {
 		if err != nil {
 			return err
 		}
-		matched = matched || bytes.Contains(span, []byte(marker))
+		matched = matched || matchesTerminalView(span, marker)
 		if terminalFrameEnd.Match(span) && matched {
 			return nil
 		}
@@ -76,6 +78,42 @@ func TestRewindMarker(t *testing.T) {
 			input := strings.NewReader(loading + frameEnd + tc.suffix)
 			if err := awaitTerminalFrame(bufio.NewReader(input), loaded); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// matchesTerminalView requires archived rows beyond the live ring in snapshot trials.
+func matchesTerminalView(span []byte, marker string) bool {
+	if marker != recentSnapshotMarker {
+		return bytes.Contains(span, []byte(marker))
+	}
+	_, rest, found := bytes.Cut(span, []byte(recentSnapshotMarker+"  ("))
+	if !found {
+		return false
+	}
+	count, _, complete := bytes.Cut(rest, []byte(" packets shown)"))
+	rows, err := strconv.Atoi(string(count))
+	return complete && err == nil && rows > ringCapacity
+}
+
+// TestSnapshotMarker rejects partial frames and windows satisfied by the live ring.
+func TestSnapshotMarker(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		label string
+		want  error
+	}{
+		{"0 packets shown)", io.EOF},
+		{"1000 packets shown)", io.EOF},
+		{"1001 packets", io.EOF},
+		{"1001 packets shown)", nil},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
+			stream := strings.NewReader(recentSnapshotMarker + "  (" + tc.label + frameEnd)
+			if err := awaitTerminalFrame(bufio.NewReader(stream), recentSnapshotMarker); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
 	}

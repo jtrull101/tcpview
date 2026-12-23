@@ -57,6 +57,19 @@ func TestRecentTargetRate(t *testing.T) {
 	measureTCP(t, recentTrial)
 }
 
+// TestRecentJSONLReady waits for the archived rows, including JSON decoding and rendering.
+func TestRecentJSONLReady(t *testing.T) {
+	t.Parallel()
+	measureTCPArchive(t, recentReadyTrial, store.ArchiveOptions{})
+}
+
+// TestRecentBinaryReady applies the same completion budget to the binary decoder.
+func TestRecentBinaryReady(t *testing.T) {
+	t.Parallel()
+	measureTCP(t, recentReadyTrial)
+}
+
+const recentReadyTrial viewState = -3
 const recentTrial viewState = -2
 const rewindTrial viewState = -1
 
@@ -92,13 +105,19 @@ func seedRewind(t *testing.T, opts store.ArchiveOptions) {
 // measureTCP offers the same TCP workload to both PTY scenarios.
 func measureTCP(t *testing.T, overlay viewState) {
 	t.Helper()
+	measureTCPArchive(t, overlay, store.ArchiveOptions{Binary: true})
+}
+
+// measureTCPArchive uses the same paced TCP source for each storage format.
+func measureTCPArchive(t *testing.T, overlay viewState, opts store.ArchiveOptions) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), workloadTimeout)
 	defer cancel()
 	errs := make(chan error)
 	close(errs)
 	source := scheduledSource{frames: make(chan store.Packet, 1024), errors: errs, cancel: cancel}
 	frames := tcpFrames(t, false)
-	measureTerminal(t, source, overlay, store.ArchiveOptions{Binary: true}, nil, nil, func(start time.Time, _ *store.Archive) <-chan error {
+	measureTerminal(t, source, overlay, opts, nil, nil, func(start time.Time, _ *store.Archive) <-chan error {
 		return offerTCP(ctx, start, frames, source.frames)
 	})
 }
@@ -152,15 +171,18 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		first += renderInterval
 		name = "rewind/help"
 	}
-	if overlay == recentTrial {
+	if overlay == recentTrial || overlay == recentReadyTrial {
 		first += renderInterval
 		key, marker, name = "r", "RECENT through ", "recent"
+		if overlay == recentReadyTrial {
+			marker, name = recentSnapshotMarker, "recent snapshot"
+		}
 	}
 	start := time.Now()
 	decoded := offer(start, writer)
 	for i := range pairs {
 		keys, markers := [2]string{key, key}, [2]string{marker, liveMarker}
-		if overlay == recentTrial {
+		if overlay == recentTrial || overlay == recentReadyTrial {
 			keys[1] = "L"
 		}
 		if overlay == rewindTrial && i < rewindPairs {
