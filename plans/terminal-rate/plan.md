@@ -2375,3 +2375,13 @@ The first mutation coverage setup hit the five-second TestSSH_CommandFailureIncl
 The 4 GiB run received all frames but acknowledged only 23,620,298. The 125,128-frame peak consumed 133,386,448 payload bytes. All 6,379,702 drops came from full slots and the longest run was 388,619. Of 798 history reads, 339 failed. Snapshot p95 was unavailable because 439 of 1,428 were incomplete. The final 864,264 consecutive frames reopened, which alone would have missed the preceding losses.
 
 At 16 GiB there were no drops, failures or pending writes. Peak backlog was 38,396 frames and 40,930,136 bytes. All 399 rewind queries succeeded. The 1,428 transitions in each direction measured 51.06 ms snapshot and 17.28 ms live p95, with 871,183 retained frames reopened. Device writes were 25.08 GB versus 33.09 GB at 4 GiB. These sequential trials do not establish a minimum memory requirement or prove lossless performance with a competing writer.
+
+### Full-stream disk control at 5db58fd
+
+- [x] Isolate cache and expiry effects in a temporary Linux build. Use the existing sustained six-million-frame high-entropy loopback source, 32 MiB binary segments, an 8 GiB cap, buffered queue, complete snapshots and no competing test writer.
+- [x] Require exactly one copy of the first sampled payload at the last history check. Sync all segments and the directory after terminal shutdown and include that time in the original 60-second deadline. Verify the complete reopened payload sequence outside the timed interval.
+- [x] Compare 4 and 16 GiB no-swap scopes. Retain the shipping rolling-history tests and their mandatory eviction checks unchanged.
+
+The first experimental run inherited the rolling test's expectation that the first sample had expired. Discard it from the comparison. The corrected control required the first sample to remain and compared its full raw bytes. Both corrected trials received all six million frames with zero sampled kernel and device drops.
+
+The 4 GiB run failed 96 of 158 disk reads and 116 of 285 snapshots. The first missing sequence was 2,389,533, followed by 2,536,580. All 1,421,691 archive drops were queue-full. The 16 GiB run acknowledged and reopened every record. Peak pending reached 13,857 frames, all 79 live queries completed, snapshot and return p95 were 65.64 and 16.34 ms. Both missed the sync-inclusive throughput target. The temporary fixture changes are excluded from the branch. See docs/performance.md for sizes, timings and scope.

@@ -79,6 +79,17 @@ At `4e84cd2` two more private loopback runs on the same rotational ext4 volume u
 
 Device counters span the entire command, including other host activity. The passing run wrote less than the 30.72 GB of incoming payload alone. Its rolling archive benefited from cache and expiration. Use the result to assess short-term rewind. It cannot establish sustained storage of every frame on disk. Repeat on the intended volume with the expected background activity.
 
+### Full-stream disk comparison
+
+A separate Linux experiment at `5db58fd` kept all six million 1 KiB UDP payloads and their metadata on the rotational HDD. It used private loopback, an 8 GiB binary archive cap, the buffered queue and no competing test writer. A temporary test build timed explicit file and directory syncs after shutdown. It verified the archived sequence separately after timing. Normal capture acknowledges batches after flushing to the operating system and checking retention.
+
+| No-swap ceiling | Queue drops | Final sync | Acknowledged/s through sync | Snapshot p95 | Reopen |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 4 GiB | 1,421,691 | 19.44 s | 57,754 | Incomplete | Gap at sequence 2,389,533 |
+| 16 GiB | 0 | 16.64 s | 81,084 | 65.64 ms | All 6,000,000 verified |
+
+At 16 GiB the archive occupied 7,360,666,798 bytes in 220 segments. Finishing within 60 seconds would require at least 122.68 MB/s of archive writes, before filesystem overhead. Input and interactions took 57.31 seconds. The full run through sync took 74.00 seconds. Neither trial met 100,000 frames/s through sync. Successful reopen after clean shutdown does not establish power-loss recovery.
+
 ### Completed snapshots under sustained capture
 
 An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.
