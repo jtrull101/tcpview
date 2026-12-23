@@ -72,6 +72,8 @@ On the development HDD, the target acknowledged all 30 million frames at 104,974
 
 ### Completed snapshots under sustained capture
 
+An incomplete-history banner fails the snapshot trial. The test continues sending scheduled keys, then checks shutdown, acknowledged records and the reopened archive. It reports the incomplete count and first affected response and withholds p95 because a preview cannot establish snapshot latency.
+
 Both queue settings handled 30 million frames per trial on a rotational ext4 HDD using private Linux loopback. Each trial completed all 400 competing writes and 1,428 snapshot openings with zero dropped or failed archive records. Snapshot timing includes loading and rendering the latest 250 ms. The return column measures switching back to live capture.
 
 | Queue | Memory ceiling | Archive cap | Format | Frames/s including shutdown | Snapshot p95 | Return p95 |

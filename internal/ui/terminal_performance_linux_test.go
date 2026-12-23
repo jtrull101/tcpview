@@ -180,6 +180,8 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	}
 	start := time.Now()
 	decoded := offer(start, writer)
+	var firstGap error
+	var incomplete int
 	for i := range pairs {
 		keys, markers := [2]string{key, key}, [2]string{marker, liveMarker}
 		if overlay == recentTrial || overlay == recentReadyTrial {
@@ -196,7 +198,14 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 			if _, err := controller.WriteString(keys[direction]); err != nil {
 				t.Fatal(terminalFailure(err, m.pipeline))
 			}
-			if err := awaitTerminalFrame(reader, response); err != nil {
+			if err := awaitTerminalFrame(reader, response); errors.Is(err, errIncompleteSnapshot) {
+				// Drive the remaining workload and quit normally, but never time a preview as a snapshot.
+				if firstGap == nil {
+					firstGap = fmt.Errorf("response %d: %w", i, terminalFailure(err, m.pipeline))
+				}
+				incomplete++
+				continue
+			} else if err != nil {
 				t.Fatalf("response %d %s: %v", i, response, terminalFailure(err, m.pipeline))
 			}
 			elapsed := time.Since(arrival)
@@ -237,6 +246,11 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	stats := result.model.pipeline.Progress()
 	t.Logf("archive peaks: %d pending frames, %d payload bytes", stats.PeakPending, stats.PeakPayloadBytes)
 	received := stats.Received + result.model.received
+	if incomplete != 0 {
+		checkAcknowledged(t, writer, elapsed)
+		t.Fatalf("%d of %d snapshots incomplete, p95 unavailable, %d frames received, %s: %v",
+			incomplete, pairs, received, stats.LossCounts(), errors.Join(firstGap, failure))
+	}
 	if overlay == rewindTrial {
 		const rewindRank = (rewindPairs*95 - 1) / 100
 		slices.Sort(opened[:rewindPairs])

@@ -474,6 +474,7 @@
       "make performance-recent-ready",
       "make performance-shared-recent",
       "go test -race -tags=performance ./internal/ui -run TestTerminalFailure",
+      "go test -race ./internal/ui -run TestIncompleteSnapshotFrame",
       "make performance-soak-recent",
       "make performance-soak-dedicated",
       "make performance-soak-recent-compact",

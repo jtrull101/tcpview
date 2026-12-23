@@ -27,15 +27,23 @@ var terminalFrameEnd = regexp.MustCompile(`\x1b\[[0-9]+;H$`)
 
 // awaitTerminalFrame requires the requested view and the final cursor command in the same frame.
 func awaitTerminalFrame(r *bufio.Reader, marker string) error {
-	matched := false
+	matched, incomplete := false, false
 	for {
 		span, err := r.ReadSlice('H')
 		if err != nil {
 			return err
 		}
 		matched = matched || matchesTerminalView(span, marker)
-		if terminalFrameEnd.Match(span) && matched {
-			return nil
+		if marker == recentSnapshotMarker && bytes.Contains(span, []byte("incomplete history, export unavailable")) {
+			incomplete = true
+		}
+		if terminalFrameEnd.Match(span) {
+			if incomplete {
+				return errIncompleteSnapshot
+			}
+			if matched {
+				return nil
+			}
 		}
 	}
 }
@@ -163,6 +171,38 @@ func TestTerminalFailure(t *testing.T) {
 			t.Parallel()
 			if !errors.Is(tc.got, io.ErrClosedPipe) || !strings.Contains(tc.got.Error(), tc.want) || strings.Contains(tc.got.Error(), "private path") {
 				t.Fatal(tc.got)
+			}
+		})
+	}
+}
+
+// errIncompleteSnapshot marks a terminal response that cannot satisfy the snapshot gate.
+var errIncompleteSnapshot = errors.New("recent history incomplete")
+
+// TestIncompleteSnapshotFrame distinguishes a final gap banner from loading or a partial render.
+func TestIncompleteSnapshotFrame(t *testing.T) {
+	t.Parallel()
+	const preview = "tcpview - recent preview: eth0"
+	const gap = "incomplete history, export unavailable"
+	const loading = preview + " loading history, export unavailable" + frameEnd
+	const ready = recentSnapshotMarker + "  (1001 packets shown)" + frameEnd
+	for _, tc := range []struct {
+		name, stream, marker string
+		want                 error
+	}{
+		{"gap", preview + gap + frameEnd, recentSnapshotMarker, errIncompleteSnapshot},
+		{"partial gap", preview + gap, recentSnapshotMarker, io.EOF},
+		{"literal H before cursor", preview + gap + " Help", recentSnapshotMarker, io.EOF},
+		{"loading then gap", loading + gap + frameEnd, recentSnapshotMarker, errIncompleteSnapshot},
+		{"loading then ready", loading + ready, recentSnapshotMarker, nil},
+		{"gap then live", gap + frameEnd + liveMarker + frameEnd, liveMarker, nil},
+		{"gap before later snapshot", gap + frameEnd + ready, recentSnapshotMarker, errIncompleteSnapshot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reader := bufio.NewReader(strings.NewReader(tc.stream))
+			if err := awaitTerminalFrame(reader, tc.marker); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v want %v", err, tc.want)
 			}
 		})
 	}
