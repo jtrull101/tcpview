@@ -993,3 +993,95 @@ func BenchmarkOfflineDefaultLabel(b *testing.B) {
 		}
 	}
 }
+
+// TestOfflineEnhancedOptions checks type-specific sizes independently of padded block bounds.
+func TestOfflineEnhancedOptions(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, tc := range []struct {
+			name                 string
+			code, valid, invalid uint16
+		}{
+			{"flags", 2, 4, 3},
+			{"wide flags", 2, 4, 5},
+			{"missing hash type", 3, 2, 0},
+			{"drop count", 4, 8, 9},
+			{"packet ID", 5, 8, 7},
+			{"queue", 6, 4, 8},
+			{"missing verdict type", 7, 2, 0},
+			{"process and thread IDs", 8, 8, 4},
+		} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				path := filepath.Join(t.TempDir(), "packet.pcapng")
+				write := func(length uint16) func() {
+					return func() {
+						const originalSize = 36
+						data := limitSection(order, enhancedBlock, 4, false)
+						size := uint32(originalSize + 4 + paddedSize(int(length)))
+						order.PutUint32(data[len(data)-originalSize+4:], size)
+						data = order.AppendUint16(data[:len(data)-trailerSize], tc.code)
+						data = order.AppendUint16(data, length)
+						data = append(data, make([]byte, paddedSize(int(length)))...)
+						data = order.AppendUint32(data, size)
+						prefix := limitSection(order, enhancedBlock, 4, false)
+						if err := os.WriteFile(path, append(prefix, data...), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				run := chaos.Builder{
+					Name:   tc.name,
+					Faults: []chaos.Fault{{Inject: write(tc.invalid), Remediate: write(tc.valid)}},
+					During: []func(*testing.T){func(t *testing.T) {
+						f, err := OpenOffline(path)
+						if f != nil {
+							f.Close()
+							t.Error("published malformed packet index")
+						}
+						if err == nil || !strings.Contains(err.Error(), "index record 2: invalid pcapng enhanced packet option length") {
+							t.Errorf("unexpected diagnostic: %v", err)
+						}
+					}},
+					After: []func(*testing.T){func(t *testing.T) {
+						f, err := OpenOffline(path)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer f.Close()
+						if f.Len() != 2 {
+							t.Fatal(f.Len())
+						}
+						checkOfflineExport(t, f, []int{0, 1})
+					}},
+				}.Build()
+				run(t)
+			})
+		}
+	}
+}
+
+// TestEnhancedOptionExtensions preserves opaque options and unrecognized discriminator bytes.
+func TestEnhancedOptionExtensions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		code   uint16
+		length int
+	}{
+		{"empty comment", 1, 0},
+		{"unknown hash algorithm", 3, 1},
+		{"unknown verdict type", 7, 1},
+		{"opaque extension", 65535, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if !validEnhancedOption(tc.code, tc.length) {
+				t.Fatal("rejected variable-width option")
+			}
+		})
+	}
+}

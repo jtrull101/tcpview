@@ -360,3 +360,22 @@ At 34b7c3f a temporary benchmark scanned 524,288 indexed records with alternatin
 | Mutation | Bounded changed-code run killed all 14 selected mutants with 1,241 skipped | Passed |
 
 Terminal timings include key decoding, filtering, page construction and screen delivery. The isolated scan improvement did not translate to a consistent end-to-end speedup.
+
+## Enhanced packet option widths
+
+- [x] Reproduce truncated and oversized fixed fields in the second section for both byte orders.
+- [x] Validate enhanced option widths without applying their semantics to unrelated blocks. Preserve extension options.
+- [x] Verify rejection and recovery, CLI output, round trips, race, load, mutation and repository gates.
+
+At 71d88f0 all 16 malformed second sections opened. A short flags field after four valid records produced 483 bytes of summary output and a successful exit in each byte order. Check fixed widths and the presence of the variable option type during indexing. Unknown extensions remain opaque.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Fixed widths, empty comments, unknown extensions and single-byte discriminators | Passed |
+| Integration | Compiled CLI rejects malformed final metadata with exit 1, no stdout and unchanged input. Linux read-only terminal suite | Passed |
+| Positive | Reopen both byte orders and export both records after repair | Passed |
+| Negative | Eight malformed option cases per byte order, including lengths that fit the padded block | Passed |
+| Stress | 125,424 offline round-trip fuzz executions, three million frames per workload in a 4 GiB no-swap scope | Passed |
+| Chaos | Replace the second section with invalid metadata, reject the index, restore and reopen | Passed |
+| Load | All four offline model workloads passed the original 100 ms p95 threshold | Passed |
+| Mutation | All five selected changes killed in the bounded run, 1,277 skipped | Passed |

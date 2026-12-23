@@ -368,26 +368,43 @@ func buildSummaryCLI(t *testing.T) string {
 	return binary
 }
 
-// TestSummaryNames rejects invalid metadata after the last packet without publishing a partial report.
-func TestSummaryNames(t *testing.T) {
+// TestSummaryTrailingMetadata rejects invalid metadata after the last packet without publishing a partial report.
+func TestSummaryTrailingMetadata(t *testing.T) {
 	t.Parallel()
 	exe := buildSummaryCLI(t)
 	for _, tc := range []struct {
-		name  string
-		order binary.AppendByteOrder
-	}{{"be", binary.BigEndian}, {"le", binary.LittleEndian}} {
+		name, endian string
+		order        binary.AppendByteOrder
+		packet       bool
+	}{
+		{"names big", "be", binary.BigEndian, false},
+		{"names little", "le", binary.LittleEndian, false},
+		{"packet big", "be", binary.BigEndian, true},
+		{"packet little", "le", binary.LittleEndian, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			data, err := os.ReadFile(summaryFixture(t, "pcapgo/tests/"+tc.name+"/test001.pcapng"))
+			data, err := os.ReadFile(summaryFixture(t, "pcapgo/tests/"+tc.endian+"/test001.pcapng"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			const nameBlock, size = 4, 12
-			data = tc.order.AppendUint32(data, nameBlock)
-			data = tc.order.AppendUint32(data, size)
-			data = tc.order.AppendUint32(data, size)
+			if tc.packet {
+				const enhanced, size, flags, short = 6, 44, 2, 3
+				for _, word := range []uint32{enhanced, size, 0, 0, 1, 4, 4, 0xabababab} {
+					data = tc.order.AppendUint32(data, word)
+				}
+				data = tc.order.AppendUint16(data, flags)
+				data = tc.order.AppendUint16(data, short)
+				data = tc.order.AppendUint32(data, 0)
+				data = tc.order.AppendUint32(data, size)
+			} else {
+				const nameBlock, size = 4, 12
+				data = tc.order.AppendUint32(data, nameBlock)
+				data = tc.order.AppendUint32(data, size)
+				data = tc.order.AppendUint32(data, size)
+			}
 			dir := t.TempDir()
-			path := filepath.Join(dir, "names.pcapng")
+			path := filepath.Join(dir, "trailing.pcapng")
 			if err := os.WriteFile(path, data, 0600); err != nil {
 				t.Fatal(err)
 			}
