@@ -3,9 +3,11 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -620,4 +622,58 @@ func TestRotationDefaultRecovery(t *testing.T) {
 			}
 		}}}
 	scenario.Build()(t)
+}
+
+// BenchmarkRotationOrder measures the common case of a 1 GiB archive in timestamp order.
+func BenchmarkRotationOrder(b *testing.B) {
+	const segments = 32
+	files := make([]archiveFileInfo, segments)
+	for i := range files {
+		files[i].name = fmt.Sprintf("tcpview-20260101~%020d-session.tv1", i)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		orderRotations(files)
+	}
+}
+
+// TestRotationOrder checks that only numbered slots move and equal ordinals retain capture order.
+func TestRotationOrder(t *testing.T) {
+	t.Parallel()
+	const (
+		first  = "a~00000000000000000001-session.tv1"
+		tie    = "b~00000000000000000001-other.jsonl"
+		last   = "c~00000000000000000002-session.tv1"
+		legacy = "old.jsonl"
+	)
+	for _, tc := range []struct {
+		name        string
+		input, want []string
+	}{
+		{"empty", nil, nil},
+		{"legacy", []string{legacy}, []string{legacy}},
+		{"ties", []string{tie, first, last}, []string{tie, first, last}},
+		{"mixed ordered", []string{first, legacy, last}, []string{first, legacy, last}},
+		{"jump across legacy", []string{last, legacy, tie, first}, []string{tie, legacy, first, last}},
+		{"late jump", []string{first, last, tie}, []string{first, tie, last}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			files := make([]archiveFileInfo, len(tc.input))
+			for i, name := range tc.input {
+				files[i].name = name
+			}
+			if got, want := rotationsOrdered(files), slices.Equal(tc.input, tc.want); got != want {
+				t.Fatalf("ordered %v, want %v", got, want)
+			}
+			orderRotations(files)
+			got := make([]string, len(files))
+			for i, file := range files {
+				got[i] = file.name
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

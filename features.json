@@ -342,6 +342,7 @@
     "tests": [
       "go test -race . -run TestWorkspaceOffline",
       "go test -race ./internal/remote -run TestSSH_",
+      "go test ./internal/store -run TestRotationOrder -bench BenchmarkRotationOrder -benchmem",
       "make performance-offline",
       "go test ./internal/capture -run TestOfflineFractionalClock -bench BenchmarkOfflineClock -benchmem",
       "go test -race ./internal/ui -run TestFlowReuse",

@@ -689,9 +689,28 @@ func rotationDigits(name string) string {
 	return digits
 }
 
+// rotationsOrdered checks numbered slots only, preserving ties across session boundaries.
+func rotationsOrdered(files []archiveFileInfo) bool {
+	var previous string
+	for i := range files {
+		digits := rotationDigits(files[i].name)
+		if digits == "" {
+			continue
+		}
+		if digits < previous {
+			return false
+		}
+		previous = digits
+	}
+	return true
+}
+
 // orderRotations restores capture order before stable timestamp sorting. Keep unnumbered
 // files in their original slots because legacy pruning depends on adjacent filenames.
 func orderRotations(files []archiveFileInfo) {
+	if rotationsOrdered(files) {
+		return
+	}
 	var slots []int
 	var numbered []archiveFileInfo
 	for i, file := range files {

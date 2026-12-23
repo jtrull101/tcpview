@@ -142,3 +142,22 @@ At 1f6d644 a temporary overlay returned from runLoop before starting a command. 
 The stderr test took 0.04–0.11 seconds in five runs on Linux. This does not establish the cause of the earlier five-second timeout under host I/O pressure.
 
 Repository gate at the default 16 logical CPUs failed under atomic coverage in TestOfflineWholeSeconds (up to 11.63 s), TestIndexLiveLoad (10.67 s) and TestCommittedRetention/JSONL (11.48 s). The remote package passed. GOMAXPROCS=4 make check passed with 97.5% aggregate coverage. Capture and store coverage ran fresh, and Go reused the passing remote result. This is evidence of timing variability. The default concurrency failures remain open.
+
+## Snapshot ordering under concurrent load
+
+- [x] Measure the cost of sorting an already ordered archive and check stable ties, legacy slots and clock regressions.
+- [x] Avoid scratch allocations on ordered snapshots. Preserve the existing stable sort for inversions.
+- [x] Run rotation, load, race, changed-code mutation and normal repository checks.
+
+Three runs of BenchmarkRotationOrder for 32 numbered segments at f78f85d measured 6.28–7.74 µs and 7,968 B in nine allocations. Checking for the first inversion before sorting measured 0.749–0.789 µs with zero allocations. A disordered listing pays for the prefix check before the existing stable sort. This saving alone cannot explain earlier multi-second deadline misses.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Empty, legacy, ordered and tied rotation numbers | Passed |
+| Negative | Late inversion and reversed order across a fixed legacy slot | Passed |
+| Integration, stress | Session and directory clock jumps, concurrent indexed load and committed retention under atomic race coverage | Passed |
+| Chaos | Rotation failure and recovery in both archive formats | Passed |
+| Load | One million synthetic TCP frames per format on the workspace HDD, 104,837/s JSONL and 104,880/s binary, completed snapshot p95 83.91 and 66.70 ms, zero archive losses | Passed |
+| Mutation | Three selected changes killed in the bounded run, 1,274 skipped | Passed |
+
+Default make check passed at 97.6% aggregate coverage with fresh capture and store tests. Keep the previous timing failures open for hosted verification.
