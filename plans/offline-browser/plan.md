@@ -281,3 +281,13 @@ After the fix, every one of 178 partial lengths was rejected for simple, legacy 
 At 65ff624 the reader accepted a 20-byte statistics block and published an index for malformed timestamps and counters in both byte orders. Boundary tests now require at least 24 bytes and check option framing, seven fixed-width values, unknown options and restoration. The 10,000-section recovery test includes statistics in the preceding 9,999 sections. Offline race checks, the compiled terminal, summaries and strict docs passed. All 14 selected mutations were killed under a 4 GiB limit, with 1,192 skipped by the diff filter.
 
 The static Linux build passed the same six compiled browser cases. Under a two-CPU quota with race and atomic coverage, the four whole-second clock cases took 2.10–3.10 seconds each and flow navigation took 2.21 seconds. The full local make check passed at 97.3% aggregate coverage. Hosted CI on this revision is still outstanding.
+
+## PCAPNG name resolution
+
+- [x] Test trailing invalid records and options after valid packets, in both byte orders. Verify summary refusal and repair.
+- [x] Check record lengths, address widths, terminated names, required end record and DNS options against the PCAPNG draft section 4.5. Ignore unknown records and avoid retaining unused names.
+- [x] Verify real files, unchanged bytes, interleaved blocks, malformed input recovery, long runs, compiled summary, race, load and mutations.
+
+At 7027a81 the original 28 malformed inputs published an index, and the compiled CLI printed 407 bytes for a missing end record in each byte order. Tests now reject 34 malformed cases and verify recovery, unchanged input and interleaved reads including 90,000 name blocks per byte order. The validator follows [PCAPNG section 4.5](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.5). Unknown records remain skippable within their declared boundaries.
+
+Race checks, compiled summary and terminal tests, strict docs, all four three-million-frame offline response trials, Windows CLI and capture test cross-compilation and make check passed. Dense classic reverse seek reached 92.49 ms p95. Bounded mutation killed 23/23 selected mutants with 1,208 skipped. Aggregate coverage was 97.4%. Native Windows and macOS verification remains pending.

@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/gopacket/gopacket"
 
@@ -296,6 +298,7 @@ const (
 	byteOrderMagic  = 0x1a2b3c4d
 	interfaceBlock  = 1
 	simpleBlock     = 3
+	nameBlock       = 4
 	statisticsBlock = 5
 	enhancedBlock   = 6
 	legacyBlock     = 2
@@ -355,7 +358,7 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 
 // readBlock bounds each allocation and validates both block lengths before decoding options or data.
 func (b *ngBlocks) readBlock(dst []byte) (int, error) {
-	if b.remaining.Len() == 0 {
+	for b.remaining.Len() == 0 {
 		header, err := b.input.Peek(blockHeader)
 		if err != nil {
 			if len(header) != 0 {
@@ -407,6 +410,13 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 				return 0, err
 			}
 			b.interfaces = append(b.interfaces, ngInterfaceRef{header: header, resolution: resolution})
+		case nameBlock:
+			const recordsOffset = 8
+			if err := b.validateNames(b.block[recordsOffset : len(b.block)-trailerSize]); err != nil {
+				return 0, err
+			}
+			// The browser uses numeric addresses. Keep offsets but do not cache names in pcapgo.
+			continue
 		case statisticsBlock:
 			const statisticsPrefix = 20 // Block header, interface ID and timestamp.
 			if size < statisticsPrefix+trailerSize {
@@ -430,6 +440,60 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 		b.remaining.Reset(b.block)
 	}
 	return b.remaining.Read(dst)
+}
+
+// validateNames separates the mandatory record terminator from the optional DNS fields.
+// Block alignment guarantees a complete four-byte header on every iteration.
+func (b *ngBlocks) validateNames(records []byte) error {
+	const (
+		end = iota
+		ipv4
+		ipv6
+		eui48
+		eui64
+	)
+	const header, lengthOffset = 4, 2
+	const eui48Bytes, eui64Bytes = 6, 8
+	for len(records) != 0 {
+		kind := b.order.Uint16(records)
+		size := int(b.order.Uint16(records[lengthOffset:]))
+		records = records[header:]
+		if size > len(records) {
+			return errors.New("pcapng name record exceeds block")
+		}
+		var address int
+		switch kind {
+		case end:
+			if size != 0 {
+				return errors.New("invalid pcapng name record terminator")
+			}
+			_, err := b.validateOptions(records, nameBlock)
+			return err
+		case ipv4:
+			address = net.IPv4len
+		case ipv6:
+			address = net.IPv6len
+		case eui48:
+			address = eui48Bytes
+		case eui64:
+			address = eui64Bytes
+		}
+		if address != 0 {
+			if size <= address {
+				return errors.New("missing pcapng address name")
+			}
+			names := records[address:size]
+			for len(names) != 0 {
+				name, rest, terminated := bytes.Cut(names, []byte{0})
+				if !terminated || len(name) == 0 || !utf8.Valid(name) {
+					return errors.New("invalid pcapng address name")
+				}
+				names = rest
+			}
+		}
+		records = records[paddedSize(size):]
+	}
+	return errors.New("missing pcapng name record terminator")
 }
 
 // paddedSize rounds a bounded packet or option length up to a PCAPNG word.
@@ -467,6 +531,10 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 		options = options[word:]
 		if length > len(options) {
 			return 0, errors.New("pcapng option exceeds block")
+		}
+		const dnsIPv4, dnsIPv6 = 3, 4
+		if kind == nameBlock && (code == dnsIPv4 && length != net.IPv4len || code == dnsIPv6 && length != net.IPv6len) {
+			return 0, errors.New("invalid pcapng DNS address length")
 		}
 		// The two timestamps and five standard counters each occupy eight bytes.
 		const startTime, delivered, statisticSize = 2, 8, 8

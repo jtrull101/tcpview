@@ -861,3 +861,124 @@ func TestOfflineStatistics(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineNames verifies the name-record boundary before parsing options or exposing packets.
+func TestOfflineNames(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.BigEndian, binary.LittleEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			prefix := limitSection(order, enhancedBlock, 4, false)
+			path := filepath.Join(t.TempDir(), "names.pcapng")
+			field := func(code, length uint16, value []byte) []byte {
+				b := order.AppendUint16(nil, code)
+				b = order.AppendUint16(b, length)
+				b = append(b, value...)
+				return append(b, make([]byte, paddedSize(len(value))-len(value))...)
+			}
+			block := func(body []byte) []byte {
+				size := uint32(len(body) + 12)
+				b := order.AppendUint32(nil, 4)
+				b = order.AppendUint32(b, size)
+				return order.AppendUint32(append(b, body...), size)
+			}
+			end := field(0, 0, nil)
+			record := func(code uint16, value []byte) []byte { return append(field(code, uint16(len(value)), value), end...) }
+			option := func(code uint16, length uint16, size int) []byte {
+				return bytes.Join([][]byte{end, field(code, length, make([]byte, size))}, nil)
+			}
+			write := func(data []byte) func() {
+				return func() {
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var middle []byte
+			for _, body := range [][]byte{
+				end,
+				record(1, []byte{1, 2, 3, 4, 'a', 0, 'b', 0}),
+				record(2, append(make([]byte, 16), 'a', 0)),
+				record(3, append(make([]byte, 6), 'a', 0)),
+				record(4, append(make([]byte, 8), 'a', 0)),
+				record(42, []byte{1}),
+				option(3, 4, 4),
+				option(4, 16, 16),
+				option(5, 1, 1),
+			} {
+				middle = append(middle, block(body)...)
+			}
+			valid := bytes.Join([][]byte{prefix, middle, prefix}, nil)
+			restore := write(valid)
+			check := func(t *testing.T) {
+				f, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if f.Len() != 2 {
+					t.Fatal(f.Len())
+				}
+				for i := range f.Len() {
+					if _, err := f.Packet(i); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, valid) {
+					t.Fatal("source changed", err)
+				}
+			}
+			const repetitions = 10000
+			large := bytes.Join([][]byte{prefix, bytes.Repeat(middle, repetitions), prefix}, nil)
+			write(large)()
+			started := time.Now()
+			file, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, readErr := file.Packet(1)
+			if err := errors.Join(readErr, file.Close()); err != nil || file.Len() != 2 || time.Since(started) > 10*time.Second {
+				t.Fatalf("long name sequence: %d packets, %v", file.Len(), err)
+			}
+			restore()
+			check(t)
+			for _, tc := range []struct {
+				name string
+				body []byte
+			}{
+				{"no end", nil},
+				{"missing end after record", field(1, 6, []byte{1, 2, 3, 4, 'a', 0})},
+				{"nonempty end", field(0, 1, []byte{1})},
+				{"overrun", field(99, 5, make([]byte, 4))},
+				{"address only", record(1, make([]byte, 4))},
+				{"short IPv4", record(1, make([]byte, 5))},
+				{"short IPv6", record(2, make([]byte, 17))},
+				{"short EUI48", record(3, make([]byte, 7))},
+				{"short EUI64", record(4, make([]byte, 9))},
+				{"empty aliases", record(1, []byte{1, 2, 3, 4, 0, 0})},
+				{"empty last alias", record(1, []byte{1, 2, 3, 4, 'a', 0, 0})},
+				{"missing NUL", record(1, []byte{1, 2, 3, 4, 'a', 'b'})},
+				{"invalid UTF8", record(1, []byte{1, 2, 3, 4, 255, 0})},
+				{"short DNS IPv4", option(3, 3, 4)},
+				{"short DNS IPv6", option(4, 15, 16)},
+				{"option overrun", option(42, 5, 4)},
+				{"invalid option end", option(0, 1, 4)},
+			} {
+				run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(prefix), block(tc.body)...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
+					f, err := OpenOffline(path)
+					if f != nil {
+						f.Close()
+						t.Errorf("%s published index", tc.name)
+					}
+					if err == nil || !strings.Contains(err.Error(), "index record 2:") {
+						t.Errorf("%s: %v", tc.name, err)
+					}
+				}}, After: []func(*testing.T){check}}.Build()
+				run(t)
+			}
+		})
+	}
+}

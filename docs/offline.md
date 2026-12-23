@@ -10,6 +10,8 @@ File mode bypasses live interfaces, remote connections, configuration and automa
 
 If a PCAPNG file ends partway through a block, tcpview reports the record number and exits before opening the browser or printing a summary. If another tool is still writing the capture, wait for it to finish and reopen the file.
 
+For PCAPNG Name Resolution Blocks, tcpview checks the record boundaries, required end record, address and name fields, and DNS server address lengths. A malformed block stops browsing and summary output even after valid packets. The browser continues to show numeric addresses and does not retain the name mappings.
+
 When a PCAPNG file contains interface statistics, tcpview checks that each option fits inside its block and that the standard timestamps and counters occupy eight bytes each. Malformed statistics stop indexing even if earlier packets are readable.
 
 Each PCAPNG interface can declare one timestamp resolution and one timestamp offset. If either option appears twice on the same interface, tcpview rejects the capture, even when the values match. Different interfaces can use different clocks.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"os"
@@ -150,11 +151,7 @@ func TestSummaryLoad(t *testing.T) {
 // TestSummaryExecutable checks native process exits and stream separation without a terminal.
 func TestSummaryExecutable(t *testing.T) {
 	t.Parallel()
-	binary := filepath.Join(t.TempDir(), "tcpview.exe")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, output)
-	}
+	binary := buildSummaryCLI(t)
 	const classic = "pcap/test_ethernet.pcap"
 	const big = "pcapgo/tests/be/test001.pcapng"
 	const little = "pcapgo/tests/le/test001.pcapng"
@@ -355,6 +352,55 @@ func TestSummaryFilterSelection(t *testing.T) {
 				if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Frames != tc.frames {
 					t.Fatalf("got %d frames, want %d: %v", report.Total.Frames, tc.frames, err)
 				}
+			}
+		})
+	}
+}
+
+// buildSummaryCLI builds a private executable for read-only integration checks.
+func buildSummaryCLI(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "tcpview.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	return binary
+}
+
+// TestSummaryNames rejects invalid metadata after the last packet without publishing a partial report.
+func TestSummaryNames(t *testing.T) {
+	t.Parallel()
+	exe := buildSummaryCLI(t)
+	for _, tc := range []struct {
+		name  string
+		order binary.AppendByteOrder
+	}{{"be", binary.BigEndian}, {"le", binary.LittleEndian}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data, err := os.ReadFile(summaryFixture(t, "pcapgo/tests/"+tc.name+"/test001.pcapng"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const nameBlock, size = 4, 12
+			data = tc.order.AppendUint32(data, nameBlock)
+			data = tc.order.AppendUint32(data, size)
+			data = tc.order.AppendUint32(data, size)
+			dir := t.TempDir()
+			path := filepath.Join(dir, "names.pcapng")
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), exe, "-read", path, "-summary")
+			cmd.Dir = dir
+			var out, diagnostic bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &diagnostic
+			err = cmd.Run()
+			if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || out.Len() != 0 || !strings.Contains(diagnostic.String(), "index record 5:") {
+				t.Fatalf("status %v stdout %d bytes diagnostic %q", err, out.Len(), diagnostic.String())
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, data) {
+				t.Fatal("source changed", err)
 			}
 		})
 	}
