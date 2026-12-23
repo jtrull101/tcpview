@@ -244,6 +244,7 @@
       "internal/ui/offline_terminal_linux_test.go",
       "make test-offline",
       "make test-offline-terminal",
+      "make test-offline-readonly",
       "make check",
       "make mutation"
     ],

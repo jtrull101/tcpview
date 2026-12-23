@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var offlineReadOnly = flag.Bool("offline-readonly", false, "require a private read-only fixture mount")
 var offlineExecutable = flag.String("offline-executable", "", "test a prebuilt tcpview executable instead of building one")
 
 // TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
@@ -75,14 +76,33 @@ func TestOfflineTerminal(t *testing.T) {
 	}
 }
 
+// offlineCommand optionally isolates the fixture mount, then re-enters it so relative writes also fail.
+func offlineCommand(ctx context.Context, executable, path string) *exec.Cmd {
+	dir := filepath.Dir(path)
+	args := []string{"-read", path, "-archive-dir", filepath.Join(dir, "archive")}
+	if *offlineReadOnly {
+		const mountFixture = `dir=$PWD
+cd /
+mount -o bind,ro "$dir" "$dir"
+cd "$dir"
+findmnt -rn -M "$dir" -O ro >/dev/null || { echo "expected read-only fixture mount" >&2; exit 1; }
+exec "$@"`
+		args = append([]string{"--user", "--map-root-user", "--mount", "--propagation", "private",
+			"sh", "-ec", mountFixture, "offline", executable}, args...)
+		executable = "unshare"
+	}
+	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Dir = dir
+	return cmd
+}
+
 // rejectOfflineInput verifies that a damaged final record fails before terminal startup.
 func rejectOfflineInput(t *testing.T, executable, path, record string) {
 	t.Helper()
 	dir := filepath.Dir(path)
 	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, "-read", path, "-archive-dir", filepath.Join(dir, "archive"))
-	cmd.Dir = dir
+	cmd := offlineCommand(ctx, executable, path)
 	cmd.Env = append(os.Environ(), "HOME="+dir)
 	out, err := cmd.Output()
 	var exit *exec.ExitError
@@ -105,8 +125,7 @@ func driveOfflineTerminal(t *testing.T, binary, path, query, total, matches stri
 	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, binary, "-read", path, "-archive-dir", filepath.Join(dir, "archive"))
-	cmd.Dir = dir
+	cmd := offlineCommand(ctx, binary, path)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+dir)
 	if err := cmd.Start(); err != nil {

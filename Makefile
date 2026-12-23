@@ -378,6 +378,10 @@ test-detail: ## Exercise packet inspection, scrolling and terminal bounds
 test-offline: ## Verify offline navigation, filtering and rendering under the race detector
 	go test -race -count=1 ./internal/ui ./internal/capture -run 'Offline'
 
+.PHONY: test-offline-readonly
+test-offline-readonly: ## Verify offline browsing on private read-only Linux mounts
+	$(MAKE) test-offline-terminal offline_args="-args -offline-readonly"
+
 .PHONY: test-offline-terminal
 test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
 	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }

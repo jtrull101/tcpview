@@ -291,3 +291,9 @@ The static Linux build passed the same six compiled browser cases. Under a two-C
 At 7027a81 the original 28 malformed inputs published an index, and the compiled CLI printed 407 bytes for a missing end record in each byte order. Tests now reject 34 malformed cases and verify recovery, unchanged input and interleaved reads including 90,000 name blocks per byte order. The validator follows [PCAPNG section 4.5](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.5). Unknown records remain skippable within their declared boundaries.
 
 Race checks, compiled summary and terminal tests, strict docs, all four three-million-frame offline response trials, Windows CLI and capture test cross-compilation and make check passed. Dense classic reverse seek reached 92.49 ms p95. Bounded mutation killed 23/23 selected mutants with 1,208 skipped. Aggregate coverage was 97.4%. Native Windows and macOS verification remains pending.
+
+## Kernel-enforced read-only input
+
+- [x] Run the compiled PTY suite with each fixture directory, working directory and HOME on a private read-only bind mount. Keep the original writable-directory tests to detect transient changes.
+- [x] Require the actual mount to be read-only before launch and verify a writable mount fails the test.
+- [x] Verify both PCAPNG byte orders and classic PCAP, including truncated final records, with Linux user namespaces enabled.
