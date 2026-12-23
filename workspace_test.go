@@ -185,3 +185,82 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 		t.Fatalf("missing mutation limits or changed recipe: %s", bounded)
 	}
 }
+
+// TestWorkspaceOfflinePlatforms keeps the same offline response suite in all three native jobs.
+func TestWorkspaceOfflinePlatforms(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(".github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ job, command string }{
+		{"test", "make performance-offline"},
+		{"test-macos", "make performance-offline"},
+		{"test-windows", "sh scripts/offline-response.sh"},
+	} {
+		t.Run(tc.job, func(t *testing.T) {
+			t.Parallel()
+			_, rest, ok := strings.Cut(string(data), "\n  "+tc.job+":\n")
+			if !ok {
+				t.Fatalf("missing job %s", tc.job)
+			}
+			for _, line := range strings.Split(rest, "\n") {
+				if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "    ") {
+					break
+				}
+				if line == "        run: "+tc.command {
+					return
+				}
+			}
+			t.Fatalf("missing offline gate in %s", tc.job)
+		})
+	}
+}
+
+// TestWorkspaceOfflineRunner injects command outcomes and verifies exact selections and failure propagation.
+func TestWorkspaceOfflineRunner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, output string
+		fail         bool
+	}{
+		{"complete", "echo \"--- PASS: $trial (0.01s)\"", false},
+		{"no tests", "echo 'ok [no tests to run]'", true},
+		{"skipped", "echo \"--- SKIP: $trial (0.01s)\"", true},
+		{"other test", "echo '--- PASS: TestOther (0.01s)'", true},
+		{"late failure", "echo \"--- PASS: $trial (0.01s)\"; exit 1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			const driver = `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$TRACE"
+trial=$(printf '%s' "$7" | tr -d '^$')
+if [ "$trial" = TestClassicOfflineResponse ]; then
+`
+			body := driver + tc.output + "\nelse\necho \"--- PASS: $trial (0.01s)\"\nfi\n"
+			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(body), 0700); err != nil {
+				t.Fatal(err)
+			}
+			trace := filepath.Join(dir, "trace")
+			cmd := exec.CommandContext(t.Context(), "make", "performance-offline")
+			cmd.Env = append(os.Environ(), "TRACE="+trace, "PATH="+dir+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.fail {
+				t.Fatalf("failure expected %t: %v %s", tc.fail, err, out)
+			}
+			calls, err := os.ReadFile(trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want strings.Builder
+			for _, name := range []string{"OfflineResponse", "ClassicOfflineResponse", "DenseOfflineResponse", "DenseClassicOfflineResponse"} {
+				want.WriteString("test -count=1 -tags=performance -v ./internal/ui -run ^Test" + name + "$\n")
+			}
+			if string(calls) != want.String() {
+				t.Fatalf("unexpected offline commands %q", calls)
+			}
+		})
+	}
+}

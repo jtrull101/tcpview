@@ -81,3 +81,23 @@ Compared with 8fd8d3, the three-clock benchmark fell from 728 B and 24 allocatio
 - [x] Verify make check on Linux. Aggregate coverage was 97.3%.
 - [x] Cross-compile all eight Windows amd64 test packages and the performance-tagged UI suite. Cross-compile export, filter, store and chaos tests for Darwin arm64 and amd64.
 - [ ] Run native platform suites on the current branch. Full Darwin arm64 cross-compilation with CGO disabled failed at gopacket/pcap because the Darwin backend requires C bindings. The Linux host lacks the Darwin C toolchain. Native execution remains unverified.
+
+## Native offline response gate
+
+- [x] Share the same four uncached, isolated three-million-frame workloads across Linux, Windows and macOS.
+- [x] Reject an empty test selection, a skipped case, a failed command and a missing platform step. Run the remaining workloads after failure.
+- [x] Verify the full Linux workload and cross-compile Windows. Keep native results pending until CI runs on this revision.
+
+The original command returned success when the requested test was absent, skipped or replaced. The shared shell runner requires a successful exit and an explicit pass for each selection, and still attempts all four trials. Windows uses the Git Bash shell with CGO disabled. Linux and macOS use the same script through Make.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Verify exact uncached commands and native job wiring | Passed |
+| Integration | Exercise the script with the Linux Go toolchain on the rotational disk | Passed |
+| Positive | Both PCAP and PCAPNG at both timestamp spacings | Passed |
+| Negative | Missing, skipped and unrelated test results | Passed |
+| Stress | Four separate processes, each indexing three million packets within the same 4 GiB no-swap scope | Passed |
+| Chaos | The second test command exits unsuccessfully after a pass line. Both subsequent trials run and the overall status remains unsuccessful | Passed |
+| Load | All four Linux trials under the original 100 ms p95 gate | Passed |
+| Mutation | Nine isolated command and workflow changes caught, including one removed step per native platform | Passed |
+| Native integration | Windows x64 test binary contains all four symbols. Hosted Windows and macOS results require a push and available runners | Blocked |

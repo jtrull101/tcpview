@@ -427,9 +427,7 @@ performance-offline-mixed performance-offline-terminal:
 
 .PHONY: performance-offline
 performance-offline: ## Measure filtering and seeking three million indexed frames per capture format through View
-	@result=0; for trial in OfflineResponse ClassicOfflineResponse DenseOfflineResponse DenseClassicOfflineResponse; do \
-		go test -count=1 -tags=performance -v ./internal/ui -run "^Test$${trial}$$" || result=1; \
-	done; exit $$result
+	sh scripts/offline-response.sh
 
 .PHONY: benchmark-ring
 benchmark-ring: ## Measure live rewind allocations for empty, narrow and full windows
