@@ -1065,3 +1065,29 @@ func TestOfflineBufferedDigest(t *testing.T) {
 		})
 	}
 }
+
+// BenchmarkOfflineClock alternates resolutions and signed offsets on a single scanner.
+func BenchmarkOfflineClock(b *testing.B) {
+	const highOffset, lowOffset = 12, 16
+	scanner := ngBlocks{block: make([]byte, packetPrefix), order: binary.BigEndian}
+	scanner.order.PutUint32(scanner.block, enhancedBlock)
+	cases := []struct {
+		iface     pcapgo.NgInterface
+		high, low uint32
+		want      time.Time
+	}{
+		{pcapgo.NgInterface{TimestampResolution: 0xa0}, 1, 1 << 31, time.Unix(1, 500000000)},
+		{pcapgo.NgInterface{TimestampResolution: 6, TimestampOffset: ^uint64(0)}, 0, 2500000, time.Unix(1, 500000000)},
+		{pcapgo.NgInterface{TimestampResolution: 0xc0}, 1 << 31, 0, time.Unix(0, 500000000)},
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, tc := range cases {
+			scanner.order.PutUint32(scanner.block[highOffset:], tc.high)
+			scanner.order.PutUint32(scanner.block[lowOffset:], tc.low)
+			if got, err := scanner.packetTime(tc.iface, time.Time{}); err != nil || !got.Equal(tc.want) {
+				b.Fatalf("clock %v got %v, %v, want %v", tc.iface, got, err, tc.want)
+			}
+		}
+	}
+}

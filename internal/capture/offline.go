@@ -309,6 +309,7 @@ type ngInterfaceRef struct {
 
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
+	clock         clockScratch
 	input         *bufio.Reader
 	order         binary.ByteOrder
 	block         []byte
@@ -500,6 +501,11 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	return clock, nil
 }
 
+// clockScratch retains integer storage only for the lifetime of a sequential scan.
+type clockScratch struct {
+	frequency, seconds, fraction, offset, modulus big.Int
+}
+
 // packetTime scales a full tick count before dropping subnanosecond precision.
 // The decoder's integer scale factors are exact for the usual decimal clocks.
 func (b *ngBlocks) packetTime(iface pcapgo.NgInterface, decoded time.Time) (time.Time, error) {
@@ -519,19 +525,21 @@ func (b *ngBlocks) packetTime(iface pcapgo.NgInterface, decoded time.Time) (time
 	low := uint64(b.order.Uint32(b.block[lowOffset:]))
 	ticks := high<<wordBits | low
 	resolution := iface.TimestampResolution.ToTimestampResolution()
-	var frequency, seconds, fraction, offset big.Int
+	clock := &b.clock
+	frequency, seconds := &clock.frequency, &clock.seconds
+	fraction, offset := &clock.fraction, &clock.offset
 	frequency.Exp(big.NewInt(int64(resolution.Base)), big.NewInt(int64(iface.TimestampResolution.Exponent())), nil)
 	seconds.SetUint64(ticks)
-	seconds.QuoRem(&seconds, &frequency, &fraction)
-	fraction.Mul(&fraction, big.NewInt(int64(time.Second)))
-	fraction.Quo(&fraction, &frequency)
+	seconds.QuoRem(seconds, frequency, fraction)
+	fraction.Mul(fraction, big.NewInt(int64(time.Second)))
+	fraction.Quo(fraction, frequency)
 	// if_tsoffset is signed, but pcapgo exposes its two's-complement bits as uint64.
 	const offsetBits = 64
 	offset.SetUint64(iface.TimestampOffset)
 	if offset.Bit(offsetBits-1) != 0 {
-		offset.Sub(&offset, new(big.Int).Lsh(big.NewInt(1), offsetBits))
+		offset.Sub(offset, clock.modulus.Lsh(big.NewInt(1), offsetBits))
 	}
-	seconds.Add(&seconds, &offset)
+	seconds.Add(seconds, offset)
 	if !seconds.IsInt64() {
 		return time.Time{}, errors.New("pcapng timestamp exceeds signed seconds")
 	}

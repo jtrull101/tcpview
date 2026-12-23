@@ -330,6 +330,7 @@
     "status": "blocked",
     "plan": "plans/quality-audit/plan.md",
     "tests": [
+      "go test ./internal/capture -run TestOfflineFractionalClock -bench BenchmarkOfflineClock -benchmem",
       "go test -race ./internal/ui -run TestFlowReuse",
       "go test -race . -run TestWorkspaceFuzz",
       "make fuzz",

@@ -66,3 +66,11 @@ The production diff at ee3711e against cc189b0 killed all 820 selected mutants i
 - [x] Provide a bounded Linux command and verify equivalent test selection.
 
 Workspace tests failed on missing targets before implementation. Race-enabled command checks and injected changes to temporary storage and snapshot selection passed. The bounded command ran all stages against HEAD with no Go mutants selected for the tooling-only change. Strict docs and make check passed with 97.3% aggregate coverage.
+
+## PCAPNG clock allocation under concurrent indexing
+
+- [x] Measure alternating binary and signed decimal clocks and verify timestamps on each iteration.
+- [x] Reuse arithmetic storage within one scanner and check precision, overflow and recovery across section changes.
+- [x] Verify under race and coverage instrumentation, mutation, stress, fault recovery and repository checks.
+
+Compared with 8fd8d3, the three-clock benchmark fell from 728 B and 24 allocations to 248 B and 6 allocations per iteration. Four-core race and atomic coverage profiles of TestOfflineWholeSeconds sampled 32 MiB then 9 MiB in math/big.nat.make. Package times were similar (3.041 and 3.029 seconds). Two joint runs with TestFlowNavigation took 2.51–2.63 seconds per clock case and 1.48–1.51 seconds per navigation test. Both retain the ten-second budget. Local make check passed (97.3% aggregate), including malformed-clock recovery. Bounded Gremlins selected no mutations. All four clock cases rejected an overlay retaining stale offsets when a zero offset followed a nonzero one. Hosted CI remains unverified.
