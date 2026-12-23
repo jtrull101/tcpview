@@ -74,3 +74,10 @@ Workspace tests failed on missing targets before implementation. Race-enabled co
 - [x] Verify under race and coverage instrumentation, mutation, stress, fault recovery and repository checks.
 
 Compared with 8fd8d3, the three-clock benchmark fell from 728 B and 24 allocations to 248 B and 6 allocations per iteration. Four-core race and atomic coverage profiles of TestOfflineWholeSeconds sampled 32 MiB then 9 MiB in math/big.nat.make. Package times were similar (3.041 and 3.029 seconds). Two joint runs with TestFlowNavigation took 2.51–2.63 seconds per clock case and 1.48–1.51 seconds per navigation test. Both retain the ten-second budget. Local make check passed (97.3% aggregate), including malformed-clock recovery. Bounded Gremlins selected no mutations. All four clock cases rejected an overlay retaining stale offsets when a zero offset followed a nonzero one. Hosted CI remains unverified.
+
+### Full branch verification at 8ee9830
+
+- [x] Run make mutation-bounded against the fetched origin/main merge base cc189b0b7124ed53b8055388efe2774b124ff432. Gremlins killed all 878 selected mutants in 22m49s, including 180 in internal/capture/offline.go. It skipped 317. No survivors, uncovered mutants, timeouts or errors. The explicit mutation suites passed from cache. The two earlier manual overlays remain separate evidence for changes without generated mutations.
+- [x] Verify make check on Linux. Aggregate coverage was 97.3%.
+- [x] Cross-compile all eight Windows amd64 test packages and the performance-tagged UI suite. Cross-compile export, filter, store and chaos tests for Darwin arm64 and amd64.
+- [ ] Run native platform suites on the current branch. Full Darwin arm64 cross-compilation with CGO disabled failed at gopacket/pcap because the Darwin backend requires C bindings. The Linux host lacks the Darwin C toolchain. Native execution remains unverified.
