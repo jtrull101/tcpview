@@ -93,6 +93,19 @@ systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-
 make performance-soak-recent-compact
 ```
 
+### Estimate rewind time
+
+For 1 KiB UDP payloads at 100,000 frames/s, the binary archive saved about 50 MB/s of logical writes. Use `-archive-binary` when you need more rewind time for the same disk cap. The default-queue trials above retained the following contiguous frame counts after shutdown.
+
+| Archive cap | JSONL frames | JSONL at target rate | Binary frames | Binary at target rate |
+| --- | ---: | ---: | ---: | ---: |
+| 1 GiB | 605,006 | 6.05 s | 871,185 | 8.71 s |
+| 256 MiB | 138,110 | 1.38 s | 214,761 | 2.15 s |
+
+These durations divide the reopened frame count by 100,000. Actual retention changes with traffic, metadata and the point at which a whole segment expires. A successful zero-drop run still expires older records.
+
+To estimate your own workload, divide retained file bytes by retained frames and multiply by frames per second. The trials averaged 1,725 bytes per JSONL record and 1,227 bytes per binary record. That gives 172.5 and 122.7 MB/s respectively at the target rate, before competing writes. Physical drive traffic can differ because the filesystem can discard expired data before writing it. A drive speed rating alone cannot predict whether the queue will drain in time.
+
 ### Capture with limited memory
 
 Run `make performance-soak-compact` on a rotational HDD with the same prerequisites, disk space and time as the buffered endurance run. This additional Linux test requires a user systemd session with cgroup v2 memory controls. Each test process runs in its own scope with a 4 GiB memory limit and swap disabled. The scope includes the test generator and filesystem cache charged to it. The compiler runs outside the scope. The limit does not simulate every property of a physical 4 GiB machine.

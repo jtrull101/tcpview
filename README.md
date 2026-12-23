@@ -248,6 +248,8 @@ With archiving enabled, **pending** includes an in-flight batch of up to 128 fra
 
 ### Rewind archive flags
 
+At 100,000 frames/s with 1 KiB UDP payloads, the default 1 GiB cap held about 6 seconds of JSONL or 9 seconds of binary history in the [HDD trials](docs/performance.md#estimate-rewind-time). Use `-archive-binary` to fit more frames in the same space. Retention depends on your traffic.
+
 Each run has a unique capture ID. Rewind covers interfaces visited in the current run only. The disk cap is shared. Retention skips open segments, so simultaneous captures can temporarily exceed the cap until segments close and another write triggers cleanup. Use separate archive directories for concurrent captures that need independent retention.
 
 During capture, tcpview keeps an in-memory index of timestamps and byte offsets for groups of 256 archived packets. Rewind uses the earliest and latest timestamp in each group, so an out-of-order packet can still appear in the correct window. A narrow query reads from the first overlapping group through the last. If the index and file size disagree, rewind scans the entire segment. The index expires with the session.

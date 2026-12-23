@@ -2214,3 +2214,8 @@ The compact target passed both 30-million-frame trials at 4 GiB with 400/400 syn
 - [x] Preserve terminal errors and include queue counters on failed history trials without waiting on the writer or disclosing its error text.
 
 The bare-error control missed both blocked and failed write counters. Five race-enabled repetitions passed with the new diagnostics. Both shared trials under 4 GiB with 1 GiB retention failed the original deadline. Peak pending reached 125,128 in each. All 1,477,204 JSONL drops and 396,383 binary drops came from full queues. There were zero payload-limit drops and zero failed writes. Progress excludes the initial UI handoff. The bounded mutation command selected no production changes. Local make check passed at 97.3%.
+
+### Rolling history capacity at d3f54cb
+
+- [x] Use the default-queue runs at 54bf70b to compare final segment bytes against reopened contiguous sequence counts. Full JSONL retained 1,043,500,202 bytes for 605,006 frames and binary 1,068,749,419 for 871,185. Compact JSONL retained 238,208,792 bytes for 138,110 frames and binary 263,464,251 for 214,761.
+- [x] Divide counts by the target rate to estimate equivalent history. Multiply measured bytes per frame by the target rate for logical writes. Exclude the competing writer and distinguish filesystem caching.
