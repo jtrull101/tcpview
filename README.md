@@ -199,7 +199,7 @@ tcpview -read trace.pcap -summary -filter 'proto=tcp dport=443'
 
 The command writes one JSON object to standard output and exits. It uses the same display filter and counters as the offline dashboard. The report includes `total`, `protocols`, `diagnostics` and `missing_timestamps`. When timestamps exist, `first` and `last` are UTC timestamps. An empty selection succeeds with zero totals and an empty protocol object. Reports exclude file paths, addresses, question names and packet contents.
 
-Use `-filter` with `-summary` only. Invalid arguments return exit code 2. File and report failures return 1. Diagnostics go to standard error. The command builds the offline index in memory and creates no archive.
+Use `-filter` once with `-summary`. Combine conditions in one quoted expression. Repeated `-filter` flags return exit code 2 without a report. Invalid arguments return exit code 2. File and report failures return 1. Diagnostics go to standard error. The command builds the offline index in memory and creates no archive.
 
 ### Remote capture
 

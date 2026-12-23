@@ -75,20 +75,28 @@ func run(args []string, stderr *os.File) int {
 	return runWithOutput(args, os.Stdout, stderr)
 }
 
+// singleInputFlag rejects duplicate offline arguments even when the first value was empty.
+func singleInputFlag(fs *flag.FlagSet, name, usage string) *string {
+	var value string
+	var seen bool
+	fs.Func(name, usage, func(input string) error {
+		if seen {
+			return fmt.Errorf("specify -%s only once", name)
+		}
+		seen = true
+		value = input
+		return nil
+	})
+	return &value
+}
+
 // runWithOutput keeps machine-readable output separate from diagnostics.
 func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	fs := flag.NewFlagSet("tcpview", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	summary := fs.Bool("summary", false, "print a JSON summary of -read and exit")
-	expression := fs.String("filter", "", "display filter for -summary")
-	var readPath *string
-	fs.Func("read", "browse one uncompressed PCAP or PCAPNG `file` read-only", func(path string) error {
-		if readPath != nil {
-			return errors.New("specify -read only once")
-		}
-		readPath = &path
-		return nil
-	})
+	expression := singleInputFlag(fs, "filter", "one display filter for -summary")
+	readPath := singleInputFlag(fs, "read", "browse one uncompressed PCAP or PCAPNG `file` read-only")
 	remoteHost := fs.String("remote", "", "capture on a remote host over SSH, e.g. user@host")
 	remoteTcpdump := fs.String("remote-tcpdump", "tcpdump", `remote tcpdump command (with -remote), e.g. "sudo -n tcpdump" when the SSH user isn't root`)
 	remoteIface := fs.String("remote-iface", "", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")

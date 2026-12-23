@@ -46,3 +46,11 @@ The bounded mutation target selected no production mutants for this test-only ch
 - [x] Verify both modes, unchanged files, one-file summaries, load, injected faults, mutation and repository checks.
 
 At b54d9d3 the two interactive cases attempted to open an input and three ambiguous summaries exited successfully with 423 bytes each. All five now exit 2 without stdout. The race-enabled offline and summary suite, including repeated large reports and recovery from truncation and output errors, compiled terminal tests, strict docs and make check passed (97.3% aggregate). All three selected mutations were killed, with 1,204 skipped by the diff filter. Windows amd64 tests cross-compiled. Native CI remains pending.
+
+## Single summary filter
+
+- [x] Check whether a second filter silently discards a restrictive or invalid first selection.
+- [x] Reject ambiguous filters before opening the source. Preserve an omitted or explicitly empty single filter and multi-term expressions.
+- [x] Verify CLI, fault recovery, load, mutation, docs and repository checks.
+
+At 558a227 all four duplicate cases returned 423-byte reports. Each now exits 2 with no report. The race-enabled summary and offline tests, compiled terminal and summary suites, strict docs, Windows amd64 test cross-compilation and make check (97.3% aggregate) passed. Gremlins selected zero mutants. All four duplicate cases killed a manual Go overlay that left the seen flag false. Native CI remains pending.

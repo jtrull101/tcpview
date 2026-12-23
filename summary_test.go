@@ -324,3 +324,38 @@ func TestOfflineMultipleInputs(t *testing.T) {
 		})
 	}
 }
+
+// TestSummaryFilterSelection prevents a second expression from silently broadening a report.
+func TestSummaryFilterSelection(t *testing.T) {
+	t.Parallel()
+	path := summaryFixture(t, "pcap/test_ethernet.pcap")
+	for _, tc := range []struct {
+		name         string
+		flags        []string
+		code, frames int
+	}{
+		{"omitted", nil, 0, 10},
+		{"explicit empty", []string{"-filter="}, 0, 10},
+		{"combined", []string{"-filter", "proto=tcp dport=80"}, 0, 5},
+		{"discarded port", []string{"-filter", "dport=80", "--filter=proto=tcp"}, 2, 0},
+		{"discarded invalid term", []string{"--filter=invalid", "-filter", "proto=tcp"}, 2, 0},
+		{"empty first", []string{"-filter=", "-filter=proto=tcp"}, 2, 0},
+		{"empty last", []string{"-filter=proto=udp", "-filter="}, 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			args := append([]string{"-read", path, "-summary"}, tc.flags...)
+			code := runWithOutput(args, &out, devNull(t))
+			if code != tc.code || code != 0 && out.Len() != 0 {
+				t.Fatalf("exit %d, stdout %d bytes, want exit %d", code, out.Len(), tc.code)
+			}
+			if code == 0 {
+				var report capture.Summary
+				if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Frames != tc.frames {
+					t.Fatalf("got %d frames, want %d: %v", report.Total.Frames, tc.frames, err)
+				}
+			}
+		})
+	}
+}
