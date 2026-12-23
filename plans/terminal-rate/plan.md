@@ -2219,3 +2219,20 @@ The bare-error control missed both blocked and failed write counters. Five race-
 
 - [x] Use the default-queue runs at 54bf70b to compare final segment bytes against reopened contiguous sequence counts. Full JSONL retained 1,043,500,202 bytes for 605,006 frames and binary 1,068,749,419 for 871,185. Compact JSONL retained 238,208,792 bytes for 138,110 frames and binary 263,464,251 for 214,761.
 - [x] Divide counts by the target rate to estimate equivalent history. Multiply measured bytes per frame by the target rate for logical writes. Exclude the competing writer and distinguish filesystem caching.
+
+### Distinguish HDD stalls from memory reclaim at b3066cc
+
+- [x] Run make performance-shared-recent with unchanged 1 GiB history, 128 MiB queue, 80 competing syncs and six million private loopback frames per trial.
+- [x] Wrap each test executable separately in a fresh systemd user scope with MemorySwapMax=0. Read the scope's pressure totals, memory.peak, memory.events and memory.stat at exit. Difference /sys/block/sda/stat before and after each executable for host-wide writes and busy time.
+- [ ] Resolve sustained 4 GiB losses without shortening the rewind window or dropping competing writes.
+
+| Limit GiB | Format | Peak bytes | Device GB written | Busy s | I/O some / full s | Drops | Syncs | Frames/s | Snapshot p95 ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | JSONL | 2198200320 | 8.34 | 59.86 | 7.67 / 6.57 | 1453092 | 26 | unavailable | timeout |
+| 4 | Binary | 2437431296 | 7.37 | 56.78 | 5.40 / 4.62 | 342054 | 42 | unavailable | timeout |
+| 8 | JSONL | 2482851840 | 7.33 | 57.23 | 3.83 / 2.96 | 0 | 70 | 99911 | 82.71 |
+| 8 | Binary | 2666446848 | 6.30 | 50.90 | 2.71 / 2.22 | 0 | 80 | 101569 | 49.46 |
+| 16 | JSONL | 2661724160 | 1.38 | 11.73 | 0.62 / 0.44 | 0 | 80 | 104742 | 82.79 |
+| 16 | Binary | 2673422336 | 1.36 | 10.97 | 0.63 / 0.47 | 0 | 80 | 104858 | 50.17 |
+
+All scopes reported zero memory stall time, page scans, file refaults and memory.max events. Both 4 GiB queues peaked at 125,128 pending records and every rejection was queue-full. The 8 GiB JSONL run missed both shutdown throughput and sync count despite zero loss. Binary passed here but missed one sync in a previous 8 GiB trial. Trials ran sequentially on rotational ext4 sda4. Device counters include unrelated activity and cleanup. Scope I/O stall totals include the competing writer. The contrast supports writeback pressure without proving which thread stalled.

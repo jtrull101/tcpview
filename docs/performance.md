@@ -116,6 +116,8 @@ For a small rewind window, start by testing `-archive-binary -archive-buffered -
 
 Repeat endurance tests after increasing retention. In the same scope both formats passed short six-million-frame runs at 384 and 512 MiB, but three of the four corresponding longer runs failed. The memory limit includes charged filesystem cache, so a larger archive can cause more writes to reach the drive before older segments expire. These observations do not guarantee lossless capture on another drive.
 
+On Linux, check the test scope's `io.pressure`, `memory.pressure` and `memory.events` alongside peak memory. In six shared HDD trials with 1 GiB history, peak usage stayed below 2.5 GiB with zero memory stalls. Both 4 GiB trials still filled the queue and lost frames. The drive wrote 7.37–8.34 GB during those runs and 1.36–1.38 GB during the passing 16 GiB controls. Device totals include other host activity. A low memory peak alone cannot establish that a smaller scope will sustain capture.
+
 ### History verification
 
 Each history trial checks the same sample through two independent paths every 75,000 frames. Disk history must return exactly one copy on both passes. Live rewind must return one complete copy and make the frame available within 100 ms at p95 through either the buffered preview or the complete query. The live timer starts at enqueue and excludes rendering. A separate worker handles previews while earlier complete reads wait for disk. The report gives p95 for preview processing, first availability and complete results. An empty preview counts toward first availability only when the complete query returns the requested frame. Compare the logged preview query numbers with disk misses. The keyboard-to-terminal gate remains separate.
