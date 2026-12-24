@@ -202,7 +202,14 @@ All three runs missed throughput with zero queue drops and zero failed writes. T
 
 The full HDD targets check each generated UDP payload and its sequence number. They also compare SHA-256 digests of ordered JSON records, computed as live frames arrive and again during replay. This covers the complete raw frame including link headers, timestamps, addresses, ports, interface, protocol, summary, length and link metadata. The synthetic fixture uses UTF-8 text and no offline-only fields. The benchmark keeps a running digest instead of saving a second capture. The comparison does not change the archive format.
 
-The earlier six-million and 30-million trials predate the digest. A separate six-million-frame control using tmpfs with a 12 GiB no-swap limit verified matching digests at 104,814 frames/s. The 4 GiB rotational HDD trial rejected 1,177,669 frames and stopped replay at sequence 1,804,115. HDD qualification with the additional check remains open.
+The three missed runs above predate the digest. A separate six-million-frame control using tmpfs with a 12 GiB no-swap limit verified matching digests at 104,814 frames/s. The 4 GiB rotational HDD trial rejected 1,177,669 frames and stopped replay at sequence 1,804,115. Two subsequent runs at `2ed4c31` passed the same one-minute deadline with digest verification on rotational ext4 under 4 GiB without swap.
+
+| Trial | Frames/s through sync | Capture through sync | Final sync | Snapshot p95 | Live p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 102,106 | 58.76 s | 1.50 s | 49.15 ms | 15.90 ms |
+| Repeat | 102,916 | 58.30 s | 1.05 s | 49.13 ms | 15.88 ms |
+
+Both private loopback trials used the buffered queue without a competing test writer. Each completed 285 transitions per view and 79 rewind queries, with zero drops, failed writes or pending records. Replay verified all six million records across 55 segments per trial. The slower trial had 1.24 seconds to spare before the sync deadline.
 
 ### Full five-minute HDD replay
 

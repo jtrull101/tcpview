@@ -2475,7 +2475,7 @@ A separate prototype allowed one outstanding range request while continuing to a
 
 The [full archive target](../../docs/performance.md#full-archive-on-a-linux-hdd) checks all records and includes final sync. The unit and filesystem tests rejected a valid suffix, a gap, first-sample alteration and missing or duplicate first samples. Faults on the first segment, last segment and directory propagated without skipping later barriers. The next run recovered. Five injected changes were caught under the 4 GiB mutation limit.
 
-- [ ] Bring the full run below 60 seconds while preserving the existing 100 ms interaction limit. All three runs reopened all six million frames but missed throughput. The final runner took 60.62 seconds including 2.72 seconds of sync. Keep shared and dedicated rolling qualification separate.
+- [x] Bring the full run below 60 seconds while preserving the existing 100 ms interaction limit. Two [digest-verified trials](../../docs/performance.md#what-full-replay-checks) at 2ed4c31 passed in 58.76 and 58.30 seconds with snapshot and live p95 below 50 ms. All three earlier runs reopened all six million frames but missed throughput. The final runner took 60.62 seconds including 2.72 seconds of sync. Keep shared and dedicated rolling qualification separate.
 
 ### Bound unsubmitted ranges during HDD backlog
 
@@ -2559,7 +2559,7 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 | Load | 104,814 frames/s on tmpfs, 75,572 acknowledged/s on the HDD | Failed HDD requirement |
 | Mutation | Three explicit faults caught under the bounded runner. Gremlins selected no production changes | Passed |
 
-- [ ] Pass [full replay](../../docs/performance.md#what-full-replay-checks) on rotational storage with matching live and reopened digests, including the shared workload.
+- [x] Pass [full replay](../../docs/performance.md#what-full-replay-checks) on rotational storage with matching live and reopened digests, including the shared workload. See the dedicated trials at 2ed4c31 and a589d70 and the shared soak at 9f5f9f7.
 
 ### Full archive retention scans
 
