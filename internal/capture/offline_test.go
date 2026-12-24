@@ -1248,3 +1248,33 @@ func TestOfflineDecode(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineTimestampBlock checks half-open block bounds and missing timestamps independently of file order.
+func TestOfflineTimestampBlock(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1700000000, 0).UTC()
+	end := base.Add(time.Minute)
+	file := Offline{blocks: []recordBlock{
+		{summary: Summary{First: base, Last: end, Missing: 1}},
+		{summary: Summary{First: base, Last: end}},
+	}, records: []record{{}}}
+	want := TimedBlock{Start: recordsPerBlock, End: 2 * recordsPerBlock, Earliest: base, Latest: end}
+	for _, tc := range []struct {
+		name  string
+		index int
+		ok    bool
+	}{
+		{"partial clock", recordsPerBlock - 1, false},
+		{"start", recordsPerBlock, true},
+		{"last", 2*recordsPerBlock - 1, true},
+		{"tail", 2 * recordsPerBlock, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			block, ok := file.TimestampBlock(tc.index)
+			if ok != tc.ok || ok && block != want {
+				t.Fatalf("block %+v available %t", block, ok)
+			}
+		})
+	}
+}

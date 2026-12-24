@@ -170,6 +170,24 @@ func (o *Offline) Timestamp(i int) (time.Time, bool) {
 	return p.Time, p.HasTime()
 }
 
+// TimedBlock holds the timestamp extrema of a fully timed half-open record range.
+type TimedBlock struct {
+	Start, End       int
+	Earliest, Latest time.Time
+}
+
+// TimestampBlock returns bounds for a completed block with no untimed records.
+// The unaggregated tail and partially timed blocks require individual reads.
+func (o *Offline) TimestampBlock(i int) (TimedBlock, bool) {
+	block := i / recordsPerBlock
+	if block >= len(o.blocks) {
+		return TimedBlock{}, false
+	}
+	s := &o.blocks[block].summary
+	start := block * recordsPerBlock
+	return TimedBlock{Start: start, End: start + recordsPerBlock, Earliest: s.First, Latest: s.Last}, s.Missing == 0
+}
+
 // CapturedLength returns the stored frame size without reading its payload.
 func (o *Offline) CapturedLength(i int) int { return o.recordAt(i).size }
 

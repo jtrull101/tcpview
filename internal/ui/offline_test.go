@@ -404,3 +404,51 @@ func TestOfflineSeekOrder(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineBlockSeek checks sparse matches across full blocks and a partially timed tail.
+func TestOfflineBlockSeek(t *testing.T) {
+	t.Parallel()
+	const block = 32768
+	base := time.Unix(1700000000, 0)
+	packets := make([]store.Packet, 3*block+2)
+	for i := range packets {
+		packets[i] = store.Packet{Time: base, Raw: []byte{1}}
+	}
+	packets[1].Time = base.Add(-rewindStep)
+	packets[2*block+1].Time = base.Add(rewindStep)
+	packets[3*block+1].Time = time.Time{}
+	path := filepath.Join(t.TempDir(), "blocks.pcapng")
+	if _, err := export.WritePcapNG(path, packets); err != nil {
+		t.Fatal(err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, tc := range []struct {
+		name    string
+		matches []int
+		from    int
+		forward bool
+		want    int
+	}{
+		{"exact forward", []int{0, block, block + 1, 2 * block, 2*block + 1, 3 * block}, 0, true, 4},
+		{"exact reverse", []int{0, 1, block, block + 1, 3 * block}, 4, false, 1},
+		{"forward fallback", []int{0, block, block + 1, 3*block + 1}, 0, true, 2},
+		{"reverse fallback", []int{block, block + 1, 3 * block}, 2, false, 0},
+		{"untimed origin", []int{1, block, block + 1, 3*block + 1}, 3, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			browser := offlineBrowser{file: file, matches: tc.matches, position: tc.from}
+			if got := browser.seek(tc.forward); got != tc.want {
+				t.Fatalf("position %d want %d", got, tc.want)
+			}
+		})
+	}
+}

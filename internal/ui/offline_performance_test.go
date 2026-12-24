@@ -41,6 +41,30 @@ func TestDenseClassicOfflineResponse(t *testing.T) {
 	measureOfflineResponse(t, "history.pcap", writeClassicHistory, time.Microsecond, offlineHistoryCount-1)
 }
 
+// TestOfflineClockJumpResponse forces full-range seeks after a timestamp regression.
+func TestOfflineClockJumpResponse(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		format string
+		write  func(*testing.T, string, []store.Packet)
+	}{
+		{"pcap", writeClassicHistory},
+		{"pcapng", writeNGHistory},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			t.Parallel()
+			file, _ := openOfflineHistory(t, "jump."+tc.format, time.Microsecond, func(t *testing.T, path string, frames []store.Packet) {
+				frames[len(frames)/2].Time = frames[0].Time
+				tc.write(t, path, frames)
+			})
+			if file.Chronological() {
+				t.Fatal("clock regression did not disable chronological seeking")
+			}
+			measureIndexedResponse(t, file, offlineHistoryCount-1)
+		})
+	}
+}
+
 // writeNGHistory uses the regular export path to build the offline fixture.
 func writeNGHistory(t *testing.T, path string, frames []store.Packet) {
 	t.Helper()
@@ -142,10 +166,16 @@ func openOfflineHistory(t *testing.T, name string, spacing time.Duration, write 
 // measureOfflineResponse verifies rendering and read-only access for either file format.
 func measureOfflineResponse(t *testing.T, name string, write func(*testing.T, string, []store.Packet), spacing time.Duration, distance int) {
 	t.Helper()
+	file, _ := openOfflineHistory(t, name, spacing, write)
+	measureIndexedResponse(t, file, distance)
+}
+
+// measureIndexedResponse checks navigation and rendering against the expected seek distance.
+func measureIndexedResponse(t *testing.T, file *capture.Offline, distance int) {
+	t.Helper()
 	const count = offlineHistoryCount
 	const trials = 20
 	const rank = (trials*95 - 1) / 100
-	file, _ := openOfflineHistory(t, name, spacing, write)
 	m := NewOfflineModel("history", file)
 	for _, tc := range []struct {
 		key, query        string

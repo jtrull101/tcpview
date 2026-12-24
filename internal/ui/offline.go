@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/filter"
@@ -138,6 +139,12 @@ func (o offlineBrowser) seek(forward bool) int {
 			return lastTimed
 		}
 		i = next
+		if timed {
+			if fallback, skip := o.blockFallback(i, at, forward); skip {
+				i, lastTimed = fallback, fallback
+				continue
+			}
+		}
 		candidate, present := o.file.Timestamp(o.matches[i])
 		if !present {
 			continue
@@ -154,6 +161,25 @@ func (o offlineBrowser) seek(forward bool) int {
 			return i
 		}
 	}
+}
+
+// blockFallback skips fully timed blocks strictly short of the target.
+// Search selected indices so a sparse filter never reveals excluded frames.
+func (o offlineBrowser) blockFallback(i int, at time.Time, forward bool) (int, bool) {
+	block, ok := o.file.TimestampBlock(o.matches[i])
+	if !ok {
+		return 0, false
+	}
+	if forward {
+		if block.Latest.Sub(at) >= rewindStep {
+			return 0, false
+		}
+		return sort.SearchInts(o.matches, block.End) - 1, true
+	}
+	if at.Sub(block.Earliest) >= rewindStep {
+		return 0, false
+	}
+	return sort.SearchInts(o.matches, block.Start), true
 }
 
 // handleOfflineKey navigates the filtered file independently of the live ring.

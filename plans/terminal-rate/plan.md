@@ -2629,3 +2629,19 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 | Mutation | Bounded Gremlins selected no constant changes and skipped 1,331. Separate overlays changed the limit to 11,999, 12,001 and 24,000 | All three caught by TestHDDRequests |
 
 - [x] Check repeatability and rolling retention separately. At 9f5f9f7 both [shared HDD runs](../../docs/performance.md#shared-hdd-writeback-threshold) passed. Rolling retention verified the final 780,837 records at 104,977 frames/s. Full retention verified all 30 million at 100,249 frames/s. Only 744 ms remained through shutdown.
+
+### Offline clock regression on rotational storage
+
+- [x] Exercise both three-million-frame file formats in separate 4 GiB scopes with the original digest and response checks.
+- [x] Verify that each input actually selects file-order seeking. Compare the uncommitted parallel candidate separately.
+- [x] Reuse complete block timestamp extrema to skip ranges strictly short of the target. Test exact ties, sparse filters, fallback across missing timestamps and both directions.
+
+At b6280ac the new Linux benchmark failed on a PCAPNG reverse seek at 100.77 ms p95. The parallel scan evaluated in a temporary overlay reached 34.12 ms. The [block-based seek](../../docs/performance.md#offline-response) reached 1.22 ms and reuses the existing index. The overlay remains separate. RAM-backed fixtures exhausted the 4 GiB scope in preliminary trials, so the target uses the workspace drive for captures and leaves compilation outside that directory.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Completed block boundaries, exact ten-second matches in both directions, sparse selections | Passed |
+| Negative | Untimed origin, partial clocks, excluded offsets and missing range summaries | Passed |
+| Integration, chaos | Export and reopen synthetic PCAP and PCAPNG, index rollover recovery after truncation | Passed, focused race tests repeated three times |
+| Stress, load | Three million records per format under 4 GiB, filters, flow selection, dashboard and source digest | Passed, worst seek p95 1.61 ms |
+| Mutation | Bounded Gremlins and removal of the clock reset in both formats | 11 of 11 selected killed, 1,331 skipped, both ordered controls rejected |

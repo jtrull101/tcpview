@@ -432,6 +432,13 @@ performance-offline-mixed performance-offline-terminal:
 		sh scripts/require-pass.sh "TestOfflineTerminalResponse/$$format" go test -count=1 -tags=integration,performance -v -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)' ./internal/ui -run "^TestOfflineTerminalResponse$$/^$$format$$" -args -offline-readonly || result=1; \
 	done; exit $$result
 
+.PHONY: performance-offline-clock
+performance-offline-clock: ## Check file-order seeks across a clock regression on Linux under 4 GiB
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	@result=0; for format in pcap pcapng; do \
+		sh scripts/require-pass.sh "TestOfflineClockJumpResponse/$$format" go test -count=1 -tags=performance -v -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)' ./internal/ui -run "^TestOfflineClockJumpResponse$$/^$$format$$" || result=1; \
+	done; exit $$result
+
 .PHONY: performance-offline
 performance-offline: ## Measure filtering and seeking three million indexed frames per capture format through View
 	sh scripts/offline-response.sh
