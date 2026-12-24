@@ -16,6 +16,8 @@ For [Enhanced Packet Blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-p
 
 When a PCAPNG file contains interface statistics, tcpview checks that each option fits inside its block and that the standard timestamps and counters occupy eight bytes each. Each standard timestamp or counter may appear once per statistics block. Later blocks can report updated values. Malformed statistics stop indexing even if earlier packets are readable.
 
+tcpview checks [PCAPNG interface options](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.2) before displaying packets. An interface can list several IPv4 or IPv6 addresses. Its name, hardware address and speed fields can each appear only once. The reader checks fixed field sizes and requires a type byte for capture filters. Comments and unknown extensions can repeat. A malformed interface at the end of a capture stops indexing the entire file.
+
 Each PCAPNG interface can declare one timestamp resolution and one timestamp offset. If either option appears twice on the same interface, tcpview rejects the capture, even when the values match. Different interfaces can use different clocks.
 
 When you inspect or export a frame, tcpview checks its source headers and the complete packet record. For PCAPNG this includes padding, packet options and the trailing block length. The reader checks large packet options in 8 KiB chunks so keeping a frame open does not retain its entire option list. If the record changed after indexing, reopen the capture before continuing. A failed export leaves no partial output.

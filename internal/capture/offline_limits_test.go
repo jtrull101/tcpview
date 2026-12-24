@@ -1243,3 +1243,106 @@ func TestOfflineStatisticsMultiplicity(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineInterfaceOptions checks interface metadata independently of the decoder.
+func TestOfflineInterfaceOptions(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.BigEndian, binary.LittleEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			option := func(code, width uint16) []byte {
+				data := order.AppendUint16(nil, code)
+				data = order.AppendUint16(data, width)
+				return append(data, make([]byte, paddedSize(int(width)))...)
+			}
+			blocks := ngBlocks{order: order}
+			const repeats = 4096
+			spacing := bytes.Repeat(option(65535, 1), repeats)
+			for _, tc := range []struct {
+				name          string
+				code, width   uint16
+				fixed, repeat bool
+			}{
+				{"comment", 1, 1, false, true}, {"name", 2, 1, false, false}, {"description", 3, 2, false, false},
+				{"IPv4", 4, 8, true, true}, {"IPv6", 5, 17, true, true}, {"MAC", 6, 6, true, false},
+				{"EUI", 7, 8, true, false}, {"speed", 8, 8, true, false}, {"timezone", 10, 4, true, false},
+				{"filter", 11, 1, false, false}, {"OS", 12, 3, false, false}, {"FCS", 13, 1, true, false},
+				{"hardware", 15, 2, false, false}, {"TX", 16, 8, true, false}, {"RX", 17, 8, true, false},
+				{"zone name", 18, 1, false, false}, {"extension", 19, 2, false, true},
+			} {
+				single := option(tc.code, tc.width)
+				if _, err := blocks.validateOptions(single, interfaceBlock); err != nil {
+					t.Errorf("%s valid: %v", tc.name, err)
+				}
+				pair := append(append(bytes.Clone(single), spacing...), single...)
+				if _, err := blocks.validateOptions(pair, interfaceBlock); (err == nil) != tc.repeat {
+					t.Errorf("%s repeated: %v", tc.name, err)
+				}
+				if tc.fixed {
+					for _, width := range []uint16{tc.width - 1, tc.width + 1} {
+						if _, err := blocks.validateOptions(option(tc.code, width), interfaceBlock); err == nil {
+							t.Errorf("%s accepted width %d", tc.name, width)
+						}
+					}
+				}
+			}
+			const filter = 11
+			if _, err := blocks.validateOptions(option(filter, 0), interfaceBlock); err == nil {
+				t.Error("accepted empty filter")
+			}
+			if _, err := blocks.validateOptions(option(filter, 5), interfaceBlock); err != nil {
+				t.Error(err)
+			}
+			const name, ipv4, mac = 2, 4, 6
+			if _, err := blocks.validateOptions(option(mac, 1), sectionType); err != nil {
+				t.Fatalf("interface rule leaked into section options: %v", err)
+			}
+			prefix := limitSection(order, enhancedBlock, 4, false)
+			path := filepath.Join(t.TempDir(), "interfaces.pcapng")
+			const sectionSize, interfaceSize, sizeOffset = 28, 20, 4
+			appendInterface := func(data, options []byte) []byte {
+				block := bytes.Clone(prefix[sectionSize : sectionSize+interfaceSize-trailerSize])
+				size := uint32(interfaceSize + len(options))
+				order.PutUint32(block[sizeOffset:], size)
+				data = append(data, block...)
+				data = append(data, options...)
+				return order.AppendUint32(data, size)
+			}
+			fixture := func(options []byte) func() {
+				data := appendInterface(bytes.Clone(prefix), option(name, 1))
+				data = appendInterface(data, options)
+				return func() {
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			valid := fixture(append(option(name, 1), bytes.Repeat(option(ipv4, 8), 2)...))
+			valid()
+			run := chaos.Builder{Name: "duplicate trailing interface name", Faults: []chaos.Fault{{Inject: fixture(bytes.Repeat(option(name, 1), 2)), Remediate: valid}},
+				During: []func(*testing.T){func(t *testing.T) {
+					f, err := OpenOffline(path)
+					if f != nil {
+						f.Close()
+						t.Error("published partial interface index")
+					}
+					if err == nil || !strings.Contains(err.Error(), "duplicate pcapng interface option") {
+						t.Errorf("duplicate interface: %v", err)
+					}
+				}}, After: []func(*testing.T){func(t *testing.T) {
+					f, err := OpenOffline(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer f.Close()
+					if f.Len() != 1 {
+						t.Fatal(f.Len())
+					}
+				}}}.Build()
+			run(t)
+		})
+	}
+}

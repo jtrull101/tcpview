@@ -232,6 +232,7 @@
       "go test -race ./internal/capture -run TestOfflinePartialBlock",
       "go test -race ./internal/capture -run TestOfflineStatistics",
       "go test -race ./internal/capture -run TestOfflineStatisticsMultiplicity",
+      "go test -race ./internal/capture -run TestOfflineInterfaceOptions",
       "go test -race ./internal/capture -run TestOfflineEnhancedOptions",
       "go test -race ./internal/capture -run TestOfflineEnhancedMultiplicity",
       "go test -race ./internal/capture -run TestOfflineNames",

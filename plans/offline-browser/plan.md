@@ -414,3 +414,19 @@ At a49e73e the reader opened all ten conflicting fixtures. Per-block state now r
 | Chaos | Inject a malformed second statistics block and reopen after repair | Passed |
 | Load | Four three-million-frame browser workloads under 4 GiB without swap, maximum p95 41.04 ms | Passed |
 | Mutation | Explicit state loss and 9 of 9 selected Gremlins mutants killed, 1,292 skipped | Passed |
+
+### Interface option validation
+
+- [x] Check interface option widths and multiplicity per [PCAPNG table 3](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.2). Preserve existing clock handling, repeated addresses and opaque extensions.
+- [x] Exercise both byte orders, malformed trailing interfaces, recovery, large option lists, read-only browsing, load and bounded mutations.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Per-code width and repetition rules in both byte orders | Passed |
+| Integration | Real captures with trailing interfaces and the read-only mount suite | Passed |
+| Positive | Repeated addresses, per-interface names, comments and unknown extensions | Passed |
+| Negative | Short and wide fields, missing filter type and duplicate single-value options | Passed |
+| Stress | Separate repeated options with 4,096 extensions | Passed |
+| Chaos | Reject an invalid trailing interface without a partial index, restore and reopen | Passed |
+| Load | Four three-million-frame workloads under 4 GiB without swap, maximum p95 47.02 ms | Passed |
+| Mutation | Explicit state-loss fault caught, all 10 selected Gremlins changes killed and 1,301 skipped | Passed |

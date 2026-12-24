@@ -590,6 +590,56 @@ func (seen *enhancedOptions) validate(code uint16, length int) error {
 	return nil
 }
 
+const interfaceZoneName = 18
+
+// interfaceOptions tracks single-value metadata within one interface description.
+type interfaceOptions [interfaceZoneName + 1]bool
+
+// validate checks the non-clock fields in PCAPNG table 3 and leaves extensions opaque.
+func (fields *interfaceOptions) validate(code uint16, length int) error {
+	const (
+		name, description, ipv4, ipv6            = 2, 3, 4, 5
+		mac, eui, speed, zone, filter, osName    = 6, 7, 8, 10, 11, 12
+		fcs, hardware, txSpeed, rxSpeed          = 13, 15, 16, 17
+		addressAndMask, addressAndPrefix         = 8, 17
+		macBytes, wideBytes, zoneBytes, fcsBytes = 6, 8, 4, 1
+	)
+	var width int
+	switch code {
+	case ipv4:
+		width = addressAndMask
+	case ipv6:
+		width = addressAndPrefix
+	case mac:
+		width = macBytes
+	case eui, speed, txSpeed, rxSpeed:
+		width = wideBytes
+	case zone:
+		width = zoneBytes
+	case fcs:
+		width = fcsBytes
+	case filter:
+		if length == 0 {
+			return errors.New("missing pcapng interface filter type")
+		}
+	case name, description, osName, hardware, interfaceZoneName:
+	// Variable-length text.
+	default:
+		return nil
+	}
+	if width != 0 && length != width {
+		return errors.New("invalid pcapng interface option length")
+	}
+	if code == ipv4 || code == ipv6 {
+		return nil
+	}
+	if fields[code] {
+		return errors.New("duplicate pcapng interface option")
+	}
+	fields[code] = true
+	return nil
+}
+
 // validateOptions checks aligned option bounds and returns the interface clock before decoder adaptation.
 func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolution, error) {
 	const defaultClock, decoderLimit, decoderNanoseconds = 6, 63, 9
@@ -604,6 +654,7 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	var seenStatistics [delivered + 1]bool
 	var seenResolution, seenOffset bool
 	var packetOptions enhancedOptions
+	var metadata interfaceOptions
 	for len(options) != 0 {
 		length := int(b.order.Uint16(options[lengthOffset:]))
 		code := b.order.Uint16(options)
@@ -613,6 +664,11 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 		options = options[word:]
 		if length > len(options) {
 			return 0, errors.New("pcapng option exceeds block")
+		}
+		if kind == interfaceBlock {
+			if err := metadata.validate(code, length); err != nil {
+				return 0, err
+			}
 		}
 		if kind == enhancedBlock {
 			if err := packetOptions.validate(code, length); err != nil {
