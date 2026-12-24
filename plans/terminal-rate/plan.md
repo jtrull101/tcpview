@@ -2509,3 +2509,21 @@ Three boundary tests failed before the change. The HDD tests then passed three r
 | Mutation | Three explicit mutations for the short workload, queue and retention cap caught under the memory limit. Gremlins selected no production changes | Passed |
 
 - [ ] Establish repeatability with the full archive on a shared HDD. The passing five-minute trial had no competing test writer.
+
+### Shared full archive
+
+- [x] Combine full sync and replay with 400 competing 16 MiB writes and barriers. Require independent size and completion checks.
+- [x] Exercise short and excessive files, named pass evidence, sync fault recovery, mutation, race and the shared load.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Exact byte count beyond 32-bit range | Passed |
+| Integration | Private loopback and two filesets on the same ext4 HDD, 400 competing syncs and exact size | Passed |
+| Positive | Exact named evidence and successful competing worker | Passed |
+| Negative | Wrong size, missing trial and failed process | Passed |
+| Stress | Simultaneous full retention and competing synced writes under 4 GiB | Failed, queue overflow |
+| Chaos | Failed write, failed sync and subsequent recovery | Passed |
+| Load | [Shared full replay](../../docs/performance.md#full-replay-on-a-shared-hdd) | Failed, 190 missed reads on current writer and 12 with temporary larger requests |
+| Mutation | Both explicit size-check mutations caught under 4 GiB. No production changes selected by Gremlins | Passed |
+
+- [ ] Reduce clustered stalls without relaxing either history pass. Verify every payload and repeat on the shared drive before qualifying the writer.

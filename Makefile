@@ -471,3 +471,8 @@ performance-hdd-full: ## Verify six million HDD records through final sync and f
 performance-soak-hdd-full: ## Sync and reopen 30 million HDD records under 4 GiB, allowing 41 GiB free on disk
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	sh scripts/require-pass.sh TestFullHDDSoak go test -v -count=1 -timeout=20m -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDSoak$$' -args -buffered-archive-queue
+
+.PHONY: performance-soak-hdd-shared-full
+performance-soak-hdd-shared-full: ## Verify 30 million HDD records alongside 400 competing syncs with 48 GiB free
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	sh scripts/require-pass.sh TestSharedFullHDDSoak go test -v -count=1 -timeout=20m -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedFullHDDSoak$$' -args -buffered-archive-queue

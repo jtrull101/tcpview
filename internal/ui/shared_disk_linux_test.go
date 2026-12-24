@@ -36,24 +36,31 @@ func TestSharedBinaryTargetRate(t *testing.T) {
 	measureSharedDisk(t, store.ArchiveOptions{Binary: true})
 }
 
-// measureSharedDisk verifies all competing writes reached the archive filesystem.
-func measureSharedDisk(t *testing.T, opts store.ArchiveOptions) {
+// competingFile checks the final size before test cleanup removes the shared workload.
+func competingFile(t *testing.T) *os.File {
 	t.Helper()
 	file, err := os.CreateTemp(t.TempDir(), "traffic")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		info, err := file.Stat()
 		if err != nil {
 			t.Error(err)
-		} else if info.Size() != int64(historySamples)*trafficBlock {
-			t.Errorf("competing file size %d, want %d", info.Size(), historySamples*trafficBlock)
+		} else if err := verifyTrafficSize(info.Size(), historySamples, trafficBlock); err != nil {
+			t.Error(err)
 		}
 		if err := file.Close(); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
+	return file
+}
+
+// measureSharedDisk verifies all competing writes reached the archive filesystem.
+func measureSharedDisk(t *testing.T, opts store.ArchiveOptions) {
+	t.Helper()
+	file := competingFile(t)
 	if *quarterGiBRetention {
 		const compactRetention = 256 << 20
 		opts.MaxTotalBytes = compactRetention
@@ -93,21 +100,27 @@ func TestDedicatedHDDTargetRate(t *testing.T) {
 // TestFullHDDTargetRate times the full stream through segment and directory sync.
 func TestFullHDDTargetRate(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, minuteFrames)
+	measureFullHDD(t, minuteFrames, nil)
 }
 
 // TestFullHDDSoak requires the five-minute build and verifies every payload after sync.
 func TestFullHDDSoak(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, soakFrames)
+	measureFullHDD(t, soakFrames, nil)
+}
+
+// TestSharedFullHDDSoak requires full replay while another file is written and synced.
+func TestSharedFullHDDSoak(t *testing.T) {
+	t.Parallel()
+	measureFullHDD(t, soakFrames, competingFile(t))
 }
 
 // measureFullHDD keeps full replay independent of rolling archive eviction.
-func measureFullHDD(t *testing.T, expected int) {
+func measureFullHDD(t *testing.T, expected int, competing *os.File) {
 	t.Helper()
 	fullLimit := fullArchiveLimit(workloadFrames, expected, *bufferedArchiveQueue)
 	if fullLimit == 0 {
 		t.Fatalf("full archive requires %d frames and buffered capture", expected)
 	}
-	entropyUDP.runWithDiskLoad(t, recentReadyTrial, store.ArchiveOptions{Binary: true, HDD: true, MaxTotalBytes: fullLimit}, true, diskLoad{full: true})
+	entropyUDP.runWithDiskLoad(t, recentReadyTrial, store.ArchiveOptions{Binary: true, HDD: true, MaxTotalBytes: fullLimit}, true, diskLoad{full: true, competing: competing})
 }

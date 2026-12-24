@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync/atomic"
@@ -405,4 +406,34 @@ func TestSyncTiming(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTrafficSize checks the exact competing workload beyond the 32-bit size boundary.
+func TestTrafficSize(t *testing.T) {
+	t.Parallel()
+	const samples, block = 400, 16 << 20
+	const expected = int64(samples) * block
+	for _, tc := range []struct {
+		name  string
+		size  int64
+		valid bool
+	}{
+		{"complete", expected, true}, {"missing byte", expected - 1, false}, {"extra byte", expected + 1, false}, {"missing file contents", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := verifyTrafficSize(tc.size, samples, block); (err == nil) != tc.valid {
+				t.Fatalf("traffic size %d: %v", tc.size, err)
+			}
+		})
+	}
+}
+
+// verifyTrafficSize checks the bytes on disk independently of the completed sync count.
+func verifyTrafficSize(size int64, samples, block int) error {
+	expected := int64(samples) * int64(block)
+	if size != expected {
+		return fmt.Errorf("competing file size %d, want %d", size, expected)
+	}
+	return nil
 }

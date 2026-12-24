@@ -204,6 +204,17 @@ Run `make performance-soak-hdd-full` with the same Linux prerequisites and at le
 
 On this rotational ext4 drive the first run retained 36,803,334,018 bytes across 273 segments. All 30 million records were acknowledged and verified after reopening. Capture through sync took 286.63 seconds (104,666 frames/s) including 803 ms of final sync. Across 1,428 transitions per view the snapshot p95 was 65.71 ms and live p95 was 15.98 ms. All 399 rewind queries passed. The entire test took 692 seconds. This measures a single host with synthetic traffic. Shared-drive rolling trials exercise competing writes and eviction separately.
 
+### Full replay on a shared HDD
+
+Use `make performance-soak-hdd-shared-full` with the same Linux setup and at least 48 GiB free on the workspace drive. In addition to full five-minute capture and replay, a second file on that filesystem receives 400 writes of 16 MiB, each followed by a sync. The runner checks both the number of completed syncs and the final 6,710,886,400-byte file size. The five-minute budget includes the competing worker and the archive’s final sync. Both reads at each of 399 history queries must find the requested frame in the archive during capture. Replay cannot compensate for a missed read.
+
+| Writeback request | Acknowledged/s through sync | Queue drops | Missed reads | Snapshot p95 | Reopen |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Existing 8 MiB | 91,606 | 2,598,278 | 190 of 798 | 159 incomplete | First gap at 16,137,234 |
+| Temporary 16 MiB | 100,086 | 0 | 12 of 798 | 49.11 ms | All 30 million verified |
+
+Both trials completed all competing syncs and failed the combined gate. The temporary build retained the 32 MiB threshold for deferred ranges. Its 12 missed reads were 46 to 15,358 acknowledgments short at snapshot time. The first needed 5,475,001 acknowledgments and saw 5,459,643. These sequential measurements on one rotational HDD do not isolate the effect of request size. The writer still uses 8 MiB requests.
+
 ### Limiting deferred HDD writeback
 
 At `6fa925d`, a traced full run rotated or closed 41 of 55 segments with at least one complete 8 MiB range outside the writer’s explicit writeback requests. Those ranges totaled 3.42 GB including partial tails. The OS could already have written some of those bytes. The memory cgroup reported 498 MB dirty at the last close. Final sync took 4.28 seconds. Submitting the entire remainder during rotation reduced sync to 0.21 seconds but dropped 182,525 frames. That strategy was discarded.

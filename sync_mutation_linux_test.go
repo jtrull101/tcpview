@@ -21,6 +21,8 @@ func TestSyncDeadlineMutations(t *testing.T) {
 		{"stop timing before sync", full, "err := syncArchive(dir, barrier)\n\treturn now().Sub(start), err", "elapsed := now().Sub(start); return elapsed,syncArchive(dir,barrier)", "TestFullArchiveSync", "archive barriers"},
 		{"allow expired prefix", full, "err == nil && count != total", "err == nil && count > total", "TestFullArchiveSequence", "full sequence"},
 		{"allow missing first sample", "internal/ui/history_check_linux_test.go", "len(expired) != 1 || !bytes.Equal(expired[0].Raw, first.Raw)", "len(expired) > 1 || len(expired) == 1 && !bytes.Equal(expired[0].Raw, first.Raw)", "TestFullArchiveFirst", "first sample"},
+		{"accept truncated traffic", file, "size != expected", "size > expected", "TestTrafficSize", "traffic size"},
+		{"accept excessive traffic", file, "size != expected", "size < expected", "TestTrafficSize", "traffic size"},
 		{"lost write total", file, "s.writeNanos.Add", "s.writeNanos.Store", "TestSyncTiming", "wrong timing totals"},
 		{"lost sync total", file, "s.syncNanos.Add", "s.syncNanos.Store", "TestSyncTiming", "wrong timing totals"},
 		{"omit failed barriers", file, "s.syncNanos.Add(int64(now().Sub(started)))", "if err == nil { s.syncNanos.Add(int64(now().Sub(started))) }", "TestSyncTraffic", "wrong failed call timings"},
