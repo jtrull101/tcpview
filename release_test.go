@@ -97,14 +97,16 @@ func TestReleaseManifest(t *testing.T) {
 func checkDigestRecovery(t *testing.T, script, tag string, platforms []string, expected string) {
 	t.Helper()
 	prefix := "tcpview-" + tag + "-"
-	tool, err := exec.LookPath("sha256sum")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const driver = `#!/bin/sh
-if [ "$1" = --check ]; then exec "$REAL_DIGEST" "$@"; fi
-printf '%s' "$DIGEST_OUTPUT"
-exit "$DIGEST_STATUS"
+	// A concurrent fork can briefly retain a writable descriptor to a new
+	// executable. Source the double as data and keep real digest verification.
+	const driver = `sha256sum() {
+    if [ "$1" = --check ]; then
+        command sha256sum "$@"
+    else
+        printf '%s' "$DIGEST_OUTPUT"
+        return "$DIGEST_STATUS"
+    fi
+}
 `
 	first, rest, _ := strings.Cut(expected, "\n")
 	for _, fault := range []struct{ name, output, status string }{
@@ -127,10 +129,10 @@ exit "$DIGEST_STATUS"
 					t.Fatal(err)
 				}
 			}
-			shim := filepath.Join(root, "sha256sum")
+			shim := filepath.Join(root, "digest.bash")
 			run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{
 				Inject: func() {
-					if err := os.WriteFile(shim, []byte(driver), 0700); err != nil {
+					if err := os.WriteFile(shim, []byte(driver), 0600); err != nil {
 						t.Fatal(err)
 					}
 				},
@@ -142,10 +144,13 @@ exit "$DIGEST_STATUS"
 			}}, During: []func(*testing.T){func(t *testing.T) {
 				broken := exec.Command("bash", script)
 				broken.Dir = root
-				broken.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag, "PATH="+root+":"+os.Getenv("PATH"), "REAL_DIGEST="+tool, "DIGEST_OUTPUT="+fault.output, "DIGEST_STATUS="+fault.status)
+				broken.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag, "LC_ALL=C", "BASH_ENV="+shim, "DIGEST_OUTPUT="+fault.output, "DIGEST_STATUS="+fault.status)
 				output, err := broken.CombinedOutput()
 				if err == nil {
 					t.Errorf("digest failure accepted for %s", fault.name)
+				}
+				if fault.name == "incorrect digest" && !strings.Contains(string(output), "FAILED") {
+					t.Errorf("missing digest mismatch diagnostic: %v %s", err, output)
 				}
 				if (fault.name == "missing digest" || fault.name == "extra digest") && !strings.Contains(string(output), "Unexpected number of release digests") {
 					t.Errorf("missing digest count diagnostic for %s: %s", fault.name, output)
@@ -161,7 +166,7 @@ exit "$DIGEST_STATUS"
 			run(t)
 			recovered := exec.CommandContext(t.Context(), "bash", script)
 			recovered.Dir = root
-			recovered.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag, "PATH="+root+":"+os.Getenv("PATH"))
+			recovered.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag)
 			if err := recovered.Run(); err != nil {
 				t.Fatal(err)
 			}

@@ -57,3 +57,10 @@ At e5fc22e the summary runner ignored an extra program argument. Both a missing 
 | Stress, load | Existing repeated 10,000-frame summary in the test process | Passed. No change to capture workload |
 | Mutation | Omit, move or redirect the staged check | Three caught. Bounded Gremlins selected no production Go changes and skipped 1,331 |
 | Native release | Windows amd64 test cross-build, ShellCheck and actionlint | Passed locally. Actual release matrix and signed publication remain blocked pending authorization |
+
+### Isolate digest fault injection under parallel builds
+
+- [x] Reproduce a busy executable fixture and require the incorrect digest diagnostic.
+- [x] Load the digest double as a private Bash function and rerun concurrency and mutation checks.
+
+During coverage collection the incorrect-digest mutation unexpectedly passed. The original failure lacked a diagnostic. A controlled overlay holding the shim open for writing reproduced a false rejection with Linux ETXTBSY (exit 126). The same overlay passed with the sourced function. The test now checks for the real verifier's mismatch diagnostic under the C locale. Ten parallel race-enabled repetitions passed, including all eight shell mutations. This changes only the fault fixture. Release packaging and load budgets are unchanged.
