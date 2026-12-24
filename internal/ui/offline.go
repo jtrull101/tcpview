@@ -131,17 +131,24 @@ func (o offlineBrowser) seek(forward bool) int {
 		})
 		return max(0, after-1)
 	}
-	lastTimed := o.position
+	fallbackStart := o.position
 	i := o.position
 	for {
 		next := i + step
 		if next < 0 || next >= len(o.matches) {
-			return lastTimed
+			// A skipped block may end on an untimed selection. Only resolve
+			// that fallback if no later block contained a qualifying match.
+			for j := fallbackStart; j != o.position; j -= step {
+				if _, present := o.file.Timestamp(o.matches[j]); present {
+					return j
+				}
+			}
+			return o.position
 		}
 		i = next
 		if timed {
 			if fallback, skip := o.blockFallback(i, at, forward); skip {
-				i, lastTimed = fallback, fallback
+				i, fallbackStart = fallback, fallback
 				continue
 			}
 		}
@@ -152,7 +159,7 @@ func (o offlineBrowser) seek(forward bool) int {
 		if !timed {
 			return i
 		}
-		lastTimed = i
+		fallbackStart = i
 		delta := candidate.Sub(at)
 		if !forward {
 			delta = at.Sub(candidate)
@@ -163,7 +170,7 @@ func (o offlineBrowser) seek(forward bool) int {
 	}
 }
 
-// blockFallback skips fully timed blocks strictly short of the target.
+// blockFallback skips indexed blocks strictly short of the target.
 // Search selected indices so a sparse filter never reveals excluded frames.
 func (o offlineBrowser) blockFallback(i int, at time.Time, forward bool) (int, bool) {
 	block, ok := o.file.TimestampBlock(o.matches[i])

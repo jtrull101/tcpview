@@ -50,6 +50,13 @@ func TestOfflineClockJumpResponse(t *testing.T) {
 	}{
 		{"pcap", writeClassicHistory},
 		{"pcapng", writeNGHistory},
+		{"partial", func(t *testing.T, path string, frames []store.Packet) {
+			// Keep both endpoints timed and remove every other interior timestamp.
+			for i := 1; i < len(frames)-1; i += 2 {
+				frames[i].Time = time.Time{}
+			}
+			writeNGHistory(t, path, frames)
+		}},
 	} {
 		t.Run(tc.format, func(t *testing.T) {
 			t.Parallel()
@@ -59,6 +66,11 @@ func TestOfflineClockJumpResponse(t *testing.T) {
 			})
 			if file.Chronological() {
 				t.Fatal("clock regression did not disable chronological seeking")
+			}
+			if tc.format == "partial" {
+				if _, timed := file.Timestamp(1); timed {
+					t.Fatal("fixture lost untimed frames")
+				}
 			}
 			measureIndexedResponse(t, file, offlineHistoryCount-1)
 		})

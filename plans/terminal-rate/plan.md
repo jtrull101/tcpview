@@ -2645,3 +2645,18 @@ At b6280ac the new Linux benchmark failed on a PCAPNG reverse seek at 100.77 ms 
 | Integration, chaos | Export and reopen synthetic PCAP and PCAPNG, index rollover recovery after truncation | Passed, focused race tests repeated three times |
 | Stress, load | Three million records per format under 4 GiB, filters, flow selection, dashboard and source digest | Passed, worst seek p95 1.61 ms |
 | Mutation | Bounded Gremlins and removal of the clock reset in both formats | 11 of 11 selected killed, 1,331 skipped, both ordered controls rejected |
+
+### Mixed timed and untimed offline blocks
+
+- [x] Measure both directions on three million PCAPNG frames with untimed packets in every block.
+- [x] Check selected timed fallbacks, sparse matches, exact hits and source identity when skipping mixed blocks.
+
+At c339845 alternating untimed interior frames required individual scans in every completed block. The [mixed timestamp trial](../../docs/performance.md#offline-response) measured 68.55 ms forward and 70.82 ms reverse. Reusing bounds without validating the fallback failed three sparse selection cases. Resolve the fallback only when no target qualifies, scanning toward the origin from the last candidate.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Block extrema with partially missing timestamps and exact ten-second matches | Passed |
+| Negative | Untimed block edge, entirely untimed selected destinations and invalid trial evidence | Passed |
+| Integration, chaos | Read-only PCAPNG export and reopen, index rollover after truncation | Passed in three race-enabled repetitions |
+| Stress, load | Three separate three-million-frame workloads under 4 GiB, including alternating interior gaps | Passed, mixed forward and reverse p95 0.77 and 1.03 ms |
+| Mutation | Preserve lost-fallback mutation at renamed assignment and add an untimed edge substitution | Both caught. Six selected Gremlins changes killed, 1,340 skipped |

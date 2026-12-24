@@ -552,14 +552,16 @@ The Linux, macOS and Windows CI jobs run the same four workloads. From a Windows
 
 When all timestamps are present and in chronological order, tcpview uses binary search within the current selection. On the development HDD under 4 GiB, the slowest directional p95 across the four chronological trials was 1.63 ms. If any timestamp is missing or moves backward, seeking scans in file order to preserve navigation semantics. The chronological timings do not apply to that case.
 
-Run `make performance-offline-clock` on Linux with at least 4 GiB free on the workspace drive and a user systemd session. Each format runs separately under 4 GiB without swap. The three-million-frame capture resets its clock halfway through a three-second span. The test confirms that chronological search is disabled, measures 20 seeks per direction through rendering and verifies the source digest and directory after close.
+Run `make performance-offline-clock` on Linux with at least 4 GiB free on the workspace drive and a user systemd session. The three workloads run separately under 4 GiB without swap. Each three-million-frame capture resets its clock halfway through a three-second span. The third workload also omits every other interior timestamp in PCAPNG. The test confirms that chronological search is disabled, measures 20 seeks per direction through rendering and verifies the source digest and directory after close.
 
 | Format | Original forward / reverse p95 | Indexed forward / reverse p95 |
 | --- | ---: | ---: |
 | PCAP | 45.83 / 69.43 ms | 1.08 / 1.61 ms |
 | PCAPNG | 64.10 / 100.77 ms | 0.95 / 1.22 ms |
 
-For a timed starting frame, the browser uses the earliest and latest timestamps already stored for each complete block of 32,768 records. When the whole block falls short of the ten-second target, the browser keeps the last selected frame in the seek direction as a fallback and skips the rest of that block. Blocks with missing timestamps, possible hits or incomplete summaries still require individual checks. The table measures a single clock reset on rotational ext4. Repeated jumps or untimed frames throughout a file can require more work.
+For a timed starting frame, the browser uses the earliest and latest timestamps already stored for each complete block of 32,768 records. When the whole block falls short of the ten-second target, the browser keeps the last selected frame in the seek direction as a fallback and skips the rest of that block. When a skipped block ends on an untimed selection and no later frame qualifies, the browser searches back through selected frames for the nearest timed fallback. Blocks with no timestamps, possible hits or incomplete summaries still require individual checks.
+
+The table measures one clock reset on rotational ext4. In a separate trial with alternating missing timestamps, the previous fully timed block requirement gave forward and reverse p95 of 68.55 and 70.82 ms. Reusing the timed extrema of mixed blocks reduced those times to 0.77 and 1.03 ms. Long runs of untimed frames can still require a linear scan.
 
 On Linux, run `make performance-offline-hdd` from a checkout on the drive under test. Allow 4 GiB free on that drive and several GiB of RAM. Each three-million-frame capture is indexed before the test requests eviction of that fixture from the filesystem cache. Linux may retain cached pages. The test measures Enter through packet detail rendering at 20 nonsequential positions, including the first and last records. It checks the selected timestamp and exact frame bytes, verifies the original file digest and requires p95 below 100 ms. Positioning, indexing and terminal transport are outside this timing.
 

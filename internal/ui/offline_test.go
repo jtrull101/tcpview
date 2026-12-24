@@ -415,6 +415,8 @@ func TestOfflineBlockSeek(t *testing.T) {
 		packets[i] = store.Packet{Time: base, Raw: []byte{1}}
 	}
 	packets[1].Time = base.Add(-rewindStep)
+	packets[block+2].Time = time.Time{}
+	packets[block+3].Time = time.Time{}
 	packets[2*block+1].Time = base.Add(rewindStep)
 	packets[3*block+1].Time = time.Time{}
 	path := filepath.Join(t.TempDir(), "blocks.pcapng")
@@ -439,6 +441,9 @@ func TestOfflineBlockSeek(t *testing.T) {
 	}{
 		{"exact forward", []int{0, block, block + 1, 2 * block, 2*block + 1, 3 * block}, 0, true, 4},
 		{"exact reverse", []int{0, 1, block, block + 1, 3 * block}, 4, false, 1},
+		{"mixed forward", []int{0, block, block + 2, block + 3}, 0, true, 1},
+		{"mixed reverse", []int{block + 2, block + 3, block + 4, 3 * block}, 3, false, 2},
+		{"only untimed selected", []int{0, block + 2, block + 3}, 0, true, 0},
 		{"forward fallback", []int{0, block, block + 1, 3*block + 1}, 0, true, 2},
 		{"reverse fallback", []int{block, block + 1, 3 * block}, 2, false, 0},
 		{"untimed origin", []int{1, block, block + 1, 3*block + 1}, 3, false, 2},

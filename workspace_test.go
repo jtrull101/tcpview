@@ -387,7 +387,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		}},
 		{"fuzz", []string{"FuzzParseExpression", "FuzzFilterMatches", "FuzzDecode", "FuzzOfflineRoundTrip", "FuzzOfflinePCAPNG", "FuzzReadArchiveFile", "FuzzArchiveEncoder", "FuzzBinaryClock", "FuzzParseTcpdumpList", "FuzzParseCapEff"}},
 		{"test-offline-terminal", []string{terminal + "PCAP/browse", terminal + "PCAP/truncated", terminal + "PCAPNG_big_endian/browse", terminal + "PCAPNG_big_endian/truncated", terminal + "PCAPNG_little_endian/browse", terminal + "PCAPNG_little_endian/truncated"}},
-		{"performance-offline-clock", []string{"TestOfflineClockJumpResponse/pcap", "TestOfflineClockJumpResponse/pcapng"}},
+		{"performance-offline-clock", []string{"TestOfflineClockJumpResponse/pcap", "TestOfflineClockJumpResponse/pcapng", "TestOfflineClockJumpResponse/partial"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
 		{"performance-hdd-writeback", []string{"TestHDDTargetRate"}},

@@ -1257,22 +1257,26 @@ func TestOfflineTimestampBlock(t *testing.T) {
 	file := Offline{blocks: []recordBlock{
 		{summary: Summary{First: base, Last: end, Missing: 1}},
 		{summary: Summary{First: base, Last: end}},
+		{summary: Summary{Missing: recordsPerBlock}},
 	}, records: []record{{}}}
-	want := TimedBlock{Start: recordsPerBlock, End: 2 * recordsPerBlock, Earliest: base, Latest: end}
+	full := TimedBlock{Start: recordsPerBlock, End: 2 * recordsPerBlock, Earliest: base, Latest: end}
+	mixed := TimedBlock{Start: 0, End: recordsPerBlock, Earliest: base, Latest: end}
 	for _, tc := range []struct {
 		name  string
 		index int
+		want  TimedBlock
 		ok    bool
 	}{
-		{"partial clock", recordsPerBlock - 1, false},
-		{"start", recordsPerBlock, true},
-		{"last", 2*recordsPerBlock - 1, true},
-		{"tail", 2 * recordsPerBlock, false},
+		{"partial clock", recordsPerBlock - 1, mixed, true},
+		{"start", recordsPerBlock, full, true},
+		{"last", 2*recordsPerBlock - 1, full, true},
+		{"untimed", 2 * recordsPerBlock, TimedBlock{Start: 2 * recordsPerBlock, End: 3 * recordsPerBlock}, false},
+		{"tail", 3 * recordsPerBlock, TimedBlock{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			block, ok := file.TimestampBlock(tc.index)
-			if ok != tc.ok || ok && block != want {
+			if ok != tc.ok || block != tc.want {
 				t.Fatalf("block %+v available %t", block, ok)
 			}
 		})
