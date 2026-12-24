@@ -355,6 +355,7 @@
       "go test -race ./internal/ui -run TestFlowReuse",
       "go test -race . -run TestWorkspaceFuzz",
       "go test -race . -run TestWorkspaceTrialEvidence/fuzz",
+      "go test -race ./internal/capture -run FuzzOffline",
       "make fuzz",
       "go test ./internal/capture -run TestOfflineDisplayName -bench BenchmarkOfflineDefaultLabel -benchmem",
       "go test -race ./internal/capture -run '^(TestInitialIndexCapacity|TestOfflineWholeSeconds)$'",
@@ -365,7 +366,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "1,017 of 1,017 selected mutants killed at 9e589be against cc189b0, 303 skipped by the tool. All nine fuzz targets require named passes and passed locally. Native CI pending on this revision. Strict docs passed. Material support decision pending."
+    "notes": "1,017 of 1,017 selected mutants killed at 9e589be against cc189b0, 303 skipped by the tool. All ten fuzz targets passed locally with named evidence, including independent PCAP and mixed-section PCAPNG fixtures. Native CI pending on this revision. Strict docs passed. Material support decision pending."
   },
   {
     "id": "quality-roadmap",

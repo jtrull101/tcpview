@@ -202,3 +202,17 @@ At 46c90a5 Go returned success for an unmatched fuzz selector. The new workspace
 | Negative, chaos | Missing target, skipped name with unrelated pass, nonzero command after pass output | Passed |
 | Mutation | Replace the offline and clock targets with other valid targets | Both caught under race detection. Bounded Gremlins selected no production Go changes and skipped 1,331 |
 | Stress, load | Only the build recipe and test validation changed. No capture path or workload budget changed | Inapplicable |
+
+### Mixed-section PCAPNG fuzz coverage
+
+- [x] Generate opposite-endian sections with varied lengths and clocks. Check random access, reversed export and unchanged source bytes.
+- [x] Verify named execution in the shared suite and missing-target detection.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Both section orders, four padding lengths, truncated wire data and 65,535-byte captures | Passed under race detection |
+| Integration | Real source and reversed export, reopened and compared on disk | Passed |
+| Negative, chaos | Substituted target, changed source on close and altered packet fields | All detected in isolated trials |
+| Stress | Ten fuzz targets under 4 GiB without swap | Passed, 4,638,953 executions including 84,378 PCAPNG and 59,351 PCAP |
+| Mutation | Timestamp, payload, wire length and source overwrite overlays | Four caught. Bounded Gremlins selected no production Go changes and skipped 1,331 |
+| Load | Test fixture generation only, no change to runtime performance | Inapplicable |

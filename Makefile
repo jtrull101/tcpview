@@ -66,6 +66,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	$(call fuzz_case,./internal/filter/...,FuzzFilterMatches)
 	$(call fuzz_case,./internal/capture/...,FuzzDecode)
 	$(call fuzz_case,./internal/capture/...,FuzzOfflineRoundTrip)
+	$(call fuzz_case,./internal/capture/...,FuzzOfflinePCAPNG)
 	$(call fuzz_case,./internal/store/...,FuzzReadArchiveFile)
 	$(call fuzz_case,./internal/store/...,FuzzArchiveEncoder)
 	$(call fuzz_case,./internal/store/...,FuzzBinaryClock)

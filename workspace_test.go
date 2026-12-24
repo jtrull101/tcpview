@@ -121,6 +121,7 @@ func TestWorkspaceMutations(t *testing.T) {
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"missing PCAPNG fuzzer", "FuzzOfflinePCAPNG", "FuzzDecode", "missing \"FuzzOfflinePCAPNG\"", fuzz},
 		{"missing offline fuzzer", "FuzzOfflineRoundTrip", "FuzzDecode", "missing \"FuzzOfflineRoundTrip\"", fuzz},
 		{"missing clock fuzzer", "FuzzBinaryClock", "FuzzArchiveEncoder", "missing \"FuzzBinaryClock\"", fuzz},
 		{"accept skipped trial", `$2 == "PASS:"`, `$2 == "SKIP:" || $2 == "PASS:"`, "missing", evidence},
@@ -193,6 +194,7 @@ func TestWorkspaceFuzz(t *testing.T) {
 		{"./internal/filter/...", "FuzzFilterMatches"},
 		{"./internal/capture/...", "FuzzDecode"},
 		{"./internal/capture/...", "FuzzOfflineRoundTrip"},
+		{"./internal/capture/...", "FuzzOfflinePCAPNG"},
 		{"./internal/store/...", "FuzzReadArchiveFile"},
 		{"./internal/store/...", "FuzzArchiveEncoder"},
 		{"./internal/store/...", "FuzzBinaryClock"},
@@ -346,7 +348,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		target string
 		trials []string
 	}{
-		{"fuzz", []string{"FuzzParseExpression", "FuzzFilterMatches", "FuzzDecode", "FuzzOfflineRoundTrip", "FuzzReadArchiveFile", "FuzzArchiveEncoder", "FuzzBinaryClock", "FuzzParseTcpdumpList", "FuzzParseCapEff"}},
+		{"fuzz", []string{"FuzzParseExpression", "FuzzFilterMatches", "FuzzDecode", "FuzzOfflineRoundTrip", "FuzzOfflinePCAPNG", "FuzzReadArchiveFile", "FuzzArchiveEncoder", "FuzzBinaryClock", "FuzzParseTcpdumpList", "FuzzParseCapEff"}},
 		{"test-offline-terminal", []string{terminal + "PCAP/browse", terminal + "PCAP/truncated", terminal + "PCAPNG_big_endian/browse", terminal + "PCAPNG_big_endian/truncated", terminal + "PCAPNG_little_endian/browse", terminal + "PCAPNG_little_endian/truncated"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
