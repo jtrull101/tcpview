@@ -1270,7 +1270,7 @@ func TestOfflineTimestampBlock(t *testing.T) {
 		{"partial clock", recordsPerBlock - 1, mixed, true},
 		{"start", recordsPerBlock, full, true},
 		{"last", 2*recordsPerBlock - 1, full, true},
-		{"untimed", 2 * recordsPerBlock, TimedBlock{Start: 2 * recordsPerBlock, End: 3 * recordsPerBlock}, false},
+		{"untimed", 2 * recordsPerBlock, TimedBlock{Start: 2 * recordsPerBlock, End: 3 * recordsPerBlock, Untimed: true}, true},
 		{"tail", 3 * recordsPerBlock, TimedBlock{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

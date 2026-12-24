@@ -50,6 +50,12 @@ func TestOfflineClockJumpResponse(t *testing.T) {
 	}{
 		{"pcap", writeClassicHistory},
 		{"pcapng", writeNGHistory},
+		{"gap", func(t *testing.T, path string, frames []store.Packet) {
+			for i := 1; i < len(frames)-1; i++ {
+				frames[i].Time = time.Time{}
+			}
+			writeNGHistory(t, path, frames)
+		}},
 		{"partial", func(t *testing.T, path string, frames []store.Packet) {
 			// Keep both endpoints timed and remove every other interior timestamp.
 			for i := 1; i < len(frames)-1; i += 2 {
@@ -70,6 +76,13 @@ func TestOfflineClockJumpResponse(t *testing.T) {
 			if tc.format == "partial" {
 				if _, timed := file.Timestamp(1); timed {
 					t.Fatal("fixture lost untimed frames")
+				}
+			}
+			if tc.format == "gap" {
+				for i := 1; i < file.Len()-1; i++ {
+					if _, timed := file.Timestamp(i); timed {
+						t.Fatalf("unexpected timestamp in gap at %d", i)
+					}
 				}
 			}
 			measureIndexedResponse(t, file, offlineHistoryCount-1)

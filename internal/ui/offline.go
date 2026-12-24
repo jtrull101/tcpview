@@ -146,9 +146,14 @@ func (o offlineBrowser) seek(forward bool) int {
 			return o.position
 		}
 		i = next
-		if timed {
-			if fallback, skip := o.blockFallback(i, at, forward); skip {
-				i, fallbackStart = fallback, fallback
+		if block, complete := o.file.TimestampBlock(o.matches[i]); complete {
+			if block.Untimed {
+				i = o.blockEdge(block, forward)
+				continue
+			}
+			if timed && shortOfTarget(block, at, forward) {
+				fallbackStart = o.blockEdge(block, forward)
+				i = fallbackStart
 				continue
 			}
 		}
@@ -170,23 +175,20 @@ func (o offlineBrowser) seek(forward bool) int {
 	}
 }
 
-// blockFallback skips indexed blocks strictly short of the target.
-// Search selected indices so a sparse filter never reveals excluded frames.
-func (o offlineBrowser) blockFallback(i int, at time.Time, forward bool) (int, bool) {
-	block, ok := o.file.TimestampBlock(o.matches[i])
-	if !ok {
-		return 0, false
-	}
+// shortOfTarget reports whether every timed frame falls short of the requested seek.
+func shortOfTarget(block capture.TimedBlock, at time.Time, forward bool) bool {
 	if forward {
-		if block.Latest.Sub(at) >= rewindStep {
-			return 0, false
-		}
-		return sort.SearchInts(o.matches, block.End) - 1, true
+		return block.Latest.Sub(at) < rewindStep
 	}
-	if at.Sub(block.Earliest) >= rewindStep {
-		return 0, false
+	return at.Sub(block.Earliest) < rewindStep
+}
+
+// blockEdge returns the last selected position in a completed block in seek order.
+func (o offlineBrowser) blockEdge(block capture.TimedBlock, forward bool) int {
+	if forward {
+		return sort.SearchInts(o.matches, block.End) - 1
 	}
-	return sort.SearchInts(o.matches, block.Start), true
+	return sort.SearchInts(o.matches, block.Start)
 }
 
 // handleOfflineKey navigates the filtered file independently of the live ring.

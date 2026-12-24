@@ -174,10 +174,11 @@ func (o *Offline) Timestamp(i int) (time.Time, bool) {
 type TimedBlock struct {
 	Start, End       int
 	Earliest, Latest time.Time
+	Untimed          bool
 }
 
-// TimestampBlock returns bounds for a completed block with at least one timed record.
-// Missing timestamps never contribute to the extrema.
+// TimestampBlock reports whether the record belongs to a completed block.
+// Untimed blocks have no extrema and can be skipped in either direction.
 func (o *Offline) TimestampBlock(i int) (TimedBlock, bool) {
 	block := i / recordsPerBlock
 	if block >= len(o.blocks) {
@@ -185,7 +186,7 @@ func (o *Offline) TimestampBlock(i int) (TimedBlock, bool) {
 	}
 	s := &o.blocks[block].summary
 	start := block * recordsPerBlock
-	return TimedBlock{Start: start, End: start + recordsPerBlock, Earliest: s.First, Latest: s.Last}, s.Missing < recordsPerBlock
+	return TimedBlock{Start: start, End: start + recordsPerBlock, Earliest: s.First, Latest: s.Last, Untimed: s.Missing == recordsPerBlock}, true
 }
 
 // CapturedLength returns the stored frame size without reading its payload.

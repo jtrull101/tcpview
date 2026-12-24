@@ -410,7 +410,7 @@ func TestOfflineBlockSeek(t *testing.T) {
 	t.Parallel()
 	const block = 32768
 	base := time.Unix(1700000000, 0)
-	packets := make([]store.Packet, 3*block+2)
+	packets := make([]store.Packet, 4*block+2)
 	for i := range packets {
 		packets[i] = store.Packet{Time: base, Raw: []byte{1}}
 	}
@@ -418,7 +418,10 @@ func TestOfflineBlockSeek(t *testing.T) {
 	packets[block+2].Time = time.Time{}
 	packets[block+3].Time = time.Time{}
 	packets[2*block+1].Time = base.Add(rewindStep)
-	packets[3*block+1].Time = time.Time{}
+	for i := 3 * block; i < 4*block; i++ {
+		packets[i].Time = time.Time{}
+	}
+	packets[4*block+1].Time = time.Time{}
 	path := filepath.Join(t.TempDir(), "blocks.pcapng")
 	if _, err := export.WritePcapNG(path, packets); err != nil {
 		t.Fatal(err)
@@ -439,14 +442,20 @@ func TestOfflineBlockSeek(t *testing.T) {
 		forward bool
 		want    int
 	}{
-		{"exact forward", []int{0, block, block + 1, 2 * block, 2*block + 1, 3 * block}, 0, true, 4},
-		{"exact reverse", []int{0, 1, block, block + 1, 3 * block}, 4, false, 1},
+		{"exact forward", []int{0, block, block + 1, 2 * block, 2*block + 1, 4 * block}, 0, true, 4},
+		{"exact reverse", []int{0, 1, block, block + 1, 4 * block}, 4, false, 1},
+		{"gap from untimed", []int{block + 2, 3 * block, 3*block + 2, 4 * block}, 0, true, 3},
+		{"reverse gap from untimed", []int{block, 3 * block, 3*block + 2, 4*block + 1}, 3, false, 0},
+		{"gap fallback", []int{0, block, 3 * block, 3*block + 2}, 0, true, 1},
+		{"gap without destination", []int{3 * block, 3*block + 2, 4 * block}, 2, false, 2},
+		{"gap before exact hit", []int{1, 3 * block, 3*block + 2, 4 * block}, 0, true, 3},
+		{"gap before reverse hit", []int{1, 3 * block, 3*block + 2, 4 * block}, 3, false, 0},
 		{"mixed forward", []int{0, block, block + 2, block + 3}, 0, true, 1},
-		{"mixed reverse", []int{block + 2, block + 3, block + 4, 3 * block}, 3, false, 2},
+		{"mixed reverse", []int{block + 2, block + 3, block + 4, 4 * block}, 3, false, 2},
 		{"only untimed selected", []int{0, block + 2, block + 3}, 0, true, 0},
-		{"forward fallback", []int{0, block, block + 1, 3*block + 1}, 0, true, 2},
-		{"reverse fallback", []int{block, block + 1, 3 * block}, 2, false, 0},
-		{"untimed origin", []int{1, block, block + 1, 3*block + 1}, 3, false, 2},
+		{"forward fallback", []int{0, block, block + 1, 4*block + 1}, 0, true, 2},
+		{"reverse fallback", []int{block, block + 1, 4 * block}, 2, false, 0},
+		{"untimed origin", []int{1, block, block + 1, 4*block + 1}, 3, false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

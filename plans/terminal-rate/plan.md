@@ -2660,3 +2660,18 @@ At c339845 alternating untimed interior frames required individual scans in ever
 | Integration, chaos | Read-only PCAPNG export and reopen, index rollover after truncation | Passed in three race-enabled repetitions |
 | Stress, load | Three separate three-million-frame workloads under 4 GiB, including alternating interior gaps | Passed, mixed forward and reverse p95 0.77 and 1.03 ms |
 | Mutation | Preserve lost-fallback mutation at renamed assignment and add an untimed edge substitution | Both caught. Six selected Gremlins changes killed, 1,340 skipped |
+
+### Offline gaps with no timestamps
+
+- [x] Measure opposite-end seeks across 2,999,998 untimed PCAPNG records under 4 GiB.
+- [x] Verify movement from untimed origins, sparse filters and fallback when no later timestamp qualifies.
+
+At 04f1cbb the completed block without timestamps was indistinguishable from an unaggregated tail by the availability flag. Expose the completed range and flag untimed blocks explicitly. A seek crosses the range without changing the fallback position.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Block classification, exact target across a gap and untimed origins in both directions | Passed |
+| Negative | Sparse selection without a timed destination and missing named workload | Passed |
+| Integration, chaos | PCAPNG round trip, source digest and recovery after truncated index rollover | Passed, three focused race-enabled runs |
+| Stress, load | Four [three-million-frame trials](../../docs/performance.md#offline-response) under 4 GiB on rotational ext4 | Passed, gap p95 1.32 ms forward and 1.72 ms reverse |
+| Mutation | Bounded Gremlins and explicit mutation suites | Eight selected changes caught, 1,338 skipped |
