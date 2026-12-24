@@ -114,12 +114,15 @@ func TestWorkspaceMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const fuzz = "^TestWorkspaceTrialEvidence$/^fuzz$"
 	const evidence = "^TestWorkspaceTrialEvidence$/^performance-offline-terminal$"
 	const dedicated = "performance-soak-dedicated requires Linux\" >&2; exit 1; }\n\tgo test -v -count=1 -tags=loopback,performance,sustained"
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"missing offline fuzzer", "FuzzOfflineRoundTrip", "FuzzDecode", "missing \"FuzzOfflineRoundTrip\"", fuzz},
+		{"missing clock fuzzer", "FuzzBinaryClock", "FuzzArchiveEncoder", "missing \"FuzzBinaryClock\"", fuzz},
 		{"accept skipped trial", `$2 == "PASS:"`, `$2 == "SKIP:" || $2 == "PASS:"`, "missing", evidence},
 		{"ignore missing trial", "if (failed) exit 1", "if (failed) exit 0", "missing", evidence},
 		{"ignore failed command", `exit "$result"`, "exit 0", "status 1", evidence},
@@ -142,15 +145,19 @@ func TestWorkspaceMutations(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			mutant := string(source)
-			if tc.run == evidence {
+			if tc.run == evidence || tc.run == fuzz {
 				if err := os.Mkdir(filepath.Join(dir, "scripts"), 0700); err != nil {
 					t.Fatal(err)
 				}
-				changed := strings.Replace(string(script), tc.before, tc.after, 1)
+				changed := string(script)
+				if tc.run == evidence {
+					changed = strings.Replace(changed, tc.before, tc.after, 1)
+				}
 				if err := os.WriteFile(filepath.Join(dir, "scripts", "require-pass.sh"), []byte(changed), 0600); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			}
+			if tc.run != evidence {
 				mutant = strings.Replace(mutant, tc.before, tc.after, 1)
 			}
 			if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte(mutant), 0600); err != nil {
@@ -166,7 +173,7 @@ func TestWorkspaceMutations(t *testing.T) {
 	}
 }
 
-// TestWorkspaceFuzz keeps the encoder in the same smoke suite locally and on Linux CI.
+// TestWorkspaceFuzz requires every named fuzz target in the same smoke suite locally and on Linux CI.
 func TestWorkspaceFuzz(t *testing.T) {
 	t.Parallel()
 	workflow, err := os.ReadFile(".github/workflows/ci.yml")
@@ -181,9 +188,21 @@ func TestWorkspaceFuzz(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
-	const encoder = "go test ./internal/store/... -run=^$ -fuzz=FuzzArchiveEncoder -fuzztime=10s -fuzzminimizetime=0"
-	if !strings.Contains("\n"+string(output), "\n"+encoder+"\n") {
-		t.Error("missing archive encoder fuzz smoke test")
+	for _, tc := range []struct{ pkg, name string }{
+		{"./internal/filter/...", "FuzzParseExpression"},
+		{"./internal/filter/...", "FuzzFilterMatches"},
+		{"./internal/capture/...", "FuzzDecode"},
+		{"./internal/capture/...", "FuzzOfflineRoundTrip"},
+		{"./internal/store/...", "FuzzReadArchiveFile"},
+		{"./internal/store/...", "FuzzArchiveEncoder"},
+		{"./internal/store/...", "FuzzBinaryClock"},
+		{"./internal/remote/...", "FuzzParseTcpdumpList"},
+		{".", "FuzzParseCapEff"},
+	} {
+		command := "sh scripts/require-pass.sh " + tc.name + " go test -v " + tc.pkg + " -run='^$' -fuzz='^" + tc.name + "$' -fuzztime=10s -fuzzminimizetime=0"
+		if !strings.Contains("\n"+string(output), "\n"+command+"\n") {
+			t.Errorf("missing fuzz smoke test for %s", tc.name)
+		}
 	}
 }
 
@@ -327,6 +346,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		target string
 		trials []string
 	}{
+		{"fuzz", []string{"FuzzParseExpression", "FuzzFilterMatches", "FuzzDecode", "FuzzOfflineRoundTrip", "FuzzReadArchiveFile", "FuzzArchiveEncoder", "FuzzBinaryClock", "FuzzParseTcpdumpList", "FuzzParseCapEff"}},
 		{"test-offline-terminal", []string{terminal + "PCAP/browse", terminal + "PCAP/truncated", terminal + "PCAPNG_big_endian/browse", terminal + "PCAPNG_big_endian/truncated", terminal + "PCAPNG_little_endian/browse", terminal + "PCAPNG_little_endian/truncated"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},

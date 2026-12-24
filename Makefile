@@ -58,17 +58,19 @@ cover-check: cover ## Run cover, then fail if aggregate (90%) or any package's c
 # Local and CI smoke runs keep the full budget for exploring new inputs.
 # Minimizing a new input can outlast the deadline. Go still saves crashes.
 # To minimize one, rerun its target without -fuzzminimizetime=0.
+# Go exits successfully when a fuzz selector matches nothing.
+fuzz_case = sh scripts/require-pass.sh $(2) go test -v $(1) -run='^$$' -fuzz='^$(2)$$' -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 .PHONY: fuzz
 fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
-	go test ./internal/filter/... -run=^$$ -fuzz=FuzzParseExpression -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test ./internal/filter/... -run=^$$ -fuzz=FuzzFilterMatches -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test ./internal/capture/... -run=^$$ -fuzz=FuzzDecode -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test ./internal/capture/... -run=^$$ -fuzz=FuzzOfflineRoundTrip -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test ./internal/store/... -run=^$$ -fuzz=FuzzReadArchiveFile -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test ./internal/store/... -run=^$$ -fuzz=FuzzArchiveEncoder -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test ./internal/store/... -run=^$$ -fuzz=FuzzBinaryClock -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test ./internal/remote/... -run=^$$ -fuzz=FuzzParseTcpdumpList -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
-	go test . -run=^$$ -fuzz=FuzzParseCapEff -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
+	$(call fuzz_case,./internal/filter/...,FuzzParseExpression)
+	$(call fuzz_case,./internal/filter/...,FuzzFilterMatches)
+	$(call fuzz_case,./internal/capture/...,FuzzDecode)
+	$(call fuzz_case,./internal/capture/...,FuzzOfflineRoundTrip)
+	$(call fuzz_case,./internal/store/...,FuzzReadArchiveFile)
+	$(call fuzz_case,./internal/store/...,FuzzArchiveEncoder)
+	$(call fuzz_case,./internal/store/...,FuzzBinaryClock)
+	$(call fuzz_case,./internal/remote/...,FuzzParseTcpdumpList)
+	$(call fuzz_case,.,FuzzParseCapEff)
 
 .PHONY: fmt
 fmt: ## Reformat the codebase with gofmt

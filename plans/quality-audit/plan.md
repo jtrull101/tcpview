@@ -187,3 +187,18 @@ At fce7ebd an unmatched Go performance test exited successfully with a PASS bann
 - [x] Repeat TestOfflineWholeSeconds and TestFlowNavigation three times under race detection and atomic coverage. Both passed locally after timeouts on hosted Linux at c7aabb6.
 - [x] Cross-compile Windows amd64 including performance tests and macOS amd64 and arm64 store, export and filter tests.
 - [ ] Verify this revision on hosted Linux and native Windows and macOS. Windows passed on c7aabb6 and macOS did not acquire a runner.
+
+### Named fuzz results
+
+- [x] Reproduce a zero exit with missing fuzz targets and verify the workspace rejects skipped and unrelated results.
+- [x] Require exact named passes for all nine targets and verify the real bounded suite.
+
+At 46c90a5 Go returned success for an unmatched fuzz selector. The new workspace case failed against the old recipe. Each invocation now checks its own exact pass line using the existing trial verifier. A temporary Makefile selecting FuzzMissingTarget failed even though Go printed PASS.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Check package, anchored selector, ten-second budget and minimization settings for each expanded command | Passed |
+| Integration | Real Make and Go under 4 GiB with no swap, including 61,347 offline round trips | Passed, nine named results and 4,590,366 executions |
+| Negative, chaos | Missing target, skipped name with unrelated pass, nonzero command after pass output | Passed |
+| Mutation | Replace the offline and clock targets with other valid targets | Both caught under race detection. Bounded Gremlins selected no production Go changes and skipped 1,331 |
+| Stress, load | Only the build recipe and test validation changed. No capture path or workload budget changed | Inapplicable |
