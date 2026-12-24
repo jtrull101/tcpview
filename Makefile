@@ -270,22 +270,22 @@ performance-stall: ## Verify single and clustered archive stalls at the offered 
 .PHONY: performance-detail
 performance-detail: ## Measure live packet inspection and return to the table in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-detail requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDetailTargetRate$$'
+	sh scripts/require-pass.sh TestDetailTargetRate go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDetailTargetRate$$'
 
 .PHONY: performance-detail-binary
 performance-detail-binary: ## Measure live packet inspection with binary storage in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-detail-binary requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestBinaryDetailTargetRate$$'
+	sh scripts/require-pass.sh TestBinaryDetailTargetRate go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestBinaryDetailTargetRate$$'
 
 .PHONY: performance-default
 performance-default: ## Exercise real libpcap, default JSONL archive and PTY in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-default requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDefaultTargetRate$$'
+	sh scripts/require-pass.sh TestDefaultTargetRate go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDefaultTargetRate$$'
 
 .PHONY: performance-loopback
 performance-loopback: ## Exercise real libpcap, indexed archive and PTY in a private Linux network namespace
 	@test "$$(go env GOOS)" = linux || { echo "performance-loopback requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestLoopbackTargetRate$$'
+	sh scripts/require-pass.sh TestLoopbackTargetRate go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestLoopbackTargetRate$$'
 
 .PHONY: test-nic-stats
 test-nic-stats: ## Compare libpcap counters on an authorized physical Linux TCPVIEW_TEST_NIC without reading packets
@@ -295,19 +295,19 @@ test-nic-stats: ## Compare libpcap counters on an authorized physical Linux TCPV
 
 .PHONY: test-loopback
 test-loopback: ## Verify real libpcap counters with synthetic traffic in a private Linux network namespace
-	go test -v -count=1 -race -tags=loopback -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/capture -run '^TestIsolatedLoopback$$'
+	sh scripts/require-pass.sh TestIsolatedLoopback go test -v -count=1 -race -tags=loopback -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/capture -run '^TestIsolatedLoopback$$'
 
 .PHONY: performance-sustained
 performance-sustained: ## Exercise six million live frames per history, JSONL and binary inspection trial on Linux
 	@test "$$(go env GOOS)" = linux || { echo "performance-sustained requires Linux" >&2; exit 1; }
 	@result=0; for trial in History Detail BinaryDetail; do \
-		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+		sh scripts/require-pass.sh "Test$${trial}TargetRate" go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
 	done; exit $$result
 
 .PHONY: performance-shared-hdd
 performance-shared-hdd: ## Stress sustained history capture alongside 1.25 GiB of synced workspace writes
 	@test "$$(go env GOOS)" = linux || { echo "performance-shared-hdd requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
+	sh scripts/require-pass.sh TestSharedDiskTargetRate go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$'
 
 .PHONY: performance-soak-hdd-buffered performance-shared-buffered
 performance-soak-hdd-buffered: soak_args := -args -buffered-archive-queue
@@ -326,7 +326,7 @@ performance-soak-hdd-large: performance-soak-hdd ## Compare the same endurance g
 performance-soak-hdd: ## Stress sustained history capture alongside 6.25 GiB of synced workspace writes
 performance-soak-hdd performance-soak-hdd-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "performance-soak-hdd requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
+	sh scripts/require-pass.sh TestSharedDiskTargetRate go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedDiskTargetRate$$' $(soak_args)
 
 .PHONY: performance-soak-recent performance-soak-recent-compact
 performance-soak-recent: ## Measure completed snapshots across 30 million frames per archive format
@@ -341,7 +341,7 @@ performance-soak-compact: ## Measure 256 MiB rewind on a shared HDD in a 4 GiB L
 .PHONY: performance-soak-dedicated
 performance-soak-dedicated: ## Measure 30 million binary records with 1 GiB history on a dedicated HDD
 	@test "$$(go env GOOS)" = linux || { echo "performance-soak-dedicated requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedBinaryTargetRate$$' -args -buffered-archive-queue
+	sh scripts/require-pass.sh TestDedicatedBinaryTargetRate go test -v -count=1 -tags=loopback,performance,sustained,soak -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedBinaryTargetRate$$' -args -buffered-archive-queue
 
 .PHONY: performance-shared-defaults performance-soak-defaults performance-soak-defaults-buffered
 performance-soak-recent performance-soak-recent-compact performance-soak-compact performance-soak-defaults performance-soak-defaults-buffered: duration_tags := ,soak
@@ -352,20 +352,20 @@ performance-shared-defaults: ## Compare JSONL and binary with default retention 
 performance-soak-recent performance-soak-recent-compact performance-shared-recent performance-soak-compact performance-shared-defaults performance-shared-buffered performance-soak-defaults performance-soak-defaults-buffered:
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	@result=0; for trial in SharedJSONL SharedBinary; do \
-		go test -v -count=1 -tags=loopback,performance,sustained$(duration_tags) -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" $(shared_args) || result=1; \
+		sh scripts/require-pass.sh "Test$${trial}TargetRate" go test -v -count=1 -tags=loopback,performance,sustained$(duration_tags) -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" $(shared_args) || result=1; \
 	done; exit $$result
 
 .PHONY: performance-entropy
 performance-entropy: ## Repeat the sustained Linux workloads with deterministic high-entropy UDP bodies
 	@test "$$(go env GOOS)" = linux || { echo "performance-entropy requires Linux" >&2; exit 1; }
 	@result=0; for trial in EntropyHistory EntropyDetail EntropyBinaryDetail; do \
-		go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
+		sh scripts/require-pass.sh "Test$${trial}TargetRate" go test -v -count=1 -tags=loopback,performance,sustained -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run "^Test$${trial}TargetRate$$" || result=1; \
 	done; exit $$result
 
 .PHONY: performance-history
 performance-history: ## Verify live loopback throughput and PTY latency during historical queries and eviction
 	@test "$$(go env GOOS)" = linux || { echo "performance-history requires Linux" >&2; exit 1; }
-	go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
+	sh scripts/require-pass.sh TestHistoryTargetRate go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
 
 .PHONY: test-export
 test-export: ## Check PCAPNG output and read-only round trips with the race detector

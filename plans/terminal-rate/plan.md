@@ -2709,3 +2709,18 @@ At 41ec941 a skipped PCAPNG result and a similarly named pass returned success. 
 | Chaos | Inject nonzero command status alongside successful output | Passed |
 | Integration, stress, load | Three million frames per format on rotational storage under 4 GiB without swap, 20 detail renders each | Passed with PCAPNG p95 16.60 ms and PCAP p95 12.25 ms |
 | Mutation | Remove each format separately in isolated Makefiles | Both caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
+
+### Live loopback result checks
+
+- [x] Reproduce skipped live capture trials returning success. Require exact passes for each live private loopback recipe, including both formats and fixed and high-entropy trials.
+- [x] Verify positive results, skips, command failures, real private loopback load, runner mutations and repository checks.
+
+At 6e71a1e all 21 affected targets accepted a skipped trial alongside a similarly named pass. The 12 recipes now use the shared named-result checker. The 30-million-frame variants were exercised with simulated command output only in this change.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive, negative | Exact names, each missing trial and similarly named output across 21 targets | Passed three workspace runs with race detection |
+| Chaos | Failed command after successful output | Rejected |
+| Integration | Private Linux libpcap counters, one million frames each for loopback and history | Passed at 104,178 and 104,378 frames/s |
+| Stress, load | Six million frames each for history, JSONL detail and binary detail | Passed at 104,891, 104,890 and 104,864 frames/s with zero drops, failures or pending frames. Worst p95 below 16.40 ms |
+| Mutation | Change dedicated duration, workload selector or required result separately | All caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |

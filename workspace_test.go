@@ -92,7 +92,7 @@ func TestWorkspaceDedicated(t *testing.T) {
 		t.Fatalf("%v: %s", err, output)
 	}
 	recipe := strings.Join(strings.Fields(string(output)), " ")
-	for _, part := range []string{"-count=1 -tags=loopback,performance,sustained,soak ", "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0", "scripts/loopback-test.sh", `-run '^TestDedicatedBinaryTargetRate$' -args -buffered-archive-queue`} {
+	for _, part := range []string{"sh scripts/require-pass.sh TestDedicatedBinaryTargetRate go test ", "-count=1 -tags=loopback,performance,sustained,soak ", "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0", "scripts/loopback-test.sh", `-run '^TestDedicatedBinaryTargetRate$' -args -buffered-archive-queue`} {
 		if !strings.Contains(recipe, part) {
 			t.Fatalf("missing %q in %s", part, recipe)
 		}
@@ -116,7 +116,7 @@ func TestWorkspaceMutations(t *testing.T) {
 	}
 	const fuzz = "^TestWorkspaceTrialEvidence$/^fuzz$"
 	const evidence = "^TestWorkspaceTrialEvidence$/^performance-offline-terminal$"
-	const dedicated = "performance-soak-dedicated requires Linux\" >&2; exit 1; }\n\tgo test -v -count=1 -tags=loopback,performance,sustained"
+	const dedicated = "sh scripts/require-pass.sh TestDedicatedBinaryTargetRate go test -v -count=1 -tags=loopback,performance,sustained"
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
@@ -128,7 +128,8 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"ignore missing trial", "if (failed) exit 1", "if (failed) exit 0", "missing", evidence},
 		{"ignore failed command", `exit "$result"`, "exit 0", "status 1", evidence},
 		{"dedicated duration", dedicated + ",soak", dedicated, "missing", "^TestWorkspaceDedicated$"},
-		{"dedicated workload", "TestDedicatedBinaryTargetRate", "TestSharedBinaryTargetRate", "missing", "^TestWorkspaceDedicated$"},
+		{"dedicated evidence", "TestDedicatedBinaryTargetRate go test", "TestSharedBinaryTargetRate go test", "missing", "^TestWorkspaceDedicated$"},
+		{"dedicated workload", "^TestDedicatedBinaryTargetRate", "^TestSharedBinaryTargetRate", "missing", "^TestWorkspaceDedicated$"},
 		{"dedicated queue", "TestDedicatedBinaryTargetRate$$' -args -buffered-archive-queue", "TestDedicatedBinaryTargetRate$$'", "missing", "^TestWorkspaceDedicated$"},
 		{"snapshot mode", "-buffered-archive-queue -shared-recent", "-buffered-archive-queue", "wrong snapshot mode", "^TestWorkspaceSoak$/^performance-soak-recent$"},
 		{"bounded temp", "TMPDIR=/var/tmp", "TMPDIR=/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
@@ -370,6 +371,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 	const metadata = "TestSummaryTrailingMetadata/"
 	const terminal = "TestOfflineTerminal/"
 	const response = "TestOfflineTerminalResponse/"
+	shared := []string{"TestSharedJSONLTargetRate", "TestSharedBinaryTargetRate"}
 	for _, suite := range []struct {
 		target string
 		trials []string
@@ -410,6 +412,27 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
 		{"performance-offline-terminal-clock", []string{response + "jump-pcap", response + "gap-pcapng"}},
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
+		{"test-loopback", []string{"TestIsolatedLoopback"}},
+		{"performance-detail", []string{"TestDetailTargetRate"}},
+		{"performance-detail-binary", []string{"TestBinaryDetailTargetRate"}},
+		{"performance-default", []string{"TestDefaultTargetRate"}},
+		{"performance-loopback", []string{"TestLoopbackTargetRate"}},
+		{"performance-history", []string{"TestHistoryTargetRate"}},
+		{"performance-sustained", []string{"TestHistoryTargetRate", "TestDetailTargetRate", "TestBinaryDetailTargetRate"}},
+		{"performance-entropy", []string{"TestEntropyHistoryTargetRate", "TestEntropyDetailTargetRate", "TestEntropyBinaryDetailTargetRate"}},
+		{"performance-shared-hdd", []string{"TestSharedDiskTargetRate"}},
+		{"performance-soak-hdd", []string{"TestSharedDiskTargetRate"}},
+		{"performance-soak-hdd-buffered", []string{"TestSharedDiskTargetRate"}},
+		{"performance-soak-hdd-large", []string{"TestSharedDiskTargetRate"}},
+		{"performance-soak-dedicated", []string{"TestDedicatedBinaryTargetRate"}},
+		{"performance-shared-defaults", shared},
+		{"performance-shared-buffered", shared},
+		{"performance-shared-recent", shared},
+		{"performance-soak-recent", shared},
+		{"performance-soak-recent-compact", shared},
+		{"performance-soak-compact", shared},
+		{"performance-soak-defaults", shared},
+		{"performance-soak-defaults-buffered", shared},
 		{"performance-hdd-writeback", []string{"TestHDDTargetRate"}},
 		{"performance-hdd-full", []string{"TestFullHDDTargetRate"}},
 		{"performance-soak-hdd-full", []string{"TestFullHDDSoak"}},
