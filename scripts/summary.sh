@@ -1,7 +1,23 @@
 #!/bin/sh
 # Require each native executable case even if its parent test passes.
 set -eu
-expected='TestSummaryCLI
+expected='TestCaptureSourceArguments
+TestCaptureSourceArguments/bare_capture
+TestCaptureSourceArguments/path_before_flags
+TestCaptureSourceArguments/remote_extra_capture
+TestCaptureSourceArguments/two_hosts
+TestCaptureSourceArguments/empty_first_host
+TestCaptureSourceArguments/two_interfaces
+TestCaptureSourceArguments/empty_host
+TestCaptureSourceArguments/orphan_interface
+TestCaptureSourceArguments/orphan_command
+TestOfflineMultipleInputs
+TestOfflineMultipleInputs/browser_extra_path
+TestOfflineMultipleInputs/browser_repeated_flag
+TestOfflineMultipleInputs/summary_repeated_flag
+TestOfflineMultipleInputs/empty_first_path
+TestOfflineMultipleInputs/same_path_twice
+TestSummaryCLI
 TestSummaryCLI/all
 TestSummaryCLI/empty
 TestSummaryCLI/outbound
@@ -51,4 +67,4 @@ case $# in
     1) set -- -args "-summary-executable=${1:?missing staged binary}" ;;
     *) echo "Expected at most one staged binary" >&2; exit 2 ;;
 esac
-exec sh scripts/require-pass.sh "$expected" go test -v -count=1 -run '^TestSummary' . "$@"
+exec sh scripts/require-pass.sh "$expected" go test -v -count=1 -run '^(TestSummary|TestOfflineMultipleInputs$|TestCaptureSourceArguments$)' . "$@"

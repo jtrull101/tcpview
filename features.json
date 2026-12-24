@@ -115,7 +115,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "All 45 named summary results passed on Linux. Windows and macOS execution of the shared runner awaits publication."
+    "notes": "All 61 named summary and source-selection results passed on native and staged static Linux builds. Windows and macOS execution of the shared runner awaits publication."
   },
   {
     "id": "historical-index",

@@ -29,6 +29,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Summarize protocol mix, wire and captured lengths, truncation and timestamps for offline selections.
 - [x] Validate offline bidirectional flows, dashboards, TCP flags and UDP DNS diagnostics with complete and partial traces.
 - [x] Verify filtered headless JSON summaries on Linux without a TTY.
+- [x] Evaluate Linux offline source selection and headless reporting. The CLI accepts one file, rejects repeated sources and provides protocol totals without process attribution. PCAPNG flows preserve interface identity across export even with reused interface numbers. See [source checks](../headless-summary/plan.md#source-selection-in-native-and-staged-checks).
 - [ ] Evaluate process attribution, multi-source and headless workflows on each supported platform.
 - [x] Enforce internal package placement and dependency direction in make check and Linux CI.
 - [x] Validate the release asset set locally and configure build provenance for future releases.

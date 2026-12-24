@@ -301,24 +301,24 @@ func TestSummaryTruncation(t *testing.T) {
 // TestOfflineMultipleInputs prevents a summary or browser from silently omitting a requested capture.
 func TestOfflineMultipleInputs(t *testing.T) {
 	t.Parallel()
+	exe := buildSummaryCLI(t)
+	const duplicate = "specify -read only once"
 	fixture := summaryFixture(t, "pcap/test_ethernet.pcap")
 	missing := filepath.Join(t.TempDir(), "missing")
 	for _, tc := range []struct {
 		name string
 		args []string
+		want string
 	}{
-		{"browser extra path", []string{"-read", missing, fixture}},
-		{"browser repeated flag", []string{"-read", fixture, "--read=" + missing}},
-		{"summary repeated flag", []string{"-summary", "-read", missing, "-read", fixture}},
-		{"empty first path", []string{"-read=", "-summary", "--read", fixture}},
-		{"same path twice", []string{"-summary", "-read", fixture, "-read", fixture}},
+		{"browser extra path", []string{"-read", missing, fixture}, "unexpected positional argument"},
+		{"browser repeated flag", []string{"-read", fixture, "--read=" + missing}, duplicate},
+		{"summary repeated flag", []string{"-summary", "-read", missing, "-read", fixture}, duplicate},
+		{"empty first path", []string{"-read=", "-summary", "--read", fixture}, duplicate},
+		{"same path twice", []string{"-summary", "-read", fixture, "-read", fixture}, duplicate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var out bytes.Buffer
-			if code := runWithOutput(tc.args, &out, devNull(t)); code != 2 || out.Len() != 0 {
-				t.Fatalf("exit %d with %d output bytes, expected usage failure before reading", code, out.Len())
-			}
+			checkSourceUsage(t, exe, tc.args, tc.want)
 		})
 	}
 }
@@ -463,20 +463,26 @@ func TestCaptureSourceArguments(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var out, diagnostic bytes.Buffer
 			args := append([]string{"-config", badConfig}, tc.args...)
-			if code := runWithOutput(args, &out, devNull(t)); code != 2 || out.Len() != 0 {
-				t.Errorf("source selection returned %d with %d bytes", code, out.Len())
-			}
-			cmd := exec.CommandContext(t.Context(), exe, args...)
-			cmd.Stdout, cmd.Stderr = &out, &diagnostic
-			if err := cmd.Run(); err == nil || cmd.ProcessState == nil {
-				t.Fatalf("expected usage error, got %v", err)
-			}
-			code := cmd.ProcessState.ExitCode()
-			if code != 2 || out.Len() != 0 || !strings.Contains(diagnostic.String(), tc.want) {
-				t.Fatalf("exit %d, stdout %d bytes, diagnostic %q", code, out.Len(), diagnostic.String())
-			}
+			checkSourceUsage(t, exe, args, tc.want)
 		})
+	}
+}
+
+// checkSourceUsage checks that both entry points reject ambiguous inputs before producing output.
+func checkSourceUsage(t *testing.T, exe string, args []string, want string) {
+	t.Helper()
+	var out, diagnostic bytes.Buffer
+	if code := runWithOutput(args, &out, devNull(t)); code != 2 || out.Len() != 0 {
+		t.Fatalf("source selection returned %d with %d bytes", code, out.Len())
+	}
+	cmd := exec.CommandContext(t.Context(), exe, args...)
+	cmd.Stdout, cmd.Stderr = &out, &diagnostic
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil {
+		t.Fatalf("expected usage error, got %v", err)
+	}
+	code := cmd.ProcessState.ExitCode()
+	if code != 2 || out.Len() != 0 || !strings.Contains(diagnostic.String(), want) {
+		t.Fatalf("exit %d, stdout %d bytes, diagnostic %q", code, out.Len(), diagnostic.String())
 	}
 }

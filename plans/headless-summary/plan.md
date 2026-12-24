@@ -89,3 +89,20 @@ At d06a734 a skipped result and an unrelated pass returned success from make tes
 | Stress, load | Existing repeated 10,000-frame summaries and bounded output | Passed |
 | Mutation | Remove one executable requirement and each native workflow step separately | All four detected. Bounded Gremlins selected no production Go changes and skipped 1,331 |
 | Platform | ShellCheck, actionlint and Windows amd64 test cross-build | Passed locally. Windows and macOS execution blocked pending publication and runners |
+
+### Source selection in native and staged checks
+
+- [x] Reproduce acceptance of omitted source-selection results and require both suites and every child in the shared native command.
+- [x] Check runner failures and mutations, run the Linux executable and staged static build, verify multi-interface isolation and record platform limits.
+
+At a247185 the summary runner accepted a missing source-argument suite. A successful no-op executable also passed all five multiple-file cases. Both suites now check the parser and the executable.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Exact results and valid reports | Passed with race-enabled runner checks |
+| Negative | 14 invalid source combinations, usage status, diagnostic and empty stdout | Passed three times under race detection |
+| Integration | Native and staged static Linux CLI | 61 named results passed on each |
+| Stress, load | Existing repeated 10,000-frame reports and 32 sections with 32 interfaces each | Passed including flow isolation after export and reopen |
+| Chaos | Successful no-op executable and nonzero runner after successful output | Both rejected |
+| Mutation | Remove repeated-file and repeated-host requirements independently | Both caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
+| Platforms | Windows amd64 test compilation passed | Native Windows and macOS blocked pending publication and runners |

@@ -44,6 +44,8 @@ PCAPNG export keeps packet times to nanosecond precision. It uses a separate clo
 tcpview -read trace.pcapng -summary -filter 'proto=tcp dport=443'
 ```
 
+A report combines all matching frames across the input file’s interfaces. Frames observed on two interfaces count twice. The report groups traffic by protocol and provides no process IDs or application names. Use a separate invocation for each capture file.
+
 Standard output contains one JSON object. `total` and `protocols` report counts, original wire bytes, captured bytes and truncated frames. `first` and `last` give UTC time bounds when available. `missing_timestamps` counts untimed frames. An empty selection returns zero totals and an empty protocol object.
 
 The dashboard and JSON `diagnostics` count observed TCP flags and decoded UDP DNS messages. SYN excludes SYN-ACK. DNS TC counts messages carrying the truncation flag independently of capture truncation. Missing replies can result from partial input or filtering. The counters cannot establish connection success or DNS timeouts.

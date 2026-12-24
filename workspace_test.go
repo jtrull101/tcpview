@@ -377,6 +377,22 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		trials []string
 	}{
 		{"test-summary", []string{
+			"TestCaptureSourceArguments",
+			"TestCaptureSourceArguments/bare_capture",
+			"TestCaptureSourceArguments/path_before_flags",
+			"TestCaptureSourceArguments/remote_extra_capture",
+			"TestCaptureSourceArguments/two_hosts",
+			"TestCaptureSourceArguments/empty_first_host",
+			"TestCaptureSourceArguments/two_interfaces",
+			"TestCaptureSourceArguments/empty_host",
+			"TestCaptureSourceArguments/orphan_interface",
+			"TestCaptureSourceArguments/orphan_command",
+			"TestOfflineMultipleInputs",
+			"TestOfflineMultipleInputs/browser_extra_path",
+			"TestOfflineMultipleInputs/browser_repeated_flag",
+			"TestOfflineMultipleInputs/summary_repeated_flag",
+			"TestOfflineMultipleInputs/empty_first_path",
+			"TestOfflineMultipleInputs/same_path_twice",
 			"TestSummaryCLI", "TestSummaryInvalid", "TestSummaryFailure", "TestSummaryLoad", "TestSummaryTruncation", "TestSummaryFilterSelection",
 			"TestSummaryCLI/all",
 			"TestSummaryCLI/empty",
