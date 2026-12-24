@@ -201,9 +201,12 @@ func TestStorageStallBurst(t *testing.T) {
 		binaryBatch    = 38
 		jsonStallBatch = 113
 		jsonStallDrops = 76_055
-		frameBytes     = 1066
-		markerRange    = 1 << 8
-		lookback       = 75_000
+		// Shared full replay lost two runs during a range submission and a batch flush.
+		requestDrops = 6_887
+		flushDrops   = 117_721
+		frameBytes   = 1066
+		markerRange  = 1 << 8
+		lookback     = 75_000
 	)
 	for _, tc := range []struct {
 		name                   string
@@ -215,6 +218,10 @@ func TestStorageStallBurst(t *testing.T) {
 		{"large absorbs burst", LargeQueue, ArchiveBatchSize, jsonDrops, 0},
 		{"large absorbs binary burst", LargeQueue, binaryBatch, binaryDrops, 0},
 		{"buffered JSONL partial batch gap", BufferedQueue, jsonStallBatch, jsonStallDrops, jsonStallDrops},
+		{"buffered shared full writeback", BufferedQueue, ArchiveBatchSize, requestDrops, requestDrops},
+		{"large shared full writeback", LargeQueue, ArchiveBatchSize, requestDrops, 0},
+		{"buffered shared full flush", BufferedQueue, ArchiveBatchSize, flushDrops, flushDrops},
+		{"large shared full flush", LargeQueue, ArchiveBatchSize, flushDrops, 0},
 		{"large absorbs partial JSONL burst", LargeQueue, jsonStallBatch, jsonStallDrops, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

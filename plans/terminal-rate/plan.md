@@ -2527,3 +2527,18 @@ Three boundary tests failed before the change. The HDD tests then passed three r
 | Mutation | Both explicit size-check mutations caught under 4 GiB. No production changes selected by Gremlins | Passed |
 
 - [ ] Reduce clustered stalls without relaxing either history pass. Verify every payload and repeat on the shared drive before qualifying the writer.
+
+### Long shared-drive stalls
+
+- [x] Replay the two observed rejection runs from the 16 MiB single-threshold trial with a full in-flight batch. Check previews, loss boundaries and recovery in both queue profiles.
+- [x] Record how the first rejected sequence relates to the stalled writer and compare with full replay. Keep both history reads and the original performance gates.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Ordered queue recovery and payload release with both profiles | Passed |
+| Negative | Exact missing sequence boundaries and preview inside a gap | Passed |
+| Stress, chaos | Hold a full batch through each measured burst and release under the race detector | Passed |
+| Integration, load | [Shared HDD queue exhaustion](../../docs/performance.md#shared-hdd-queue-exhaustion) with the temporary single threshold | Failed, 124,608 drops and 352 of 400 competing syncs |
+| Mutation | A temporary overlay truncated the maximum loss run at 100,000. The new flush case detected the incorrect count | Passed |
+
+Keep the existing writer. The queue threshold alone cannot protect against the measured flush interval.

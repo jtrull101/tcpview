@@ -215,6 +215,19 @@ Use `make performance-soak-hdd-shared-full` with the same Linux setup and at lea
 
 Both trials completed all competing syncs and failed the combined gate. The temporary build retained the 32 MiB threshold for deferred ranges. Its 12 missed reads were 46 to 15,358 acknowledgments short at snapshot time. The first needed 5,475,001 acknowledgments and saw 5,459,643. These sequential measurements on one rotational HDD do not isolate the effect of request size. The writer still uses 8 MiB requests.
 
+### Shared HDD queue exhaustion
+
+A temporary build based on `af6b878` issued 16 MiB requests only below 3,072 pending records, even when 32 MiB remained unsubmitted. The shared full replay failed. It completed 352 of 400 competing syncs, missed 18 of 798 disk reads and lost 124,608 records at the queue. The trace timed writer phases lasting at least 20 ms and recorded queue depth at batch entry.
+
+| Phase | Elapsed | Pending at entry | Already acknowledged |
+| --- | ---: | ---: | ---: |
+| Writeback submission | 1,230 ms | 3,002 | 536,179 |
+| Batch flush | 2,077 ms | 24,594 | 3,420,825 |
+
+The first missing sequence was 661,307, exactly 536,179 plus the 125,000 waiting slots and 128 in-flight records. The next stored sequence was 668,194. This 6,887-frame gap and the longest rejection run of 117,721 frames account for every drop. At the offered 105,000 frames/s, the flush interval alone spans roughly 218,000 arrivals. Even an empty buffered queue cannot absorb that interval.
+
+Run `make performance-stall` to reproduce each burst independently with a blocked full batch. The test uses the observed rejection counts, without relying on elapsed time to reproduce scheduling. It checks previews 75,000 frames back, the exact gap endpoints, ordering after recovery and released payload memory. The large test queue absorbed both isolated bursts. Sustained disk throughput and immediate disk history availability remain separate requirements.
+
 ### Limiting deferred HDD writeback
 
 At `6fa925d`, a traced full run rotated or closed 41 of 55 segments with at least one complete 8 MiB range outside the writer’s explicit writeback requests. Those ranges totaled 3.42 GB including partial tails. The OS could already have written some of those bytes. The memory cgroup reported 498 MB dirty at the last close. Final sync took 4.28 seconds. Submitting the entire remainder during rotation reduced sync to 0.21 seconds but dropped 182,525 frames. That strategy was discarded.
