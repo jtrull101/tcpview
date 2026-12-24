@@ -2611,4 +2611,21 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 ### Shared repeat on the full control build
 
 - [x] Run `make performance-soak-hdd-shared-full` at 5077a7f. [Shared replay](../../docs/performance.md#full-replay-on-a-shared-hdd) failed throughput, integrity, history and snapshot gates despite all 400 competing syncs completing.
-- [ ] Measure writer stalls across the middle of capture. Query 180 pass 0 through query 326 pass 1 advanced from 13,485,209 to 22,396,057 acknowledgements in 104.286 seconds. Distinguish sustained device contention from rotation and writeback stalls before changing queue limits.
+- [x] Measure writer stalls across the middle of capture. Query 180 pass 0 through query 326 pass 1 advanced from 13,485,209 to 22,396,057 acknowledgements in 104.286 seconds. Distinguish sustained device contention from rotation and writeback stalls before changing queue limits.
+
+### Leave queue space for a slow range request
+
+- [x] Reproduce admission at 12,000 and 19,812 pending frames and check 11,999 still submits.
+- [x] Validate the lower catch-up threshold with HDD race and recovery tests, bounded mutation, full shared replay and local checks.
+
+[Shared HDD measurements](../../docs/performance.md#shared-hdd-writeback-threshold) show why a 558 ms request can delay a history sample. The lower threshold reserves about 600 ms at the trial rate.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Exact offset and length at 11,999 pending, three race runs | Passed |
+| Negative | Four new cases failed before the fix, including 12,000 and the observed 19,812 pending | Passed after change |
+| Integration, chaos | Filesystem rotation, failed request recovery and stalled snapshot | Passed |
+| Stress, load | 4 GiB without swap, 30 million verified frames, 400 competing syncs, 798 reads | Passed with and without timing overlay |
+| Mutation | Bounded Gremlins selected no constant changes and skipped 1,331. Separate overlays changed the limit to 11,999, 12,001 and 24,000 | All three caught by TestHDDRequests |
+
+- [ ] Check repeatability and rolling retention separately. The full replay passed with less than 1% throughput margin.

@@ -217,7 +217,8 @@ func (a *Archive) writeback(pending int) error {
 	const stripe = 8 << 20
 	const (
 		regularLimit = 3072
-		catchUpLimit = 24000
+		// Leave room for roughly 600 ms of arrivals before a 75,000-frame rewind at 105k/s.
+		catchUpLimit = 12000
 		catchUpBytes = 4 * stripe
 	)
 	remaining := a.curBytes - a.submitted

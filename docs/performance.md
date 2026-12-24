@@ -229,6 +229,20 @@ The shared repeat at `5077a7f` used the same executable source as the passing fu
 
 Of 798 disk reads, 149 missed. The first miss targeted sequence 13,500,000 with zero drops and 89,433 pending. Only 13,485,209 records had been acknowledged at that snapshot. By query 326 the drop counter had reached its final value. Between queries 180 and 326 the writer acknowledged about 85,450 records/s over 104 seconds. This interval spans multiple rotations. A larger queue alone cannot make a pending record visible on disk.
 
+### Shared HDD writeback threshold
+
+The Linux binary HDD writer now defers catch-up writeback at 12,000 pending frames. This leaves space for 63,000 arrivals before a 75,000-frame history sample falls behind, about 600 ms at the offered 105,000 frames/s. The regular threshold remains 3,072 frames. Queue size, payload limits, 8 MiB requests and the 32 MiB catch-up trigger are unchanged.
+
+A temporary trace at `0b81673` measured 1,250 batches lasting at least 5 ms. Of their 143.31 seconds, writeback accounted for 132.53 seconds and file writes for 9.57 seconds. Rotation took 0.35 seconds including any writes during rotation. The longest writeback took 558 ms with 19,812 pending frames. The next history snapshot missed sequence 16,050,000 with 16,043,546 records acknowledged.
+
+| Pending threshold | Frames/s through shutdown | Peak pending | Successful reads | Snapshot / live p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 24,000 traced | 102,197 | 84,836 | 797/798 | 49.01 / 15.75 ms |
+| 12,000 traced | 101,475 | 54,034 | 798/798 | 49.13 / 15.87 ms |
+| 12,000 without tracing | 100,963 | 74,016 | 798/798 | 49.12 / 15.87 ms |
+
+All three trials completed 400 competing syncs and verified 30 million records after reopening. The uninstrumented trial finished capture and shutdown in 297.14 seconds with 668 ms of final sync. Less than 1% throughput margin remains. These sequential trials on one drive cannot establish repeatability under varying host load.
+
 ### Retention scans in a full archive
 
 At `a1bcc08` a sequential control on the same rotational ext4 drive wrote six million synthetic 1,227-byte records in one file. With a 4 GiB memory ceiling and no swap, writing took 37.99 seconds and file and directory sync took 6.33 seconds. All records matched on reread. The resulting 166.11 MB/s measures a single sequential stream. The six-million-frame capture with full digest verification then passed at 101,711 frames/s through sync and 66.49 ms snapshot p95.
@@ -286,7 +300,7 @@ Run `make performance-stall` to reproduce each burst independently with a blocke
 
 At `6fa925d`, a traced full run rotated or closed 41 of 55 segments with at least one complete 8 MiB range outside the writer’s explicit writeback requests. Those ranges totaled 3.42 GB including partial tails. The OS could already have written some of those bytes. The memory cgroup reported 498 MB dirty at the last close. Final sync took 4.28 seconds. Submitting the entire remainder during rotation reduced sync to 0.21 seconds but dropped 182,525 frames. That strategy was discarded.
 
-The revised experimental profile keeps requests at 8 MiB. With four or more complete ranges outstanding, the writer can submit one range below 24,000 pending frames. Otherwise it keeps the 3,072-frame threshold. The corresponding traced trial left 10 segments with a full unsubmitted range and 172 MB dirty at the last close. The queue itself retains the same frame and payload limits.
+The earlier experimental profile kept requests at 8 MiB. With four or more complete ranges outstanding, the writer could submit one range below 24,000 pending frames. Otherwise it kept the 3,072-frame threshold. The corresponding traced trial left 10 segments with a full unsubmitted range and 172 MB dirty at the last close. The queue itself retains the same frame and payload limits.
 
 | Full six-million-frame trial | Frames/s through sync | Snapshot p95 | Final sync | Result |
 | --- | ---: | ---: | ---: | --- |

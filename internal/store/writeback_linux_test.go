@@ -29,9 +29,13 @@ func TestHDDRequests(t *testing.T) {
 		{"one per batch", 3 * stripe, 0, 1, true},
 		{"one byte below catch-up", 5*stripe - 1, stripe, 3072, false},
 		{"exact catch-up", 5 * stripe, stripe, 3072, true},
-		{"last catch-up slot", 5 * stripe, stripe, 23999, true},
+		{"last catch-up slot", 5 * stripe, stripe, 11999, true},
+		{"catch-up threshold", 5 * stripe, stripe, 12000, false},
+		{"observed slow request backlog", 5 * stripe, stripe, 19812, false},
+		{"previous catch-up slot", 5 * stripe, stripe, 23999, false},
+		{"large range under pressure", 16 * stripe, 2 * stripe, 23999, false},
 		{"catch-up blocked", 5 * stripe, stripe, 24000, false},
-		{"large deferred range", 16 * stripe, 2 * stripe, 23999, true},
+		{"large deferred range", 16 * stripe, 2 * stripe, 11999, true},
 		{"full queue defers large range", 16 * stripe, 2 * stripe, 125128, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
