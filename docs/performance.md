@@ -225,6 +225,10 @@ Both trials completed all competing syncs and failed the combined gate. The temp
 
 Combining 16 MiB requests with the temporary compact summary encoding also failed. The shared trial acknowledged 28,062,411 frames in 32,128,342,590 bytes, about 1,145 bytes per record. It dropped 1,937,589 frames, missed 209 reads and completed 372 competing syncs. At this size, writing all 30 million frames plus the competing file within 300 seconds would require about 136.86 MB/s before filesystem overhead. The current binary format requires about 145.05 MB/s for the same workload.
 
+The shared repeat at `5077a7f` used the same executable source as the passing full HDD control at `9e589be`. It acknowledged 27,808,142 frames at 93,471/s through shutdown. All 400 competing syncs finished, including 60 after input verification. The queue rejected 2,191,858 frames because it was full. No writes failed and the last libpcap sample reported zero drops. Replay found the first gap at sequence 13,806,689. With 135 of 1,428 snapshots incomplete, snapshot p95 was unavailable.
+
+Of 798 disk reads, 149 missed. The first miss targeted sequence 13,500,000 with zero drops and 89,433 pending. Only 13,485,209 records had been acknowledged at that snapshot. By query 326 the drop counter had reached its final value. Between queries 180 and 326 the writer acknowledged about 85,450 records/s over 104 seconds. This interval spans multiple rotations. A larger queue alone cannot make a pending record visible on disk.
+
 ### Retention scans in a full archive
 
 At `a1bcc08` a sequential control on the same rotational ext4 drive wrote six million synthetic 1,227-byte records in one file. With a 4 GiB memory ceiling and no swap, writing took 37.99 seconds and file and directory sync took 6.33 seconds. All records matched on reread. The resulting 166.11 MB/s measures a single sequential stream. The six-million-frame capture with full digest verification then passed at 101,711 frames/s through sync and 66.49 ms snapshot p95.

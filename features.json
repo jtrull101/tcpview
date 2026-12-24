@@ -603,7 +603,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Default and buffered queues passed 30 million frames per format on rotational ext4 with 1 GiB retention at 16 GiB memory and 256 MiB retention at 4 GiB. At 9e589be the 4 GiB full HDD control passed at 104,142 frames/s with all 30 million frames verified. Shared HDD load remains below target."
+    "notes": "Default and buffered queues passed 30 million frames per format on rotational ext4 with 1 GiB retention at 16 GiB memory and 256 MiB retention at 4 GiB. At 9e589be the 4 GiB full HDD control passed at 104,142 frames/s with all 30 million frames verified. Shared HDD at 5077a7f completed 400 syncs but dropped 2,191,858 frames and missed 149 disk reads."
   },
   {
     "id": "windows-archive-scan",

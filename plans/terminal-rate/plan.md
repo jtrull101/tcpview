@@ -2607,3 +2607,8 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 
 - [x] Run `make performance-soak-hdd-full` at 9e589be on rotational ext4 under 4 GiB without swap. [Full replay results](../../docs/performance.md) verify 30 million records at 104,142 frames/s through shutdown with both views below 66 ms p95.
 - [ ] Meet the same throughput with all 400 competing syncs and 798 history reads. The control has no competing test writer.
+
+### Shared repeat on the full control build
+
+- [x] Run `make performance-soak-hdd-shared-full` at 5077a7f. [Shared replay](../../docs/performance.md#full-replay-on-a-shared-hdd) failed throughput, integrity, history and snapshot gates despite all 400 competing syncs completing.
+- [ ] Measure writer stalls across the middle of capture. Query 180 pass 0 through query 326 pass 1 advanced from 13,485,209 to 22,396,057 acknowledgements in 104.286 seconds. Distinguish sustained device contention from rotation and writeback stalls before changing queue limits.
