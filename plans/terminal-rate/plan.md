@@ -2695,3 +2695,17 @@ The model timing at 5c0ae5c excluded terminal output. The new [read-only termina
 
 - [x] Run `make performance-soak-hdd-full` at a589d70 on rotational ext4 under 4 GiB without swap. [Full replay results](../../docs/performance.md) confirm 104,400 frames/s through shutdown, zero loss, all 30 million records verified and both views below 100 ms p95.
 - [ ] Confirm sustained performance on a physical NIC with an independent sender.
+
+### Offline HDD detail result checks
+
+- [x] Reproduce a successful exit with a skipped detail case. Require named PCAP and PCAPNG results and preserve command errors.
+- [x] Check positive and negative runner cases, inject command failure, exercise both three-million-record fixtures and verify mutations and repository checks.
+
+At 41ec941 a skipped PCAPNG result and a similarly named pass returned success. The regression failed before the Makefile started requiring exact results.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive, negative | Require each exact result and reject skipped cases with similar names | Passed three race-enabled runs |
+| Chaos | Inject nonzero command status alongside successful output | Passed |
+| Integration, stress, load | Three million frames per format on rotational storage under 4 GiB without swap, 20 detail renders each | Passed with PCAPNG p95 16.60 ms and PCAP p95 12.25 ms |
+| Mutation | Remove each format separately in isolated Makefiles | Both caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |

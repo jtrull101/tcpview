@@ -418,7 +418,7 @@ docs-serve: ## Preview the locked user guide on localhost
 performance-offline-hdd: ## Measure detail reads after cache advice on workspace captures
 	@test "$$(go env GOOS)" = linux || { echo "performance-offline-hdd requires Linux" >&2; exit 1; }
 	@result=0; for trial in OfflineDiskDetail ClassicOfflineDiskDetail; do \
-		go test -count=1 -tags=performance -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
+		sh scripts/require-pass.sh "Test$$trial" go test -count=1 -tags=performance -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
 	done; exit $$result
 
 .PHONY: performance-offline-mixed performance-offline-terminal performance-offline-terminal-clock
