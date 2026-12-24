@@ -2728,3 +2728,18 @@ At 6e71a1e all 21 affected targets accepted a skipped trial alongside a similarl
 ### Shared HDD verification with explicit trial results
 
 - [x] At d73dcc0 run both archive formats with default help and live views and with completed snapshots using default and buffered queues. All six [shared trials](../../docs/performance.md) passed on rotational ext4 without an imposed memory limit. Each verified its retained suffix after six million inputs, 80 competing syncs and 79 rewinds. Snapshot p95 peaked at 82.85 ms. Full replay and physical NIC qualification remain separate.
+
+### Read-only files in native offline response trials
+
+- [x] Demonstrate that the existing fixtures permit writing. Set read-only permissions before indexing, verify file identity, mode and modification time after closing, and retain byte and directory checks.
+- [x] Exercise negative controls, both formats at full size, native test cross-compilation and repository checks.
+
+At fbe6ff5 the new permission assertion failed on classic PCAP with mode 0600. All ten Linux trials now pass with the fixture protected before indexing.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, negative | Request read-write access to a protected fixture as an unprivileged Linux user | Permission denied |
+| Integration, positive | Classic PCAP and PCAPNG, normal and dense timestamps, clock regression, partial and missing timestamps | Passed including digest and directory checks |
+| Stress, load | Four three-million-frame response trials under 4 GiB without swap and two separate HDD detail trials | Worst normal or dense model p95 41.64 ms rounded up. HDD detail below 21.65 ms |
+| Chaos, mutation | Inject mode change, modified time and identical replacement independently via Go overlays | All three caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
+| Platform | Windows amd64 performance test cross-build passed | Native Windows and macOS execution awaits CI |

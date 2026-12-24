@@ -157,6 +157,37 @@ func historyDigest(t *testing.T, path string) string {
 
 const offlineHistoryCount = targetRate * 30
 
+// protectOfflineFixture checks metadata after the browser closes and restores write access for Windows cleanup.
+func protectOfflineFixture(t *testing.T, path string) {
+	t.Helper()
+	const ownerWrite = 0200
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0600); err != nil {
+			t.Error(err)
+		}
+	})
+	original, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if original.Mode().Perm()&ownerWrite != 0 {
+		t.Fatalf("offline fixture is writable: %v", original.Mode())
+	}
+	t.Cleanup(func() {
+		current, err := os.Lstat(path)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if !os.SameFile(original, current) || original.Mode() != current.Mode() || !original.ModTime().Equal(current.ModTime()) {
+			t.Error("browsing changed the capture identity, permissions or modification time")
+		}
+	})
+}
+
 // openOfflineHistory checks the original bytes and directory after closing the indexed capture.
 func openOfflineHistory(t *testing.T, name string, spacing time.Duration, write func(*testing.T, string, []store.Packet)) (*capture.Offline, string) {
 	t.Helper()
@@ -173,6 +204,7 @@ func openOfflineHistory(t *testing.T, name string, spacing time.Duration, write 
 	dir := t.TempDir()
 	path := filepath.Join(dir, name)
 	write(t, path, frames)
+	protectOfflineFixture(t, path)
 	before := historyDigest(t, path)
 	file, err := capture.OpenOffline(path)
 	if err != nil {
