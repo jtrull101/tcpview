@@ -180,3 +180,10 @@ At fce7ebd an unmatched Go performance test exited successfully with a PASS bann
 | Load | Million-frame fixed and entropy retention at 104,968 and 104,935 frames/s, model p95 4.47 and 4.06 ms, zero loss on temporary storage | Passed |
 | Mutation | Caught nine script changes and one omitted retention step per native job. Bounded Gremlins selected no production Go changes and skipped 1,282 | Passed |
 | Native CI | Windows and macOS execution requires publication and runners | Blocked |
+
+### Combined checks at 9e589be
+
+- [x] Run bounded mutation against origin/main at cc189b0. All 1,017 selected mutants were killed, 303 skipped by the tool. All nine fuzz targets and make check passed with 97.6% aggregate statement coverage.
+- [x] Repeat TestOfflineWholeSeconds and TestFlowNavigation three times under race detection and atomic coverage. Both passed locally after timeouts on hosted Linux at c7aabb6.
+- [x] Cross-compile Windows amd64 including performance tests and macOS amd64 and arm64 store, export and filter tests.
+- [ ] Verify this revision on hosted Linux and native Windows and macOS. Windows passed on c7aabb6 and macOS did not acquire a runner.

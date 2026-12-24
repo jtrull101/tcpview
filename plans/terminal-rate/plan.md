@@ -2602,3 +2602,8 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 - [x] Profile current allocation sources and compare a temporary Linux adapter on 32, 273 and 1,024 files. See [directory scan measurements](../../docs/performance.md#linux-directory-scan-experiment).
 - [x] Run retention and archive race tests and the shared full replay. The prototype reduced allocations but failed load and integrity checks. Keep the current implementation.
 - [ ] Decide whether to allow the existing pinned x/sys/unix dependency only in a Linux retention adapter. Preserve the standard library boundary elsewhere and add explicit placement and basename checks if approved.
+
+### Full HDD control with live record verification
+
+- [x] Run `make performance-soak-hdd-full` at 9e589be on rotational ext4 under 4 GiB without swap. [Full replay results](../../docs/performance.md) verify 30 million records at 104,142 frames/s through shutdown with both views below 66 ms p95.
+- [ ] Meet the same throughput with all 400 competing syncs and 798 history reads. The control has no competing test writer.
