@@ -2476,3 +2476,13 @@ A separate prototype allowed one outstanding range request while continuing to a
 The [full archive target](../../docs/performance.md#full-archive-on-a-linux-hdd) checks all records and includes final sync. The unit and filesystem tests rejected a valid suffix, a gap, first-sample alteration and missing or duplicate first samples. Faults on the first segment, last segment and directory propagated without skipping later barriers. The next run recovered. Five injected changes were caught under the 4 GiB mutation limit.
 
 - [ ] Bring the full run below 60 seconds while preserving the existing 100 ms interaction limit. All three runs reopened all six million frames but missed throughput. The final runner took 60.62 seconds including 2.72 seconds of sync. Keep shared and dedicated rolling qualification separate.
+
+### Bound unsubmitted ranges during HDD backlog
+
+- [x] Compare unsubmitted ranges with dirty memory and final sync. Avoid sending the entire remainder at rotation.
+- [x] In the experimental HDD mode only, permit one 8 MiB request below 24,000 pending records when at least 32 MiB remains unsubmitted. Keep the regular threshold otherwise.
+- [x] Verify exact thresholds, offset subtraction, error handling, retention, race and mutation. Repeat shared rolling and full sync trials.
+
+Three boundary tests failed before the change. The HDD tests then passed three race-enabled runs and all 11 generated mutants were killed within the bounded scope. The integrated [full trial](../../docs/performance.md#limiting-deferred-hdd-writeback) passed including final sync.
+
+- [ ] Resolve the integrated shared run's 265,021 queue losses. Its first missed sample needed 19,950,001 acknowledged frames but saw 19,940,791. Preserve both disk passes and the retention checks.

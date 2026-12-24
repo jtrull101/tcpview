@@ -198,6 +198,21 @@ The 60-second budget includes input, terminal interactions, shutdown and an expl
 
 All three runs missed throughput with zero queue drops and zero failed writes. The repeat spent 6.06 seconds in final sync and the final runner spent 2.72 seconds. A separate shared rolling trial lost 147,262 frames and failed retained sequence verification. Run both targets when evaluating a change to scheduling or retention.
 
+### Limiting deferred HDD writeback
+
+At `6fa925d`, a traced full run rotated or closed 41 of 55 segments with at least one complete 8 MiB range outside the writer’s explicit writeback requests. Those ranges totaled 3.42 GB including partial tails. The OS could already have written some of those bytes. The memory cgroup reported 498 MB dirty at the last close. Final sync took 4.28 seconds. Submitting the entire remainder during rotation reduced sync to 0.21 seconds but dropped 182,525 frames. That strategy was discarded.
+
+The revised experimental profile keeps requests at 8 MiB. With four or more complete ranges outstanding, the writer can submit one range below 24,000 pending frames. Otherwise it keeps the 3,072-frame threshold. The corresponding traced trial left 10 segments with a full unsubmitted range and 172 MB dirty at the last close. The queue itself retains the same frame and payload limits.
+
+| Full six-million-frame trial | Frames/s through sync | Snapshot p95 | Final sync | Result |
+| --- | ---: | ---: | ---: | --- |
+| Traced prototype | 100,423 | 82.65 ms | 2.47 s | Passed |
+| Prototype | 95,333 | 49.35 ms | 4.35 s | Missed throughput |
+| Prototype repeat | 100,567 | 49.83 ms | 0.98 s | Passed |
+| Integrated | 103,411 | 65.78 ms | 0.78 s | Passed |
+
+All four trials reopened every payload. Under rolling retention with 400 competing syncs, the prototype passed at 104,931 frames/s. The integrated 30-million-frame run acknowledged 100,797 records/s but dropped 265,021 frames and missed 19 of 798 disk reads. The first miss occurred with 83,502 frames pending and no reported drops yet. The scheduling change remains experimental. These runs do not establish reliable shared-drive performance.
+
 ### Repeatability on a rotational HDD
 
 Run `make performance-soak-writeback-dedicated` on the same Linux workspace drive as `make performance-soak-writeback`. Both use the buffered queue, binary HDD writer, 4 GiB no-swap scope, 1 GiB rolling cap and 30 million high-entropy frames. The dedicated control omits the competing test writer. Other host activity can still use the drive. Record both runs, including failures. Only the shared test exercises the 400 competing syncs.

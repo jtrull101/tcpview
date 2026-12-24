@@ -20,7 +20,19 @@ func TestHDDRequests(t *testing.T) {
 		pending      int
 		want         bool
 	}{
-		{"short", stripe - 1, 0, 0, false}, {"exact", stripe, 0, 3071, true}, {"pressure", stripe, 0, 3072, false}, {"overload", stripe * 3, 0, 125128, false}, {"second short", 2*stripe - 1, stripe, 0, false}, {"second exact", 2 * stripe, stripe, 0, true}, {"one per batch", 3 * stripe, 0, 1, true},
+		{"short", stripe - 1, 0, 0, false},
+		{"exact", stripe, 0, 3071, true},
+		{"pressure", stripe, 0, 3072, false},
+		{"overload", stripe * 3, 0, 125128, false},
+		{"second short", 2*stripe - 1, stripe, 0, false},
+		{"second exact", 2 * stripe, stripe, 0, true},
+		{"one per batch", 3 * stripe, 0, 1, true},
+		{"one byte below catch-up", 5*stripe - 1, stripe, 3072, false},
+		{"exact catch-up", 5 * stripe, stripe, 3072, true},
+		{"last catch-up slot", 5 * stripe, stripe, 23999, true},
+		{"catch-up blocked", 5 * stripe, stripe, 24000, false},
+		{"large deferred range", 16 * stripe, 2 * stripe, 23999, true},
+		{"full queue defers large range", 16 * stripe, 2 * stripe, 125128, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

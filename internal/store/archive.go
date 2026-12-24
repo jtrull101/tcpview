@@ -213,8 +213,19 @@ func (a *Archive) WriteQueued(packets []Packet, pending int) (uint64, error) {
 // writeback submits at most one complete range per batch under the writer lock.
 func (a *Archive) writeback(pending int) error {
 	const stripe = 8 << 20
-	const pendingLimit = 3072
-	if a.request == nil || pending >= pendingLimit || a.curBytes-a.submitted < stripe {
+	const (
+		regularLimit = 3072
+		catchUpLimit = 24000
+		catchUpBytes = 4 * stripe
+	)
+	remaining := a.curBytes - a.submitted
+	// Avoid carrying several deferred ranges into rotation. Keep each request
+	// small and leave queue capacity for a slow kernel submission.
+	pendingLimit := regularLimit
+	if remaining >= catchUpBytes {
+		pendingLimit = catchUpLimit
+	}
+	if a.request == nil || pending >= pendingLimit || remaining < stripe {
 		return nil
 	}
 	if err := a.request(a.cur, a.submitted, stripe); err != nil {
