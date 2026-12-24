@@ -185,3 +185,42 @@ func BenchmarkRotatedHistory(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkActivePoint compares one-frame lookups in the same unsealed segment.
+func BenchmarkActivePoint(b *testing.B) {
+	const segmentLimit = 129 << 20
+	const frameBytes = 1066
+	dir := b.TempDir()
+	session := NewArchiveSession()
+	writer, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: true, MaxFileBytes: segmentLimit})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer writer.Close()
+	const count = 100000
+	packets := make([]Packet, count)
+	base := time.Unix(1700000000, 0)
+	raw := make([]byte, frameBytes)
+	for i := range packets {
+		packets[i] = Packet{Time: base.Add(time.Duration(i) * time.Microsecond), Raw: raw, Length: len(raw)}
+	}
+	if failed, err := writer.WriteBatch(packets); failed != 0 || err != nil {
+		b.Fatal(failed, err)
+	}
+	at := packets[count/2].Time
+	for _, tc := range []struct {
+		name   string
+		reader func() *ArchiveReader
+	}{
+		{"all", writer.HistoricalReader}, {"session", func() *ArchiveReader { return session.Reader(dir) }},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			for b.Loop() {
+				got, err := tc.reader().Range(at, at)
+				if err != nil || len(got) != 1 || !got[0].Time.Equal(at) {
+					b.Fatal(len(got), err)
+				}
+			}
+		})
+	}
+}

@@ -169,7 +169,7 @@ func TestBinaryFieldBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if _, _, err := decodeBinary(tc.data, nil); err == nil || errors.Is(err, io.ErrUnexpectedEOF) != tc.unexpected {
+			if _, _, err := new(binaryClock).decodeBinary(tc.data, nil); err == nil || errors.Is(err, io.ErrUnexpectedEOF) != tc.unexpected {
 				t.Fatalf("unexpected error %v", err)
 			} else if !tc.unexpected && err.Error() != "invalid field length" {
 				t.Fatalf("unexpected error %v", err)
@@ -184,7 +184,7 @@ func TestBinaryFieldBounds(t *testing.T) {
 	}
 	data := encoded[binaryHeaderSize:]
 	for i := range len(data) {
-		if _, _, err := decodeBinary(data[:i], nil); err == nil {
+		if _, _, err := new(binaryClock).decodeBinary(data[:i], nil); err == nil {
 			t.Fatalf("accepted prefix %d", i)
 		}
 	}
@@ -265,7 +265,7 @@ func TestBinaryTrailer(t *testing.T) {
 	}
 	prefix := body[:len(body)-2]
 	// All three fixed fields are complete. The missing varint must fail at the length decoder.
-	if _, _, err := decodeBinary(prefix, nil); err == nil || err.Error() != "invalid packet length" {
+	if _, _, err := new(binaryClock).decodeBinary(prefix, nil); err == nil || err.Error() != "invalid packet length" {
 		t.Fatalf("missing length: %v", err)
 	}
 	for _, tc := range []struct {
@@ -282,14 +282,14 @@ func TestBinaryTrailer(t *testing.T) {
 			t.Parallel()
 			record := append(bytes.Clone(prefix), tc.tail...)
 			later := p.Time.Add(time.Second)
-			outside, matched, decodeErr := decodeBinary(record, &packetWindow{from: later, to: later})
+			outside, matched, decodeErr := new(binaryClock).decodeBinary(record, &packetWindow{from: later, to: later})
 			if matched || (decodeErr == nil) != tc.valid {
 				t.Fatalf("out-of-window match=%v error=%v", matched, decodeErr)
 			}
 			if tc.valid && !reflect.DeepEqual(outside, Packet{Time: p.Time}) {
 				t.Fatalf("expected only index timestamp, got %+v", outside)
 			}
-			got, matched, err := decodeBinary(record, nil)
+			got, matched, err := new(binaryClock).decodeBinary(record, nil)
 			if tc.valid {
 				if err != nil || !matched || !reflect.DeepEqual(got, p) {
 					t.Fatalf("decoded %+v, %v", got, err)
@@ -339,4 +339,60 @@ func TestWindowReservation(t *testing.T) {
 	if w.reserved != 5 {
 		t.Fatalf("reserved %d, want 5", w.reserved)
 	}
+}
+
+// TestBinaryClock compares successive timestamps with Go's parser, including invalid inputs.
+func TestBinaryClock(t *testing.T) {
+	t.Parallel()
+	const second = "2026-12-24T01:02:03"
+	for _, zone := range []string{"Z", "+05:30", "-08:00"} {
+		t.Run(zone, func(t *testing.T) {
+			t.Parallel()
+			var clock binaryClock
+			check := func(value string) {
+				t.Helper()
+				var want time.Time
+				data := []byte(value)
+				err := want.UnmarshalText(data)
+				got, gotErr := clock.parse(data)
+				if err == nil {
+					expected, encodeErr := want.Truncate(time.Second).MarshalText()
+					if encodeErr != nil && clock.text != nil || encodeErr == nil && !bytes.Equal(clock.text, expected) {
+						t.Fatalf("cached second %q for %q, want %q", clock.text, value, expected)
+					}
+				}
+				clear(data)
+				if (err == nil) != (gotErr == nil) || err == nil && (!got.Equal(want) || got.Format(time.RFC3339Nano) != want.Format(time.RFC3339Nano)) {
+					t.Fatalf("clock input %q got %v %v want %v %v", value, got, gotErr, want, err)
+				}
+			}
+			for _, fraction := range []string{".000000001", ".0", ".1", ".9", ".12", ".123", ".1234", ".12345", ".123456", ".1234567", ".12345678", ".123456789", ".12345678999", ".123456789x", ".", ".0/", ".:", "", ".1.2", ",12", "X123"} {
+				check(second + fraction + zone)
+			}
+			for _, value := range []string{"", second, second + ".1", second + ".5+05:00", second + ".2-04:00", "2024-02-29T23:59:59.99Z", "2023-02-29T23:59:59.99Z", second + ".9+24:60", second + ".7+25:00", second + ".4" + zone, second + ".02" + zone} {
+				check(value)
+			}
+		})
+	}
+}
+
+// FuzzBinaryClock checks arbitrary fractions and zone transitions after a validated timestamp.
+func FuzzBinaryClock(f *testing.F) {
+	f.Add("Z", "123456789")
+	f.Add("+04:00", "12345678999")
+	f.Add("-07:00", "9x")
+	f.Add("+24:60", "")
+	f.Fuzz(func(t *testing.T, zone, fraction string) {
+		const second = "2026-12-24T01:02:03."
+		var clock binaryClock
+		for _, text := range []string{second + "5Z", second + "1" + zone, second + fraction + zone, second + fraction + "Z"} {
+			var want time.Time
+			data := []byte(text)
+			err := want.UnmarshalText(data)
+			got, gotErr := clock.parse(data)
+			if (err == nil) != (gotErr == nil) || err == nil && (!got.Equal(want) || got.Format(time.RFC3339Nano) != want.Format(time.RFC3339Nano)) {
+				t.Fatalf("timestamp %q: got %v %v want %v %v", text, got, gotErr, want, err)
+			}
+		}
+	})
 }

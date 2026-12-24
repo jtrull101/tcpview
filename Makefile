@@ -66,6 +66,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	go test ./internal/capture/... -run=^$$ -fuzz=FuzzOfflineRoundTrip -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/store/... -run=^$$ -fuzz=FuzzReadArchiveFile -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/store/... -run=^$$ -fuzz=FuzzArchiveEncoder -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
+	go test ./internal/store/... -run=^$$ -fuzz=FuzzBinaryClock -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test ./internal/remote/... -run=^$$ -fuzz=FuzzParseTcpdumpList -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 	go test . -run=^$$ -fuzz=FuzzParseCapEff -fuzztime=$(FUZZTIME) -fuzzminimizetime=0
 
@@ -142,8 +143,8 @@ benchmark-index-append: ## Measure session index updates during sequential archi
 	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexAppend$$" -benchmem
 
 .PHONY: benchmark-history
-benchmark-history: ## Measure cold binary and rotated JSONL and binary history lookups
-	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory)$$" -benchmem
+benchmark-history: ## Measure active, cold and rotated archive history lookups
+	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory|ActivePoint)$$" -benchmem
 
 .PHONY: benchmark-retention benchmark-retention-workspace
 benchmark-retention: ## Measure archive scans using the default temporary directory

@@ -2577,4 +2577,22 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 | Load | [Shared full replay](../../docs/performance.md#retention-scans-in-a-full-archive) | Failed, 99,753 frames/s, 6 missed history reads and 345 of 400 competing syncs |
 | Mutation | Discarded scratch fault caught. Both selected Gremlins changes killed and 1,311 skipped | Passed |
 
-- [ ] Address active segment lookup cost without depending on mutable offset groups or skipping validation of modified files.
+- [x] Address active segment lookup cost without depending on mutable offset groups or skipping validation of modified files.
+
+### Binary timestamp reuse
+
+- [x] Measure point queries on a large unsealed file. Preserve per-record CRC and field validation and keep the cache local to one scan.
+- [x] Compare fractions, malformed input, clock jumps and zone changes with time.Time.UnmarshalText. Run integrity, mutation, race, benchmark and HDD load checks.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Cache publication, unsupported offsets, UTC and signed zones | Passed |
+| Integration | Binary history, rotation, exact timestamps and live digest on the HDD | Passed |
+| Positive | Fractions of one through nine digits, extra precision and changing seconds | Passed |
+| Negative | Malformed fractions, invalid dates and unexpected offsets, 1,048,365 differential fuzz inputs | Passed |
+| Stress | Full replay and record identity for 30 million frames under 4 GiB | Passed |
+| Chaos | Existing binary recovery and damaged histories, plus malformed timestamps followed by valid ones | Passed |
+| Load | [Active binary history lookups](../../docs/performance.md#active-binary-history-lookups) | Failed shared gate, seven early disk reads, 366 competing syncs and 98,209 frames/s |
+| Mutation | All 19 selected changes killed under the bounded runner, 1,312 skipped | Passed |
+
+- [ ] Reduce the writer backlog before history milestones. Keep both disk reads and the live digest comparison.

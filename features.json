@@ -586,6 +586,7 @@
       "make benchmark-retention",
       "make benchmark-retention-workspace",
       "go test -race ./internal/store -run TestRetentionGrowth",
+      "go test -race ./internal/store -run TestBinaryClock",
       "make benchmark-history",
       "internal/store/rotation_test.go",
       "make test-pipeline",

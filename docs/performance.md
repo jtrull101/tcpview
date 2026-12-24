@@ -243,6 +243,14 @@ These are medians of three workspace runs of the 273-file case in `make benchmar
 
 Both shared trials failed. With reuse, snapshot p95 was 49.99 ms and live p95 was 17.14 ms. Each missed read preceded acknowledgment of the requested frame. Host activity varied between trials, so these results cannot isolate the effect of the allocation change on losses.
 
+### Active binary history lookups
+
+Run `make benchmark-history` to compare a fresh all-session point lookup with an indexed session lookup over 100,000 frames in an unsealed file. The all-session reader checks each record, including checksums and field lengths. It now reuses a parsed calendar second only when both the timestamp prefix and time zone match. It validates every fractional digit, including those beyond nanosecond precision. A different clock prefix or zone goes through Go’s timestamp parser. The cache belongs to one scan.
+
+In three workspace samples the median time for a fresh all-session lookup fell from 40.69 ms at `183ced6` to 31.24 ms. A separate run of the repository benchmark measured 37.40 ms for all sessions and 0.23 ms for the session index.
+
+The shared full HDD trial verified all 30 million records and their live digest with zero drops. Snapshot p95 was 50.19 ms and live p95 was 17.19 ms. The trial failed at 98,209 frames/s through shutdown with 366 of 400 competing syncs. Seven of 798 disk reads preceded acknowledgment by 159 to 27,967 records. Faster decoding cannot make an uncommitted record available in an earlier disk snapshot.
+
 ### Shared HDD queue exhaustion
 
 A temporary build based on `af6b878` issued 16 MiB requests only below 3,072 pending records, even when 32 MiB remained unsubmitted. The shared full replay failed. It completed 352 of 400 competing syncs, missed 18 of 798 disk reads and lost 124,608 records at the queue. The trace timed writer phases lasting at least 20 ms and recorded queue depth at batch entry.

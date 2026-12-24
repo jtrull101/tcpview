@@ -2,6 +2,7 @@ package store
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"time"
 )
 
 const binarySuffix = ".tv1"
@@ -81,8 +83,53 @@ func encodeBinary(dst []byte, p Packet) ([]byte, error) {
 	return out, nil
 }
 
+// binaryClock holds one validated RFC3339 second and its zone within a segment scan.
+type binaryClock struct {
+	second time.Time
+	text   []byte
+}
+
+// parse reuses the calendar and zone only for an exact match. Every fractional
+// digit is checked, including digits beyond nanosecond precision.
+func (c *binaryClock) parse(data []byte) (time.Time, error) {
+	const dateSize = len("2006-01-02T15:04:05")
+	if c.text != nil && bytes.HasPrefix(data, c.text[:dateSize]) {
+		tail, decimal := bytes.CutPrefix(data[dateSize:], []byte("."))
+		digits, zone := bytes.CutSuffix(tail, c.text[dateSize:])
+		if decimal && zone {
+			if len(digits) == 0 {
+				return time.Time{}, errors.New("empty fractional timestamp")
+			}
+			const radix = 10
+			scale := time.Second / radix
+			var fraction time.Duration
+			for _, digit := range digits {
+				if digit < '0' || digit > '9' {
+					return time.Time{}, errors.New("invalid fractional timestamp")
+				}
+				fraction += time.Duration(digit-'0') * scale
+				scale /= radix
+			}
+			return c.second.Add(fraction), nil
+		}
+	}
+	var stamp time.Time
+	if err := stamp.UnmarshalText(data); err != nil {
+		return time.Time{}, err
+	}
+	c.second = stamp.Truncate(time.Second)
+	// The decoder also accepts offsets that cannot be emitted as strict RFC3339.
+	text, err := c.second.AppendText(c.text[:0])
+	if err != nil {
+		c.text = nil
+	} else {
+		c.text = text
+	}
+	return stamp, nil
+}
+
 // decodeBinary validates the full record and returns only its timestamp for unmatched frames.
-func decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
+func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
 	var p Packet
 	var values [6][]byte
 	for i := range values {
@@ -97,7 +144,9 @@ func decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
 		values[i] = data[:size]
 		data = data[size:]
 	}
-	if err := p.Time.UnmarshalText(values[0]); err != nil {
+	var err error
+	p.Time, err = c.parse(values[0])
+	if err != nil {
 		return Packet{}, false, err
 	}
 	if err := p.SrcIP.UnmarshalBinary(values[1]); err != nil {
@@ -150,6 +199,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 	}
 	// Pack consecutive matches together. A retained frame pins at most one
 	// extra block, even when only a small part of the segment matches.
+	var clock binaryClock
 	var body []byte
 	var header [binaryHeaderSize]byte
 	skipped := 0
@@ -182,7 +232,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 			skipped++
 			continue
 		}
-		frame, match, err := decodeBinary(body[:size:size], window)
+		frame, match, err := clock.decodeBinary(body[:size:size], window)
 		if err != nil {
 			skipped++
 			continue

@@ -82,7 +82,7 @@ func TestArchiveEncoderAddresses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, _, err := decodeBinary(record[binaryHeaderSize:], nil)
+			got, _, err := new(binaryClock).decodeBinary(record[binaryHeaderSize:], nil)
 			if err != nil || !reflect.DeepEqual(got, frame) {
 				t.Fatalf("address round trip %v to %v: %v", got.SrcIP, got.DstIP, err)
 			}
