@@ -21,3 +21,21 @@ Recomputing the five published v0.1.0 checksums matched the original manifest af
 At bd2e9c8 the pinned libpcap configure script rejected --enable-static with fatal option checking. Removing that ignored flag retained libpcap.a. Linux make test-static passed the Go suite and drove the exact linkage-checked executable in a PTY with PCAP and both PCAPNG byte orders. Input bytes and directory checks passed. A temporary dynamic link against libpcap.so.1 failed the linkage check. A corrupt tarball failed checksum verification and a missing executable failed the terminal test. The normal terminal self-build also passed.
 
 ShellCheck, actionlint, integration lint and make check passed locally (96.9% aggregate). The first make check collided with integration lint's lock. Running it after integration lint resolved the collision. Gremlins selected no production Go mutants. No capture runtime or performance limits changed. Hosted CI and signed tag verification remain outstanding.
+
+### Verify digest coverage before writing the manifest
+
+- [x] Exercise missing, duplicated and incorrect digest results with successful generation status, including a real verification pass.
+- [x] Check the exact archive list and digest results before writing SHA256SUMS. Verify recovery and mutations without publishing.
+
+At 828b7f0 the verifier accepted missing, repeated and extra valid lines. A wrong digest failed verification after the manifest had already been written. The script now checks the expected count and ordered asset names, then verifies all digests through standard input before writing the file.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Compare exact names and digest bytes with independently calculated values | Passed |
+| Integration | Real Bash and GNU sha256sum on five synthetic release archives | Passed |
+| Negative | Missing, linked, empty and unexpected assets, malformed digest coverage | Passed |
+| Stress | 100 extra files | Passed |
+| Chaos | Interrupt generation, fail after full output, omit, duplicate, append or corrupt digests. Restore the tool and regenerate each manifest | Passed three race-enabled runs |
+| Load | One fixed-size manifest per release, no sustained service | Inapplicable |
+| Mutation | Eight explicit shell changes covering asset and digest checks | All detected. Bounded Gremlins selected no production Go changes and skipped 1,331 |
+| Live signing | Verify tag and workflow for published assets | Blocked pending a separately authorized release |

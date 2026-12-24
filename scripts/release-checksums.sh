@@ -29,5 +29,17 @@ for asset in "${assets[@]}"; do
 done
 # Do not expose a partial manifest if the digest tool fails mid-stream.
 manifest=$(sha256sum -- "${assets[@]}")
+# --check validates listed files, so require each expected name exactly once first.
+mapfile -t lines <<< "$manifest"
+if (( ${#lines[@]} != ${#assets[@]} )); then
+    echo "Unexpected number of release digests" >&2
+    exit 1
+fi
+for i in "${!assets[@]}"; do
+    if [[ ! ${lines[i]} =~ ^[0-9a-f]{64}"  ${assets[i]}"$ ]]; then
+        echo "Invalid digest entry for ${assets[i]}" >&2
+        exit 1
+    fi
+done
+sha256sum --check --strict - <<< "$manifest"
 printf '%s\n' "$manifest" > SHA256SUMS
-sha256sum --check --strict SHA256SUMS

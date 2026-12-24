@@ -72,35 +72,7 @@ func TestReleaseManifest(t *testing.T) {
 				}
 			}
 			if tc.valid {
-				// Produce a partial result before failing, as a read error midway through hashing would.
-				shim := filepath.Join(root, "sha256sum")
-				run := chaos.Builder{Name: "interrupted digest", Faults: []chaos.Fault{{
-					Inject: func() {
-						if err := os.WriteFile(shim, []byte("#!/bin/sh\necho partial\nexit 1\n"), 0700); err != nil {
-							t.Fatal(err)
-						}
-					},
-					Remediate: func() {
-						if err := os.Remove(shim); err != nil {
-							t.Fatal(err)
-						}
-					},
-				}}, During: []func(*testing.T){func(t *testing.T) {
-					broken := exec.Command("bash", script)
-					broken.Dir = root
-					broken.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag, "PATH="+root+":"+os.Getenv("PATH"))
-					if err := broken.Run(); err == nil {
-						t.Fatal("digest failure accepted")
-					}
-					if _, err := os.Stat(filepath.Join(dir, "SHA256SUMS")); !os.IsNotExist(err) {
-						t.Fatal("partial manifest published")
-					}
-				}}, After: []func(*testing.T){func(t *testing.T) {
-					if _, err := os.Stat(shim); !os.IsNotExist(err) {
-						t.Fatal("digest tool not restored")
-					}
-				}}}.Build()
-				run(t)
+				checkDigestRecovery(t, script, tag, platforms, expected.String())
 			}
 			cmd := exec.Command("bash", script)
 			cmd.Dir = root
@@ -116,6 +88,86 @@ func TestReleaseManifest(t *testing.T) {
 				}
 			} else if !os.IsNotExist(readErr) {
 				t.Fatalf("failed release left manifest: %v", readErr)
+			}
+		})
+	}
+}
+
+// checkDigestRecovery requires a clean retry after every isolated generator failure.
+func checkDigestRecovery(t *testing.T, script, tag string, platforms []string, expected string) {
+	t.Helper()
+	prefix := "tcpview-" + tag + "-"
+	tool, err := exec.LookPath("sha256sum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const driver = `#!/bin/sh
+if [ "$1" = --check ]; then exec "$REAL_DIGEST" "$@"; fi
+printf '%s' "$DIGEST_OUTPUT"
+exit "$DIGEST_STATUS"
+`
+	first, rest, _ := strings.Cut(expected, "\n")
+	for _, fault := range []struct{ name, output, status string }{
+		{"interrupted digest", "partial\n", "1"},
+		{"missing digest", rest, "0"},
+		{"duplicate digest", strings.Repeat(first+"\n", len(platforms)), "0"},
+		{"extra digest", expected + first + "\n", "0"},
+		{"incorrect digest", strings.Repeat("0", sha256.Size*2) + expected[sha256.Size*2:], "0"},
+		{"failed after output", expected, "1"},
+	} {
+		t.Run(fault.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := filepath.Join(root, "artifacts")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, platform := range platforms {
+				if err := os.WriteFile(filepath.Join(dir, prefix+platform), []byte(platform), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shim := filepath.Join(root, "sha256sum")
+			run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{
+				Inject: func() {
+					if err := os.WriteFile(shim, []byte(driver), 0700); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Remediate: func() {
+					if err := os.Remove(shim); err != nil {
+						t.Fatal(err)
+					}
+				},
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				broken := exec.Command("bash", script)
+				broken.Dir = root
+				broken.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag, "PATH="+root+":"+os.Getenv("PATH"), "REAL_DIGEST="+tool, "DIGEST_OUTPUT="+fault.output, "DIGEST_STATUS="+fault.status)
+				output, err := broken.CombinedOutput()
+				if err == nil {
+					t.Errorf("digest failure accepted for %s", fault.name)
+				}
+				if (fault.name == "missing digest" || fault.name == "extra digest") && !strings.Contains(string(output), "Unexpected number of release digests") {
+					t.Errorf("missing digest count diagnostic for %s: %s", fault.name, output)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "SHA256SUMS")); !os.IsNotExist(err) {
+					t.Fatalf("partial manifest published for %s", fault.name)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				if _, err := os.Stat(shim); !os.IsNotExist(err) {
+					t.Fatal("digest tool not restored")
+				}
+			}}}.Build()
+			run(t)
+			recovered := exec.CommandContext(t.Context(), "bash", script)
+			recovered.Dir = root
+			recovered.Env = append(os.Environ(), "GITHUB_REF_NAME="+tag, "PATH="+root+":"+os.Getenv("PATH"))
+			if err := recovered.Run(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+			if err != nil || string(got) != expected {
+				t.Fatalf("manifest after recovery: %v %s", err, got)
 			}
 		})
 	}
@@ -137,6 +189,10 @@ func TestReleaseMutations(t *testing.T) {
 		{"empty", " || ! -s $asset", "", "empty", "unexpected exit"},
 		{"symlink", " || -L $asset", "", "linked_archive", "unexpected exit"},
 		{"extra", " != ", " < ", "extra_assets", "unexpected exit"},
+		{"extra digest", "${#lines[@]} !=", "${#lines[@]} <", "complete", "digest failure accepted for extra digest"},
+		{"missing digest", "${#lines[@]} !=", "${#lines[@]} >", "complete", "missing digest count diagnostic for missing digest"},
+		{"duplicate digest", "${assets[i]}", "${assets[0]}", "complete", "digest failure accepted for duplicate digest"},
+		{"incorrect digest", "sha256sum --check --strict -", "cat >/dev/null", "complete", "digest failure accepted for incorrect digest"},
 		{"partial", "set -euo pipefail", "set -uo pipefail", "complete", "partial manifest published"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
