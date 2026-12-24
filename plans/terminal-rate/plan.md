@@ -2724,3 +2724,7 @@ At 6e71a1e all 21 affected targets accepted a skipped trial alongside a similarl
 | Integration | Private Linux libpcap counters, one million frames each for loopback and history | Passed at 104,178 and 104,378 frames/s |
 | Stress, load | Six million frames each for history, JSONL detail and binary detail | Passed at 104,891, 104,890 and 104,864 frames/s with zero drops, failures or pending frames. Worst p95 below 16.40 ms |
 | Mutation | Change dedicated duration, workload selector or required result separately | All caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
+
+### Shared HDD verification with explicit trial results
+
+- [x] At d73dcc0 run both archive formats with default help and live views and with completed snapshots using default and buffered queues. All six [shared trials](../../docs/performance.md) passed on rotational ext4 without an imposed memory limit. Each verified its retained suffix after six million inputs, 80 competing syncs and 79 rewinds. Snapshot p95 peaked at 82.85 ms. Full replay and physical NIC qualification remain separate.

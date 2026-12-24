@@ -515,6 +515,7 @@
       "make performance-recent",
       "make performance-recent-ready",
       "make performance-shared-recent",
+      "make performance-shared-recent shared_args='-args -shared-recent'",
       "go test -race -tags=performance ./internal/ui -run TestTerminalFailure",
       "go test -race ./internal/ui -run TestIncompleteSnapshotFrame",
       "make performance-soak-recent",

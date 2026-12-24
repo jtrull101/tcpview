@@ -482,6 +482,19 @@ Run `make performance-soak-hdd-buffered` to compare 125,000 waiting frames plus 
 
 Run `make performance-shared-recent` on Linux to measure completed 250 ms snapshots during six million private loopback frames per format. It keeps the buffered queue, default retention, independent history queries and 80 competing 16 MiB synced writes. Each of 285 openings must show more than the 1,000 live rows. The timer starts at scheduled input and includes rendering. Run on a rotational workspace to evaluate HDD performance. This target does not impose a memory cap.
 
+To measure completed snapshots with the default queue, run `make performance-shared-recent shared_args='-args -shared-recent'`. For the default queue with help and live views, run `make performance-shared-defaults`.
+
+At `d73dcc0` on rotational ext4, each trial completed all 80 competing syncs and 79 rewind queries with zero drops, failed writes or pending records. Rates include shutdown. Each trial reopened the retained suffix of its six million frames under the 1 GiB rolling limit. JSONL retained 611,242 records and binary retained 858,012.
+
+| Queue | View | Format | Frames/s | View p95 | Live p95 |
+| --- | --- | --- | ---: | ---: | ---: |
+| Default | Help | JSONL | 104,724 | 16.17 ms | 16.26 ms |
+| Default | Help | Binary | 104,893 | 15.84 ms | 15.96 ms |
+| Default | Snapshot | JSONL | 104,735 | 82.48 ms | 15.94 ms |
+| Default | Snapshot | Binary | 104,839 | 49.33 ms | 16.01 ms |
+| Buffered | Snapshot | JSONL | 104,745 | 82.85 ms | 16.48 ms |
+| Buffered | Snapshot | Binary | 104,848 | 49.21 ms | 15.80 ms |
+
 Use `make performance-soak-hdd-large` to compare the same workload and assertions with a larger test queue. It permits 1,000,000 waiting frames plus 128 in flight and caps pending payloads at 1 GiB. Allow extra memory for queue metadata, summaries, live frames and the Go runtime. Packet records grow in batches and stay allocated until the pipeline is released. The normal application and the standard endurance test retain the limits below.
 
 Run `make performance-rewind-preview` and `make performance-rewind-preview-large` to measure repeated rewind keys through model rendering while archive writes are blocked. The tests use 50,001 and 1,000,001 queued frames respectively, including the first blocked write. Both require the complete preview count, a loading indicator, p95 below 100 ms and a lossless drain. The larger test uses the experimental queue and a fixed scrub point. Both reuse a synthetic payload and exclude terminal transport.
