@@ -243,6 +243,18 @@ These are medians of three workspace runs of the 273-file case in `make benchmar
 
 Both shared trials failed. With reuse, snapshot p95 was 49.99 ms and live p95 was 17.14 ms. Each missed read preceded acknowledgment of the requested frame. Host activity varied between trials, so these results cannot isolate the effect of the allocation change on losses.
 
+### Linux directory scan experiment
+
+A temporary Linux build at `8bf35f7` compared the writer’s `os.Root.Lstat` calls with `Fstatat` on the open archive directory. The prototype checked each basename and used `AT_SYMLINK_NOFOLLOW`. Both builds refreshed sizes on every batch. The table gives medians of three `BenchmarkRetentionWriter` runs per size on the workspace filesystem.
+
+| Entries | Current scan | Prototype scan | Current allocations | Prototype allocations |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 80 µs | 53 µs | 111 | 52 |
+| 273 | 572 µs | 303 µs | 834 | 293 |
+| 1,024 | 2,617 µs | 1,889 µs | 4,112 | 2,069 |
+
+At 273 entries, allocated bytes per scan fell from 68,826 to 7,876. The prototype passed the focused archive and retention race tests. Shared full replay failed at 99,597 acknowledged records/s. It dropped 55,903 frames, missed 14 disk reads and completed 385 of 400 competing syncs. Five incomplete snapshots prevented a valid p95 measurement. The first missing sequence was 10,133,502. The repository still uses the standard library for storage.
+
 ### Active binary history lookups
 
 Run `make benchmark-history` to compare a fresh all-session point lookup with an indexed session lookup over 100,000 frames in an unsealed file. The all-session reader checks each record, including checksums and field lengths. It now reuses a parsed calendar second only when both the timestamp prefix and time zone match. It validates every fractional digit, including those beyond nanosecond precision. A different clock prefix or zone goes through Go’s timestamp parser. The cache belongs to one scan.

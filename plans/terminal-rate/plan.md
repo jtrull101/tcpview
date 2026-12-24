@@ -2596,3 +2596,9 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 | Mutation | All 19 selected changes killed under the bounded runner, 1,312 skipped | Passed |
 
 - [ ] Reduce the writer backlog before history milestones. Keep both disk reads and the live digest comparison.
+
+### Descriptor-relative Linux size checks
+
+- [x] Profile current allocation sources and compare a temporary Linux adapter on 32, 273 and 1,024 files. See [directory scan measurements](../../docs/performance.md#linux-directory-scan-experiment).
+- [x] Run retention and archive race tests and the shared full replay. The prototype reduced allocations but failed load and integrity checks. Keep the current implementation.
+- [ ] Decide whether to allow the existing pinned x/sys/unix dependency only in a Linux retention adapter. Preserve the standard library boundary elsewhere and add explicit placement and basename checks if approved.
