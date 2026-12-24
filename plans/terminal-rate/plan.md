@@ -2486,3 +2486,6 @@ The [full archive target](../../docs/performance.md#full-archive-on-a-linux-hdd)
 Three boundary tests failed before the change. The HDD tests then passed three race-enabled runs and all 11 generated mutants were killed within the bounded scope. The integrated [full trial](../../docs/performance.md#limiting-deferred-hdd-writeback) passed including final sync.
 
 - [ ] Resolve the integrated shared run's 265,021 queue losses. Its first missed sample needed 19,950,001 acknowledged frames but saw 19,940,791. Preserve both disk passes and the retention checks.
+
+- [x] Compare [shared HDD writer timing](../../docs/performance.md#shared-hdd-writer-timing) in two runs of the same temporary build and an unmodified control. All three trials passed. The probes measured the largest cumulative delay in writeback submission.
+- [ ] Capture phase timings during a failing interval. Compare the backlog before each submission with the 75,000-frame history sample spacing and 125,000-frame queue. Keep the earlier loss unresolved until the failing conditions are reproduced.

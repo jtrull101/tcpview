@@ -213,6 +213,20 @@ The revised experimental profile keeps requests at 8 MiB. With four or more comp
 
 All four trials reopened every payload. Under rolling retention with 400 competing syncs, the prototype passed at 104,931 frames/s. The integrated 30-million-frame run acknowledged 100,797 records/s but dropped 265,021 frames and missed 19 of 798 disk reads. The first miss occurred with 83,502 frames pending and no reported drops yet. The scheduling change remains experimental. These runs do not establish reliable shared-drive performance.
 
+### Shared HDD writer timing
+
+Three consecutive runs of `make performance-soak-writeback` at `9c26272` used a rotational ext4 drive, 4 GiB without swap, 1 GiB rolling retention and 400 competing file syncs per run. Each acknowledged all 30 million synthetic frames, passed both history reads per sample and reopened the retained suffix. The rates include shutdown. Snapshot and live p95 measure the loopback harness.
+
+| Build | Frames/s | Snapshot p95 | Live p95 | Peak queued frames |
+| --- | ---: | ---: | ---: | ---: |
+| Temporary timing probes | 104,975 | 49.10 ms | 15.83 ms | 56,044 |
+| Same probes | 104,973 | 50.49 ms | 17.24 ms | 26,885 |
+| Unmodified checkout | 104,978 | 50.62 ms | 17.31 ms | 32,999 |
+
+The temporary build recorded elapsed times of at least 20 ms during lock and index setup, append, flush, writeback submission and retention. Writeback submissions accounted for 65.87 of 70.79 seconds in the first run and 24.77 of 30.79 seconds in the second. Their longest calls took 427 and 234 ms. Retention peaked at 47 and 33 ms. These successful trials identify where the writer waited. They cannot attribute losses in the earlier untraced failure to a specific call.
+
+In the unmodified run the competing worker spent 178 seconds in sync calls, compared with 221 seconds in the failed run. Contention varied. Keep the profile experimental until it also passes under repeatable heavy contention. Rolling retention only verifies the surviving history on reopen.
+
 ### Repeatability on a rotational HDD
 
 Run `make performance-soak-writeback-dedicated` on the same Linux workspace drive as `make performance-soak-writeback`. Both use the buffered queue, binary HDD writer, 4 GiB no-swap scope, 1 GiB rolling cap and 30 million high-entropy frames. The dedicated control omits the competing test writer. Other host activity can still use the drive. Record both runs, including failures. Only the shared test exercises the 400 competing syncs.
