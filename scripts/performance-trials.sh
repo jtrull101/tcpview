@@ -6,14 +6,10 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 result=0
-for trial do
-    if ! output=$(go test -count=1 -tags=performance -v ./internal/ui -run "^$trial$"); then
-        result=1
-    fi
-    printf '%s\n' "$output"
-    # Go exits successfully for unmatched patterns and skipped tests.
-    if ! printf '%s\n' "$output" | grep -q "^--- PASS: $trial ("; then
-        printf 'Missing pass for %s\n' "$trial" >&2
+# The first name selects the Go test. Additional names require individual subtest results.
+for expected do
+    trial=${expected%% *}
+    if ! sh scripts/require-pass.sh "$expected" go test -count=1 -tags=performance -v ./internal/ui -run "^$trial$"; then
         result=1
     fi
 done

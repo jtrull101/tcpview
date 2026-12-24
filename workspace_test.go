@@ -290,16 +290,34 @@ func TestWorkspaceRetentionRunner(t *testing.T) {
 // checkPerformanceRunner faults the middle command and checks that all later trials still run.
 func checkPerformanceRunner(t *testing.T, target string, trials []string) {
 	t.Helper()
-	for _, tc := range []struct {
+	type outcome struct {
 		name, output string
 		fail         bool
-	}{
-		{"complete", "echo \"--- PASS: $trial (0.01s)\"", false},
-		{"no tests", "echo 'ok [no tests to run]'", true},
-		{"skipped", "echo \"--- SKIP: $trial (0.01s)\"", true},
-		{"other test", "echo '--- PASS: TestOther (0.01s)'", true},
-		{"late failure", "echo \"--- PASS: $trial (0.01s)\"; exit 1", true},
-	} {
+	}
+	const parent = `echo "--- PASS: $trial (0.01s)"`
+	complete := parent
+	var cases []outcome
+	if target == "performance-retention" {
+		const fixed = `echo "    --- PASS: $trial/zero (0.01s)"`
+		const entropy = `echo "    --- PASS: $trial/entropy (0.01s)"`
+		complete = strings.Join([]string{parent, fixed, entropy}, "\n")
+		cases = append(cases,
+			outcome{"missing parent", fixed + "\n" + entropy, true},
+			outcome{"missing fixed", parent + "\n" + entropy, true},
+			outcome{"missing entropy", parent + "\n" + fixed, true},
+			outcome{"skipped entropy", parent + "\n" + fixed + `
+echo "    --- SKIP: $trial/entropy (0.00s)"
+echo "    --- PASS: $trial/entropyExtra (0.01s)"`, true},
+		)
+	}
+	cases = append(cases,
+		outcome{"complete", complete, false},
+		outcome{"no tests", "echo 'ok [no tests to run]'", true},
+		outcome{"skipped", "echo \"--- SKIP: $trial (0.01s)\"", true},
+		outcome{"other test", "echo '--- PASS: TestOther (0.01s)'", true},
+		outcome{"late failure", complete + "; exit 1", true},
+	)
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()

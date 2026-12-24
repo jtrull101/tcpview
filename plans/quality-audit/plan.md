@@ -216,3 +216,20 @@ At 46c90a5 Go returned success for an unmatched fuzz selector. The new workspace
 | Stress | Ten fuzz targets under 4 GiB without swap | Passed, 4,638,953 executions including 84,378 PCAPNG and 59,351 PCAP |
 | Mutation | Timestamp, payload, wire length and source overwrite overlays | Four caught. Bounded Gremlins selected no production Go changes and skipped 1,331 |
 | Load | Test fixture generation only, no change to runtime performance | Inapplicable |
+
+### Retention generator evidence
+
+- [x] Reject a successful parent when either payload generator subtest is missing.
+- [x] Check fixed and entropy retention on Linux and distinguish historical Windows evidence from current branch results.
+
+At 5714bf7 the retention script accepted a successful generator parent with a missing fixed or high-entropy subtest. It also accepted a skipped entropy subtest alongside an unrelated pass. The runner now checks all three named results from a single invocation and still executes later trials after failure. [Platform measurements](../../docs/performance.md#cross-platform-retention) distinguish historical Windows coverage from local Linux runs.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Exact selectors, order and complete results | Passed three race-enabled repetitions |
+| Negative | Missing parent or either child, skipped entropy with a similar name, unmatched output | Rejected |
+| Integration, stress | Four three-million-frame offline response tests on rotational storage under 4 GiB | Passed |
+| Load | Fixed and high-entropy TCP retention, one million frames each | Passed at 104,973 and 104,964 frames/s with zero loss |
+| Chaos | Command failure after successful output, subsequent trial still executed | Passed |
+| Mutation | Remove each child requirement, check only the parent and stop early | Four caught. Bounded Gremlins selected no production Go changes and skipped 1,346 |
+| Native | Windows c7aabb6 and macOS 510c6a0 are older revisions | Current execution blocked pending publication |

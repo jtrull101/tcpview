@@ -530,7 +530,7 @@ A separate diagnostic run counted queue rejections immediately before and after 
 
 ## Cross-platform retention
 
-The Linux, macOS and Windows jobs require explicit passes for fixed payloads, the TCP frame generator and high-entropy payloads. Each runs in its own process. Use `make performance-retention` on Linux or macOS, or `CGO_ENABLED=0 sh scripts/retention.sh` from Git Bash on Windows. A missing or skipped test fails the suite. The remaining workloads still run.
+The Linux, macOS and Windows jobs require explicit passes for both timed workloads, the TCP frame generator and its individual zero-filled and high-entropy cases. Each runs in its own process. Use `make performance-retention` on Linux or macOS, or `CGO_ENABLED=0 sh scripts/retention.sh` from Git Bash on Windows. A missing or skipped test fails the suite. The remaining workloads still run.
 
 `make performance-retention` feeds synthetic TCP frames through decoding, a rotating binary archive and model rendering. The fixed and high-entropy trials check timestamps and compare every reopened frame with its expected bytes. The earlier fixed-payload [native CI run for 510c6a0](https://github.com/jtrull101/tcpview/actions/runs/50553471395) acknowledged one million records on every platform with zero drops, failures or pending writes.
 
@@ -539,6 +539,17 @@ The Linux, macOS and Windows jobs require explicit passes for fixed payloads, th
 | Linux | 104,997 | 2.931 ms |
 | Windows | 104,957 | 3.090 ms |
 | macOS | 104,985 | 3.723 ms |
+
+The [Windows job at c7aabb6](https://github.com/jtrull101/tcpview/actions/runs/51100168034/job/157792913734) recorded both payloads and both generator subtests. The later Linux run used the archive and pipeline at `5714bf7` with the stricter result check. Each trial processed one million frames with zero drops, failures or pending writes.
+
+| Platform and revision | Payload | Frames/s including drain | Model p95 | Verified retained sequences |
+| --- | --- | ---: | ---: | --- |
+| Windows `c7aabb6` | Fixed | 104,963 | 4.42 ms | 975,555–999,999 |
+| Windows `c7aabb6` | High entropy | 104,820 | 3.97 ms | 975,555–999,999 |
+| Linux `5714bf7` | Fixed | 104,973 | 4.28 ms | 974,078–999,999 |
+| Linux `5714bf7` | High entropy | 104,964 | 3.95 ms | 974,078–999,999 |
+
+The revisions differ in the archive writer and capture pipeline. Windows results predate the offline response job and cannot establish current native performance.
 
 These short runs used temporary storage. Latency ends when the model finishes rendering. Use the Linux terminal tests to include terminal I/O and live loopback capture.
 
