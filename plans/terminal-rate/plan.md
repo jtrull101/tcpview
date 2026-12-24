@@ -2628,4 +2628,4 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 | Stress, load | 4 GiB without swap, 30 million verified frames, 400 competing syncs, 798 reads | Passed with and without timing overlay |
 | Mutation | Bounded Gremlins selected no constant changes and skipped 1,331. Separate overlays changed the limit to 11,999, 12,001 and 24,000 | All three caught by TestHDDRequests |
 
-- [ ] Check repeatability and rolling retention separately. The full replay passed with less than 1% throughput margin.
+- [x] Check repeatability and rolling retention separately. At 9f5f9f7 both [shared HDD runs](../../docs/performance.md#shared-hdd-writeback-threshold) passed. Rolling retention verified the final 780,837 records at 104,977 frames/s. Full retention verified all 30 million at 100,249 frames/s. Only 744 ms remained through shutdown.

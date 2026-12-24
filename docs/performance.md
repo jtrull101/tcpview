@@ -243,6 +243,15 @@ A temporary trace at `0b81673` measured 1,250 batches lasting at least 5 ms. Of 
 
 All three trials completed 400 competing syncs and verified 30 million records after reopening. The uninstrumented trial finished capture and shutdown in 297.14 seconds with 668 ms of final sync. Less than 1% throughput margin remains. These sequential trials on one drive cannot establish repeatability under varying host load.
 
+Two sequential runs at `9f5f9f7` used the committed writer without instrumentation on the same rotational ext4 drive. Each acknowledged 30 million frames with zero drops or failures and completed 400 competing syncs under 4 GiB without swap.
+
+| Run | Frames/s through shutdown | Peak pending | Snapshot / live p95 | Rewind p95 | Verified after reopening |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `make performance-soak-writeback` | 104,977 | 31,143 | 49.41 / 16.14 ms | 1.84 ms | 780,837 retained records in 8 segments |
+| `make performance-soak-hdd-shared-full` | 100,249 | 53,799 | 49.32 / 16.06 ms | 15.17 ms | All 30 million records in 273 segments |
+
+The rolling run retained sequences 29,219,163 through 29,999,999 under the 1 GiB cap. In the full run, 332 competing syncs had finished when input verification ended at 285.72 seconds. The remaining 68 finished by 298.82 seconds. Shutdown brought the total to 299.26 seconds, leaving 0.74 seconds of the five-minute budget. The separate readback brought total test time to 767.38 seconds.
+
 ### Retention scans in a full archive
 
 At `a1bcc08` a sequential control on the same rotational ext4 drive wrote six million synthetic 1,227-byte records in one file. With a 4 GiB memory ceiling and no swap, writing took 37.99 seconds and file and directory sync took 6.33 seconds. All records matched on reread. The resulting 166.11 MB/s measures a single sequential stream. The six-million-frame capture with full digest verification then passed at 101,711 frames/s through sync and 66.49 ms snapshot p95.
