@@ -2690,3 +2690,8 @@ The model timing at 5c0ae5c excluded terminal output. The new [read-only termina
 | Negative, chaos | Missing results, command failure, truncated PCAP and both PCAPNG byte orders | Passed |
 | Stress, load | Six three-million-frame captures under 4 GiB, 20 samples per action, digest and directory checks | Passed, irregular seeks at most 17.21 ms p95, worst filter 82.85 ms rounded up |
 | Mutation | Remove the clock regression and replace missing timestamps with the initial time | Both rejected before load. Bounded Gremlins selected no production Go changes and skipped 1,346 |
+
+### Full retention after the catch-up change
+
+- [x] Run `make performance-soak-hdd-full` at a589d70 on rotational ext4 under 4 GiB without swap. [Full replay results](../../docs/performance.md) confirm 104,400 frames/s through shutdown, zero loss, all 30 million records verified and both views below 100 ms p95.
+- [ ] Confirm sustained performance on a physical NIC with an independent sender.
