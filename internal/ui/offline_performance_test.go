@@ -50,12 +50,7 @@ func TestOfflineClockJumpResponse(t *testing.T) {
 	}{
 		{"pcap", writeClassicHistory},
 		{"pcapng", writeNGHistory},
-		{"gap", func(t *testing.T, path string, frames []store.Packet) {
-			for i := 1; i < len(frames)-1; i++ {
-				frames[i].Time = time.Time{}
-			}
-			writeNGHistory(t, path, frames)
-		}},
+		{"gap", writeUntimedHistory},
 		{"partial", func(t *testing.T, path string, frames []store.Packet) {
 			// Keep both endpoints timed and remove every other interior timestamp.
 			for i := 1; i < len(frames)-1; i += 2 {
@@ -88,6 +83,15 @@ func TestOfflineClockJumpResponse(t *testing.T) {
 			measureIndexedResponse(t, file, offlineHistoryCount-1)
 		})
 	}
+}
+
+// writeUntimedHistory leaves only the first and last frame timed.
+func writeUntimedHistory(t *testing.T, path string, packets []store.Packet) {
+	t.Helper()
+	for i := 1; i < len(packets)-1; i++ {
+		packets[i].Time = time.Time{}
+	}
+	writeNGHistory(t, path, packets)
 }
 
 // writeNGHistory uses the regular export path to build the offline fixture.

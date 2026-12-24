@@ -15,6 +15,7 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 
+	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
@@ -22,16 +23,21 @@ import (
 func TestOfflineTerminalResponse(t *testing.T) {
 	t.Parallel()
 	binary := offlineBinary(t)
+	const regularDestination = 1 + targetRate*10
 	for _, tc := range []struct {
-		name  string
-		mixed bool
-		write func(*testing.T, string, []store.Packet)
+		name        string
+		mixed       bool
+		destination int
+		write       func(*testing.T, string, []store.Packet)
 	}{
-		{"pcapng", false, writeNGHistory}, {"pcap", false, writeClassicHistory},
-		{"mixed-pcapng", true, writeNGHistory}, {"mixed-pcap", true, writeClassicHistory},
+		{"pcapng", false, regularDestination, writeNGHistory}, {"pcap", false, regularDestination, writeClassicHistory},
+		{"mixed-pcapng", true, regularDestination, writeNGHistory}, {"mixed-pcap", true, regularDestination, writeClassicHistory},
+		{"jump-pcap", false, offlineHistoryCount, writeResetHistory},
+		{"gap-pcapng", false, offlineHistoryCount, writeUntimedHistory},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			checkTerminalClock(t, tc.name, tc.write)
 			raw, err := tcpFrames(t, false)(0)
 			if err != nil {
 				t.Fatal(err)
@@ -51,7 +57,7 @@ func TestOfflineTerminalResponse(t *testing.T) {
 			tc.write(t, path, packets)
 			before := historyDigest(t, path)
 			watchReadOnlyDirectory(t, dir)
-			timeOfflineTerminal(t, binary, path, tc.mixed)
+			timeOfflineTerminal(t, binary, path, tc.mixed, tc.destination)
 			if historyDigest(t, path) != before {
 				t.Error("input changed during browsing")
 			}
@@ -59,8 +65,59 @@ func TestOfflineTerminalResponse(t *testing.T) {
 	}
 }
 
+// writeResetHistory resets the clock halfway through, leaving only the two endpoints ten seconds apart.
+func writeResetHistory(t *testing.T, path string, packets []store.Packet) {
+	t.Helper()
+	base := packets[0].Time
+	half := len(packets) / 2
+	for i := 1; i < len(packets)-1; i++ {
+		packets[i].Time = base.Add(time.Duration(1+i%half) * time.Microsecond)
+	}
+	packets[len(packets)-1].Time = base.Add(rewindStep)
+	writeClassicHistory(t, path, packets)
+}
+
+// checkTerminalClock verifies the encoded clock independently of the terminal destination.
+func checkTerminalClock(t *testing.T, name string, write func(*testing.T, string, []store.Packet)) {
+	t.Helper()
+	base := time.Unix(1700000000, 0)
+	var want []time.Time
+	switch name {
+	case "jump-pcap":
+		want = []time.Time{base, base.Add(2 * time.Microsecond), base.Add(3 * time.Microsecond), base.Add(time.Microsecond), base.Add(2 * time.Microsecond), base.Add(10 * time.Second)}
+	case "gap-pcapng":
+		want = []time.Time{base, {}, {}, {}, {}, base.Add(5 * time.Second)}
+	default:
+		return
+	}
+	packets := make([]store.Packet, len(want))
+	for i := range packets {
+		packets[i] = store.Packet{Time: base.Add(time.Duration(i) * time.Second), Raw: []byte{1}, Length: 1, Iface: "eth0"}
+	}
+	path := filepath.Join(t.TempDir(), name)
+	write(t, path, packets)
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if file.Chronological() || file.Len() != len(want) {
+		t.Fatal("expected nonchronological fixture with all records")
+	}
+	for i, stamp := range want {
+		got, present := file.Timestamp(i)
+		if present == stamp.IsZero() || !got.Equal(stamp) {
+			t.Fatalf("record %d time %v present %t want %v", i, got, present, stamp)
+		}
+	}
+}
+
 // timeOfflineTerminal measures post-index actions through the final cursor command of each view.
-func timeOfflineTerminal(t *testing.T, binary, path string, mixed bool) {
+func timeOfflineTerminal(t *testing.T, binary, path string, mixed bool, destination int) {
 	t.Helper()
 	const indexTimeout = 3 * time.Minute
 	ctx, cancel := context.WithTimeout(t.Context(), indexTimeout+terminalTimeout)
@@ -102,7 +159,7 @@ func timeOfflineTerminal(t *testing.T, binary, path string, mixed bool) {
 		label, key, want string
 		times            [trials]time.Duration
 	}{
-		{label: "right", key: "\x1b[C", want: fmt.Sprintf("• %d of %d matches", 1+targetRate*10, offlineHistoryCount)},
+		{label: "right", key: "\x1b[C", want: fmt.Sprintf("• %d of %d matches", destination, offlineHistoryCount)},
 		{label: "left", key: "\x1b[D", want: first},
 		{label: "detail", key: "\r", want: "tcpview - packet detail"},
 		{label: "back", key: "q", want: first},

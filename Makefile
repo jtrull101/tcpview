@@ -421,12 +421,14 @@ performance-offline-hdd: ## Measure detail reads after cache advice on workspace
 		go test -count=1 -tags=performance -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
 	done; exit $$result
 
-.PHONY: performance-offline-mixed performance-offline-terminal
+.PHONY: performance-offline-mixed performance-offline-terminal performance-offline-terminal-clock
+performance-offline-terminal-clock: offline_formats := jump-pcap gap-pcapng
+performance-offline-terminal-clock: ## Verify terminal seeks across a clock reset and an untimed gap on read-only mounts
 performance-offline-mixed: offline_formats := mixed-pcap mixed-pcapng
 performance-offline-mixed: ## Measure terminal response while alternating TCP and UDP on every frame
 performance-offline-terminal: offline_formats := pcap pcapng
 performance-offline-terminal: ## Measure offline PTY response on read-only Linux mounts under 4 GiB
-performance-offline-mixed performance-offline-terminal:
+performance-offline-mixed performance-offline-terminal performance-offline-terminal-clock:
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	@result=0; for format in $(offline_formats); do \
 		sh scripts/require-pass.sh "TestOfflineTerminalResponse/$$format" go test -count=1 -tags=integration,performance -v -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)' ./internal/ui -run "^TestOfflineTerminalResponse$$/^$$format$$" -args -offline-readonly || result=1; \

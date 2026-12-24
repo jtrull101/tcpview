@@ -2675,3 +2675,18 @@ At 04f1cbb the completed block without timestamps was indistinguishable from an 
 | Integration, chaos | PCAPNG round trip, source digest and recovery after truncated index rollover | Passed, three focused race-enabled runs |
 | Stress, load | Four [three-million-frame trials](../../docs/performance.md#offline-response) under 4 GiB on rotational ext4 | Passed, gap p95 1.32 ms forward and 1.72 ms reverse |
 | Mutation | Bounded Gremlins and explicit mutation suites | Eight selected changes caught, 1,338 skipped |
+
+### Read-only terminal seeks across irregular clocks
+
+- [x] Require a named PCAP clock reset trial and PCAPNG untimed gap trial on private read-only mounts.
+- [x] Measure the real browser through terminal repaint, including a full-range seek after a filter, under 4 GiB.
+
+The model timing at 5c0ae5c excluded terminal output. The new [read-only terminal trials](../../docs/performance.md#read-only-terminal-response) measure through the final cursor command, including navigation after filter application. Startup and indexing remain separate.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Exact named passes, independent six-frame timestamps and navigation to both endpoints | Passed |
+| Integration | Compiled browser, private read-only mounts, real terminal key decoding and repaint | Passed |
+| Negative, chaos | Missing results, command failure, truncated PCAP and both PCAPNG byte orders | Passed |
+| Stress, load | Six three-million-frame captures under 4 GiB, 20 samples per action, digest and directory checks | Passed, irregular seeks at most 17.21 ms p95, worst filter 82.85 ms rounded up |
+| Mutation | Remove the clock regression and replace missing timestamps with the initial time | Both rejected before load. Bounded Gremlins selected no production Go changes and skipped 1,346 |
