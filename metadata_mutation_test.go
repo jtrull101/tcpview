@@ -27,6 +27,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"trust sequence alone", retained, "return bytes.Equal(payload, expected[:])", "return len(payload) == frameBytes && bytes.Equal(payload[frameBytes-sequenceBytes:], expected[frameBytes-sequenceBytes:])", "TestLivePayload", "missed corruption at byte 0"},
 		{"lose terminal frame", retained, "if next != total", "if next > total", "TestRetainedUDP", "want"},
 		{"ignore archive corruption", retained, "return count, err", "return count, nil", "TestRetainedUDPRecovery", "expected one corrupt line"},
+		{"lose comparison failure", retained, "if err := observe(frame); err != nil {", "if err := observe(frame); err == nil {", "TestRetainedObserver", "observer failure"},
 		{"stale encoder input", archive, "a.jsonInput = p", "", "TestArchiveEncoder", "JSONL bytes changed"},
 		{"retained encoder input", archive, "a.jsonInput = Packet{}", "", "TestArchiveEncoder", "retained packet"},
 		{"wrong binary destination", "internal/store/binary.go", "p.DstIP.AppendBinary", "p.SrcIP.AppendBinary", "TestArchiveEncoderAddresses", "address round trip"},

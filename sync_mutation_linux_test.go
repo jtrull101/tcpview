@@ -19,6 +19,8 @@ func TestSyncDeadlineMutations(t *testing.T) {
 		{"skip segment sync", full, "barrier(filepath.Join(dir, entry.Name()))", "nil", "TestFullArchiveSync", "archive barriers"},
 		{"skip directory sync", full, "errors.Join(failure, barrier(dir))", "failure", "TestFullArchiveSync", "archive barriers"},
 		{"stop timing before sync", full, "err := syncArchive(dir, barrier)\n\treturn now().Sub(start), err", "elapsed := now().Sub(start); return elapsed,syncArchive(dir,barrier)", "TestFullArchiveSync", "archive barriers"},
+		{"accept altered records", full, "!bytes.Equal(replayed.sum.Sum(nil), expected)", "bytes.Equal(replayed.sum.Sum(nil), expected)", "TestFullArchiveIdentity", "record identity"},
+		{"discard raw headers", full, "return d.encoder.Encode(p)", "p.Raw = nil; return d.encoder.Encode(p)", "TestFullArchiveIdentity", "record identity"},
 		{"allow expired prefix", full, "err == nil && count != total", "err == nil && count > total", "TestFullArchiveSequence", "full sequence"},
 		{"allow missing first sample", "internal/ui/history_check_linux_test.go", "len(expired) != 1 || !bytes.Equal(expired[0].Raw, first.Raw)", "len(expired) > 1 || len(expired) == 1 && !bytes.Equal(expired[0].Raw, first.Raw)", "TestFullArchiveFirst", "first sample"},
 		{"accept truncated traffic", file, "size != expected", "size > expected", "TestTrafficSize", "traffic size"},

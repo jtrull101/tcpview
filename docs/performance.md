@@ -198,6 +198,12 @@ The 60-second budget includes input, terminal interactions, shutdown and an expl
 
 All three runs missed throughput with zero queue drops and zero failed writes. The repeat spent 6.06 seconds in final sync and the final runner spent 2.72 seconds. A separate shared rolling trial lost 147,262 frames and failed retained sequence verification. Run both targets when evaluating a change to scheduling or retention.
 
+### What full replay checks
+
+The full HDD targets check each generated UDP payload and its sequence number. They also compare SHA-256 digests of ordered JSON records, computed as live frames arrive and again during replay. This covers the complete raw frame including link headers, timestamps, addresses, ports, interface, protocol, summary, length and link metadata. The synthetic fixture uses UTF-8 text and no offline-only fields. The benchmark keeps a running digest instead of saving a second capture. The comparison does not change the archive format.
+
+The earlier six-million and 30-million trials predate the digest. A separate six-million-frame control using tmpfs with a 12 GiB no-swap limit verified matching digests at 104,814 frames/s. The 4 GiB rotational HDD trial rejected 1,177,669 frames and stopped replay at sequence 1,804,115. HDD qualification with the additional check remains open.
+
 ### Full five-minute HDD replay
 
 Run `make performance-soak-hdd-full` with the same Linux prerequisites and at least 41 GiB free on the workspace drive. The test keeps the entire stream under a 40 GiB archive cap with a 4 GiB memory limit and no swap. It generates 30 million 1 KiB UDP payloads over private loopback without a competing test writer. The capture, terminal interactions, shutdown and final file and directory sync must finish within five minutes. The 20-minute process budget also covers sequential replay, which checks each payload in order. A shorter build or a missing buffered queue fails the trial.
@@ -214,6 +220,8 @@ Use `make performance-soak-hdd-shared-full` with the same Linux setup and at lea
 | Temporary 16 MiB | 100,086 | 0 | 12 of 798 | 49.11 ms | All 30 million verified |
 
 Both trials completed all competing syncs and failed the combined gate. The temporary build retained the 32 MiB threshold for deferred ranges. Its 12 missed reads were 46 to 15,358 acknowledgments short at snapshot time. The first needed 5,475,001 acknowledgments and saw 5,459,643. These sequential measurements on one rotational HDD do not isolate the effect of request size. The writer still uses 8 MiB requests.
+
+Combining 16 MiB requests with the temporary compact summary encoding also failed. The shared trial acknowledged 28,062,411 frames in 32,128,342,590 bytes, about 1,145 bytes per record. It dropped 1,937,589 frames, missed 209 reads and completed 372 competing syncs. At this size, writing all 30 million frames plus the competing file within 300 seconds would require about 136.86 MB/s before filesystem overhead. The current binary format requires about 145.05 MB/s for the same workload.
 
 ### Shared HDD queue exhaustion
 

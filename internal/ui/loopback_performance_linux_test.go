@@ -23,6 +23,7 @@ type measuredLoopback struct {
 	samples  chan store.Packet
 	live     *liveHistory
 	pressure chan struct{}
+	digest   chan []byte
 }
 
 // Packets returns only packets observed by the sequence checker.
@@ -151,7 +152,16 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 	}
 	verify := archiveVerification{full: load.full, reopen: pattern.checkLoopbackArchive}
 	if load.full {
-		verify.reopen = pattern.checkFullArchive
+		source.digest = make(chan []byte, 1)
+		verify.reopen = func(t *testing.T, reader *store.ArchiveReader, start time.Time, elapsed time.Duration) {
+			var expected []byte
+			select {
+			case expected = <-source.digest:
+			default:
+				t.Error("missing live record digest")
+			}
+			pattern.checkFullArchive(t, reader, start, elapsed, expected)
+		}
 	}
 	measureTerminal(t, source, overlay, opts, source.live, verify, func(start time.Time, writer *store.Archive) <-chan error {
 		result := make(chan error, 1)
@@ -259,6 +269,11 @@ func (pattern udpPattern) sendLoopback(ctx context.Context, sender *net.UDPConn,
 
 // verify requires one frame per datagram, preserving order from the first to the last.
 func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan error, pattern udpPattern) error {
+	var live recordDigest
+	if m.digest != nil {
+		live = newRecordDigest()
+		defer func() { m.digest <- live.sum.Sum(nil) }()
+	}
 	var payloadErr error
 	var previous store.Packet
 	for i := 0; i < workloadFrames; {
@@ -283,6 +298,11 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 			// Continue draining after a mismatch so the archive and PTY still see the full load.
 			if !pattern.matches(payload, seq) && payloadErr == nil {
 				payloadErr = fmt.Errorf("unexpected live payload at sequence %d", seq)
+			}
+			if m.digest != nil {
+				if err := live.add(p); err != nil {
+					return err
+				}
 			}
 			select {
 			case m.verified <- p:
@@ -309,8 +329,8 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 }
 
 // checkFullArchive requires the complete ordered payload sequence after the timed barriers.
-func (pattern udpPattern) checkFullArchive(t *testing.T, reader *store.ArchiveReader, started time.Time, elapsed time.Duration) {
-	count, err := pattern.verifyFullUDP(reader, started, retainedEnd(started, captureDuration, elapsed), workloadFrames)
+func (pattern udpPattern) checkFullArchive(t *testing.T, reader *store.ArchiveReader, started time.Time, elapsed time.Duration, expected []byte) {
+	count, err := pattern.verifyFullUDP(reader, started, retainedEnd(started, captureDuration, elapsed), workloadFrames, expected)
 	if err != nil {
 		t.Fatalf("reopened %d of %d frames: %v", count, workloadFrames, err)
 	}

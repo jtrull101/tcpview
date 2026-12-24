@@ -2542,3 +2542,21 @@ Three boundary tests failed before the change. The HDD tests then passed three r
 | Mutation | A temporary overlay truncated the maximum loss run at 100,000. The new flush case detected the incorrect count | Passed |
 
 Keep the existing writer. The queue threshold alone cannot protect against the measured flush interval.
+
+### Full replay record integrity
+
+- [x] Reject validly encoded records with altered headers or metadata even when the ordered UDP payloads match.
+- [x] Compare streaming live and reopened digests alongside sequence and payload checks. Exercise race, negative, fault recovery, bounded mutation and HDD replay.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Compare independently encoded packet records in order | Passed |
+| Integration | Reopen binary records and compare with live fixture fields | Passed |
+| Positive | Match six million complete records on a 12 GiB tmpfs control | Passed |
+| Negative | Reject header, link type, interface, summary, source port and timestamp changes | Passed |
+| Stress | Full HDD replay, 4 GiB no swap | Failed, 1,177,669 queue drops |
+| Chaos | Inject a comparison failure, preserve the sequence and cause, then recover | Passed |
+| Load | 104,814 frames/s on tmpfs, 75,572 acknowledged/s on the HDD | Failed HDD requirement |
+| Mutation | Three explicit faults caught under the bounded runner. Gremlins selected no production changes | Passed |
+
+- [ ] Pass [full replay](../../docs/performance.md#what-full-replay-checks) on rotational storage with matching live and reopened digests, including the shared workload.

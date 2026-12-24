@@ -55,6 +55,11 @@ func retainedEnd(start time.Time, planned, elapsed time.Duration) time.Time {
 
 // verifyRetainedUDP checks a contiguous suffix of the fixture in small inclusive time windows.
 func (pattern udpPattern) verifyRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total uint64) (int, error) {
+	return pattern.scanRetainedUDP(reader, start, end, total, nil)
+}
+
+// scanRetainedUDP optionally feeds each validated frame to the full replay verifier.
+func (pattern udpPattern) scanRetainedUDP(reader *store.ArchiveReader, start, end time.Time, total uint64, observe func(store.Packet) error) (int, error) {
 	read := reader.Snapshot()
 	var next uint64
 	count := 0
@@ -81,6 +86,11 @@ func (pattern udpPattern) verifyRetainedUDP(reader *store.ArchiveReader, start, 
 			}
 			if next >= total || !pattern.matches(payload, next) {
 				return count, fmt.Errorf("unexpected retained payload at sequence %d", next)
+			}
+			if observe != nil {
+				if err := observe(frame); err != nil {
+					return count, fmt.Errorf("compare sequence %d: %w", observed, err)
+				}
 			}
 			next++
 			count++
@@ -345,5 +355,31 @@ func TestLivePayload(t *testing.T) {
 				t.Fatal("restored frame was rejected")
 			}
 		})
+	}
+}
+
+// TestRetainedObserver preserves the failing sequence and the underlying comparison error.
+func TestRetainedObserver(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(42, 0)
+	dir := t.TempDir()
+	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Binary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const seq = 7
+	var payload [frameBytes]byte
+	entropyUDP.fill(&payload, seq)
+	if err := errors.Join(a.Write(store.Packet{Time: at, Raw: payload[:], Proto: store.ProtoUDP}), a.Close()); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("comparison failed")
+	reader := store.NewArchiveReader(dir)
+	count, err := entropyUDP.scanRetainedUDP(reader, at, at, seq+1, func(store.Packet) error { return failure })
+	if count != 0 || !errors.Is(err, failure) || !strings.Contains(err.Error(), "sequence 7:") {
+		t.Fatalf("observer failure at %d: %v", count, err)
+	}
+	if count, err := entropyUDP.verifyRetainedUDP(reader, at, at, seq+1); err != nil || count != 1 {
+		t.Fatalf("recovery %d: %v", count, err)
 	}
 }

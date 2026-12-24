@@ -1,8 +1,12 @@
 package ui
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,11 +111,31 @@ func TestFullArchiveInputs(t *testing.T) {
 	}
 }
 
+// recordDigest hashes the live packet JSON fields including raw headers and payload.
+// The generated loopback fixture uses UTF-8 text and has no offline-only fields.
+type recordDigest struct {
+	sum     hash.Hash
+	encoder *json.Encoder
+}
+
+// newRecordDigest separates the comparison format from the binary archive codec.
+func newRecordDigest() recordDigest {
+	h := sha256.New()
+	return recordDigest{h, json.NewEncoder(h)}
+}
+
+// add includes a record boundary and reports encoding failures to the trial.
+func (d recordDigest) add(p store.Packet) error { return d.encoder.Encode(p) }
+
 // verifyFullUDP requires every sequence from zero, including the prefix a rolling archive can evict.
-func (pattern udpPattern) verifyFullUDP(reader *store.ArchiveReader, start, end time.Time, total int) (int, error) {
-	count, err := pattern.verifyRetainedUDP(reader, start, end, uint64(total))
+func (pattern udpPattern) verifyFullUDP(reader *store.ArchiveReader, start, end time.Time, total int, expected []byte) (int, error) {
+	replayed := newRecordDigest()
+	count, err := pattern.scanRetainedUDP(reader, start, end, uint64(total), replayed.add)
 	if err == nil && count != total {
 		return count, fmt.Errorf("incomplete history: %d of %d", count, total)
+	}
+	if err == nil && !bytes.Equal(replayed.sum.Sum(nil), expected) {
+		return count, errors.New("reopened records differ from live capture")
 	}
 	return count, err
 }
@@ -135,15 +159,20 @@ func TestFullArchiveSequence(t *testing.T) {
 			}
 			defer a.Close()
 			at := time.Unix(11, 0)
+			live := newRecordDigest()
 			for _, id := range tc.ids {
 				var body [frameBytes]byte
 				entropyUDP.fill(&body, id)
-				if err := a.Write(store.Packet{Time: at, Raw: body[:], Proto: store.ProtoUDP}); err != nil {
+				packet := store.Packet{Time: at, Raw: body[:], Proto: store.ProtoUDP}
+				if err := live.add(packet); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.Write(packet); err != nil {
 					t.Fatal(err)
 				}
 			}
 			const total = 3
-			count, err := entropyUDP.verifyFullUDP(store.NewArchiveReader(dir), at, at, total)
+			count, err := entropyUDP.verifyFullUDP(store.NewArchiveReader(dir), at, at, total, live.sum.Sum(nil))
 			if (err == nil) != tc.complete || tc.complete && count != total {
 				t.Fatalf("full sequence returned %d: %v", count, err)
 			}
@@ -234,3 +263,51 @@ const (
 	minuteFrames = 6_000_000
 	soakFrames   = 30_000_000
 )
+
+// TestFullArchiveIdentity rejects validly encoded changes outside the generated payload.
+func TestFullArchiveIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		change func(*store.Packet)
+	}{
+		{"header", func(p *store.Packet) { p.Raw[0]++ }},
+		{"summary", func(p *store.Packet) { p.Summary = "different" }},
+		{"link", func(p *store.Packet) { p.LinkType++ }},
+		{"time", func(p *store.Packet) { p.Time = p.Time.Add(time.Nanosecond) }},
+		{"port", func(p *store.Packet) { p.SrcPort++ }},
+		{"interface", func(p *store.Packet) { p.Iface = "other" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			at := time.Unix(1, 0)
+			var body [frameBytes]byte
+			entropyUDP.fill(&body, 0)
+			original := store.Packet{Time: at, Raw: append([]byte{0}, body[:]...), Proto: store.ProtoUDP, HasLinkType: true, LinkType: 1, Iface: "lo"}
+			live := newRecordDigest()
+			if err := live.add(original); err != nil {
+				t.Fatal(err)
+			}
+			altered := original
+			altered.Raw = slices.Clone(original.Raw)
+			tc.change(&altered)
+			check := func(t *testing.T, p store.Packet, wantError bool) {
+				t.Helper()
+				dir := t.TempDir()
+				a, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Binary: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(a.Write(p), a.Close()); err != nil {
+					t.Fatal(err)
+				}
+				count, err := entropyUDP.verifyFullUDP(store.NewArchiveReader(dir), at, at.Add(time.Second), 1, live.sum.Sum(nil))
+				if count != 1 || (err != nil) != wantError {
+					t.Fatalf("record identity count %d error %v", count, err)
+				}
+			}
+			check(t, altered, true)
+			check(t, original, false)
+		})
+	}
+}
