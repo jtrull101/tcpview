@@ -396,7 +396,7 @@ test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
 
 .PHONY: test-summary
 test-summary: ## Verify headless reports including native executable exit codes
-	go test -count=1 -run '^TestSummary' .
+	sh scripts/summary.sh
 
 .PHONY: architecture
 architecture: ## Exercise dependency gates against valid and invalid Go modules

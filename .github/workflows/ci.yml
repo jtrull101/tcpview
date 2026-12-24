@@ -77,6 +77,9 @@ jobs:
       - name: Browse read-only captures in a terminal
         run: make test-offline-terminal
 
+      - name: Verify read-only summary results
+        run: make test-summary
+
       - name: Verify TCP retention under load
         run: make performance-retention
 
@@ -133,6 +136,9 @@ jobs:
       - name: Test (race)
         run: go test ./... -race
 
+      - name: Verify read-only summary results
+        run: make test-summary
+
       - name: Verify TCP retention under load
         run: make performance-retention
 
@@ -167,6 +173,12 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go test ./...
+
+      - name: Verify read-only summary results
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: sh scripts/summary.sh
 
       - name: Verify fixed and high-entropy TCP retention under load
         shell: bash

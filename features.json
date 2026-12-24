@@ -103,6 +103,8 @@
     "plan": "plans/headless-summary/plan.md",
     "tests": [
       "summary_test.go",
+      "go test -race . -run TestWorkspaceSummaryPlatforms",
+      "go test -race . -run TestWorkspaceTrialEvidence/test-summary",
       "make test-summary",
       "go test -race . -run TestSummaryExecutable",
       "go test -race . -run TestOfflineMultipleInputs",
@@ -113,7 +115,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Eleven read-only executable cases passed on Linux. Five earlier cases passed native CI. Expanded Windows and macOS checks await a push."
+    "notes": "All 45 named summary results passed on Linux. Windows and macOS execution of the shared runner awaits publication."
   },
   {
     "id": "historical-index",

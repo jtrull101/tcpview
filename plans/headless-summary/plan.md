@@ -73,3 +73,19 @@ At 08b443d nine ambiguous argument lists reached the invalid configuration fixtu
 | Chaos | Invalid config tripwire, truncated source and restoration | Passed |
 | Mutation | Two explicit remote-selector replacements detected, seven selected Gremlins mutations killed and 1,276 skipped | Passed |
 | Native verification | Windows x64 test binary cross-compiled. Native Windows and macOS execution awaits CI | Blocked |
+
+### Native summary evidence
+
+- [x] Reproduce a skipped case with successful command status and require explicit evidence for the executable, malformed metadata and summary tests.
+- [x] Exercise the same runner on Linux and check placement in the three native jobs.
+
+At d06a734 a skipped result and an unrelated pass returned success from make test-summary. The regression test failed before introducing the shared runner. A second negative control demonstrated that a parent pass alone could hide a missing child. The runner now requires all 45 named results in the native jobs.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, negative | Reject each missing result with a skipped test and a similarly named pass | Passed under race detection |
+| Integration, positive | Native Linux command including eleven executable cases and six malformed metadata cases | Passed |
+| Chaos | Return failure after successful test output | Passed |
+| Stress, load | Existing repeated 10,000-frame summaries and bounded output | Passed |
+| Mutation | Remove one executable requirement and each native workflow step separately | All four detected. Bounded Gremlins selected no production Go changes and skipped 1,331 |
+| Platform | ShellCheck, actionlint and Windows amd64 test cross-build | Passed locally. Windows and macOS execution blocked pending publication and runners |

@@ -232,6 +232,12 @@ func TestWorkspaceOfflinePlatforms(t *testing.T) {
 	checkPerformanceJobs(t, "make performance-offline", "sh scripts/offline-response.sh")
 }
 
+// TestWorkspaceSummaryPlatforms checks that each native job verifies read-only CLI results.
+func TestWorkspaceSummaryPlatforms(t *testing.T) {
+	t.Parallel()
+	checkPerformanceJobs(t, "make test-summary", "sh scripts/summary.sh")
+}
+
 // TestWorkspaceRetentionPlatforms requires all three jobs to run the same retention checks.
 func TestWorkspaceRetentionPlatforms(t *testing.T) {
 	t.Parallel()
@@ -342,12 +348,43 @@ func TestWorkspaceRetentionEmpty(t *testing.T) {
 // TestWorkspaceTrialEvidence verifies named subtests even when the Go process succeeds.
 func TestWorkspaceTrialEvidence(t *testing.T) {
 	t.Parallel()
+	const executable = "TestSummaryExecutable/"
+	const metadata = "TestSummaryTrailingMetadata/"
 	const terminal = "TestOfflineTerminal/"
 	const response = "TestOfflineTerminalResponse/"
 	for _, suite := range []struct {
 		target string
 		trials []string
 	}{
+		{"test-summary", []string{
+			"TestSummaryCLI", "TestSummaryInvalid", "TestSummaryFailure", "TestSummaryLoad", "TestSummaryTruncation", "TestSummaryFilterSelection",
+			"TestSummaryCLI/all",
+			"TestSummaryCLI/empty",
+			"TestSummaryCLI/outbound",
+			"TestSummaryCLI/partial",
+			"TestSummaryExecutable",
+			"TestSummaryFilterSelection/combined",
+			"TestSummaryFilterSelection/discarded_invalid_term",
+			"TestSummaryFilterSelection/discarded_port",
+			"TestSummaryFilterSelection/empty_first",
+			"TestSummaryFilterSelection/empty_last",
+			"TestSummaryFilterSelection/explicit_empty",
+			"TestSummaryFilterSelection/omitted",
+			"TestSummaryInvalid/directory",
+			"TestSummaryInvalid/extra_path",
+			"TestSummaryInvalid/filter_alone",
+			"TestSummaryInvalid/interactive_filter",
+			"TestSummaryInvalid/invalid_filter",
+			"TestSummaryInvalid/missing_read",
+			"TestSummaryInvalid/remote",
+			"TestSummaryTrailingMetadata",
+			"TestSummaryTruncation/be",
+			"TestSummaryTruncation/le",
+			executable + "classic_outbound", executable + "explicit_archive_ignored", executable + "explicit_archive_invalid_input",
+			executable + "next_generation", executable + "empty_selection", executable + "malformed_capture", executable + "invalid_filter",
+			executable + "big_endian", executable + "little_endian", executable + "truncated_big_endian", executable + "truncated_little_endian",
+			metadata + "names_big", metadata + "names_little", metadata + "packet_big", metadata + "packet_little", metadata + "duplicate_big", metadata + "duplicate_little",
+		}},
 		{"fuzz", []string{"FuzzParseExpression", "FuzzFilterMatches", "FuzzDecode", "FuzzOfflineRoundTrip", "FuzzOfflinePCAPNG", "FuzzReadArchiveFile", "FuzzArchiveEncoder", "FuzzBinaryClock", "FuzzParseTcpdumpList", "FuzzParseCapEff"}},
 		{"test-offline-terminal", []string{terminal + "PCAP/browse", terminal + "PCAP/truncated", terminal + "PCAPNG_big_endian/browse", terminal + "PCAPNG_big_endian/truncated", terminal + "PCAPNG_little_endian/browse", terminal + "PCAPNG_little_endian/truncated"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
