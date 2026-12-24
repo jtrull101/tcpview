@@ -39,3 +39,21 @@ At 828b7f0 the verifier accepted missing, repeated and extra valid lines. A wron
 | Load | One fixed-size manifest per release, no sustained service | Inapplicable |
 | Mutation | Eight explicit shell changes covering asset and digest checks | All detected. Bounded Gremlins selected no production Go changes and skipped 1,331 |
 | Live signing | Verify tag and workflow for published assets | Blocked pending a separately authorized release |
+
+### Verify the staged executable
+
+- [x] Demonstrate that a bad prebuilt executable can go untested.
+- [x] Run the named summary suite on the exact staged executable before packaging on each platform and in Linux static validation.
+- [x] Check wrong paths, process failures and successful staged execution locally.
+
+At e5fc22e the summary runner ignored an extra program argument. Both a missing file and /bin/false returned a passing suite because the executable tests rebuilt the program. Packaging now selects the exact platform filename, copies it into the package and runs the named suite before archiving. The 17 executable cases use that file. Other summary checks still run in the Go test process.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Check that staging precedes summary verification and both archive commands follow it | Passed |
+| Integration, positive | Linux static build plus a versioned build at a relative path containing spaces | All 45 summary results on both, six static terminal cases passed |
+| Negative | Missing, empty and multiple paths, incorrect executable | Rejected |
+| Chaos | Executable failures, broken summary output and truncated input recovery | Passed |
+| Stress, load | Existing repeated 10,000-frame summary in the test process | Passed. No change to capture workload |
+| Mutation | Omit, move or redirect the staged check | Three caught. Bounded Gremlins selected no production Go changes and skipped 1,331 |
+| Native release | Windows amd64 test cross-build, ShellCheck and actionlint | Passed locally. Actual release matrix and signed publication remain blocked pending authorization |

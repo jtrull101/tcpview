@@ -214,3 +214,50 @@ func TestReleaseMutations(t *testing.T) {
 		})
 	}
 }
+
+// TestReleaseSummaryBinary rejects a runner that silently rebuilds instead of using its supplied binary.
+func TestReleaseSummaryBinary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path, diagnostic string
+	}{
+		{"missing", filepath.Join(t.TempDir(), "missing program"), "no such file or directory"},
+		{"wrong program", "/bin/false", "expected exit 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.CommandContext(t.Context(), "sh", "scripts/summary.sh", tc.path)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.diagnostic) || !strings.Contains(string(out), "Missing pass for TestSummaryExecutable/classic_outbound") {
+				t.Fatalf("expected staged program rejection, got %v: %.300s", err, out)
+			}
+		})
+	}
+}
+
+// TestReleaseSummaryPlacement keeps the staged check between copying and archiving on both platforms.
+func TestReleaseSummaryPlacement(t *testing.T) {
+	t.Parallel()
+	workflow, err := os.ReadFile(".github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, packaging, ok := strings.Cut(string(workflow), "      - name: Package\n")
+	if !ok {
+		t.Fatal("missing package step")
+	}
+	for _, line := range []string{
+		`binary=tcpview`,
+		`if [ "$RUNNER_OS" = "Windows" ]; then binary=tcpview.exe; fi`,
+		`cp "dist/$binary" README.md LICENSE "pkg/${name}/"`,
+		`sh scripts/summary.sh "pkg/${name}/$binary"`,
+		`if [ "$RUNNER_OS" = "Windows" ]; then`,
+		`  (cd pkg && 7z a`,
+		`  tar -C pkg`,
+	} {
+		_, packaging, ok = strings.Cut(packaging, "\n          "+line)
+		if !ok {
+			t.Fatalf("missing or misplaced package command %q", line)
+		}
+	}
+}

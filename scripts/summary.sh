@@ -46,4 +46,9 @@ TestSummaryTrailingMetadata/packet_little
 TestSummaryTruncation
 TestSummaryTruncation/be
 TestSummaryTruncation/le'
-exec sh scripts/require-pass.sh "$expected" go test -v -count=1 -run '^TestSummary' .
+case $# in
+    0) ;;
+    1) set -- -args "-summary-executable=${1:?missing staged binary}" ;;
+    *) echo "Expected at most one staged binary" >&2; exit 2 ;;
+esac
+exec sh scripts/require-pass.sh "$expected" go test -v -count=1 -run '^TestSummary' . "$@"

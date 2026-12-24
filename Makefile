@@ -450,6 +450,7 @@ test-static: ## Build with pinned static libpcap and verify Linux linkage and of
 	links=$$(ldd "$$work/tcpview"); printf '%s\n' "$$links"; \
 	case "$$links" in *libpcap*) echo "tcpview still links libpcap dynamically" >&2; exit 1;; esac; \
 	go test ./...; \
+	sh scripts/summary.sh "$$work/tcpview"; \
 	$(MAKE) test-offline-terminal offline_args="-args -offline-executable=$$work/tcpview"
 
 .PHONY: mutation-bounded

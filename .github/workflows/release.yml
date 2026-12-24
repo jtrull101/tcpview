@@ -85,7 +85,10 @@ jobs:
         run: |
           name="tcpview-$GITHUB_REF_NAME-${{ matrix.goos }}-${{ matrix.goarch }}"
           mkdir -p "pkg/${name}"
-          cp dist/tcpview* README.md LICENSE "pkg/${name}/"
+          binary=tcpview
+          if [ "$RUNNER_OS" = "Windows" ]; then binary=tcpview.exe; fi
+          cp "dist/$binary" README.md LICENSE "pkg/${name}/"
+          sh scripts/summary.sh "pkg/${name}/$binary"
           if [ "$RUNNER_OS" = "Windows" ]; then
             (cd pkg && 7z a -tzip "../${name}.zip" "${name}" >/dev/null)
           else

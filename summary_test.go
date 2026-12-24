@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"flag"
 	"io"
 	"os"
 	"os/exec"
@@ -357,9 +358,18 @@ func TestSummaryFilterSelection(t *testing.T) {
 	}
 }
 
-// buildSummaryCLI builds a private executable for read-only integration checks.
+var summaryExecutable = flag.String("summary-executable", "", "test the supplied tcpview executable instead of building one")
+
+// buildSummaryCLI resolves a staged executable before tests change directories or builds a private one.
 func buildSummaryCLI(t *testing.T) string {
 	t.Helper()
+	if *summaryExecutable != "" {
+		path, err := filepath.Abs(*summaryExecutable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 	binary := filepath.Join(t.TempDir(), "tcpview.exe")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
 	if output, err := build.CombinedOutput(); err != nil {
