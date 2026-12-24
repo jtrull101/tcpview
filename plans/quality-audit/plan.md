@@ -233,3 +233,10 @@ At 5714bf7 the retention script accepted a successful generator parent with a mi
 | Chaos | Command failure after successful output, subsequent trial still executed | Passed |
 | Mutation | Remove each child requirement, check only the parent and stop early | Four caught. Bounded Gremlins selected no production Go changes and skipped 1,346 |
 | Native | Windows c7aabb6 and macOS 510c6a0 are older revisions | Current execution blocked pending publication |
+
+### Combined checks at fb82c5a
+
+- [x] Run bounded mutation against cc189b0. Tests killed all 1,032 selected mutants in 34m43s. Gremlins skipped 303 and reported zero uncovered, timed out or errored mutants.
+- [x] Repeat both Linux CI timeout cases three times with race detection, atomic coverage, four Go processors, 4 GiB and no swap. The slowest BigEndian/block-2 run took 1.92 s and flow navigation took 1.50 s.
+- [x] Cross-build Windows amd64, vet all packages and compile both standard and performance tests. Vet and compile store, export and filter tests for Darwin amd64 and arm64.
+- [ ] Verify this revision in native CI. PR #28 ran c7aabb6, where Windows passed, Linux timed out in the two cases above and macOS lacked a runner.

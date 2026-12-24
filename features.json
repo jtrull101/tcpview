@@ -368,7 +368,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "1,017 of 1,017 selected mutants killed at 9e589be against cc189b0, 303 skipped by the tool. All ten fuzz targets passed locally with named evidence, including independent PCAP and mixed-section PCAPNG fixtures. Both payload generator subtests required. Native CI pending on this revision. Strict docs passed. Material support decision pending."
+    "notes": "1,032 of 1,032 selected mutants killed at fb82c5a against cc189b0, 303 skipped by the tool. All ten fuzz targets passed locally with named evidence, including independent PCAP and mixed-section PCAPNG fixtures. Both payload generator subtests required. Native CI pending on this revision. Strict docs passed. Material support decision pending."
   },
   {
     "id": "quality-roadmap",
