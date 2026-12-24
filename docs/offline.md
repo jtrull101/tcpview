@@ -14,7 +14,7 @@ For PCAPNG Name Resolution Blocks, tcpview checks the record boundaries, require
 
 For [Enhanced Packet Blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.3), tcpview checks the four-byte flags and queue fields and the eight-byte drop count, packet ID and combined process and thread IDs. Each of these fixed-width options may appear once per packet. A duplicate stops indexing even if both values agree. Hash and verdict options may repeat and must include a type byte. The reader does not verify the hash value or interpret the verdict. A length error stops indexing before any summary appears.
 
-When a PCAPNG file contains interface statistics, tcpview checks that each option fits inside its block and that the standard timestamps and counters occupy eight bytes each. Malformed statistics stop indexing even if earlier packets are readable.
+When a PCAPNG file contains interface statistics, tcpview checks that each option fits inside its block and that the standard timestamps and counters occupy eight bytes each. Each standard timestamp or counter may appear once per statistics block. Later blocks can report updated values. Malformed statistics stop indexing even if earlier packets are readable.
 
 Each PCAPNG interface can declare one timestamp resolution and one timestamp offset. If either option appears twice on the same interface, tcpview rejects the capture, even when the values match. Different interfaces can use different clocks.
 

@@ -1169,3 +1169,77 @@ func TestOfflineEnhancedMultiplicity(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineStatisticsMultiplicity checks that each counter belongs to one statistics block.
+func TestOfflineStatisticsMultiplicity(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.BigEndian, binary.LittleEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			const width, header, comment, extension, spacing = 8, 4, 1, 9, 4096
+			prefix := limitSection(order, enhancedBlock, 4, false)
+			path := filepath.Join(t.TempDir(), "statistics.pcapng")
+			block := func(last uint16, value uint64) []byte {
+				data := statisticsFixture(order, 2, width, width)
+				data = data[:len(data)-trailerSize]
+				add := func(code uint16, v uint64) {
+					data = order.AppendUint16(data, code)
+					data = order.AppendUint16(data, width)
+					data = order.AppendUint64(data, v)
+				}
+				for code := uint16(3); code <= 8; code++ {
+					add(code, 0)
+				}
+				for range spacing {
+					add(comment, 0)
+					add(extension, 0)
+				}
+				add(last, value)
+				size := uint32(len(data) + trailerSize)
+				order.PutUint32(data[header:], size)
+				return order.AppendUint32(data, size)
+			}
+			write := func(second []byte) func() {
+				return func() {
+					data := append(bytes.Clone(prefix), block(extension, 0)...)
+					if err := os.WriteFile(path, append(data, second...), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			restore := write(block(comment, 0))
+			valid := func(t *testing.T) {
+				f, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if f.Len() != 1 {
+					t.Fatal(f.Len())
+				}
+			}
+			restore()
+			valid(t)
+			for code := uint16(2); code <= 8; code++ {
+				for _, value := range []uint64{0, 1} {
+					name := fmt.Sprintf("code %d value %d", code, value)
+					run := chaos.Builder{Name: name, Faults: []chaos.Fault{{Inject: write(block(code, value)), Remediate: restore}},
+						During: []func(*testing.T){func(t *testing.T) {
+							f, err := OpenOffline(path)
+							if f != nil {
+								f.Close()
+								t.Errorf("%s accepted duplicate statistics", name)
+							}
+							if err == nil || !strings.Contains(err.Error(), "duplicate pcapng statistics option") {
+								t.Errorf("%s: %v", name, err)
+							}
+						}}, After: []func(*testing.T){valid}}.Build()
+					run(t)
+				}
+			}
+		})
+	}
+}

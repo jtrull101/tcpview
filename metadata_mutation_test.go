@@ -49,6 +49,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"lost seek fallback", browser, "lastTimed = i", "", navigation, "moved to"},
 		{"reverse seek direction", browser, "at.Sub(candidate)", "candidate.Sub(at)", navigation, "moved to"},
 		{"forget enhanced option", offline, "seen[code] = true", "seen[code] = false", "TestOfflineEnhancedMultiplicity", "accepted conflicting options"},
+		{"forget statistics option", offline, "seenStatistics[code] = true", "seenStatistics[code] = false", "TestOfflineStatisticsMultiplicity", "accepted duplicate statistics"},
 		{"clamped classic snapshot", offline, "SnapLength: reader.Snaplen()", "SnapLength: min(reader.Snaplen(), maxRecordSize)", "TestOfflineClassicSnapLength", "snapshot length"},
 		{"lost file interface", offline, "packet.InterfaceOffset = header.offset", "", "TestOfflineSections", "interface offset"},
 		{"stale section interfaces", offline, "b.interfaces = b.interfaces[:0]", "", "TestOfflineSections", "interface offset"},

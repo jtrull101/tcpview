@@ -600,6 +600,8 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	const word = 4
 	const lengthOffset = 2
 	const endOfOptions = 0
+	const startTime, delivered, statisticSize = 2, 8, 8
+	var seenStatistics [delivered + 1]bool
 	var seenResolution, seenOffset bool
 	var packetOptions enhancedOptions
 	for len(options) != 0 {
@@ -622,9 +624,14 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 			return 0, errors.New("invalid pcapng DNS address length")
 		}
 		// The two timestamps and five standard counters each occupy eight bytes.
-		const startTime, delivered, statisticSize = 2, 8, 8
-		if kind == statisticsBlock && code >= startTime && code <= delivered && length != statisticSize {
-			return 0, errors.New("invalid pcapng statistics option length")
+		if kind == statisticsBlock && code >= startTime && code <= delivered {
+			if length != statisticSize {
+				return 0, errors.New("invalid pcapng statistics option length")
+			}
+			if seenStatistics[code] {
+				return 0, errors.New("duplicate pcapng statistics option")
+			}
+			seenStatistics[code] = true
 		}
 		if kind == interfaceBlock && code == offsetCode {
 			if seenOffset {

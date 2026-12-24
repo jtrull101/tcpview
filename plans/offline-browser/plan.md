@@ -398,3 +398,19 @@ At a49e73e the reader opened all ten conflicting fixtures. Per-block state now r
 | Chaos | Damage the second block, reject the file, restore and export both frames | Passed |
 | Load | All four three-million-frame workloads passed the 100 ms p95 gate under 4 GiB without swap | Passed |
 | Mutation | Explicit state-loss fault caught. Five selected Gremlins changes killed, 1,277 skipped | Passed |
+
+### Interface statistics option multiplicity
+
+- [x] Reject duplicate standard timestamps and counters within a block per [PCAPNG statistics options](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-05.html#section-4.6).
+- [x] Verify both byte orders, independent blocks, repeated extensions, fault recovery, load and mutation.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Validate all seven statistics fields through the indexer | Passed |
+| Integration | Open real files in both byte orders and run read-only mount tests | Passed |
+| Positive | Reuse fields across blocks and repeat comments and extensions | Passed |
+| Negative | Reject identical and conflicting duplicates without publishing an index | Passed |
+| Stress | Separate duplicates by 8,192 repeatable options | Passed |
+| Chaos | Inject a malformed second statistics block and reopen after repair | Passed |
+| Load | Four three-million-frame browser workloads under 4 GiB without swap, maximum p95 41.04 ms | Passed |
+| Mutation | Explicit state loss and 9 of 9 selected Gremlins mutants killed, 1,292 skipped | Passed |
