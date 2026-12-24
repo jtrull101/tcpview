@@ -227,6 +227,22 @@ The temporary build recorded elapsed times of at least 20 ms during lock and ind
 
 In the unmodified run the competing worker spent 178 seconds in sync calls, compared with 221 seconds in the failed run. Contention varied. Keep the profile experimental until it also passes under repeatable heavy contention. Rolling retention only verifies the surviving history on reopen.
 
+### Competing write size on a shared HDD
+
+Temporary builds using the writer at `c218ae5` increased the competing write above the usual 16 MiB. Each run kept the same five-minute deadline, 400 syncs required, 30 million 1 KiB frames, 1 GiB rolling archive and 4 GiB scope without swap. All runs acknowledged every frame and reopened the retained suffix. Elapsed time includes the competing worker and shutdown.
+
+| Write | Segment | Syncs completed | Peak pending | Frames/s | Snapshot p95 | Result |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 20 MiB | 129 MiB | 400 | 27,999 | 104,952 | 49.22 ms | Passed |
+| 32 MiB | 129 MiB | 400 | 50,588 | 104,918 | 49.18 ms | Passed |
+| 40 MiB | 129 MiB | 400 | 93,148 | 102,937 | 49.43 ms | Passed |
+| 44 MiB | 129 MiB | 350 | 97,154 | 99,988 | 49.14 ms | Failed deadline |
+| 44 MiB | 64 MiB | 209 | 90,649 | 99,987 | 32.70 ms | Failed deadline |
+
+At 40 MiB a retention call took 636 ms with 26,709 frames pending at batch entry. At the nominal 105,000 frames/s input rate that interval adds about 66,780 frames, enough to cross the 75,000-frame history sample spacing. Both history reads still passed at each sample.
+
+For the 44 MiB trials, extra probes timed the directory listing, open and lock, unlink and synchronous close separately. All 42 eviction operations measured at 20 ms or longer in the 129 MiB run were closes. The longest took 506 ms with 32,410 frames pending at batch entry. The 64 MiB variant allowed background closes within the existing limit. No retention call reached 20 ms, but the longest writeback submission grew from 486 to 634 ms and fewer competing syncs finished. Keep 129 MiB segments. These sequential trials cannot isolate changes in host activity or explain the earlier queue overflow.
+
 ### Repeatability on a rotational HDD
 
 Run `make performance-soak-writeback-dedicated` on the same Linux workspace drive as `make performance-soak-writeback`. Both use the buffered queue, binary HDD writer, 4 GiB no-swap scope, 1 GiB rolling cap and 30 million high-entropy frames. The dedicated control omits the competing test writer. Other host activity can still use the drive. Record both runs, including failures. Only the shared test exercises the 400 competing syncs.

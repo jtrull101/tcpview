@@ -2489,3 +2489,5 @@ Three boundary tests failed before the change. The HDD tests then passed three r
 
 - [x] Compare [shared HDD writer timing](../../docs/performance.md#shared-hdd-writer-timing) in two runs of the same temporary build and an unmodified control. All three trials passed. The probes measured the largest cumulative delay in writeback submission.
 - [ ] Capture phase timings during a failing interval. Compare the backlog before each submission with the 75,000-frame history sample spacing and 125,000-frame queue. Keep the earlier loss unresolved until the failing conditions are reproduced.
+
+- [x] [Increase competing writes](../../docs/performance.md#competing-write-size-on-a-shared-hdd) through the first deadline failure. At 44 MiB all measured eviction stalls came from synchronous closes. Allowing background closes with 64 MiB segments removed those stalls but missed the deadline again. Keep the current limits and distinguish incomplete competing work from lost capture frames.
