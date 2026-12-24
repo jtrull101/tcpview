@@ -2491,3 +2491,21 @@ Three boundary tests failed before the change. The HDD tests then passed three r
 - [ ] Capture phase timings during a failing interval. Compare the backlog before each submission with the 75,000-frame history sample spacing and 125,000-frame queue. Keep the earlier loss unresolved until the failing conditions are reproduced.
 
 - [x] [Increase competing writes](../../docs/performance.md#competing-write-size-on-a-shared-hdd) through the first deadline failure. At 44 MiB all measured eviction stalls came from synchronous closes. Allowing background closes with 64 MiB segments removed those stalls but missed the deadline again. Keep the current limits and distinguish incomplete competing work from lost capture frames.
+
+### Full five-minute HDD replay
+
+- [x] Run the existing full sync and payload checks for 30 million frames with a 40 GiB cap and a separate named pass requirement. Keep the five-minute capture gate and use a separate process budget for sequential replay.
+- [x] Verify runner failures, workload selection, existing sync fault recovery, race, mutations and physical HDD results.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Match build duration and queue mode to the retention cap | Passed |
+| Integration | Private loopback, terminal, rotational ext4 drive and final sync | Passed |
+| Positive | Reopen every payload in both the six-million and 30-million runs | Passed |
+| Negative | Missing pass evidence, wrong workload and disabled buffering | Passed |
+| Stress | 273 segments, 36.8 GB of archived data under 4 GiB without swap | Passed |
+| Chaos | Existing segment and directory sync failure and recovery cases | Passed |
+| Load | [Full soak](../../docs/performance.md#full-five-minute-hdd-replay) at 104,666 frames/s and 65.71 ms snapshot p95, short control at 103,096 frames/s and 49.42 ms | Passed |
+| Mutation | Three explicit mutations for the short workload, queue and retention cap caught under the memory limit. Gremlins selected no production changes | Passed |
+
+- [ ] Establish repeatability with the full archive on a shared HDD. The passing five-minute trial had no competing test writer.

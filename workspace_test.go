@@ -332,6 +332,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
 		{"performance-hdd-writeback", []string{"TestHDDTargetRate"}},
 		{"performance-hdd-full", []string{"TestFullHDDTargetRate"}},
+		{"performance-soak-hdd-full", []string{"TestFullHDDSoak"}},
 		{"performance-soak-writeback", []string{"TestHDDTargetRate"}},
 		{"performance-soak-writeback-dedicated", []string{"TestDedicatedHDDTargetRate"}},
 	} {

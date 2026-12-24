@@ -93,10 +93,21 @@ func TestDedicatedHDDTargetRate(t *testing.T) {
 // TestFullHDDTargetRate times the full stream through segment and directory sync.
 func TestFullHDDTargetRate(t *testing.T) {
 	t.Parallel()
-	const fullLimit = 8 << 30
-	const expected = 6_000_000
-	if !*bufferedArchiveQueue || workloadFrames != expected {
-		t.Fatal("full archive requires six million frames and buffered capture")
+	measureFullHDD(t, minuteFrames)
+}
+
+// TestFullHDDSoak requires the five-minute build and verifies every payload after sync.
+func TestFullHDDSoak(t *testing.T) {
+	t.Parallel()
+	measureFullHDD(t, soakFrames)
+}
+
+// measureFullHDD keeps full replay independent of rolling archive eviction.
+func measureFullHDD(t *testing.T, expected int) {
+	t.Helper()
+	fullLimit := fullArchiveLimit(workloadFrames, expected, *bufferedArchiveQueue)
+	if fullLimit == 0 {
+		t.Fatalf("full archive requires %d frames and buffered capture", expected)
 	}
 	entropyUDP.runWithDiskLoad(t, recentReadyTrial, store.ArchiveOptions{Binary: true, HDD: true, MaxTotalBytes: fullLimit}, true, diskLoad{full: true})
 }

@@ -189,3 +189,48 @@ func TestFullArchiveFirst(t *testing.T) {
 		})
 	}
 }
+
+// TestFullArchiveLimit prevents a short build or rolling retention from passing a full soak.
+func TestFullArchiveLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		frames, want int
+		buffered     bool
+		bytes        int64
+	}{
+		{"minute", 6_000_000, 6_000_000, true, 8 << 30},
+		{"soak", 30_000_000, 30_000_000, true, 40 << 30},
+		{"missing soak tag", 6_000_000, 30_000_000, true, 0},
+		{"missing buffer", 30_000_000, 30_000_000, false, 0},
+		{"unsupported duration", 100_000, 100_000, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := fullArchiveLimit(tc.frames, tc.want, tc.buffered); got != tc.bytes {
+				t.Fatalf("full archive limit %d want %d", got, tc.bytes)
+			}
+		})
+	}
+}
+
+// fullArchiveLimit reserves eight GiB per minute only for the requested buffered workload.
+func fullArchiveLimit(frames, expected int, buffered bool) int64 {
+	if frames != expected || !buffered {
+		return 0
+	}
+	const minuteLimit = 8 << 30
+	switch frames {
+	case minuteFrames:
+		return minuteLimit
+	case soakFrames:
+		return 5 * minuteLimit
+	default:
+		return 0
+	}
+}
+
+const (
+	minuteFrames = 6_000_000
+	soakFrames   = 30_000_000
+)

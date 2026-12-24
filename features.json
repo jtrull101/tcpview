@@ -494,6 +494,7 @@
       "go test -race ./internal/store -run TestHDDStalledSnapshot",
       "make performance-hdd-writeback",
       "make performance-hdd-full",
+      "make performance-soak-hdd-full",
       "go test -race ./internal/store -run TestHDDRequests",
       "go test -race ./internal/ui -run TestFullArchive",
       "make performance-soak-writeback",

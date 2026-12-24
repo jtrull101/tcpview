@@ -13,6 +13,9 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"accept short soak", full, "frames != expected", "frames > expected", "TestFullArchiveLimit", "full archive limit"},
+		{"allow unbuffered soak", full, " || !buffered", "", "TestFullArchiveLimit", "full archive limit"},
+		{"truncate soak retention", full, "5 * minuteLimit", "minuteLimit", "TestFullArchiveLimit", "full archive limit"},
 		{"skip segment sync", full, "barrier(filepath.Join(dir, entry.Name()))", "nil", "TestFullArchiveSync", "archive barriers"},
 		{"skip directory sync", full, "errors.Join(failure, barrier(dir))", "failure", "TestFullArchiveSync", "archive barriers"},
 		{"stop timing before sync", full, "err := syncArchive(dir, barrier)\n\treturn now().Sub(start), err", "elapsed := now().Sub(start); return elapsed,syncArchive(dir,barrier)", "TestFullArchiveSync", "archive barriers"},

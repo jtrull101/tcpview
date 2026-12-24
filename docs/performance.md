@@ -198,6 +198,12 @@ The 60-second budget includes input, terminal interactions, shutdown and an expl
 
 All three runs missed throughput with zero queue drops and zero failed writes. The repeat spent 6.06 seconds in final sync and the final runner spent 2.72 seconds. A separate shared rolling trial lost 147,262 frames and failed retained sequence verification. Run both targets when evaluating a change to scheduling or retention.
 
+### Full five-minute HDD replay
+
+Run `make performance-soak-hdd-full` with the same Linux prerequisites and at least 41 GiB free on the workspace drive. The test keeps the entire stream under a 40 GiB archive cap with a 4 GiB memory limit and no swap. It generates 30 million 1 KiB UDP payloads over private loopback without a competing test writer. The capture, terminal interactions, shutdown and final file and directory sync must finish within five minutes. The 20-minute process budget also covers sequential replay, which checks each payload in order. A shorter build or a missing buffered queue fails the trial.
+
+On this rotational ext4 drive the first run retained 36,803,334,018 bytes across 273 segments. All 30 million records were acknowledged and verified after reopening. Capture through sync took 286.63 seconds (104,666 frames/s) including 803 ms of final sync. Across 1,428 transitions per view the snapshot p95 was 65.71 ms and live p95 was 15.98 ms. All 399 rewind queries passed. The entire test took 692 seconds. This measures a single host with synthetic traffic. Shared-drive rolling trials exercise competing writes and eviction separately.
+
 ### Limiting deferred HDD writeback
 
 At `6fa925d`, a traced full run rotated or closed 41 of 55 segments with at least one complete 8 MiB range outside the writer’s explicit writeback requests. Those ranges totaled 3.42 GB including partial tails. The OS could already have written some of those bytes. The memory cgroup reported 498 MB dirty at the last close. Final sync took 4.28 seconds. Submitting the entire remainder during rotation reduced sync to 0.21 seconds but dropped 182,525 frames. That strategy was discarded.
