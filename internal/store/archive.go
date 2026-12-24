@@ -104,8 +104,8 @@ const (
 type Archive struct {
 	submitted int64
 	request   func(*os.File, int64, int64) error
-	// Default 1 GiB retention holds 32 full segments plus the new active one.
-	retention      [33]archiveFileInfo
+	// Only the writer reuses scan storage. Snapshots own their file lists.
+	retention      []archiveFileInfo
 	listing        directoryListing
 	retired        retirement
 	closeEvicted   func(*os.File) error
@@ -133,7 +133,9 @@ type Archive struct {
 func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	defaultSize := opts.MaxFileBytes <= 0
 	opts = opts.withDefaults()
-	a := &Archive{defaultSize: defaultSize, opts: opts}
+	// Default 1 GiB retention holds 32 full segments plus the new active one.
+	const initialSlots = 33
+	a := &Archive{defaultSize: defaultSize, opts: opts, retention: make([]archiveFileInfo, initialSlots)}
 	if opts.HDD {
 		if err := a.enableHDD(); err != nil {
 			return nil, err
@@ -394,11 +396,17 @@ func (a *Archive) createSegment(dir *os.Root, start time.Time, suffix string) (*
 // deleted, even if that means briefly exceeding the cap - that's safer
 // than truncating or corrupting an in-flight write. Caller must hold a.mu.
 func (a *Archive) enforceTotalCapLocked() error {
-	files, err := a.listFilesLocked(a.retention[:])
+	files, err := a.listFilesLocked(a.retention)
 	if err != nil {
 		return err
 	}
 
+	// Keep paths for larger archives without pinning an unbounded directory listing.
+	// The next scan still inspects each candidate, including files that changed size.
+	const maxRetainedSlots = 512
+	if cap(files) <= maxRetainedSlots {
+		a.retention = files[:cap(files)]
+	}
 	a.opts.Session.index.prune(files)
 	var total int64
 	for _, f := range files {

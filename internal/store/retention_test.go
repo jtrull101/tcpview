@@ -110,7 +110,7 @@ func BenchmarkRetentionMixed(b *testing.B) {
 
 // BenchmarkRetentionWriter measures the scan on each batch after the first write.
 func BenchmarkRetentionWriter(b *testing.B) {
-	for _, count := range []int{32, 1024} {
+	for _, count := range []int{32, 273, 1024} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {
 			dir := retentionDirectory(b, count-1)
 			writer, err := NewArchive(ArchiveOptions{Dir: dir})
@@ -193,5 +193,51 @@ func TestRetentionSnapshotStorage(t *testing.T) {
 	}
 	if snapshot[0].size != before || writer.retention[0].size <= before {
 		t.Fatalf("before %d, snapshot %d, current %d", before, snapshot[0].size, writer.retention[0].size)
+	}
+}
+
+// TestRetentionGrowth checks repeated scans beyond the default retention window.
+func TestRetentionGrowth(t *testing.T) {
+	t.Parallel()
+	const limit = 512
+	for _, count := range []int{34, 273, limit, limit + 1} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			t.Parallel()
+			dir := retentionDirectory(t, count-1)
+			writer, err := NewArchive(ArchiveOptions{Dir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			if err := writer.Write(archivePacket(time.Unix(1, 0), "active")); err != nil {
+				t.Fatal(err)
+			}
+			writer.mu.Lock()
+			defer writer.mu.Unlock()
+			if count > limit {
+				if cap(writer.retention) > limit {
+					t.Fatalf("retained excessive scratch %d", cap(writer.retention))
+				}
+				files, err := writer.listFilesLocked(writer.retention)
+				if err != nil || len(files) != count {
+					t.Fatalf("oversized list: got %d files: %v", len(files), err)
+				}
+				return
+			}
+			if len(writer.retention) < count {
+				t.Fatalf("missing retention storage for %d files", count)
+			}
+			first := &writer.retention[0]
+			const changed = 91
+			if err := os.Truncate(first.path, changed); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.enforceTotalCapLocked(); err != nil {
+				t.Fatal(err)
+			}
+			if first != &writer.retention[0] || first.size != changed {
+				t.Fatalf("stale or replaced retention storage: %d", first.size)
+			}
+		})
 	}
 }

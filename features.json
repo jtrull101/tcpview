@@ -585,6 +585,7 @@
       "make benchmark-archive-partial",
       "make benchmark-retention",
       "make benchmark-retention-workspace",
+      "go test -race ./internal/store -run TestRetentionGrowth",
       "make benchmark-history",
       "internal/store/rotation_test.go",
       "make test-pipeline",

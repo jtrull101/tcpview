@@ -2560,3 +2560,21 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 | Mutation | Three explicit faults caught under the bounded runner. Gremlins selected no production changes | Passed |
 
 - [ ] Pass [full replay](../../docs/performance.md#what-full-replay-checks) on rotational storage with matching live and reopened digests, including the shared workload.
+
+### Full archive retention scans
+
+- [x] Measure 273-file retention scans and active point lookups with the 129 MiB segment workload.
+- [x] Bound writer-owned scratch space while retaining freshly inspected sizes and independent reader snapshots. Verify race, mutation, retention failures, throughput and replay.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Verify scratch reuse at 34, 273 and 512 entries | Passed |
+| Integration | Real ext4 scans, refreshed sizes after external changes and independent snapshots | Passed |
+| Positive | Verify 30 million payloads and the live record digest after sync | Passed |
+| Negative | Scan 513 files without retaining the oversized list | Passed |
+| Stress | 273 segments under 4 GiB without swap, zero drops and 99,293 peak pending frames | Passed |
+| Chaos | Existing listing fault, directory replacement and retention metadata race cases | Passed |
+| Load | [Shared full replay](../../docs/performance.md#retention-scans-in-a-full-archive) | Failed, 99,753 frames/s, 6 missed history reads and 345 of 400 competing syncs |
+| Mutation | Discarded scratch fault caught. Both selected Gremlins changes killed and 1,311 skipped | Passed |
+
+- [ ] Address active segment lookup cost without depending on mutable offset groups or skipping validation of modified files.

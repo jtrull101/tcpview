@@ -223,6 +223,26 @@ Both trials completed all competing syncs and failed the combined gate. The temp
 
 Combining 16 MiB requests with the temporary compact summary encoding also failed. The shared trial acknowledged 28,062,411 frames in 32,128,342,590 bytes, about 1,145 bytes per record. It dropped 1,937,589 frames, missed 209 reads and completed 372 competing syncs. At this size, writing all 30 million frames plus the competing file within 300 seconds would require about 136.86 MB/s before filesystem overhead. The current binary format requires about 145.05 MB/s for the same workload.
 
+### Retention scans in a full archive
+
+At `a1bcc08` a sequential control on the same rotational ext4 drive wrote six million synthetic 1,227-byte records in one file. With a 4 GiB memory ceiling and no swap, writing took 37.99 seconds and file and directory sync took 6.33 seconds. All records matched on reread. The resulting 166.11 MB/s measures a single sequential stream. The six-million-frame capture with full digest verification then passed at 101,711 frames/s through sync and 66.49 ms snapshot p95.
+
+The five-minute shared run creates around 273 segments. The writer previously allocated another file list on every batch above 33 entries. It now reuses up to 512 slots, still refreshing sizes on each scan. Larger directories are scanned fully without retaining the oversized list. Reader snapshots keep separate storage.
+
+| 273-file writer scan | Median time | Allocated per scan | Allocations |
+| --- | ---: | ---: | ---: |
+| Before | 680 µs | 132,682 bytes | 1,108 |
+| With reuse | 465 µs | 68,986 bytes | 834 |
+
+These are medians of three workspace runs of the 273-file case in `make benchmark-retention-workspace`. A separate temporary benchmark with 100,000 frames in an active segment measured 43.23 ms for a fresh all-session point lookup and 0.21 ms for a session-indexed lookup. All-session readers still scan unsealed files when they lack verified bounds.
+
+| Shared full replay | Acknowledged/s | Queue drops | Missed reads | Competing syncs | Digest |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Before | 95,172 | 1,277,224 | 90 | 323/400 | Replay stopped at first gap |
+| With reuse | 99,753 | 0 | 6 | 345/400 | All 30 million matched |
+
+Both shared trials failed. With reuse, snapshot p95 was 49.99 ms and live p95 was 17.14 ms. Each missed read preceded acknowledgment of the requested frame. Host activity varied between trials, so these results cannot isolate the effect of the allocation change on losses.
+
 ### Shared HDD queue exhaustion
 
 A temporary build based on `af6b878` issued 16 MiB requests only below 3,072 pending records, even when 32 MiB remained unsubmitted. The shared full replay failed. It completed 352 of 400 competing syncs, missed 18 of 798 disk reads and lost 124,608 records at the queue. The trace timed writer phases lasting at least 20 ms and recorded queue depth at batch entry.
