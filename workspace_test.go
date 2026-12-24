@@ -279,17 +279,27 @@ func checkPerformanceJobs(t *testing.T, native, windows string) {
 // TestWorkspaceOfflineRunner injects command outcomes and verifies exact selections and failure propagation.
 func TestWorkspaceOfflineRunner(t *testing.T) {
 	t.Parallel()
-	checkPerformanceRunner(t, "performance-offline", []string{"OfflineResponse", "ClassicOfflineResponse", "DenseOfflineResponse", "DenseClassicOfflineResponse"})
+	trials := []string{
+		"OfflineResponse", "ClassicOfflineResponse", "DenseOfflineResponse", "DenseClassicOfflineResponse",
+		"OfflineClockJumpResponse/pcap", "OfflineClockJumpResponse/pcapng",
+		"OfflineClockJumpResponse/partial", "OfflineClockJumpResponse/gap",
+	}
+	for _, fault := range []string{trials[1], trials[4], trials[5], trials[6], trials[7]} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			checkPerformanceRunner(t, "performance-offline", trials, fault)
+		})
+	}
 }
 
 // TestWorkspaceRetentionRunner rejects missing source verification even when both timed runs pass.
 func TestWorkspaceRetentionRunner(t *testing.T) {
 	t.Parallel()
-	checkPerformanceRunner(t, "performance-retention", []string{"RetentionTargetRate", "TCPFrameSource", "EntropyRetentionTargetRate"})
+	checkPerformanceRunner(t, "performance-retention", []string{"RetentionTargetRate", "TCPFrameSource", "EntropyRetentionTargetRate"}, "TCPFrameSource")
 }
 
-// checkPerformanceRunner faults the middle command and checks that all later trials still run.
-func checkPerformanceRunner(t *testing.T, target string, trials []string) {
+// checkPerformanceRunner faults a selected command and checks that all later trials still run.
+func checkPerformanceRunner(t *testing.T, target string, trials []string, fault string) {
 	t.Helper()
 	type outcome struct {
 		name, output string
@@ -334,7 +344,7 @@ if [ "$trial" = "$FAULT" ]; then
 			}
 			trace := filepath.Join(dir, "trace")
 			cmd := exec.CommandContext(t.Context(), "make", target)
-			cmd.Env = append(os.Environ(), "FAULT=Test"+trials[1], "TRACE="+trace, "PATH="+dir+":"+os.Getenv("PATH"))
+			cmd.Env = append(os.Environ(), "FAULT=Test"+fault, "TRACE="+trace, "PATH="+dir+":"+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			if (err != nil) != tc.fail {
 				t.Fatalf("failure expected %t: %v %s", tc.fail, err, out)
@@ -345,7 +355,7 @@ if [ "$trial" = "$FAULT" ]; then
 			}
 			var want strings.Builder
 			for _, name := range trials {
-				want.WriteString("test -count=1 -tags=performance -v ./internal/ui -run ^Test" + name + "$\n")
+				want.WriteString("test -count=1 -tags=performance -v ./internal/ui -run ^Test" + strings.ReplaceAll(name, "/", "$/^") + "$\n")
 			}
 			if string(calls) != want.String() {
 				t.Fatalf("unexpected performance commands %q", calls)

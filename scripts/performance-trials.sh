@@ -9,7 +9,9 @@ result=0
 # The first name selects the Go test. Additional names require individual subtest results.
 for expected do
     trial=${expected%% *}
-    if ! sh scripts/require-pass.sh "$expected" go test -count=1 -tags=performance -v ./internal/ui -run "^$trial$"; then
+    # Go matches slash-separated names independently. Anchor each part so pcap excludes pcapng.
+    selector=$(printf '%s' "$trial" | sed 's|/|$/^|g')
+    if ! sh scripts/require-pass.sh "$expected" go test -count=1 -tags=performance -v ./internal/ui -run "^$selector$"; then
         result=1
     fi
 done

@@ -2743,3 +2743,19 @@ At fbe6ff5 the new permission assertion failed on classic PCAP with mode 0600. A
 | Stress, load | Four three-million-frame response trials under 4 GiB without swap and two separate HDD detail trials | Worst normal or dense model p95 41.64 ms rounded up. HDD detail below 21.65 ms |
 | Chaos, mutation | Inject mode change, modified time and identical replacement independently via Go overlays | All three caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
 | Platform | Windows amd64 performance test cross-build passed | Native Windows and macOS execution awaits CI |
+
+### Native clock and missing-time response coverage
+
+- [x] Demonstrate missing irregular timestamp trials in the native runner. Run four exact subtest selectors in separate processes alongside the existing four cases.
+- [x] Test exact names, missing and skipped output, subsequent execution after failure, real fixture latency, mutations and cross-compilation. Preserve the separate Linux 4 GiB target.
+
+At 9bb1be2 the expanded runner test observed only four chronological commands. The shared script now anchors each component of a Go subtest selector so PCAP runs separately from PCAPNG.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive, negative | Exact eight commands and missing, skipped or unrelated results | Three race-enabled runs passed |
+| Integration | Linux shared runner and both TCP retention subtests | Passed including the two frame generator checks |
+| Stress, load | Eight three-million-frame fixtures under 4 GiB without swap | Passed with slowest model p95 38.46 ms. Two million TCP retention inputs had zero drops |
+| Chaos | Late command failure, preserving subsequent trials | Passed |
+| Mutation | Remove each new selector separately and remove internal anchors | All five detected in isolated scripts. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
+| Platform | ShellCheck and Windows amd64 performance test compilation passed | Windows and macOS execution pending publication and native runners |
