@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
@@ -1326,5 +1328,162 @@ func TestExportRetry(t *testing.T) {
 			}.Build()
 			run(t)
 		})
+	}
+}
+
+// TestSnapshotWindow checks that table work stays bounded while navigation spans the full selection.
+func TestSnapshotWindow(t *testing.T) {
+	t.Parallel()
+	const count = 2048
+	for _, tc := range []struct {
+		name    string
+		reverse bool
+	}{
+		{"forward", false},
+		{"reverse", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", nil)
+			frames := make([]store.Packet, count)
+			for i := range frames {
+				frames[i] = samplePacket(i)
+			}
+			m.timeline = timelineState{active: true, at: frames[0].Time}
+			m.pendingRewind = &m.timeline.at
+			m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, snapshot: true, pkts: frames})
+			if rows := len(m.table.Rows()); rows > offlinePageSize {
+				t.Fatalf("table allocated %d rows for a single viewport", rows)
+			}
+			from, step, move := 0, 1, "f"
+			if tc.reverse {
+				m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+				from, step, move = count-1, -1, "b"
+			}
+			const moves = 20
+			for i := 1; i <= moves; i++ {
+				m, _ = update(t, m, keyMsg(move))
+				want := frames[from+step*i*m.table.Height()].SrcPort
+				if !strings.Contains(m.View(), fmt.Sprintf("10.0.0.1:%d", want)) {
+					t.Fatalf("cursor packet %d hidden after move %d", want, i)
+				}
+				detail, _ := update(t, m, keyMsg("enter"))
+				if detail.selected.SrcPort != want || !strings.Contains(m.View(), "2048 packets shown") {
+					t.Fatalf("move %d selected %d want %d", i, detail.selected.SrcPort, want)
+				}
+			}
+			position := from + step*moves*m.table.Height()
+			m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 150})
+			if got := len(m.table.Rows()); got != 6*m.table.Height() {
+				t.Fatalf("resize allocated %d rows", got)
+			}
+			if !strings.Contains(m.View(), fmt.Sprintf("10.0.0.1:%d", frames[position].SrcPort)) {
+				t.Fatalf("cursor packet hidden after resize")
+			}
+			for i := 1; i <= 3; i++ {
+				m, _ = update(t, m, keyMsg(move))
+				want := frames[position+step*i*m.table.Height()].SrcPort
+				detail, _ := update(t, m, keyMsg("enter"))
+				if detail.selected.SrcPort != want {
+					t.Fatalf("large move %d selected %d want %d", i, detail.selected.SrcPort, want)
+				}
+			}
+			m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyHome})
+			detail, _ := update(t, m, keyMsg("enter"))
+			if detail.selected.SrcPort != frames[0].SrcPort {
+				t.Fatal("home missed first packet")
+			}
+
+		})
+	}
+}
+
+// TestSnapshotMargins verifies exact recentering boundaries and reuse at both file edges.
+func TestSnapshotMargins(t *testing.T) {
+	t.Parallel()
+	const size = offlinePageSize
+	const count = 4 * size
+	fixture := newTable()
+	margin := 2 * fixture.Height()
+	for _, tc := range []struct {
+		name          string
+		start, cursor int
+		shift         bool
+	}{
+		{"first window", 0, 0, false},
+		{"last window", count - size, size - 1, false},
+		{"one before left margin", size, margin - 1, true},
+		{"left margin", size, margin, false},
+		{"one before right margin", size, size - margin - 1, false},
+		{"right margin", size, size - margin, true},
+		{"one before last window", count - size - 1, size - 1, true},
+		{"one after first window", 1, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("fixture", nil)
+			m.displayed = make([]store.Packet, count)
+			m.placeSnapshot(tc.start + size/2)
+			m.table.SetCursor(tc.cursor)
+			before := m.table.Rows()
+			m.shiftSnapshot(keyMsg("down"))
+			if shifted := &before[0] != &m.table.Rows()[0]; shifted != tc.shift || m.snapshotStart+m.table.Cursor() != tc.start+tc.cursor {
+				t.Fatalf("shifted %t start %d cursor %d height %d", shifted, m.snapshotStart, m.table.Cursor(), m.table.Height())
+			}
+		})
+	}
+}
+
+// TestSnapshotSelection checks absolute selection after refresh and export beyond the table window.
+func TestSnapshotSelection(t *testing.T) {
+	t.Parallel()
+	const count = 2048
+	m := NewModelWithSource("fixture", nil)
+	m.timeline.active = true
+	m.snapshot = true
+	frames := make([]store.Packet, count)
+	for i := range frames {
+		frames[i] = samplePacket(i)
+		frames[i].Raw = []byte{byte(i)}
+		if i%2 == 0 {
+			frames[i].DstPort = 80
+		}
+	}
+	query, err := filter.ParseExpression("dport=443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.filterBar.apply(query)
+	m.setRows(frames)
+	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnd})
+	m.setRows(frames)
+	detail, _ := update(t, m, keyMsg("enter"))
+	if detail.selected.SrcPort != frames[count-1].SrcPort {
+		t.Fatalf("refresh selected %d", detail.selected.SrcPort)
+	}
+	dir := t.TempDir()
+	m.SetExportDir(dir)
+	m.exportCurrentView()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("export: %v %v", err, m.err)
+	}
+	file, err := capture.OpenOffline(filepath.Join(dir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if file.Len() != count/2 {
+		t.Fatalf("exported %d", file.Len())
+	}
+	for i := range file.Len() {
+		p, err := file.Packet(i)
+		if err != nil || len(p.Raw) != 1 || p.Raw[0] != byte(2*i+1) {
+			t.Fatalf("record %d: %v", i, err)
+		}
 	}
 }

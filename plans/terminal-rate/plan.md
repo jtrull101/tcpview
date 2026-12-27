@@ -2764,7 +2764,7 @@ At 9bb1be2 the expanded runner test observed only four chronological commands. T
 
 - [x] Compare e4cd53a to cc189b0. File-order seek bounds and sparse fallback (offline.go), PCAPNG interface and clock preservation (pcapng.go) passed static review. Writer shutdown review found a signal exit bypassing queue drain in main.go. Clean streak reset.
 - [x] Reproduce SIGTERM and SIGINT message exits, drain once, verify source errors, archive readback, load, negative cases and bounded mutation.
-- [ ] Diagnose TestRewindRefreshLoad at 119.98 ms p95 on trial four after three passes with 32 workers. Keep the 100 ms limit and require ten fresh full passes.
+- [x] Diagnose TestRewindRefreshLoad at 119.98 ms p95 on trial four after three passes with 32 workers. Keep the 100 ms limit and require ten fresh full passes.
 
 ### Signal drain validation
 
@@ -2779,3 +2779,23 @@ Bubble Tea handles quit and interrupt messages before calling Update. At e4cd53a
 | Chaos | Existing archive failure and recovery suite | Passed |
 | Mutation | Skip signal drain, discard interrupt or repeat keyboard drain | Three overlays caught. Gremlins selected no production mutants and skipped 1,346 |
 | Environment | First mutation coverage run missed two SSH retry deadlines under heavy disk pressure | Bounded run passed with compiler output on tmpfs and fixtures on rotational storage. Disk sensitivity remains under investigation |
+
+### Rewind table allocation
+
+- [x] Reproduce the 50,000-entry table allocation and preserve the complete visible count, selection, filter and export across page boundaries.
+- [x] Bound the table window, measure allocations, run concurrent suites, fault and mutation checks without changing timing gates.
+
+The table allocated a slice sized for the whole selection at every move. A 2,048-record regression failed before the change. The window keeps at least 256 rows when available and grows to six screens on tall terminals. End passes the exclusive upper bound to the clamping cursor. The 400-move profile went from 410.6 MiB to 105.2 MiB total allocations. The slowest focused run among four measured 0.913 ms p95.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Page moves, resize, first and last rows, both recentering boundaries | Passed |
+| Negative, integration | Exclude half the packets and reopen the full filtered export after scrolling past the first page | Passed all 1,024 payload checks |
+| Stress, chaos | Block writer with 125,001 pending packets | Passed at 4.53 ms p95 |
+| Concurrency | Ten uncached make test runs at 32 workers | All ten passed across eight packages, focused race tests passed three times |
+| Mutation | Bounded Gremlins against 4f0ac95 | Killed all 35 selected, 1,341 skipped |
+| Load | Six million frames per format with 80 competing syncs | Binary passed at 101,318 frames/s and 49.29 ms snapshot p95. JSONL failed at 99,901 frames/s, 186.81 ms snapshot p95, four missed history reads and 74 syncs. Both retained every input through the queue |
+| Load | Shared HDD writeback under 4 GiB | Failed with 6,598 queue drops, two incomplete snapshots, one missed history read and 63 syncs. Competing sync calls took 52.03 s |
+| Load | Full HDD retention under 4 GiB without a competing test writer | Failed at 87,617 frames/s and two missed reads. Final sync took 10.84 s. Snapshot p95 67.52 ms. All six million records verified after reopen |
+
+- [ ] Diagnose rotational disk stalls and late history visibility. Requalify throughput, history, competing syncs and snapshot latency together before claiming lossless HDD performance.

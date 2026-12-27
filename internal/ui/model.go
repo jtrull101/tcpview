@@ -76,14 +76,12 @@ type Model struct {
 	// second one.
 	ticking bool
 
-	// displayed mirrors table's rows 1:1 - the table only stores string
-	// cells, so this is how a table cursor position maps back to a full
-	// Packet (with Raw bytes) for the detail view or export. Read-only overlays
-	// are only entered from viewLiveTail, so closing one
-	// always returns there - no separate "previous state" needs tracking.
-	displayed []store.Packet
-	selected  store.Packet
-	detailTop int
+	// displayed retains the complete filtered snapshot for export. The table
+	// cursor is relative to the first rendered row in that selection.
+	displayed     []store.Packet
+	snapshotStart int
+	selected      store.Packet
+	detailTop     int
 
 	// pickerReturn distinguishes the picker shown at startup (nothing to go
 	// back to; esc does nothing) from the picker reopened mid-capture with
@@ -666,6 +664,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if h := msg.Height - 8; h > 0 {
 			m.table.SetHeight(h)
 		}
+		if m.showingSnapshot() && len(m.table.Rows()) != m.snapshotSize() {
+			m.placeSnapshot(m.snapshotStart + m.table.Cursor())
+		}
 		m.formatSnapshot()
 		return m, nil
 
@@ -921,7 +922,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.timeline.jumpToLive()
 		return m, m.rewindMoved()
 	case "enter":
-		if cursor := m.table.Cursor(); cursor >= 0 && cursor < len(m.displayed) {
+		if cursor := m.snapshotStart + m.table.Cursor(); cursor >= 0 && cursor < len(m.displayed) {
 			m.selected = m.displayed[cursor]
 			m.state = viewDetail
 		}
@@ -938,6 +939,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	var cmd tea.Cmd
 	if m.showingSnapshot() {
+		m.shiftSnapshot(msg)
 		switch {
 		case slices.Contains(m.table.KeyMap.LineDown.Keys(), msg.String()):
 			m.prepareSnapshot(m.table.Cursor() + 1)
@@ -1000,17 +1002,54 @@ func (m *Model) setRows(pkts []store.Packet) {
 			}
 		}
 	}
-	rows := make([]table.Row, len(displayed))
+	position := m.snapshotStart + m.table.Cursor()
+	m.snapshotStart = 0
 	m.displayed = displayed
 	if m.showingSnapshot() {
-		m.table.SetRows(rows)
+		m.placeSnapshot(position)
 		m.formatSnapshot()
 		return
 	}
+	rows := make([]table.Row, len(displayed))
 	for i, p := range displayed {
 		rows[i] = packetRow(p)
 	}
 	m.table.SetRows(rows)
+}
+
+// snapshotSize allows two screens of movement and a screen of rendering on either side.
+func (m *Model) snapshotSize() int {
+	const screens = 6
+	return min(len(m.displayed), max(offlinePageSize, screens*m.table.Height()))
+}
+
+// placeSnapshot bounds Bubbles viewport allocations, which scale with its row count.
+func (m *Model) placeSnapshot(position int) {
+	size := m.snapshotSize()
+	m.snapshotStart = min(max(0, position-size/2), len(m.displayed)-size)
+	m.table.SetRows(make([]table.Row, size))
+	m.table.SetCursor(position - m.snapshotStart)
+}
+
+// shiftSnapshot keeps a full page move and its rendered neighborhood inside the window.
+func (m *Model) shiftSnapshot(msg tea.KeyMsg) {
+	cursor, size := m.table.Cursor(), len(m.table.Rows())
+	const marginScreens = 2
+	margin := marginScreens * m.table.Height()
+	switch {
+	case slices.Contains(m.table.KeyMap.GotoTop.Keys(), msg.String()):
+		if m.snapshotStart != 0 {
+			m.placeSnapshot(0)
+		}
+	case slices.Contains(m.table.KeyMap.GotoBottom.Keys(), msg.String()):
+		if m.snapshotStart+size < len(m.displayed) {
+			m.placeSnapshot(len(m.displayed))
+		}
+	case m.snapshotStart > 0 && cursor < margin:
+		m.placeSnapshot(m.snapshotStart + cursor)
+	case m.snapshotStart+size < len(m.displayed) && cursor+margin >= size:
+		m.placeSnapshot(m.snapshotStart + cursor)
+	}
 }
 
 // formatSnapshot fills the cursor neighborhood rendered by Bubbles UpdateViewport.
@@ -1032,7 +1071,7 @@ func (m *Model) prepareSnapshot(cursor int) {
 	end := min(len(rows), cursor+height)
 	for i := start; i < end; i++ {
 		if rows[i] == nil {
-			rows[i] = packetRow(m.displayed[i])
+			rows[i] = packetRow(m.displayed[m.snapshotStart+i])
 		}
 	}
 }
@@ -1228,7 +1267,7 @@ func (m Model) viewLiveTail() string {
 	if m.canSwitchInterface() {
 		current = fmt.Sprintf("%s [%d/%d, i to choose, tab to cycle]", m.label, m.cursor+1, len(m.ifaces))
 	}
-	fmt.Fprintf(&b, "tcpview - %s: %s  (%d packets shown)\n", modeLabel, current, len(m.table.Rows()))
+	fmt.Fprintf(&b, "tcpview - %s: %s  (%d packets shown)\n", modeLabel, current, len(m.displayed))
 	state := "capturing"
 	if m.streamStatus != "" {
 		state = m.streamStatus
