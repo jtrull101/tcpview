@@ -344,6 +344,19 @@ For the current writer, 246 batches took at least 5 ms. Their elapsed time total
 
 In the last experiment, one buffered file flush blocked for 2.08 seconds. At the 105,000 frames/s input rate, that interval can bring about 218,400 frames into a queue with capacity for 125,000 waiting frames plus 128 in flight. The kernel reported no drops in that trial. Enlarging the capture buffer alone cannot protect the archive from a stall of that duration. No experimental changes were adopted.
 
+### HDD throughput during full retention
+
+At `0da1c01`, temporary probes sampled whole-drive counters from `/sys/block/sda/stat` and the benchmark cgroup's dirty and writeback bytes. The counters include other disk users. Samples cover the first batch through close entry, before the final sync. Rates use decimal MB.
+
+| Capture buffer | Disk writes | Disk busy | Peak dirty + writeback | Pending at close | Final sync | Result through sync |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 16 MiB | 123.99 MB/s | 92.96% | 758 MB | 520 MB | 4.08 s | 96,759 frames/s, all six million verified |
+| 32 MiB | 119.46 MB/s | 99.99% | 780 MB | 427 MB | 3.85 s | 92,610 frames/s, 82,009 queue drops and 20 missed reads |
+
+The first archive required 7,360,669,356 bytes, or 122.68 MB/s through sync to finish within 60 seconds. During the 371 ms interval containing the longest buffered flush (312 ms), the disk wrote at 17.25 MB/s. The longest range submission (546 ms) fell in a 557 ms interval at 30.13 MB/s. Snapshot and live p95 passed at 48.91 and 15.88 ms. Shutdown brought elapsed time to 62.01 seconds.
+
+A separate placement run lost 1,883 frames in the kernel before sync. Moving the extent inspection to cleanup in the 32 MiB run showed 182 extents across 54 files. Only 16 files occupied a single extent. This shows fragmented placement, but cannot isolate its cost from other drive traffic. The larger capture buffer still failed the loss gate.
+
 ### Shared HDD writer timing
 
 Three consecutive runs of `make performance-soak-writeback` at `9c26272` used a rotational ext4 drive, 4 GiB without swap, 1 GiB rolling retention and 400 competing file syncs per run. Each acknowledged all 30 million synthetic frames, passed both history reads per sample and reopened the retained suffix. The rates include shutdown. Snapshot and live p95 measure the loopback harness.

@@ -2803,4 +2803,5 @@ The table allocated a slice sized for the whole selection at every move. A 2,048
 ### Full retention stall diagnosis at 9c31c1c
 
 - [x] Measure append, flush, range submission, remaining bytes at rotation, sync and replay using temporary overlays. [Four full-retention trials](../../docs/performance.md#full-retention-under-writeback-stalls) showed stalls in both submission and file flush. Reject the early segment sync and single outstanding range variants. The larger capture buffer still lost records downstream.
-- [ ] Measure the device service rate and dirty backlog during the longest flush. Verify lossless capture, both history reads per sample and the final barrier before adopting a writer change. A larger queue alone cannot meet the 75,000-frame history cadence.
+- [x] Measure disk service during the longest flush at `0da1c01`. The disk delivered 17.25 MB/s over 371 ms. Pending data reached 520 MB at close and the run missed the deadline by 2.01 seconds.
+- [ ] Verify lossless capture, both history reads per sample and the final barrier before adopting a writer change. A larger queue alone cannot meet the 75,000-frame history cadence.
