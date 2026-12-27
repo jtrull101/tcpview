@@ -359,6 +359,24 @@ The first archive required 7,360,669,356 bytes, or 122.68 MB/s through sync to f
 
 A separate placement run lost 1,883 frames in the kernel before sync. Moving the extent inspection to cleanup in the 32 MiB run showed 182 extents across 54 files. Only 16 files occupied a single extent. This shows fragmented placement, but cannot isolate its cost from other drive traffic. The larger capture buffer still failed the loss gate.
 
+### Queue growth during HDD capture
+
+Temporary probes at `1c22452` sampled the archive queue, cgroup dirty and writeback bytes, process I/O and whole-drive counters on rotational ext4. The full-retention control received all six million frames but rejected 196,330 at the queue. The first history miss occurred near sequence 4,800,000, with 75,737 pending and no drops yet. The first sampled full waiting queue occurred at 47.67 seconds. In total, 21 of 158 reads failed.
+
+Between the first samples after seconds 37 and 47 the drive wrote 1,141.59 MB in 10.02 seconds and reported no reads. The process accounted for 1,186.98 MB of new writes. Dirty and writeback bytes grew by 417.32 MB, giving an estimated 76.8 MB/s of capture data reaching disk. This estimate depends on asynchronous counter updates. The host exposed no per-cgroup `io.stat`, so the 37.1 MB/s difference from whole-drive throughput cannot be attributed to a specific process. The largest range submission took 476 ms and the longest batch flush took 372 ms.
+
+A temporary Linux build reserved each 129 MiB segment with `FALLOC_FL_KEEP_SIZE` before binding its index. It retained all existing history, replay, sync and latency checks. Only 14 of 55 segments were contiguous in the traced trial.
+
+| Build | Frames offered | Result |
+| --- | ---: | --- |
+| Traced control, 16 MiB capture buffer | 6,000,000 | 91,880 acknowledged/s, queue loss and incomplete replay |
+| Traced reservation, 16 MiB | 6,000,000 | Passed at 100,242/s, snapshot p95 49.08 ms, all frames verified |
+| Reservation, 16 MiB | 6,000,000 scheduled | One kernel drop and a terminal timeout after 278,009 received |
+| Reservation, 32 MiB | 6,000,000 | Passed at 101,961/s, snapshot p95 51.04 ms, all frames verified |
+| Reservation, 32 MiB | 30,000,000 scheduled | Zero reported kernel drops, 2,259,713 queue drops and a terminal timeout on response 1,427. No full replay result |
+
+The five-minute trial rejected the combined change. The production writer and capture buffer remain unchanged.
+
 ### Rotating sequential writes and ordered writeback
 
 At `287adc5`, three temporary controls wrote 878 aligned 8 MiB blocks to 55 private files on rotational ext4 (`/dev/sda4`). Each file held up to 128 MiB. All ran under 4 GiB without swap and verified every block on reread against the original 16-block random pattern. Rates include file and directory sync. Single-outstanding trials copied each block into an aligned buffer. The two-outstanding trial reused aligned buffers and joined outstanding writes at rotation. No capture, indexing, history queries or competing workload generator ran in these controls.

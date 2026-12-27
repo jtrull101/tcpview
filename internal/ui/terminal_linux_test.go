@@ -70,9 +70,11 @@ func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File,
 	program := tea.NewProgram(m, tea.WithInput(terminal), tea.WithOutput(terminal), tea.WithContext(ctx), tea.WithAltScreen(), tea.WithoutSignalHandler())
 	done := make(chan terminalResult, 1)
 	go func() {
+		defer close(done)
 		final, err := program.Run()
 		model, ok := final.(Model)
 		if !ok {
+			model = m
 			err = errors.Join(err, fmt.Errorf("invalid terminal result %T", final))
 		}
 		done <- terminalResult{model, errors.Join(err, model.ShutdownError())}
@@ -82,6 +84,21 @@ func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File,
 	if err := awaitTerminalFrame(reader, liveMarker); err != nil {
 		t.Fatalf("initial view: %v", err)
 	}
+	// A failed response can bypass finishTerminal. Release a blocked renderer
+	// and drain any unclaimed model before the archive fixture is removed.
+	t.Cleanup(func() {
+		cancel()
+		controller.Close()
+		for result := range done {
+			if result.err != nil && !errors.Is(result.err, context.Canceled) {
+				t.Errorf("unclaimed terminal result: %v", result.err)
+			}
+			result.model.Shutdown()
+			if err := result.model.ShutdownError(); err != nil {
+				t.Errorf("interrupted terminal shutdown: %v", err)
+			}
+		}
+	})
 	return controller, reader, done
 }
 
@@ -194,5 +211,39 @@ func TestTerminalDrainDeadline(t *testing.T) {
 	result := finishTerminal(controller, make(chan terminalResult))
 	if !errors.Is(result.err, os.ErrDeadlineExceeded) {
 		t.Fatalf("expected terminal deadline, got %v", result.err)
+	}
+}
+
+// TestTerminalAbandoned checks cleanup after a trial exits before sending the quit key.
+func TestTerminalAbandoned(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		frames int
+	}{
+		{"idle", 0}, {"pending", 1}, {"buffered", 16},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, true)
+			source := m.source.(*fakeSource)
+			for i := range tc.frames {
+				source.packets <- samplePacket(i)
+			}
+			t.Cleanup(func() {
+				select {
+				case _, ok := <-source.packets:
+					if ok {
+						t.Fatal("unexpected unread packet")
+					}
+				default:
+					t.Fatal("terminal cleanup left the capture source open")
+				}
+				if got := m.archive.Acknowledged(); got != uint64(tc.frames) {
+					t.Fatalf("archived %d of %d frames", got, tc.frames)
+				}
+			})
+			startTerminal(t, m)
+		})
 	}
 }

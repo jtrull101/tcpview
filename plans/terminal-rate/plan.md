@@ -2908,4 +2908,27 @@ Across three runs of the same 25,000-frame benchmark, parallel allocation fell f
 
 - [x] Compare buffered and direct writes on ext4 under 4 GiB. All 878 blocks matched on reread in each [control](../../docs/performance.md#rotating-sequential-writes-and-ordered-writeback). Neither direct trial sustained the offered rate, and one buffered write took 14.355 seconds.
 - [x] Reject cross-rotation range scheduling with a single worker and 30 queued operations. Both temporary builds saturated the worker queue and failed live history and replay.
-- [ ] Measure when archive queue growth starts relative to disk reads, dirty pages and kernel writeback on the verified workspace drive before choosing the next writer change.
+- [x] Measure when archive queue growth starts relative to disk reads, dirty pages and kernel writeback on the verified workspace drive before choosing the next writer change.
+
+### Interrupted terminal trials
+
+- [x] Reproduce an abandoned Linux PTY trial leaving its source open when a response fails.
+- [x] Join the cancelled terminal and drain the final model before archive teardown, preserving normal keyboard shutdown.
+- [x] Verify early cancellation and normal shutdown under race, full-suite concurrency and bounded mutation.
+
+The [verified queue trace](../../docs/performance.md#queue-growth-during-hdd-capture) showed 417 MB of additional dirty and writeback bytes from seconds 37 to 47 with no device reads. Reserving 129 MiB and increasing the socket buffer to 32 MiB passed six million frames, then dropped 2,259,713 in the 30-million-frame soak. Keep production settings unchanged.
+
+The interrupted soak bypassed normal terminal completion. After the initial live view, cleanup now waits for the program result and drains an unclaimed final model before the archive closes. A failure during initial startup precedes the scheduled producer and is outside this change.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Drain result and deadline propagation | Passed |
+| Integration | Linux PTY cancellation with a real binary archive | Passed under race detector |
+| Positive | Normal keyboard quit during one million frames | Passed, 104,856/s and rewind p95 84.92 ms |
+| Negative | Abandon the trial before quit while idle or receiving | Passed |
+| Stress | Full 16-slot fixture source, ten concurrent suites | Passed 1–10 with eight packages and 32 workers |
+| Chaos | Source outage and recovery followed by quit | Passed |
+| Load | All one million scheduled frames acknowledged | Passed with zero loss |
+| Mutation | Remove the final drain in a temporary overlay | All three cases failed as expected. Bounded Gremlins selected no production mutations, 1,397 skipped |
+
+- [ ] Establish repeatable lossless full-retention throughput during multi-second reductions in HDD service.
