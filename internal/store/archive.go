@@ -822,8 +822,8 @@ func readSection(path string, start, size int64, idx *sessionIndex, expected os.
 			return nil, 0, fmt.Errorf("store: session segment replaced: %s", path)
 		}
 	}
-	if window.parallelJSON(path) {
-		return readIndexedJSON(f, path, start, start+size, window)
+	if window.parallelWindow(path) {
+		return readIndexedWindow(f, path, start, start+size, window)
 	}
 	return decodeRange(f, path, start, size, idx, window)
 }

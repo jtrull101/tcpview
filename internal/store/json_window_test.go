@@ -12,7 +12,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
-// TestJSONWindowPolicy keeps unindexed, small and binary reads on their original paths.
+// TestJSONWindowPolicy keeps unindexed and small reads on their original paths.
 func TestJSONWindowPolicy(t *testing.T) {
 	t.Parallel()
 	const limit = 2048
@@ -25,10 +25,13 @@ func TestJSONWindowPolicy(t *testing.T) {
 		{"below", "x.jsonl", &packetWindow{reserved: limit - 1}, false},
 		{"minimum", "x.jsonl", &packetWindow{reserved: limit}, true},
 		{"binary", "x.tv1", &packetWindow{reserved: limit}, false},
+		{"binary below", "x.tv1", &packetWindow{reserved: 8191}, false},
+		{"binary minimum", "x.tv1", &packetWindow{reserved: 8192}, true},
+		{"other", "x.tmp", &packetWindow{reserved: 8192}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if tc.window.parallelJSON(tc.path) != tc.want {
+			if tc.window.parallelWindow(tc.path) != tc.want {
 				t.Fatal("wrong decoder")
 			}
 		})
@@ -47,7 +50,7 @@ func TestJSONParts(t *testing.T) {
 		}
 		w.groups = append(w.groups, recordGroup{start: int64(i * 10), end: int64(i*10 + 10), first: stamp, last: stamp, count: recordsPerGroup})
 	}
-	parts := w.jsonParts(10, 120)
+	parts := w.windowParts(10, 120)
 	bounds := []int64{10, 20, 30, 50, 60, 70, 90, 100, 120}
 	for i, p := range parts {
 		want := int(bounds[i+1]-bounds[i]) / 10 * recordsPerGroup
@@ -166,14 +169,14 @@ func TestJSONWindowRecovery(t *testing.T) {
 	}
 }
 
-// boundedJSONReader models storage that rejects reads spanning multiple groups.
-type boundedJSONReader struct {
+// boundedWindowReader models storage that rejects reads spanning multiple groups.
+type boundedWindowReader struct {
 	*bytes.Reader
 	limit int
 }
 
 // ReadAt rejects oversized requests so serial fallback is observable.
-func (r boundedJSONReader) ReadAt(p []byte, off int64) (int, error) {
+func (r boundedWindowReader) ReadAt(p []byte, off int64) (int, error) {
 	if len(p) > r.limit {
 		return 0, io.ErrShortBuffer
 	}
@@ -184,9 +187,9 @@ func (r boundedJSONReader) ReadAt(p []byte, off int64) (int, error) {
 func TestJSONWindowReads(t *testing.T) {
 	t.Parallel()
 	const line = "{}\n"
-	data := bytes.Repeat([]byte(line), jsonReaders)
+	data := bytes.Repeat([]byte(line), windowReaders)
 	var w packetWindow
-	for i := range jsonReaders {
+	for i := range windowReaders {
 		start := int64(i * len(line))
 		w.groups = append(w.groups, recordGroup{start: start, end: start + int64(len(line)), count: 1})
 	}
@@ -200,9 +203,221 @@ func TestJSONWindowReads(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r := boundedJSONReader{bytes.NewReader(data), tc.limit}
-			if _, _, err := readIndexedJSON(r, "x.jsonl", 0, int64(len(data)), &w); !errors.Is(err, tc.want) {
+			r := boundedWindowReader{bytes.NewReader(data), tc.limit}
+			if _, _, err := readIndexedWindow(r, "x.jsonl", 0, int64(len(data)), &w); !errors.Is(err, tc.want) {
 				t.Fatalf("read error %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestIndexedBinaryReads requires independent bounded reads without probing JSON delimiters.
+func TestIndexedBinaryReads(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(123, 0).UTC()
+	w := packetWindow{from: at, to: at}
+	var data []byte
+	for i := range windowReaders {
+		frame, err := encodeBinary(nil, archivePacket(at, fmt.Sprint(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := len(data)
+		data = append(data, frame...)
+		w.groups = append(w.groups, recordGroup{first: at, last: at, start: int64(start), end: int64(len(data)), count: 1})
+	}
+	for _, tc := range []struct {
+		name  string
+		limit int
+		want  error
+	}{
+		{"one group", len(data) / windowReaders, nil},
+		{"storage error", 0, io.ErrShortBuffer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := boundedWindowReader{bytes.NewReader(data), tc.limit}
+			rows, skipped, err := readIndexedWindow(r, "x.tv1", 0, int64(len(data)), &w)
+			if !errors.Is(err, tc.want) || skipped != 0 {
+				t.Fatalf("read %v, skipped %d", err, skipped)
+			}
+			if tc.want != nil {
+				return
+			}
+			if len(rows) != windowReaders {
+				t.Fatalf("read %d rows", len(rows))
+			}
+			for i, p := range rows {
+				if !bytes.Equal(p.Raw, archivePacket(at, fmt.Sprint(i)).Raw) {
+					t.Fatalf("wrong packet %d", i)
+				}
+			}
+		})
+	}
+}
+
+// TestBinaryWindowRecovery checks serial damage semantics on both sides of worker boundaries.
+func TestBinaryWindowRecovery(t *testing.T) {
+	t.Parallel()
+	for _, fault := range []string{"checksum", "header", "short"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := time.Unix(123, 0).UTC()
+			frames := make([]Packet, 8192)
+			for i := range frames {
+				frames[i] = archivePacket(at, fmt.Sprintf("%04d", i))
+			}
+			if failed, err := a.WriteBatch(frames); err != nil || failed != 0 {
+				t.Fatalf("failed %d: %v", failed, err)
+			}
+			path := a.cur.Name()
+			if err := a.Close(); err != nil {
+				t.Fatal(err)
+			}
+			read := session.Reader(dir).Snapshot()
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damaged := bytes.Clone(data)
+			const boundary = 4096
+			start := len(data) / 2
+			switch fault {
+			case "checksum":
+				damaged[start+checksumOffset] ^= 1
+			case "header":
+				damaged[start+versionOffset] ^= 1
+			case "short":
+				damaged = damaged[:start]
+			}
+			write := func(body []byte) func() {
+				return func() {
+					if err := os.WriteFile(path, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			check := func(t *testing.T, active bool) {
+				rows, err := read(at, at)
+				if active && fault == "short" {
+					if !errors.Is(err, io.ErrUnexpectedEOF) || rows != nil {
+						t.Fatalf("short: %d %v", len(rows), err)
+					}
+					return
+				}
+				want := len(frames)
+				if active {
+					var bad *CorruptLinesError
+					if !errors.As(err, &bad) || bad.Lines != 1 {
+						t.Fatalf("damage: %v", err)
+					}
+					want--
+					if fault == "header" {
+						want = boundary
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != want {
+					t.Fatalf("got %d want %d", len(rows), want)
+				}
+				for i, p := range rows {
+					if active && i >= boundary {
+						i++
+					}
+					if !bytes.Equal(p.Raw, frames[i].Raw) {
+						t.Fatalf("wrong record %d", i)
+					}
+				}
+			}
+			run := chaos.Builder{Name: fault, Faults: []chaos.Fault{{Inject: write(damaged), Remediate: write(data)}}, During: []func(*testing.T){func(t *testing.T) { check(t, true) }}, After: []func(*testing.T){func(t *testing.T) { check(t, false) }}}
+			run.Build()(t)
+		})
+	}
+}
+
+// TestBinaryWindowBoundary keeps later appends out of a damaged, nonzero-offset snapshot.
+func TestBinaryWindowBoundary(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(123, 0).UTC()
+	frame, err := encodeBinary(nil, archivePacket(at, "tied"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(len(frame))
+	const neighbors = 2
+	data := bytes.Repeat(frame, windowReaders+neighbors)
+	w := packetWindow{from: at, to: at}
+	for i := range windowReaders {
+		start := int64(i+1) * size
+		w.groups = append(w.groups, recordGroup{start: start, end: start + size, first: at, last: at, count: 1})
+	}
+	data[size+checksumOffset] ^= 1
+	end := size * (windowReaders + 1)
+	rows, skipped, err := readIndexedWindow(bytes.NewReader(data), "x.tv1", size, end, &w)
+	var corrupt *CorruptLinesError
+	if !errors.As(err, &corrupt) || skipped != 1 || len(rows) != windowReaders-1 {
+		t.Fatalf("got %d records, %d skipped: %v", len(rows), skipped, err)
+	}
+}
+
+// BenchmarkBinaryRewind compares the same indexed segment with and without parallel decoding.
+func BenchmarkBinaryRewind(b *testing.B) {
+	const frames = 25000
+	at := time.Unix(123, 0).UTC()
+	dir := b.TempDir()
+	session := NewArchiveSession()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: true})
+	if err != nil {
+		b.Fatal(err)
+	}
+	packet := archivePacket(at, "rewind")
+	packet.Raw = make([]byte, 1024)
+	batch := make([]Packet, frames)
+	for i := range batch {
+		batch[i] = packet
+	}
+	if failed, err := a.WriteBatch(batch); err != nil || failed != 0 {
+		b.Fatalf("failed %d: %v", failed, err)
+	}
+	path := a.cur.Name()
+	if err := a.Close(); err != nil {
+		b.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	groups := session.index.files[path]
+	for _, mode := range []string{"serial", "parallel"} {
+		b.Run(mode, func(b *testing.B) {
+			w := packetWindow{from: at, to: at, groups: groups}
+			w.reserve(groups)
+			if !w.parallelWindow(path) {
+				b.Fatal("missing indexed range")
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer f.Close()
+			for b.Loop() {
+				var rows []Packet
+				var err error
+				if mode == "serial" {
+					rows, _, err = decodeRange(f, path, 0, info.Size(), nil, &w)
+				} else {
+					rows, _, err = readIndexedWindow(f, path, 0, info.Size(), &w)
+				}
+				if err != nil || len(rows) != frames {
+					b.Fatalf("got %d: %v", len(rows), err)
+				}
 			}
 		})
 	}

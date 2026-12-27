@@ -2845,4 +2845,27 @@ The concurrent trace showed preemption and GC mark assists during slow cursor mo
 | Load | Navigation during capture ticks and full-queue preview | Passed at 5.65 ms under race and 2.41 ms preview p95 |
 | Mutation | Bounded Gremlins on model changes | Passed, 11 killed and 1,380 skipped |
 
-- [ ] Profile the remaining terminal open latency separately from moving within a loaded snapshot. Three baseline runs at `4303979` also varied (82.61, 151.74 and 66.76 ms). Both versions missed the 100 ms limit once in three runs.
+- [x] Profile the remaining terminal open latency separately from moving within a loaded snapshot. Three baseline runs at `4303979` also varied (82.61, 151.74 and 66.76 ms). Both versions missed the 100 ms limit once in three runs.
+
+### Indexed binary rewind
+
+- [x] Verify bounded reads of binary groups, tied timestamps, damaged checksums, malformed headers, truncated data and restoration.
+- [x] Share the eight-way indexed decoder with JSONL, preserving the serial corruption boundary and surfacing storage errors.
+- [x] Compare scheduled terminal responses under capture and run race, mutation and concurrent gates.
+
+At `0d1f641`, three temporary timing runs measured rewind p95 of 67.00, 200.61 and 167.10 ms. The 200.61 ms response included 186.84 ms in the pipeline query and 0.48 ms applying the result. Process physical read bytes did not increase during that query. Parallelize binary windows with at least 8,192 reserved records, keeping small requests serial to avoid eight sets of buffers. Split only on indexed group boundaries. A corruption report requires sequential decoding of the frozen range because a damaged length may invalidate later boundaries.
+
+Three isolated runs of the same 25,000-frame binary segment with 1 KiB raw frames measured median serial and parallel times of 25.34 and 7.94 ms. Parallel allocation rose from 32.66 to 38.73 MB per query including the ordered merge. Run `make benchmark-history` to compare both paths.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Thresholds, uneven groups, tied timestamps and bounded reads | Passed |
+| Integration | Three scheduled PTY trials with 50,000 archived rows | Failed one of three, p95 99.56, 66.88 and 117.38 ms |
+| Positive | Preserve exact order after restoration and across worker boundaries | Passed |
+| Negative | Storage errors and damaged snapshot with valid records outside both ends | Passed |
+| Stress | 32 workers, eight packages per uncached suite | Passed 1–10 |
+| Chaos | Checksum, broken header, truncation and recovery under race detector | Passed |
+| Load | Three million total TCP frames during terminal trials | Throughput passed at 104,624–104,870 frames/s without loss. Latency incomplete |
+| Mutation | Bounded changed-code run | Passed, 19 killed and 1,375 skipped |
+
+- [ ] Reduce the memory cost of merging worker results and remeasure the terminal deadline under capture.

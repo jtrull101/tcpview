@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -8,17 +9,24 @@ import (
 )
 
 const (
-	jsonReaders         = 8
-	parallelJSONRecords = jsonReaders * recordsPerGroup
+	windowReaders         = 8
+	parallelJSONRecords   = windowReaders * recordsPerGroup
+	parallelBinaryRecords = 8192
 )
 
-// parallelJSON requires at least one full group per reader in an indexed window.
-func (w *packetWindow) parallelJSON(path string) bool {
-	return w != nil && w.reserved >= parallelJSONRecords && strings.HasSuffix(path, archiveSuffix)
+// parallelWindow reserves parallel binary decoding for larger windows to amortize worker buffers.
+func (w *packetWindow) parallelWindow(path string) bool {
+	if w == nil {
+		return false
+	}
+	if strings.HasSuffix(path, binarySuffix) {
+		return w.reserved >= parallelBinaryRecords
+	}
+	return w.reserved >= parallelJSONRecords && strings.HasSuffix(path, archiveSuffix)
 }
 
-// jsonPart owns one contiguous subrange of a frozen, indexed JSONL segment.
-type jsonPart struct {
+// windowPart owns one contiguous subrange of a frozen, indexed archive segment.
+type windowPart struct {
 	start, end int64
 	window     packetWindow
 	packets    []Packet
@@ -26,17 +34,17 @@ type jsonPart struct {
 	err        error
 }
 
-// jsonParts keeps intervening clock jumps in the scan and splits only at indexed line boundaries.
-func (w *packetWindow) jsonParts(start, end int64) [jsonReaders]jsonPart {
+// windowParts keeps intervening clock jumps in the scan and splits only at indexed record boundaries.
+func (w *packetWindow) windowParts(start, end int64) [windowReaders]windowPart {
 	var selected []recordGroup
 	for _, g := range w.groups {
 		if g.start >= start && g.end <= end {
 			selected = append(selected, g)
 		}
 	}
-	var parts [jsonReaders]jsonPart
+	var parts [windowReaders]windowPart
 	for i := range parts {
-		chunk := selected[i*len(selected)/jsonReaders : (i+1)*len(selected)/jsonReaders]
+		chunk := selected[i*len(selected)/windowReaders : (i+1)*len(selected)/windowReaders]
 		parts[i].start = chunk[0].start
 		parts[i].end = chunk[len(chunk)-1].end
 		parts[i].window = packetWindow{from: w.from, to: w.to}
@@ -45,19 +53,21 @@ func (w *packetWindow) jsonParts(start, end int64) [jsonReaders]jsonPart {
 	return parts
 }
 
-// readIndexedJSON shares one checked descriptor and restores capture order before time sorting.
-func readIndexedJSON(f io.ReaderAt, path string, start, end int64, w *packetWindow) ([]Packet, int, error) {
-	parts := w.jsonParts(start, end)
-	for _, part := range parts[1:] {
-		var sep [1]byte
-		if _, err := f.ReadAt(sep[:], part.start-1); err == io.EOF {
-			return nil, 0, io.ErrUnexpectedEOF
-		} else if err != nil {
-			return nil, 0, err
-		}
-		// An edited delimiter could turn two valid lines into one malformed line.
-		if sep[0] != '\n' {
-			return decodeRange(f, path, start, end-start, nil, w)
+// readIndexedWindow shares one checked descriptor and restores capture order before time sorting.
+func readIndexedWindow(f io.ReaderAt, path string, start, end int64, w *packetWindow) ([]Packet, int, error) {
+	parts := w.windowParts(start, end)
+	if strings.HasSuffix(path, archiveSuffix) {
+		for _, part := range parts[1:] {
+			var sep [1]byte
+			if _, err := f.ReadAt(sep[:], part.start-1); err == io.EOF {
+				return nil, 0, io.ErrUnexpectedEOF
+			} else if err != nil {
+				return nil, 0, err
+			}
+			// An edited delimiter could turn two valid lines into one malformed line.
+			if sep[0] != '\n' {
+				return decodeRange(f, path, start, end-start, nil, w)
+			}
 		}
 	}
 	var wg sync.WaitGroup
@@ -69,10 +79,16 @@ func readIndexedJSON(f io.ReaderAt, path string, start, end int64, w *packetWind
 		})
 	}
 	wg.Wait()
-	var out [jsonReaders][]Packet
+	var out [windowReaders][]Packet
 	skipped := 0
 	for i, part := range parts {
 		if part.err != nil {
+			// A damaged binary length can invalidate every subsequent split.
+			// Recover the exact prefix and skip count from the original stream.
+			var damaged *CorruptLinesError
+			if errors.As(part.err, &damaged) {
+				return decodeRange(f, path, start, end-start, nil, w)
+			}
 			return nil, 0, part.err
 		}
 		skipped += part.skipped
