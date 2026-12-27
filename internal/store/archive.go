@@ -844,7 +844,7 @@ func decodeSection(path string, input io.Reader, idx *sessionIndex, window *pack
 		return decodeBinarySection(input, path, idx, window)
 	}
 	if window != nil {
-		pkts = slices.Grow(pkts, window.reserved)
+		pkts = slices.Grow(window.buffer, window.reserved)
 	}
 	scanner := bufio.NewScanner(input)
 	var start, end int64

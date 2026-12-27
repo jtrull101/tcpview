@@ -10,6 +10,7 @@ import (
 type packetWindow struct {
 	from, to time.Time
 	reserved int
+	buffer   []Packet // Empty, capacity-limited output for one indexed reader.
 	groups   []recordGroup
 }
 

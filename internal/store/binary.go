@@ -195,7 +195,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 	r := bufio.NewReaderSize(input, 128<<10)
 	var frames []Packet
 	if window != nil {
-		frames = slices.Grow(frames, window.reserved)
+		frames = slices.Grow(window.buffer, window.reserved)
 	}
 	// Pack consecutive matches together. A retained frame pins at most one
 	// extra block, even when only a small part of the segment matches.

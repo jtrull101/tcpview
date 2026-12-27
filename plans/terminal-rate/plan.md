@@ -2868,4 +2868,21 @@ Three isolated runs of the same 25,000-frame binary segment with 1 KiB raw frame
 | Load | Three million total TCP frames during terminal trials | Throughput passed at 104,624–104,870 frames/s without loss. Latency incomplete |
 | Mutation | Bounded changed-code run | Passed, 19 killed and 1,375 skipped |
 
-- [ ] Reduce the memory cost of merging worker results and remeasure the terminal deadline under capture.
+- [x] Reduce the memory cost of merging worker results and remeasure the terminal deadline under capture.
+
+### Rewind result allocation
+
+Each worker receives a capacity-limited slice of one result allocation. If every part returns its reserved count, the reader can return that allocation directly. Any count mismatch requires joining the actual results, even when the total count matches. This preserves file order across partial groups and prevents an extra match from overwriting the next worker's packet.
+
+Across three runs of the same 25,000-frame benchmark, parallel allocation fell from 38.73 MB at `a1d049b` to 33.93 MB per query. Median query time rose from 7.94 to 9.89 ms across these runs. The concurrent terminal trials below measure scheduled input through output and include archive lookup.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Contiguous worker slots with independent capacity limits | Passed |
+| Integration | Three RAM-backed Linux PTY runs opening 50,000 rows during TCP capture | Passed, rewind p95 33.74, 33.57 and 66.77 ms |
+| Positive | Exact binary and JSONL results in capture order | Passed |
+| Negative | Every group or alternating groups cross the time boundary | Passed |
+| Stress | Ten consecutive uncached suites with 32 workers, eight packages each | Passed 1–10 |
+| Chaos | Binary and JSONL damage, truncated ranges and restoration under race detector | Passed |
+| Load | One million frames per RAM-backed PTY trial | Passed at 104,746–104,850 frames/s without loss |
+| Mutation | Bounded Gremlins on the merge changes | Passed, three killed and 1,394 skipped |

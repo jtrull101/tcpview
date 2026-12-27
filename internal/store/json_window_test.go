@@ -50,7 +50,7 @@ func TestJSONParts(t *testing.T) {
 		}
 		w.groups = append(w.groups, recordGroup{start: int64(i * 10), end: int64(i*10 + 10), first: stamp, last: stamp, count: recordsPerGroup})
 	}
-	parts := w.windowParts(10, 120)
+	parts, _ := w.windowParts(10, 120)
 	bounds := []int64{10, 20, 30, 50, 60, 70, 90, 100, 120}
 	for i, p := range parts {
 		want := int(bounds[i+1]-bounds[i]) / 10 * recordsPerGroup
@@ -417,6 +417,79 @@ func BenchmarkBinaryRewind(b *testing.B) {
 				}
 				if err != nil || len(rows) != frames {
 					b.Fatalf("got %d: %v", len(rows), err)
+				}
+			}
+		})
+	}
+}
+
+// TestWindowWorkerCapacity requires isolated result slots even when one group has no guaranteed matches.
+func TestWindowWorkerCapacity(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(123, 0)
+	w := packetWindow{from: at, to: at}
+	for i := range windowReaders {
+		g := recordGroup{start: int64(i), end: int64(i + 1), first: at, last: at, count: i + 1}
+		if i == 1 {
+			g.last = at.Add(time.Second)
+		}
+		w.groups = append(w.groups, g)
+	}
+	parts, merged := w.windowParts(0, windowReaders)
+	offset := 0
+	for i, part := range parts {
+		if part.window.reserved > 0 && &part.window.buffer[:1][0] != &merged[offset] {
+			t.Fatalf("worker %d does not own the next output range", i)
+		}
+		offset += part.window.reserved
+		if len(part.window.buffer) != 0 || cap(part.window.buffer) != part.window.reserved {
+			t.Fatalf("worker %d owns %d slots, want %d", i, cap(part.window.buffer), part.window.reserved)
+		}
+	}
+}
+
+// TestWindowPartialGroups preserves extra matches from groups straddling the query boundary.
+func TestWindowPartialGroups(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		every int
+	}{
+		{"all partial", 1},
+		{"alternating partial", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			at := time.Unix(123, 0).UTC()
+			w := packetWindow{from: at, to: at}
+			var data []byte
+			var want []string
+			for i := range windowReaders {
+				start := len(data)
+				last := at
+				if i%tc.every == 0 {
+					last = at.Add(time.Second)
+				}
+				for j, stamp := range []time.Time{at, last} {
+					label := fmt.Sprintf("%d-%d", i, j)
+					frame, err := encodeBinary(nil, archivePacket(stamp, label))
+					if err != nil {
+						t.Fatal(err)
+					}
+					data = append(data, frame...)
+					if stamp.Equal(at) {
+						want = append(want, label)
+					}
+				}
+				w.groups = append(w.groups, recordGroup{first: at, last: last, start: int64(start), end: int64(len(data)), count: 2})
+			}
+			rows, skipped, err := readIndexedWindow(bytes.NewReader(data), "x.tv1", 0, int64(len(data)), &w)
+			if err != nil || skipped != 0 || len(rows) != len(want) {
+				t.Fatalf("got %d records, %d skipped: %v", len(rows), skipped, err)
+			}
+			for i, p := range rows {
+				if p.Summary != want[i] {
+					t.Fatalf("packet %d: got %q want %q", i, p.Summary, want[i])
 				}
 			}
 		})
