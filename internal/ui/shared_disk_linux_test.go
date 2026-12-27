@@ -100,27 +100,39 @@ func TestDedicatedHDDTargetRate(t *testing.T) {
 // TestFullHDDTargetRate times the full stream through segment and directory sync.
 func TestFullHDDTargetRate(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, minuteFrames, nil)
+	measureFullHDD(t, minuteFrames, false)
 }
 
 // TestFullHDDSoak requires the five-minute build and verifies every payload after sync.
 func TestFullHDDSoak(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, soakFrames, nil)
+	measureFullHDD(t, soakFrames, false)
 }
 
 // TestSharedFullHDDSoak requires full replay while another file is written and synced.
 func TestSharedFullHDDSoak(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, soakFrames, competingFile(t))
+	measureFullHDD(t, soakFrames, true)
 }
 
 // measureFullHDD keeps full replay independent of rolling archive eviction.
-func measureFullHDD(t *testing.T, expected int, competing *os.File) {
+func measureFullHDD(t *testing.T, expected int, shared bool) {
 	t.Helper()
 	fullLimit := fullArchiveLimit(workloadFrames, expected, *bufferedArchiveQueue)
 	if fullLimit == 0 {
 		t.Fatalf("full archive requires %d frames and buffered capture", expected)
 	}
-	entropyUDP.runWithDiskLoad(t, recentReadyTrial, store.ArchiveOptions{Binary: true, HDD: true, MaxTotalBytes: fullLimit}, true, diskLoad{full: true, competing: competing})
+	// Reject unsupported storage before opening the live source or starting a
+	// competing writer. Sample the same directory again at the capture boundary.
+	opts := store.ArchiveOptions{Dir: t.TempDir(), Binary: true, HDD: true, MaxTotalBytes: fullLimit}
+	if *requireRotational {
+		if _, err := archiveDevice(opts.Dir, true); err != nil {
+			t.Fatalf("rotational archive device required: %v", err)
+		}
+	}
+	load := diskLoad{full: true}
+	if shared {
+		load.competing = competingFile(t)
+	}
+	entropyUDP.runWithDiskLoad(t, recentReadyTrial, opts, true, load)
 }

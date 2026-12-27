@@ -8,11 +8,17 @@ import "testing"
 func TestSyncDeadlineMutations(t *testing.T) {
 	t.Parallel()
 	const full = "internal/ui/full_archive_linux_test.go"
+	const device = "internal/ui/hdd_device_linux_test.go"
 	const file = "internal/ui/sync_traffic_linux_test.go"
 	const check = "if err := ctx.Err(); err != nil {\n\t\t\treturn err\n\t\t}\n\t\t"
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"accept nonrotational evidence", device, `requireRotational && value == "0"`, `requireRotational && value == "1"`, "TestHDDDeviceTraffic", "rotational requirement"},
+		{"sample partition only", device, "device = filepath.Dir(device)", "device = filepath.Clean(device)", "TestHDDDeviceTraffic", "rotational requirement"},
+		{"use physical sector size", device, "sectorBytes, bytesPerMB = 512", "sectorBytes, bytesPerMB = 4096", "TestHDDDeviceTraffic", "device report"},
+		{"accept truncated counter row", device, "len(fields) < baseFields", "len(fields) < baseFields-1", "TestHDDDeviceFailure", "reported invalid counters"},
+		{"accept write counter reset", device, " || after.written < trial.before.written", "", "TestHDDDeviceFailure", "reported invalid counters"},
 		{"accept short soak", full, "frames != expected", "frames > expected", "TestFullArchiveLimit", "full archive limit"},
 		{"allow unbuffered soak", full, " || !buffered", "", "TestFullArchiveLimit", "full archive limit"},
 		{"truncate soak retention", full, "5 * minuteLimit", "minuteLimit", "TestFullArchiveLimit", "full archive limit"},

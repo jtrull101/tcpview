@@ -476,17 +476,27 @@ performance-hdd-writeback: ## Verify queue-aware HDD capture under a 4 GiB no-sw
 performance-soak-writeback-dedicated: ## Measure 30 million frames with Linux HDD writeback without competing test writes
 	sh scripts/require-pass.sh TestDedicatedHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedHDDTargetRate$$' -args -buffered-archive-queue
 
+# Require a Linux rotational device for full-retention evidence. Comparisons also run on SSDs.
+REQUIRE_ROTATIONAL ?= false
+ifeq ($(REQUIRE_ROTATIONAL),true)
+HDD_MEDIA_FLAG := -require-rotational=true
+else ifeq ($(REQUIRE_ROTATIONAL),false)
+HDD_MEDIA_FLAG := -require-rotational=false
+else
+HDD_MEDIA_FLAG = $(error REQUIRE_ROTATIONAL must be true or false)
+endif
+
 .PHONY: performance-hdd-full
 performance-hdd-full: ## Verify six million HDD records through final sync and full reopen under 4 GiB
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
-	sh scripts/require-pass.sh TestFullHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDTargetRate$$' -args -buffered-archive-queue
+	sh scripts/require-pass.sh TestFullHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDTargetRate$$' -args -buffered-archive-queue $(HDD_MEDIA_FLAG)
 
 .PHONY: performance-soak-hdd-full
 performance-soak-hdd-full: ## Sync and reopen 30 million HDD records under 4 GiB, allowing 41 GiB free on disk
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
-	sh scripts/require-pass.sh TestFullHDDSoak go test -v -count=1 -timeout=20m -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDSoak$$' -args -buffered-archive-queue
+	sh scripts/require-pass.sh TestFullHDDSoak go test -v -count=1 -timeout=20m -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDSoak$$' -args -buffered-archive-queue $(HDD_MEDIA_FLAG)
 
 .PHONY: performance-soak-hdd-shared-full
 performance-soak-hdd-shared-full: ## Verify 30 million HDD records alongside 400 competing syncs with 48 GiB free
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
-	sh scripts/require-pass.sh TestSharedFullHDDSoak go test -v -count=1 -timeout=20m -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedFullHDDSoak$$' -args -buffered-archive-queue
+	sh scripts/require-pass.sh TestSharedFullHDDSoak go test -v -count=1 -timeout=20m -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestSharedFullHDDSoak$$' -args -buffered-archive-queue $(HDD_MEDIA_FLAG)

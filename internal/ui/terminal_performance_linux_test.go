@@ -17,6 +17,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
+var requireRotational = flag.Bool("require-rotational", false, "require a kernel-reported rotational archive device for a full retention trial")
 var bufferedArchiveQueue = flag.Bool("buffered-archive-queue", false, "measure 125,000 queued frames with a 128 MiB pending payload ceiling")
 var largeArchiveQueue = flag.Bool("large-archive-queue", false, "measure the optional million-frame queue with a 1 GiB pending payload ceiling")
 
@@ -131,7 +132,10 @@ type archiveVerification struct {
 // measureTerminal drives the same capture, archive and PTY budgets for each frame source.
 func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opts store.ArchiveOptions, history *liveHistory, verify archiveVerification, offer func(time.Time, *store.Archive) <-chan error) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := opts.Dir
+	if dir == "" {
+		dir = t.TempDir()
+	}
 	session := store.NewArchiveSession()
 	opts.Dir, opts.Session = dir, session
 	if overlay == rewindTrial {
@@ -184,6 +188,18 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 			marker, name = recentSnapshotMarker, "recent snapshot"
 		}
 	}
+	var device deviceTrial
+	var deviceErr error
+	if verify.full {
+		// Once the pipeline is live, its producer must start and close the
+		// verified channel even if the device disappeared after preflight.
+		sample, err := archiveDevice(dir, *requireRotational)
+		if !*requireRotational && errors.Is(err, os.ErrNotExist) {
+			t.Logf("storage medium unverified, device counters unavailable: %v", err)
+		} else {
+			device, deviceErr = sample, err
+		}
+	}
 	start := time.Now()
 	decoded := offer(start, writer)
 	var firstGap error
@@ -224,7 +240,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	}
 	// A failed history check still needs keyboard shutdown so the pipeline
 	// cannot write into the temporary directory during teardown.
-	verificationErr := <-decoded
+	verificationErr := errors.Join(<-decoded, deviceErr)
 	if history != nil {
 		select {
 		case report := <-history.reports:
@@ -246,6 +262,14 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		elapsed, err = timedArchiveEnd(start, dir, syncArchivePath, time.Now)
 		t.Logf("final file and directory sync %s", elapsed-beforeSync)
 		verificationErr = errors.Join(verificationErr, err)
+		if device.dir != "" {
+			report, reportErr := device.report(elapsed)
+			if reportErr != nil {
+				verificationErr = errors.Join(verificationErr, reportErr)
+			} else {
+				t.Log(report)
+			}
+		}
 	}
 	t.Logf("input and interactions %s, shutdown %s", delivered, elapsed-delivered)
 	// Run independent disk checks after shutdown, even if a live gate fails.

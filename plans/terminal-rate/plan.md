@@ -2948,3 +2948,52 @@ The interrupted soak bypassed normal terminal completion. After the initial live
 | Chaos | Source outage and recovery with cancellation cleanup | Passed |
 | Load | One million frames and 50,000-row rewind | Passed at 104,848 frames/s, 49.65 ms rewind p95 and no drops |
 | Mutation | Restore premature controller close in a temporary overlay | Caught by the saturated-output regression |
+
+### Rotational drive contention at 4846925
+
+- [x] Measure the batch and sync delays in two temporary builds without changing the writer. The first lost 2,143,512 records at the queue. There were 342 MB dirty or in writeback before the first file barrier. The last sampled dirty and writeback counts reached zero 339 ms before all file and directory barriers returned.
+- [x] Measure a second control from the first rotation through close. Device writes reached 104.91 MB/s including unrelated traffic, below the 122.68 MB/s required for the archive alone. The queue rejected 2,440,088 records, a flush took 2.08 s and final sync took 8.78 s. Neither private loopback run reported kernel drops.
+- [x] Test a temporary binary record format that encodes changes in the first 192 body bytes against a complete record and preserves the checksum of the original body. This saved 746 MB over six million records. Digest and sequence verification passed on reopen. One of 158 live history reads failed with 80,806 pending, and final sync took 7.67 s. Overall throughput failed at 87,916 frames/s despite zero drops and snapshot and live p95 of 32.43 and 15.85 ms. Reject this variant.
+- [x] Test an independent record template per indexed group, preserving the existing reader and writer until verified.
+
+The temporary template used a full record at the start of each group of 256, a checksum over the original body, and full records when metadata changed. Six race tests compared 12,000 records each across three time zones and two rotation sizes. They checked custom summaries, changing endpoints and timestamps, shortened packets, raw bytes, and indexed seeks before and after rebuilding the index.
+
+The private loopback trial at 8857cb0 stored 1,895,297,393 bytes for 1,795,396 acknowledged frames, about 1,056 bytes per frame. During the 65.47 seconds between the first and final segment samples the whole drive wrote 85.21 MB/s, including unrelated activity. Payloads alone require 102.4 MB/s at the target rate. A flush stalled for 2.70 seconds. There were 4,204,604 queue drops, 134 missed reads of 158 and 239 incomplete snapshots of 285. The final sync took 14.85 seconds. Replay reached the first sequence gap at 977,116. Kernel and interface samples reported no drops. This run cannot establish a comparison with a differently loaded drive. Keep the existing format.
+
+### Device evidence for Linux full retention
+
+- [x] Verify that a full run identifies the actual archive device, including partitions. An SSD or an unknown device cannot establish the HDD result.
+- [x] Report whole-device reads and writes between the start of capture and the end of sync. Exclude replay and keep all existing capture, latency and integrity gates. Avoid periodic sampling and never inspect other processes.
+- [x] Verify the Linux counter layout and units with fixed inputs. Test a real workspace lookup, rotational and nonrotational fixtures, invalid data, disappearing counters, rollback and large values. Exercise the capture and sync interval under load and inject incorrect units and scope.
+
+The [kernel counters](https://docs.kernel.org/block/stat.html) count completed 512-byte sectors across all activity. They describe observed traffic. A low result alone cannot show how much bandwidth was available to this process.
+
+| Device evidence coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Counter positions, units, partition parent and rotational flags | Passed under race detection |
+| Integration | Linux ext4 workspace on partition sda4 and tmpfs in a private network namespace | Passed. The drive resolved to sda and all three strict targets rejected tmpfs before capture |
+| Positive | Real six-million-frame trial through sync and replay | Passed at 101,750 frames/s, 49.55 ms snapshot and 16.48 ms live p95 with zero drops |
+| Negative | Missing device, invalid flags and extra arguments | Passed. The original late failure blocked teardown. Preflight now rejects the unsupported drive before starting workers |
+| Stress | Counters beyond exact float precision, rollback and overflow | Passed with integer subtraction before conversion |
+| Chaos | Remove or corrupt sysfs fixtures, restore them and resample | Passed, including truncated rows |
+| Load | 4 GiB without swap, high-entropy 1 KiB payloads | Passed. Whole-drive rates were 0.03 MB/s read and 126.95 MB/s written, excluding replay |
+| Mutation | Five device faults and three Makefile faults under a 4 GiB ceiling | All eight detected. Gremlins selected no production changes and skipped 1,413 |
+
+The strict guide build and `make check` passed with 97.8% aggregate coverage. Ten consecutive uncached runs passed all eight packages with 32 workers.
+
+Two instrumented Linux builds used the current writer with a temporary measurement overlay. The first passed at 102,535 frames/s through sync. It measured 129.00 MB/s of whole-device writes and verified all six million records, 158 disk reads, 32.52 ms snapshot p95 and 15.88 ms live p95. The second measured 127.27 MB/s and acknowledged 29,625,536 records at 102,256/s. It failed with 374,464 queue drops, 32 incomplete snapshots and 44 missed reads of 798. Replay stopped at the first sequence gap at 6,189,688. The 4 GiB memory ceiling, zero swap, 128 MiB payload limit and all verification gates were unchanged.
+
+- [x] Compare a temporary per-record encoding that reconstructs only byte-identical packet summaries. Keep custom and empty summaries literal, require independent records, and verify exact replay before considering any format change.
+
+At `b1f3a89` the temporary HDD summary encoding retained 34,346,667,187 bytes across 254 segments. All 30 million records reopened and matched the ordered digest. All 798 live disk reads passed. The run reached 104,551 frames/s through sync with zero drops, 63,051 peak pending frames and snapshot and live p95 of 49.62 and 16.94 ms. Whole-device traffic measured 0.04 MB/s read and 121.65 MB/s written through sync. The final sync took 661 ms. This result covers one unshared private loopback trial on rotational ext4 with 4 GiB and no swap. Older draft readers would see empty summaries for flagged records. Keep the prototype outside the product pending a compatibility decision.
+
+- [x] Measure how often pressure changes between the start of a batch and a writeback request. Use temporary probes without changing budgets or the production writer.
+
+Both six-million-frame probes retained the current encoding, passed all history and digest checks, and used the same rotational workspace. Ten requests in the control crossed the pressure threshold after the original observation. These calls occupied 402 ms in total. The longest took 227 ms and finished with 27,217 pending frames. A second build deferred 12 requests after checking the queue again. Different whole-device rates and host traffic preclude attributing the throughput difference to this change alone.
+
+| Sample | Acknowledged/s through sync | Pending peak | Snapshot / live p95 | Whole-device writes | Final sync |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before write | 100,116 | 53,903 | 49.13 / 16.44 ms | 124.62 MB/s | 2.14 s |
+| Before request | 103,108 | 43,454 | 32.54 / 16.11 ms | 127.72 MB/s | 0.91 s |
+
+- [ ] Reproduce the stale queue count with a deterministic file write. Sample pressure immediately before an eligible request and verify deferral, recovery, rotation and failures at both thresholds.

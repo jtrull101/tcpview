@@ -100,6 +100,33 @@ func TestWorkspaceDedicated(t *testing.T) {
 	}
 }
 
+// TestWorkspaceHDDRequirement checks both comparison and rotational evidence modes for every fully retained trial.
+func TestWorkspaceHDDRequirement(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"performance-hdd-full", "performance-soak-hdd-full", "performance-soak-hdd-shared-full"} {
+		for _, required := range []string{"true", "false", "", "typo", "true -require-rotational=false"} {
+			t.Run(target+"/rotational="+required, func(t *testing.T) {
+				t.Parallel()
+				cmd := exec.CommandContext(t.Context(), "make", "-n", target, "REQUIRE_ROTATIONAL="+required)
+				out, err := cmd.CombinedOutput()
+				if required != "true" && required != "false" {
+					if err == nil || !strings.Contains(string(out), "REQUIRE_ROTATIONAL must be true or false") {
+						t.Fatalf("invalid rotational setting %q: %v, %s", required, err, out)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+				want := "-args -buffered-archive-queue -require-rotational=" + required
+				if !strings.Contains(string(out), want+"\n") || strings.Count(string(out), "-require-rotational=") != 1 {
+					t.Fatalf("expected full archive arguments %q in %s", want, out)
+				}
+			})
+		}
+	}
+}
+
 // TestWorkspaceMutations checks fixture placement and the sustained workload.
 func TestWorkspaceMutations(t *testing.T) {
 	t.Parallel()
@@ -121,7 +148,11 @@ func TestWorkspaceMutations(t *testing.T) {
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
+	const hdd = "^TestWorkspaceHDDRequirement$/^performance-hdd-full$/"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"wrong HDD medium", "-require-rotational=true", "-require-rotational=false", "expected full archive arguments", hdd + "^rotational=true$"},
+		{"malformed media flag", "-require-rotational=false", "-require-rotational=falsex", "expected full archive arguments", hdd + "^rotational=false$"},
+		{"unknown media fallback", "$(error REQUIRE_ROTATIONAL must be true or false)", "-require-rotational=false", "invalid rotational setting", hdd + "^rotational=typo$"},
 		{"missing PCAPNG fuzzer", "FuzzOfflinePCAPNG", "FuzzDecode", "missing \"FuzzOfflinePCAPNG\"", fuzz},
 		{"missing offline fuzzer", "FuzzOfflineRoundTrip", "FuzzDecode", "missing \"FuzzOfflineRoundTrip\"", fuzz},
 		{"missing clock fuzzer", "FuzzBinaryClock", "FuzzArchiveEncoder", "missing \"FuzzBinaryClock\"", fuzz},

@@ -188,6 +188,16 @@ A separate temporary full-archive test retained all six million payloads and pas
 
 ### Full archive on a Linux HDD
 
+Use `REQUIRE_ROTATIONAL=true` to collect HDD evidence. The runner checks the archive directory before it opens the capture source or starts the competing writer. If Linux reports nonrotational storage or the device cannot be identified, the trial fails. Omit the flag for comparisons on other storage. Only `true` and `false` are accepted.
+
+| Command | Frames | Free workspace space |
+| --- | ---: | ---: |
+| `make performance-hdd-full REQUIRE_ROTATIONAL=true` | 6 million | 9 GiB |
+| `make performance-soak-hdd-full REQUIRE_ROTATIONAL=true` | 30 million | 41 GiB |
+| `make performance-soak-hdd-shared-full REQUIRE_ROTATIONAL=true` | 30 million plus 400 competing syncs | 48 GiB |
+
+The log names the Linux block device, reports the kernel's rotational flag and shows average read and write rates in decimal MB/s. The runner samples [completed 512-byte sectors](https://docs.kernel.org/block/stat.html) before input and after final sync, excluding replay. For a partition it samples the parent disk. The figures include other users of that disk. They cannot establish the bandwidth available to tcpview alone. Check the physical backing separately for virtual or layered storage.
+
 Run `make performance-hdd-full` with the same private loopback and user systemd prerequisites. Allow at least 9 GiB free on the workspace drive. The test uses the buffered binary HDD writer with an 8 GiB retention cap under a 4 GiB no-swap ceiling. It sends six million high-entropy 1 KiB UDP payloads without a competing test writer. It performs 79 live rewind queries and 158 independent disk reads. The first sample must remain available. The rolling targets still require eviction.
 
 The 60-second budget includes input, terminal interactions, shutdown and an explicit sync of every segment followed by the directory. The final sync time is part of shutdown. A separate untimed reopen checks every payload in order from zero through 5,999,999. A contiguous suffix fails. Allow several minutes for verification. These extra syncs apply to the benchmark only.
