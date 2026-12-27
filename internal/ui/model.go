@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -659,7 +660,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.table.SetColumns(tableColumns(addrWidthFor(msg.Width)))
+		if m.showingSnapshot() {
+			m.resizeSnapshot()
+		} else {
+			m.table.SetColumns(tableColumns(addrWidthFor(msg.Width)))
+		}
 		m.table.SetWidth(msg.Width)
 		if h := msg.Height - 8; h > 0 {
 			m.table.SetHeight(h)
@@ -1010,6 +1015,9 @@ func (m *Model) setRows(pkts []store.Packet) {
 		m.formatSnapshot()
 		return
 	}
+	if len(m.table.Columns()) == 1 {
+		m.table.SetColumns(tableColumns(addrWidthFor(m.width)))
+	}
 	rows := make([]table.Row, len(displayed))
 	for i, p := range displayed {
 		rows[i] = packetRow(p)
@@ -1028,7 +1036,63 @@ func (m *Model) placeSnapshot(position int) {
 	size := m.snapshotSize()
 	m.snapshotStart = min(max(0, position-size/2), len(m.displayed)-size)
 	m.table.SetRows(make([]table.Row, size))
+	m.resizeSnapshot()
 	m.table.SetCursor(position - m.snapshotStart)
+}
+
+var plainCell = regexp.MustCompile(`^[ -~]*$`)
+
+// fitsSnapshotLine keeps exact-width timestamps on the plain formatting path.
+func fitsSnapshotLine(cols []table.Column, cells table.Row) bool {
+	for i, cell := range cells {
+		if len(cell) > cols[i].Width || !plainCell.MatchString(cell) {
+			return false
+		}
+	}
+	return true
+}
+
+// snapshotLine caches ordinary fields with the same two spaces between adjacent cells as Bubbles.
+func snapshotLine(cols []table.Column, cells table.Row) string {
+	const gap = "  "
+	if !fitsSnapshotLine(cols, cells) {
+		return styledSnapshotLine(cols, cells)
+	}
+	for i, cell := range cells {
+		cells[i] = cell + strings.Repeat(" ", cols[i].Width-len(cell))
+	}
+	return strings.Join(cells, gap)
+}
+
+// styledSnapshotLine delegates truncation and terminal display widths to the live table renderer.
+func styledSnapshotLine(cols []table.Column, cells table.Row) string {
+	const headerAndRow = 2
+	const cellPadding = 2
+	width := 0
+	for _, col := range cols {
+		width += col.Width + cellPadding
+	}
+	plain := table.Styles{Cell: table.DefaultStyles().Cell}
+	line := table.New(table.WithColumns(cols), table.WithStyles(plain), table.WithWidth(width), table.WithHeight(headerAndRow), table.WithRows([]table.Row{cells}))
+	_, text, _ := strings.Cut(line.View(), "\n")
+	// The snapshot table supplies the outer padding and selection style.
+	return strings.TrimSuffix(strings.TrimPrefix(text, " "), " ")
+}
+
+// resizeSnapshot rebuilds only prepared lines so Bubbles renders one cell per row on each move.
+func (m *Model) resizeSnapshot() {
+	cols := tableColumns(addrWidthFor(m.width))
+	titles := make(table.Row, len(cols))
+	for i, col := range cols {
+		titles[i] = col.Title
+	}
+	title := snapshotLine(cols, titles)
+	for i, row := range m.table.Rows() {
+		if row != nil {
+			row[0] = snapshotLine(cols, packetRow(m.displayed[m.snapshotStart+i]))
+		}
+	}
+	m.table.SetColumns([]table.Column{{Title: title, Width: len(title)}})
 }
 
 // shiftSnapshot keeps a full page move and its rendered neighborhood inside the window.
@@ -1071,7 +1135,7 @@ func (m *Model) prepareSnapshot(cursor int) {
 	end := min(len(rows), cursor+height)
 	for i := start; i < end; i++ {
 		if rows[i] == nil {
-			rows[i] = packetRow(m.displayed[m.snapshotStart+i])
+			rows[i] = table.Row{snapshotLine(tableColumns(addrWidthFor(m.width)), packetRow(m.displayed[m.snapshotStart+i]))}
 		}
 	}
 }

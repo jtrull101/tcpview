@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1485,5 +1486,68 @@ func TestSnapshotSelection(t *testing.T) {
 		if err != nil || len(p.Raw) != 1 || p.Raw[0] != byte(2*i+1) {
 			t.Fatalf("record %d: %v", i, err)
 		}
+	}
+}
+
+// TestSnapshotRowLayout compares cached snapshot text to the live table across resizes.
+func TestSnapshotRowLayout(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{82, 120, 160} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			frames := []store.Packet{samplePacket(0), samplePacket(1)}
+			frames[1].SrcIP = netip.MustParseAddr("2001:db8:1234:5678:9abc:def0:1234:5678")
+			frames[1].Length = 12345678
+			frames = append(frames, samplePacket(2))
+			frames[2].Proto = "界"
+			m := NewModelWithSource("eth0", nil)
+			m.timeline = timelineState{active: true, at: frames[0].Time}
+			m.snapshot = true
+			m.rewindArchiveAt = m.timeline.at
+			m.setRows(frames)
+			if len(m.table.Rows()[0]) != 1 {
+				t.Fatal("snapshot reformats individual cells on every move")
+			}
+			m, _ = update(t, m, keyMsg("down"))
+			for _, w := range []int{width, 82} {
+				size := tea.WindowSizeMsg{Width: w, Height: 30}
+				m, _ = update(t, m, size)
+				live := NewModelWithSource("eth0", nil)
+				live, _ = update(t, live, size)
+				live.setRows(frames)
+				live.table.SetCursor(1)
+				if got, want := m.table.View(), live.table.View(); got != want {
+					t.Fatalf("width %d: got %q want %q", w, got, want)
+				}
+			}
+			m.snapshot = false
+			m.setRows(frames)
+			if len(m.table.Rows()[0]) != len(tableColumns(minAddrWidth)) || !strings.Contains(m.table.View(), "10.0.0.1") {
+				t.Fatal("live columns not restored")
+			}
+		})
+	}
+}
+
+// TestSnapshotPlainFields checks the fast path independently of the equivalent formatted output.
+func TestSnapshotPlainFields(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, stamp string
+		want        bool
+	}{
+		{"short", "untimed", true},
+		{"exact millisecond", "12:34:56.789", true},
+		{"needs truncation", "12:34:56.7890", false},
+		{"wide glyph", "界", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			row := packetRow(samplePacket(0))
+			row[0] = tc.stamp
+			if got := fitsSnapshotLine(tableColumns(minAddrWidth), row); got != tc.want {
+				t.Fatalf("plain formatting for %q: %v", tc.stamp, got)
+			}
+		})
 	}
 }

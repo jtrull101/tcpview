@@ -2824,4 +2824,25 @@ The table allocated a slice sized for the whole selection at every move. A 2,048
 | Load | HDD detail p95 from Enter through model view generation after cache advice | Passed, 102.155 µs PCAP and 63.862 µs PCAPNG |
 | Mutation | Bounded Gremlins on the index guard | Passed, 5 killed and 1,376 skipped |
 
-- [ ] Isolate the concurrent rewind latency failure before delivery. With 32 workers and uncached tests, suites 1–9 passed all eight packages. Suite 10 failed TestRewindRefreshLoad at 106.12 ms p95. A focused CPU profile measured 0.98 ms and a concurrent UI trace measured 20.36 ms. Neither explains the full-suite miss. Preserve the 100 ms threshold and require ten consecutive passes after correction.
+- [x] Profile concurrent rewind latency and reduce repeated row formatting. With 32 workers and uncached tests, suites 1–9 passed all eight packages. Suite 10 failed TestRewindRefreshLoad at 106.12 ms p95. A focused CPU profile measured 0.98 ms and a concurrent UI trace measured 20.36 ms. Neither explains the full-suite miss. Preserve the 100 ms threshold and require ten consecutive passes after correction.
+
+### Rewind row rendering
+
+- [x] Compare fixed snapshot and live output at narrow, wide and resized widths, including clipped IPv6, selection and return to live capture.
+- [x] Cache the five formatted fields as a single table cell per prepared snapshot row. Keep the live and offline paths unchanged.
+- [x] Verify cursor latency, regression suites, chaos recovery and bounded mutation.
+
+The concurrent trace showed preemption and GC mark assists during slow cursor moves. It did not reproduce the original 106.12 ms sample. Bubbles formatted five cells per prepared row on every move. Cache padded printable ASCII cells as one line and delegate wide glyphs and clipping to Bubbles. The direct go-runewidth prototype violated the UI dependency boundary and was discarded. A Bubbles-only prototype allocated a table on each new row and missed the concurrent limit at 128.12 ms on suite five. The integrated navigation benchmark compared the same harness against `4303979` and the changed model. Moving forward into new rows reduced time from 543 to 210 µs, allocated bytes from 117,443 to 75,534 and allocations from 3,183 to 620 per move.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Compare live and snapshot output at 82, 120 and 160 columns | Passed |
+| Integration | Scheduled terminal rewind to 50,000 archived packets under capture | Failed once at 516.20 ms p95, passed twice at 83.62 and 84.55 ms |
+| Positive | Resize, cursor selection and return to live columns | Passed |
+| Negative | Clipped IPv6 and overlong length, stale archive messages | Passed |
+| Stress | Ten uncached full suites with 32 workers and eight packages each | Passed 1–10 |
+| Chaos | Damaged binary rewind, export rejection and recovery | Passed under race detector |
+| Load | Navigation during capture ticks and full-queue preview | Passed at 5.65 ms under race and 2.41 ms preview p95 |
+| Mutation | Bounded Gremlins on model changes | Passed, 11 killed and 1,380 skipped |
+
+- [ ] Profile the remaining terminal open latency separately from moving within a loaded snapshot. Three baseline runs at `4303979` also varied (82.61, 151.74 and 66.76 ms). Both versions missed the 100 ms limit once in three runs.

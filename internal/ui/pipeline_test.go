@@ -944,3 +944,27 @@ func TestRepeatedShutdown(t *testing.T) {
 		t.Fatalf("repeated drain after keyboard quit: %v", err)
 	}
 }
+
+// BenchmarkRewindNavigation measures repeated cursor moves and view generation on a fixed snapshot.
+func BenchmarkRewindNavigation(b *testing.B) {
+	m := NewModelWithSource("eth0", nil)
+	frame := samplePacket(0)
+	m.timeline = timelineState{active: true, at: frame.Time}
+	m.snapshot = true
+	m.rewindArchiveAt = frame.Time
+	frames := make([]store.Packet, capture.ArchiveQueueCapacity)
+	for i := range frames {
+		frames[i] = samplePacket(i)
+	}
+	m.setRows(frames)
+	down, home := keyMsg("down"), tea.KeyMsg{Type: tea.KeyHome}
+	for b.Loop() {
+		key := down
+		if m.snapshotStart+m.table.Cursor() == len(frames)-1 {
+			key = home
+		}
+		next, _ := m.Update(key)
+		m = next.(Model)
+		_ = m.View()
+	}
+}
