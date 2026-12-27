@@ -240,3 +240,10 @@ At 5714bf7 the retention script accepted a successful generator parent with a mi
 - [x] Repeat both Linux CI timeout cases three times with race detection, atomic coverage, four Go processors, 4 GiB and no swap. The slowest BigEndian/block-2 run took 1.92 s and flow navigation took 1.50 s.
 - [x] Cross-build Windows amd64, vet all packages and compile both standard and performance tests. Vet and compile store, export and filter tests for Darwin amd64 and arm64.
 - [ ] Verify this revision in native CI. PR #28 ran c7aabb6, where Windows passed, Linux timed out in the two cases above and macOS lacked a runner.
+
+### Mutation evidence after resuming
+
+- [x] Run the complete bounded mutation diff at `92805a7` against `cc189b0`. Gremlins killed 1,087 of 1,087 selected mutations in 48m24s, skipped 298 and reported zero survivors, uncovered, timed out or errored. The installer, release and workspace stage reused a cached result.
+- [x] Require fresh Go mutation executions and clear inherited Go scratch overrides for all bounded stages. Check the expanded recipes and inject faults in each setting.
+
+The recipe test failed before the change. The revised bounded run with `GOTMPDIR=/tmp` executed both suites uncached (32.94 and 1.60 seconds). The Makefile fault tests detected each missing cache override and the inherited scratch override. Gremlins selected no production code on the local test-only diff. The full production result above applies to the unchanged application code. Windows amd64 cross-build, vet and standard and performance test compilation passed. Darwin amd64 and arm64 store, export and filter vet and test compilation passed. Native execution remains pending.

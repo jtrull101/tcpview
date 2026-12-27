@@ -133,6 +133,9 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"dedicated workload", "^TestDedicatedBinaryTargetRate", "^TestSharedBinaryTargetRate", "missing", "^TestWorkspaceDedicated$"},
 		{"dedicated queue", "TestDedicatedBinaryTargetRate$$' -args -buffered-archive-queue", "TestDedicatedBinaryTargetRate$$'", "missing", "^TestWorkspaceDedicated$"},
 		{"snapshot mode", "-buffered-archive-queue -shared-recent", "-buffered-archive-queue", "wrong snapshot mode", "^TestWorkspaceSoak$/^performance-soak-recent$"},
+		{"bounded inherited Go scratch", "env -u GOTMPDIR TMPDIR=/var/tmp", "env TMPDIR=/var/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
+		{"cached metadata mutation", "-count=1 -tags=mutation", "-tags=mutation", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
+		{"cached workspace mutation", "-count=1 . -run \"^Test(Installer", ". -run \"^Test(Installer", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
 		{"bounded temp", "TMPDIR=/var/tmp", "TMPDIR=/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},
 		{"inherited Go temporary directory", "env -u GOTMPDIR ", "env ", "test must use workspace", fixture},
@@ -222,8 +225,11 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 		}
 		return string(out)
 	}
-	const prefix = "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env TMPDIR=/var/tmp "
+	const prefix = "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=/var/tmp "
 	regular, bounded := recipe("mutation"), recipe("mutation-bounded")
+	if strings.Count(regular, "go test -race -count=1 ") != 2 {
+		t.Errorf("expected two uncached mutation stages: %s", regular)
+	}
 	if strings.Count(bounded, prefix) != 3 || strings.ReplaceAll(bounded, prefix, "") != regular {
 		t.Fatalf("missing mutation limits or changed recipe: %s", bounded)
 	}

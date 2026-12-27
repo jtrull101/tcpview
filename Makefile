@@ -123,8 +123,8 @@ MUTATION_BASE ?= origin/main
 
 .PHONY: mutation
 mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
-	$(MUTATION_EXEC) go test -race -tags=mutation . -run "^Test(Metadata|SyncDeadline)Mutations$$"
-	$(MUTATION_EXEC) go test -race . -run "^Test(Installer|Release|Workspace)Mutations$$"
+	$(MUTATION_EXEC) go test -race -count=1 -tags=mutation . -run "^Test(Metadata|SyncDeadline)Mutations$$"
+	$(MUTATION_EXEC) go test -race -count=1 . -run "^Test(Installer|Release|Workspace)Mutations$$"
 	$(MUTATION_EXEC) GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
 		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
 		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
@@ -463,7 +463,7 @@ test-static: ## Build with pinned static libpcap and verify Linux linkage and of
 	$(MAKE) test-offline-terminal offline_args="-args -offline-executable=$$work/tcpview"
 
 .PHONY: mutation-bounded
-mutation-bounded: MUTATION_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env TMPDIR=/var/tmp
+mutation-bounded: MUTATION_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=/var/tmp
 mutation-bounded: mutation ## Limit each mutation stage to 4 GiB on Linux and place temporary files in /var/tmp
 
 .PHONY: performance-hdd-writeback performance-soak-writeback
