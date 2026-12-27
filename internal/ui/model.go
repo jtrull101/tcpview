@@ -123,6 +123,7 @@ type Model struct {
 	rewindReadFailed bool
 
 	shutdownErr   error
+	closed        bool
 	err           error
 	width, height int
 }
@@ -637,13 +638,22 @@ func (m Model) ShutdownError() error {
 
 // quit detaches the source before flushing so outstanding reads cannot refill the ring.
 func (m Model) quit() (tea.Model, tea.Cmd) {
+	m.Shutdown()
+	return m, tea.Quit
+}
+
+// Shutdown drains the final model once, including exits handled directly by Bubble Tea.
+func (m *Model) Shutdown() {
+	if m.closed {
+		return
+	}
+	m.closed = true
 	m.shutdownErr = errors.Join(m.shutdownErr, m.opens.stop())
 	m.err = m.drain()
 	m.shutdownErr = errors.Join(m.shutdownErr, m.err)
 	if m.archive != nil {
 		m.shutdownErr = errors.Join(m.shutdownErr, m.archive.Close())
 	}
-	return m, tea.Quit
 }
 
 // Update processes one UI event and schedules any resulting commands.

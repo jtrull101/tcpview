@@ -932,3 +932,15 @@ func TestRecentArchive(t *testing.T) {
 		})
 	}
 }
+
+// TestRepeatedShutdown preserves the completed drain when Bubble Tea returns after a keyboard exit.
+func TestRepeatedShutdown(t *testing.T) {
+	t.Parallel()
+	m := NewModelWithSource("fixture", nil)
+	m, _ = update(t, m, keyMsg("q"))
+	final := m.ring
+	m.Shutdown()
+	if err := m.ShutdownError(); err != nil || m.ring != final {
+		t.Fatalf("repeated drain after keyboard quit: %v", err)
+	}
+}

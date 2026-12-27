@@ -16,6 +16,9 @@ func TestMetadataMutations(t *testing.T) {
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	for _, tc := range []sourceMutation{
+		{"bypass signal drain", "main.go", "model.Shutdown()", "", "TestProgramShutdown", "source closed 0 times"},
+		{"discard interrupt error", "main.go", "errors.Join(err, model.ShutdownError())", "model.ShutdownError()", "TestProgramShutdown", "exit error"},
+		{"repeat keyboard drain", "internal/ui/model.go", "m.closed = true", "m.closed = false", "TestRepeatedShutdown", "repeated drain"},
 		{"strand saturated producer", "internal/capture/live.go", "PacketsCtx(ctx)", "PacketsCtx(context.WithoutCancel(ctx))", "TestLiveSaturatedShutdown", "blocked goroutines remain"},
 		{"trust replacement segment", archive, "!os.SameFile(expected, current)", "!os.SameFile(current, current)", "TestSessionSnapshotReplacement", "substituted segment"},
 		{"inspect unrelated sessions", archive, "!strings.HasSuffix(segmentStem(f.name), r.session.suffix)", "false", "TestSessionRetention", "unrelated segment selected"},

@@ -26,10 +26,18 @@ import (
 // testable without a TTY (tea.NewProgram.Run needs a real terminal and
 // would hang or misbehave under `go test`).
 var runTeaProgram = func(m tea.Model) error {
-	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	return runProgram(tea.NewProgram(m, tea.WithAltScreen()))
+}
+
+// runProgram collects terminal and capture failures from the final model.
+func runProgram(program *tea.Program) error {
+	final, err := program.Run()
 	// Startup failures can return a nil model.
-	model, _ := final.(ui.Model)
-	return errors.Join(err, model.ShutdownError())
+	if model, ok := final.(ui.Model); ok {
+		model.Shutdown()
+		return errors.Join(err, model.ShutdownError())
+	}
+	return err
 }
 
 // checkCapturePrivilegesFn is a seam over checkCapturePrivileges (see

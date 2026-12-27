@@ -2759,3 +2759,23 @@ At 9bb1be2 the expanded runner test observed only four chronological commands. T
 | Chaos | Late command failure, preserving subsequent trials | Passed |
 | Mutation | Remove each new selector separately and remove internal anchors | All five detected in isolated scripts. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
 | Platform | ShellCheck and Windows amd64 performance test compilation passed | Windows and macOS execution pending publication and native runners |
+
+### Candidate review at e4cd53a
+
+- [x] Compare e4cd53a to cc189b0. File-order seek bounds and sparse fallback (offline.go), PCAPNG interface and clock preservation (pcapng.go) passed static review. Writer shutdown review found a signal exit bypassing queue drain in main.go. Clean streak reset.
+- [x] Reproduce SIGTERM and SIGINT message exits, drain once, verify source errors, archive readback, load, negative cases and bounded mutation.
+- [ ] Diagnose TestRewindRefreshLoad at 119.98 ms p95 on trial four after three passes with 32 workers. Keep the 100 ms limit and require ten fresh full passes.
+
+### Signal drain validation
+
+Bubble Tea handles quit and interrupt messages before calling Update. At e4cd53a both paths returned without closing the source. The final model now drains even on those exits, preserving the terminal error and source shutdown errors. A completed keyboard drain remains idempotent.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit, positive | Keyboard quit and repeated shutdown | Passed |
+| Negative | Interrupt and failed source close | Passed |
+| Integration | Private Linux PTY with SIGTERM and SIGINT using a temporary test overlay | Each closed once and reopened 512 records |
+| Stress, load | 2,048 ordered records per exit, existing five-ring shutdown load | Passed |
+| Chaos | Existing archive failure and recovery suite | Passed |
+| Mutation | Skip signal drain, discard interrupt or repeat keyboard drain | Three overlays caught. Gremlins selected no production mutants and skipped 1,346 |
+| Environment | First mutation coverage run missed two SSH retry deadlines under heavy disk pressure | Bounded run passed with compiler output on tmpfs and fixtures on rotational storage. Disk sensitivity remains under investigation |

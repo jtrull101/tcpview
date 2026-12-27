@@ -35,11 +35,12 @@
     "plan": "plans/archive-shutdown/plan.md",
     "tests": [
       "internal/ui/rewind_test.go",
+      "shutdown_test.go",
       "make test-shutdown",
       "make check",
       "make mutation"
     ],
-    "notes": "Keyboard exit drains queued frames and shares the initial read with the UI."
+    "notes": "Keyboard exit, SIGTERM and SIGINT drain once and preserve source and terminal errors. Native CI pending."
   },
   {
     "id": "archive-snapshot-identity",
