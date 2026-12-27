@@ -357,6 +357,18 @@ The first archive required 7,360,669,356 bytes, or 122.68 MB/s through sync to f
 
 A separate placement run lost 1,883 frames in the kernel before sync. Moving the extent inspection to cleanup in the 32 MiB run showed 182 extents across 54 files. Only 16 files occupied a single extent. This shows fragmented placement, but cannot isolate its cost from other drive traffic. The larger capture buffer still failed the loss gate.
 
+### Writeback request size
+
+At `8aef947`, three consecutive `make performance-hdd-full` runs held the catch-up threshold at 32 MiB, rotation at 129 MiB and memory at 4 GiB without swap. Temporary Go overlays changed only request size and the equivalent number of requests at the catch-up threshold.
+
+| Request | Acknowledged/s through sync | Final sync | Queue drops | Incomplete snapshots out of 285 | Reopen |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 16 MiB | 85,620 | 4.64 s | 404,866 | 24 | First gap at sequence 2,162,966 |
+| 4 MiB | 87,731 | 4.95 s | 271,041 | 31 | First gap at sequence 3,434,173 |
+| 8 MiB control | 88,971 | 9.00 s | 0 | 0 | All 6,000,000 verified |
+
+All three failed the 60-second gate with zero reported kernel drops. Both alternatives filled the queue and wrote less data, so their shorter sync times do not establish an improvement. The control passed snapshot and live p95 at 65.68 and 16.57 ms. Input and interactions took 57.52 seconds, leaving 2.48 seconds for shutdown, which took 9.92 seconds. Keep the 8 MiB setting. One trial per size cannot establish a stable ranking under varying drive load.
+
 ### Shared HDD writer timing
 
 Three consecutive runs of `make performance-soak-writeback` at `9c26272` used a rotational ext4 drive, 4 GiB without swap, 1 GiB rolling retention and 400 competing file syncs per run. Each acknowledged all 30 million synthetic frames, passed both history reads per sample and reopened the retained suffix. The rates include shutdown. Snapshot and live p95 measure the loopback harness.
