@@ -4,6 +4,8 @@ The target is at least 100,000 frames/s with 1 KiB payloads, zero loss and p95 k
 
 A rotational HDD is required for acceptance. SSD results are supplementary. Verify the checkout and temporary archive are on the HDD. Record the drive, queue settings and competing writes with each result. At the target rate, payloads alone require 102.4 MB/s before headers and encoding. A queue absorbs short stalls only. If the writer consistently falls behind, any finite queue will fill.
 
+Workspace trials clear `GOTMPDIR` for the test process and point `TMPDIR` at the checkout's `internal` directory. Go 1.27 uses `GOTMPDIR` for `t.TempDir()` when set, so a compiler scratch directory on tmpfs can silently move the archive into RAM. Keep both settings when overriding `WORKSPACE_EXEC`. Run `go test -count=1 . -run '^TestWorkspaceTempDir$'` to check the launcher with a conflicting scratch directory.
+
 ## Linux capture benchmark
 
 ```fish
@@ -58,8 +60,8 @@ The default queue handled this workload. Test with the expected competing disk a
 To reproduce, run from a checkout on the HDD with a user systemd session and cgroup v2 memory controls. Use a checkout path without spaces for this command.
 
 ```fish
-make performance-soak-defaults WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
-make performance-soak-defaults-buffered WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
+make performance-soak-defaults WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=$PWD/internal"
+make performance-soak-defaults-buffered WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=$PWD/internal"
 ```
 
 The ceiling includes filesystem cache. Expired segments can leave the cache before reaching the platter. This measures rolling history and clean reopen on this host. It establishes neither a minimum RAM requirement nor power-loss durability. Under a 4 GiB ceiling with the same retention, even a 256 MiB Go runtime memory target left 1,431,182 JSONL and 185,682 binary records dropped in six million arrivals per format. Both queues filled while UI p95 stayed below 16 ms.
@@ -487,11 +489,11 @@ systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 make performance-
 make performance-soak-recent-compact
 
 # Buffered queue with a separate 10 GiB scope per format
-make performance-soak-recent WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
+make performance-soak-recent WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=$PWD/internal"
 
 # Default queue, then buffered queue, with a separate 12 GiB scope per format
-make performance-soak-recent shared_args='-args -shared-recent' WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
-make performance-soak-recent WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env TMPDIR=$PWD/internal"
+make performance-soak-recent shared_args='-args -shared-recent' WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=$PWD/internal"
+make performance-soak-recent WORKSPACE_EXEC="systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=$PWD/internal"
 ```
 
 ### Estimate rewind time

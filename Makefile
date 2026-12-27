@@ -3,7 +3,7 @@ VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo d
 LDFLAGS    := -s -w -X main.version=$(VERSION)
 FUZZTIME   := 10s
 # Only the test process writes fixtures on the workspace disk. Keep Go build files outside internal.
-WORKSPACE_EXEC := env "TMPDIR=$(CURDIR)/internal"
+WORKSPACE_EXEC := env -u GOTMPDIR "TMPDIR=$(CURDIR)/internal"
 # Pinned exact; run through `go run`, so they never enter go.mod. Bump deliberately.
 GOVULNCHECK_VERSION := v1.9.0
 GITLEAKS_VERSION    := v8.30.1

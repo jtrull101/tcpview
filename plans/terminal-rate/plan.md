@@ -2821,7 +2821,7 @@ The table allocated a slice sized for the whole selection at every move. A 2,048
 | Negative | Negative index, one past the end and a nonexistent block | Passed |
 | Stress | Three million indexed frames per format | Passed |
 | Chaos | Truncate during use, reject export, restore and reopen | Passed |
-| Load | HDD detail p95 from Enter through model view generation after cache advice | Passed, 102.155 µs PCAP and 63.862 µs PCAPNG |
+| Load | HDD detail p95 from Enter through model view generation after cache advice | Corrected HDD run passed, 42.97 ms PCAP and 60.53 ms PCAPNG |
 | Mutation | Bounded Gremlins on the index guard | Passed, 5 killed and 1,376 skipped |
 
 - [x] Profile concurrent rewind latency and reduce repeated row formatting. With 32 workers and uncached tests, suites 1–9 passed all eight packages. Suite 10 failed TestRewindRefreshLoad at 106.12 ms p95. A focused CPU profile measured 0.98 ms and a concurrent UI trace measured 20.36 ms. Neither explains the full-suite miss. Preserve the 100 ms threshold and require ten consecutive passes after correction.
@@ -2886,3 +2886,20 @@ Across three runs of the same 25,000-frame benchmark, parallel allocation fell f
 | Chaos | Binary and JSONL damage, truncated ranges and restoration under race detector | Passed |
 | Load | One million frames per RAM-backed PTY trial | Passed at 104,746–104,850 frames/s without loss |
 | Mutation | Bounded Gremlins on the merge changes | Passed, three killed and 1,394 skipped |
+
+### Workspace fixture correction
+
+- [x] Reproduce the Go 1.27 test process preferring inherited `GOTMPDIR=/tmp` over workspace `TMPDIR`. The killed trial had 4,152,745,984 bytes of shared memory, zero dirty file bytes and 131,158,016 anonymous bytes in the 4 GiB scope. Its synthetic files were removed.
+- [x] Clear the override only in the workspace launcher. Verify real child process placement and repeat the disk trials. Prior trials with `GOTMPDIR=/tmp` are RAM results and cannot establish HDD acceptance.
+- [ ] Resolve the remaining rewind deadline miss and queue overflow on full retention. Preserve the original loss, history and latency assertions.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Inspect expanded target commands for both fixture variables | Passed |
+| Integration | Run the actual test binary with a conflicting compiler temporary directory | Passed |
+| Positive | Three million frames per offline format on rotational ext4 | Passed, detail p95 42.97 ms PCAP and 60.53 ms PCAPNG |
+| Negative | Inherited scratch path and missing launcher override | Passed |
+| Stress | Ten fresh 32-worker uncached suites | Passed 1–10 |
+| Chaos | Conflicting process environment | Passed in child probe. No external service added |
+| Load | HDD PTY rewind and full capture through sync | Failed. Rewind p95 100.25, 49.59 and 50.05 ms with zero drops. Six million frames received, 393,959 queue drops, 19 missed reads and 21 incomplete snapshots at 87,858 acknowledged/s |
+| Mutation | Remove the environment reset in a private Makefile | Passed, fixture check rejected the change |

@@ -15,6 +15,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{
 		"performance", "profile-performance", "performance-rate", "performance-binary",
+		"performance-rewind", "performance-hdd-full", "performance-offline-hdd",
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
@@ -37,7 +38,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 				t.Fatalf("compiler must use caller temporary directory: %s", output)
 			}
 			_, command, ok := strings.Cut(args, "-exec ")
-			if !ok || !strings.Contains(command, "TMPDIR="+root) {
+			if !ok || !strings.Contains(command, "TMPDIR="+root) || !strings.Contains(command, "env -u GOTMPDIR ") {
 				t.Fatalf("test must use workspace storage: %s", output)
 			}
 		})
@@ -134,6 +135,7 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"snapshot mode", "-buffered-archive-queue -shared-recent", "-buffered-archive-queue", "wrong snapshot mode", "^TestWorkspaceSoak$/^performance-soak-recent$"},
 		{"bounded temp", "TMPDIR=/var/tmp", "TMPDIR=/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},
+		{"inherited Go temporary directory", "env -u GOTMPDIR ", "env ", "test must use workspace", fixture},
 		{"fixtures on system disk", "TMPDIR=$(CURDIR)/internal", "TMPDIR=/tmp", "test must use workspace", fixture},
 		{"short duration", "performance-soak-defaults-buffered: duration_tags := ,soak", "performance-soak-defaults-buffered: duration_tags :=", "missing", soak},
 		{"memory cap", "MemoryMax=4G", "MemoryMax=8G", "wrong compact settings", compact},
@@ -502,5 +504,40 @@ exit "$STATUS"
 				check(t, name, "0")
 			}
 		})
+	}
+}
+
+// TestWorkspaceTempDir exercises the actual test runner with a conflicting Go build directory.
+func TestWorkspaceTempDir(t *testing.T) {
+	t.Parallel()
+	const child = "TCPVIEW_FIXTURE_PROBE"
+	if os.Getenv(child) == "1" {
+		root, err := filepath.Abs("internal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actual := filepath.Dir(filepath.Dir(t.TempDir())); actual != root {
+			t.Fatalf("fixture landed in %s, want %s", actual, root)
+		}
+		return
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "internal"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	makefile, err := filepath.Abs("Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "make", "-f", makefile, "-f", "-", "probe")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), child+"=1", "GOTMPDIR="+dir, "TCPVIEW_TEST_BINARY="+binary)
+	cmd.Stdin = strings.NewReader("probe:\n\t$(WORKSPACE_EXEC) \"$$TCPVIEW_TEST_BINARY\" -test.run '^TestWorkspaceTempDir$$'\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture probe: %v: %s", err, out)
 	}
 }
