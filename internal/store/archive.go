@@ -172,15 +172,16 @@ func (a *Archive) Write(p Packet) error {
 // A previous background close failure rejects the next batch before append.
 // It returns the number of failed records and the last error, including a failed retention check.
 func (a *Archive) WriteBatch(packets []Packet) (uint64, error) {
-	return a.WriteQueued(packets, 0)
+	return a.WriteQueued(packets, func() int { return 0 })
 }
 
 // HDD reports whether this writer uses queue pressure to schedule writeback.
 func (a *Archive) HDD() bool { return a.opts.HDD }
 
-// WriteQueued samples pending records including this batch before the write.
+// WriteQueued samples the pending count, including this batch, after flushing
+// and only when a complete range is eligible. The callback must not reenter the writer.
 // Writeback requests do not guarantee durability. Retention still runs on failure.
-func (a *Archive) WriteQueued(packets []Packet, pending int) (uint64, error) {
+func (a *Archive) WriteQueued(packets []Packet, pending func() int) (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.retired.report(); err != nil {
@@ -213,7 +214,7 @@ func (a *Archive) WriteQueued(packets []Packet, pending int) (uint64, error) {
 }
 
 // writeback submits at most one complete range per batch under the writer lock.
-func (a *Archive) writeback(pending int) error {
+func (a *Archive) writeback(pending func() int) error {
 	const stripe = 8 << 20
 	const (
 		regularLimit = 3072
@@ -228,7 +229,8 @@ func (a *Archive) writeback(pending int) error {
 	if remaining >= catchUpBytes {
 		pendingLimit = catchUpLimit
 	}
-	if a.request == nil || pending >= pendingLimit || remaining < stripe {
+	// A flush can stall while capture continues filling the queue.
+	if a.request == nil || remaining < stripe || pending() >= pendingLimit {
 		return nil
 	}
 	if err := a.request(a.cur, a.submitted, stripe); err != nil {

@@ -510,6 +510,7 @@
       "make performance-soak-hdd-full REQUIRE_ROTATIONAL=true",
       "make performance-soak-hdd-shared-full REQUIRE_ROTATIONAL=true",
       "go test -race . ./internal/store ./internal/ui -run HDD",
+      "go test -race ./internal/store -run TestHDDPressureAfterFlush",
       "go test -race ./internal/store -run TestHDDStalledSnapshot",
       "make performance-hdd-writeback",
       "make performance-hdd-full",
@@ -631,7 +632,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Strict Linux HDD trials validate the device before capture and report whole-drive traffic through sync. The current encoding dropped 374,464 of 30 million frames in one trial. An experimental summary flag verified all 30 million at 104,551/s. Older draft reader compatibility is undecided. Check queue pressure at writeback and repeat full and shared retention."
+    "notes": "The writer now checks pressure after flush. Full six-million and 30-million-frame HDD trials passed at 103,787 and 104,432 frames/s. The shared run verified all 30 million but missed throughput and completed only 330 of 400 competing syncs. A temporary summary flag missed two live disk reads. Binary format unchanged."
   },
   {
     "id": "windows-archive-scan",

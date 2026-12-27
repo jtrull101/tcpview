@@ -269,6 +269,7 @@ With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets usi
 -archive-cap-gib float     archive limit in GiB, at least 1 byte and below 8 EiB (default 1)
 -archive-buffered          allow 125,000 waiting frames and 128 MiB of pending payloads (default false)
 -archive-binary            write versioned binary segments (default false)
+-archive-hdd               schedule Linux writeback based on queue depth (requires -archive-binary and -archive-buffered)
 -archive-metadata-only     omit raw frames and summaries from disk history
 -no-archive                disable the on-disk archive entirely (rewind then limited to what's still in memory)
 ```
@@ -305,6 +306,8 @@ On Linux, `make performance-terminal` drives a private 140 × 40 pseudo-terminal
 On Linux each archive writer can close up to two evicted files in the background. Together they can retain up to 64 MiB of logical data outside the directory cap until close finishes. Larger files close synchronously. A failed background close can fail the current or next batch. Shutdown waits for outstanding closes and reports any remaining errors.
 
 Verify lossless capture on a rotational HDD. An SSD is optional. Run `make performance-sustained` on Linux for six million numbered 1 KiB UDP payloads per history, JSONL inspection and binary inspection trial on private loopback. The terminal benchmarks report input and acknowledged archive rates separately, including shutdown. Every record must be acknowledged after flushing to the OS and checking retention. This total includes later evictions and does not guarantee survival after power loss.
+
+To verify full retention, run `make performance-hdd-full REQUIRE_ROTATIONAL=true` on Linux with at least 9 GiB free in the checkout. It checks the archive device, includes file and directory sync in the time budget, then reopens all six million frames and compares them with the live capture. See [the five-minute and shared-drive checks](docs/performance.md#full-archive-on-a-linux-hdd) for setup and disk requirements.
 
 Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.
 

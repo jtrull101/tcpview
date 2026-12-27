@@ -10,6 +10,9 @@ import (
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
+// fixedPending models constant pressure during one batch.
+func fixedPending(n int) func() int { return func() int { return n } }
+
 // TestHDDRequests checks range selection and exact queue boundaries.
 func TestHDDRequests(t *testing.T) {
 	t.Parallel()
@@ -48,8 +51,15 @@ func TestHDDRequests(t *testing.T) {
 				}
 				return nil
 			}}
-			if err := a.writeback(tc.pending); err != nil {
+			samples := 0
+			if err := a.writeback(func() int {
+				samples++
+				return tc.pending
+			}); err != nil {
 				t.Fatal(err)
+			}
+			if samples > 1 || (samples == 1) != (tc.size-tc.offset >= stripe) {
+				t.Fatalf("sampled pressure %d times with %d bytes available", samples, tc.size-tc.offset)
 			}
 			want := tc.offset
 			if tc.want {
@@ -57,6 +67,75 @@ func TestHDDRequests(t *testing.T) {
 			}
 			if calls > 1 || (calls == 1) != tc.want || a.submitted != want {
 				t.Fatalf("calls %d submitted %d want %d", calls, a.submitted, want)
+			}
+		})
+	}
+}
+
+// TestHDDPressureAfterFlush makes the queue cross each limit as the last buffered bytes reach the file.
+func TestHDDPressureAfterFlush(t *testing.T) {
+	t.Parallel()
+	const stripe = 8 << 20
+	for _, tc := range []struct {
+		name           string
+		stripes, limit int
+	}{
+		{"regular", 1, 3072},
+		{"catch-up", 4, 12000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Binary: true, HDD: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			small := archivePacket(time.Unix(1, 0), "pressure")
+			encoded, err := encodeBinary(nil, small)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Leave the file a few bytes short of the boundary. Only the next
+			// buffered record's flush can change the pressure observation.
+			large := small
+			large.Raw = make([]byte, stripe-len(encoded)+len(small.Raw)-1)
+			for range tc.stripes {
+				if failed, err := a.WriteQueued([]Packet{large}, fixedPending(tc.limit)); err != nil || failed != 0 {
+					t.Fatal(failed, err)
+				}
+			}
+			if a.submitted != 0 || a.curBytes != int64(tc.stripes*(stripe-1)) {
+				t.Fatalf("unexpected setup: %d submitted, %d written", a.submitted, a.curBytes)
+			}
+			pending := func() int {
+				info, err := a.cur.Stat()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Size() >= int64(tc.stripes*stripe) {
+					return tc.limit
+				}
+				return tc.limit - 1
+			}
+			requests := 0
+			a.request = func(_ *os.File, offset, length int64) error {
+				requests++
+				if offset != 0 || length != stripe {
+					t.Fatalf("wrong deferred range: %d, %d", offset, length)
+				}
+				return nil
+			}
+			if failed, err := a.WriteQueued([]Packet{small}, pending); err != nil || failed != 0 {
+				t.Fatal(failed, err)
+			}
+			if pending() != tc.limit || requests != 0 || a.submitted != 0 {
+				t.Fatalf("writeback used stale pressure: %d requests, %d submitted", requests, a.submitted)
+			}
+			if failed, err := a.WriteQueued([]Packet{small}, fixedPending(tc.limit-1)); err != nil || failed != 0 {
+				t.Fatal(failed, err)
+			}
+			if requests != 1 || a.submitted != stripe || a.Acknowledged() != uint64(tc.stripes+2) {
+				t.Fatalf("recovery: %d requests, %d submitted, %d acknowledged", requests, a.submitted, a.Acknowledged())
 			}
 		})
 	}
@@ -77,7 +156,7 @@ func TestHDDRecovery(t *testing.T) {
 	frame := archivePacket(time.Unix(1, 0), "disk")
 	frame.Raw = make([]byte, stripe)
 	small := archivePacket(frame.Time, "small")
-	if failed, err := a.WriteQueued([]Packet{frame}, 3072); failed != 0 || err != nil || a.submitted != 0 {
+	if failed, err := a.WriteQueued([]Packet{frame}, fixedPending(3072)); failed != 0 || err != nil || a.submitted != 0 {
 		t.Fatal(failed, err, a.submitted)
 	}
 	writeArchiveFile(t, a.opts.Dir, time.Unix(0, 0), strings.Repeat(" ", stripe))
@@ -85,7 +164,7 @@ func TestHDDRecovery(t *testing.T) {
 	fault := errors.New("writeback failure")
 	scenario := chaos.Builder{Name: "writeback unavailable", Faults: []chaos.Fault{{Inject: func() { a.request = func(*os.File, int64, int64) error { return fault } }, Remediate: func() { a.request = original }}},
 		During: []func(*testing.T){func(t *testing.T) {
-			if failed, err := a.WriteQueued([]Packet{small, small}, 3071); failed != 2 || !errors.Is(err, fault) || a.Acknowledged() != 1 || a.submitted != 0 {
+			if failed, err := a.WriteQueued([]Packet{small, small}, fixedPending(3071)); failed != 2 || !errors.Is(err, fault) || a.Acknowledged() != 1 || a.submitted != 0 {
 				t.Fatal(failed, err, a.Acknowledged(), a.submitted)
 			}
 			if n, err := a.TotalBytes(); err != nil || n > 2*stripe {
@@ -119,7 +198,7 @@ func TestHDDClosed(t *testing.T) {
 	}
 	p := archivePacket(time.Unix(1, 0), "pending")
 	p.Raw = make([]byte, 8<<20)
-	if _, err := a.WriteQueued([]Packet{p}, 3072); err != nil {
+	if _, err := a.WriteQueued([]Packet{p}, fixedPending(3072)); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Close(); err != nil {

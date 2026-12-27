@@ -2996,4 +2996,31 @@ Both six-million-frame probes retained the current encoding, passed all history 
 | Before write | 100,116 | 53,903 | 49.13 / 16.44 ms | 124.62 MB/s | 2.14 s |
 | Before request | 103,108 | 43,454 | 32.54 / 16.11 ms | 127.72 MB/s | 0.91 s |
 
-- [ ] Reproduce the stale queue count with a deterministic file write. Sample pressure immediately before an eligible request and verify deferral, recovery, rotation and failures at both thresholds.
+- [x] Reproduce the stale queue count with a deterministic file write. Sample pressure immediately before an eligible request and verify deferral and recovery at both thresholds, plus rotation and failed submissions.
+
+### Pressure at submission
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Queue at 3,071 and 3,072 and at 11,999 and 12,000, including incomplete ranges | Passed. Incomplete ranges skip the queue lookup |
+| Integration | Observe a real record crossing the regular and catch-up file boundaries | Both submitted an unwanted 8 MiB range before the fix. Both passed after it |
+| Positive | Submit the deferred offset when pressure falls | Passed. One submission at offset zero |
+| Negative | Preserve the offset after a failed request, reject missing ranges and avoid closed descriptors | Passed |
+| Stress | Repeated concurrent writes, snapshot races and the existing full-queue regressions | Passed 20 race runs plus the stall budget, recovery and burst scenarios |
+| Chaos | Block or fail a writeback request and recover with intact retention and order | Passed. Snapshots excluded the in-flight record |
+| Load | Real rotational HDD through sync and complete replay with and without competing traffic | Six million and 30 million passed without a competing writer. Shared 30 million failed the combined throughput and competing sync gate |
+| Mutation | Restore pre-flush sampling and run bounded mutation against c92d57c | Both thresholds caught the temporary regression. Gremlins killed all seven selected, skipped 1,406 |
+
+The pressure callback belongs to the draining pipeline even when the user switches sources. It takes a short progress lock only when a complete range is ready. The callback returns before the writer enters the kernel. Queue capacity, thresholds, range sizes, storage format and timing assertions are unchanged. The guide still quoted 24,000 for catch-up. A comparison against the writer constants failed before correcting it to 12,000 and passed afterwards.
+
+The six-million-frame private UDP trial reached 103,787 frames/s through sync with 56,636 peak pending frames. All 158 reads and the complete reopen digest passed. Whole-drive writes averaged 128.59 MB/s and the last sync took 557 ms. Snapshot and live p95 were 49.74 and 17.18 ms.
+
+The five-minute trial without a competing test writer passed at 104,432 frames/s through sync with zero drops, 50,181 peak pending and 48.80 and 15.65 ms snapshot and live p95. Every one of the 798 live disk reads passed. Replay matched all 30 million frames across 273 segments. The 36,803,335,524-byte archive used the existing binary format. The HDD wrote 128.72 MB/s through sync. Shutdown took 1.24 seconds including 807 ms of final sync.
+
+In the full shared trial the control verified input after 285.725 seconds with 277 competing syncs and 14,671 frames pending. The queue drained with zero drops, but only 330 syncs finished by 300 seconds. The competing file contained 331 blocks. Its returned writes took 11.82 seconds and its syncs took 281.85 seconds. The final archive sync took 757 ms. All 30 million frames reopened and matched the original digest, and the 798 live disk reads passed. Snapshot and live p95 were 49.35 and 16.42 ms. The combined result failed at 99,725 frames/s through sync. The disk wrote 141.85 MB/s including unrelated traffic. The two requested files alone require 145.05 MB/s over 300 seconds.
+
+The temporary summary flag with the new pressure check completed all 400 competing syncs. The run verified 30 million records at 103,783 frames/s and 48.94 and 15.77 ms snapshot and live p95. It still failed both live disk reads for sequence 12,225,000 at 98,260 and 98,019 pending frames. The requested record had yet to reach disk. A live preview was available. Neither that preview nor the later full replay can satisfy the independent disk check. The production binary format stays unchanged.
+
+The README now lists all seven archive flags. The strict guide build and `make check` passed with 97.8% aggregate coverage. All eight packages passed ten consecutive uncached runs with 32 workers.
+
+- [ ] Identify and reduce the cause of the remaining shared-drive stalls without reducing competing traffic, the two live disk reads or the end-to-end sync requirement.

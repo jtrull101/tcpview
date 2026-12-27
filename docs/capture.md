@@ -32,7 +32,11 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 
 Use `-archive-buffered` or set `"archive_buffered": true` in the JSON config for local or SSH capture. Override it with `-archive-buffered=false` to restore the default 50,000 waiting frames and 64 MiB. Both profiles allow up to 128 additional frames in flight within the payload limit. Metadata, summaries and the live ring need extra memory. Offline browsing and `-no-archive` bypass the archive queue.
 
-On Linux, try `tcpview -archive-binary -archive-buffered -archive-hdd` to schedule disk writes while the queue is short. The flag applies only to live capture. It uses 129 MiB segments, clamped to the configured cap, and the existing binary format. Each batch can request one 8 MiB range when fewer than 3,072 frames are pending. If at least 32 MiB of the current segment has yet to be submitted, the queue threshold rises to 24,000 until the backlog of ranges shrinks. As with ordinary segments, a single oversized record can exceed a tiny cap. The kernel can block a writeback request. Writeback errors mark the batch as failed even if some bytes reached disk. Acknowledgment does not guarantee durability after power loss. The [shared HDD tests](performance.md#integrated-hdd-tests) observed drops during long runs.
+For live capture on Linux, `tcpview -archive-binary -archive-buffered -archive-hdd` schedules disk writes while the queue is short. This mode uses the existing binary format and 129 MiB segments, limited by the configured cap. As with ordinary segments, a single oversized record can exceed a tiny cap.
+
+After flushing a batch, the writer checks the pending frame count before requesting one complete 8 MiB range. With less than 32 MiB of unsubmitted data it defers the request at 3,072 pending frames. With 32 MiB or more it defers at 12,000 pending frames. The count includes the current batch.
+
+The kernel can block a writeback request. Writeback errors mark the batch as failed even if some bytes reached disk. Acknowledgment does not guarantee durability after power loss. The [shared HDD tests](performance.md#integrated-hdd-tests) observed drops during long runs.
 
 Press `?` to check the active option and drop counters. Buffering can absorb temporary stalls but cannot guarantee lossless operation. Pending frames can be available in live rewind before they reach disk.
 

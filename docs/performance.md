@@ -254,6 +254,18 @@ Of 798 disk reads, 149 missed. The first miss targeted sequence 13,500,000 with 
 
 The Linux binary HDD writer now defers catch-up writeback at 12,000 pending frames. This leaves space for 63,000 arrivals before a 75,000-frame history sample falls behind, about 600 ms at the offered 105,000 frames/s. The regular threshold remains 3,072 frames. Queue size, payload limits, 8 MiB requests and the 32 MiB catch-up trigger are unchanged.
 
+The writer checks the queue immediately before each eligible submission. Capture can continue during a file flush. In a six-million-frame diagnostic on `c92d57c`, ten requests crossed a pressure limit between the start of the batch and the end of the flush. The longest of those requests took 227 ms.
+
+These trials used the updated writer with no tracing, the existing binary format, a 4 GiB no-swap ceiling and `REQUIRE_ROTATIONAL=true`. The workspace was on the Linux ext4 partition sda4 of a WDC WD6003FZBX. Each input was a numbered 1 KiB UDP payload sent over private loopback. All three archives reopened with matching ordered digests, zero drops and two successful disk reads per history sample.
+
+| Frames | Competing syncs | Frames/s through sync | Snapshot / live p95 | Whole-drive writes | Result |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 6 million | None | 103,787 | 49.74 / 17.18 ms | 128.59 MB/s | Passed |
+| 30 million | None | 104,432 | 48.80 / 15.65 ms | 128.72 MB/s | Passed |
+| 30 million | 330 of 400 | 99,725 | 49.35 / 16.42 ms | 141.85 MB/s | Missed throughput and competing syncs |
+
+The shared trial required 36.80 GB of archive records and 6.71 GB of competing writes in 300 seconds. Together they require at least 145.05 MB/s before filesystem overhead. The queue drained without loss, but the final sync ended 826 ms past the deadline. The benchmark still requires all 400 competing syncs.
+
 A temporary trace at `0b81673` measured 1,250 batches lasting at least 5 ms. Of their 143.31 seconds, writeback accounted for 132.53 seconds and file writes for 9.57 seconds. Rotation took 0.35 seconds including any writes during rotation. The longest writeback took 558 ms with 19,812 pending frames. The next history snapshot missed sequence 16,050,000 with 16,043,546 records acknowledged.
 
 | Pending threshold | Frames/s through shutdown | Peak pending | Successful reads | Snapshot / live p95 |

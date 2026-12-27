@@ -570,8 +570,9 @@ func (m *Model) startPipeline() {
 		var pipeline *capture.Pipeline
 		if writer.HDD() {
 			// Capture this source's pipeline even after the model switches interfaces.
+			pending := func() int { return pipeline.Progress().Pending }
 			write = func(batch []store.Packet) (uint64, error) {
-				return writer.WriteQueued(batch, pipeline.Progress().Pending)
+				return writer.WriteQueued(batch, pending)
 			}
 		}
 		pipeline = m.archiveGaps.Pipeline(m.ring, write, m.queueProfile)
