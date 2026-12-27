@@ -15,7 +15,11 @@ func TestMetadataMutations(t *testing.T) {
 	const archive = "internal/store/archive.go"
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
+	const remote = "internal/remote/ssh.go"
 	for _, tc := range []sourceMutation{
+		{"missing reconnect process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_Stress_RapidReconnectDoesNotHang", "expected empty command output"},
+		{"missing retry process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_CommandFailureReportsErrorAndRetries", "expected empty command output"},
+		{"lost retry", remote, "backoff *= 2", "return", "TestSSH_CommandFailureReportsErrorAndRetries", "stream ended after 1 of 2 failures"},
 		{"bypass signal drain", "main.go", "model.Shutdown()", "", "TestProgramShutdown", "source closed 0 times"},
 		{"discard interrupt error", "main.go", "errors.Join(err, model.ShutdownError())", "model.ShutdownError()", "TestProgramShutdown", "exit error"},
 		{"repeat keyboard drain", "internal/ui/model.go", "m.closed = true", "m.closed = false", "TestRepeatedShutdown", "repeated drain"},

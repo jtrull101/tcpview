@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"errors"
 	"io"
 	"math/rand"
 	"net"
@@ -65,7 +66,12 @@ func catFactory(path string) func() *exec.Cmd {
 	return func() *exec.Cmd { return helperCmd("cat", path) }
 }
 
+// failFactory avoids reloading the instrumented test binary on every rapid
+// reconnect. Keep the portable subprocess for hosts without POSIX false.
 func failFactory() func() *exec.Cmd {
+	if path, err := exec.LookPath("false"); err == nil {
+		return func() *exec.Cmd { return exec.Command(path) }
+	}
 	return func() *exec.Cmd { return helperCmd("fail") }
 }
 
@@ -96,6 +102,9 @@ func awaitFailures(t *testing.T, s *SSH, count int) {
 		case err, ok := <-s.Errors():
 			if !ok || err == nil {
 				t.Fatalf("stream ended after %d of %d failures", i, count)
+			}
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("expected empty command output on attempt %d, got %v", i+1, err)
 			}
 		case <-deadline:
 			t.Fatalf("received %d of %d failures before deadline", i, count)

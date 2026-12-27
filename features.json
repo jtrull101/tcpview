@@ -350,6 +350,8 @@
     "tests": [
       "go test -race . -run TestWorkspaceOffline",
       "go test -race ./internal/remote -run TestSSH_",
+      "make test-ssh-replay test-ssh-live",
+      "go test -race -count=1 -tags=mutation . -run TestMetadataMutations",
       "go test -race . -run TestWorkspaceRetention",
       "make performance-retention",
       "go test ./internal/store -run TestRotationOrder -bench BenchmarkRotationOrder -benchmem",
@@ -369,7 +371,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "1,087 of 1,087 selected mutants killed at 92805a7 against cc189b0, 298 skipped. Both Go mutation stages now require uncached execution. All ten fuzz targets passed locally with named evidence, including independent PCAP and mixed-section PCAPNG fixtures. Both payload generator subtests required. Native CI pending on this revision. Strict docs passed. Material support decision pending."
+    "notes": "Rapid SSH reconnects now require a started command. All three retry faults were caught, 32 concurrent clients passed under atomic coverage, and private OpenSSH replay and recovery passed. 1,087 of 1,087 selected mutants killed at 92805a7 against cc189b0, 298 skipped. Both Go mutation stages now require uncached execution. All ten fuzz targets passed locally with named evidence, including independent PCAP and mixed-section PCAPNG fixtures. Both payload generator subtests required. Native CI pending on this revision. Strict docs passed. Material support decision pending."
   },
   {
     "id": "quality-roadmap",

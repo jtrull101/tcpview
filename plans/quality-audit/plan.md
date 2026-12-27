@@ -247,3 +247,23 @@ At 5714bf7 the retention script accepted a successful generator parent with a mi
 - [x] Require fresh Go mutation executions and clear inherited Go scratch overrides for all bounded stages. Check the expanded recipes and inject faults in each setting.
 
 The recipe test failed before the change. The revised bounded run with `GOTMPDIR=/tmp` executed both suites uncached (32.94 and 1.60 seconds). The Makefile fault tests detected each missing cache override and the inherited scratch override. Gremlins selected no production code on the local test-only diff. The full production result above applies to the unchanged application code. Windows amd64 cross-build, vet and standard and performance test compilation passed. Darwin amd64 and arm64 store, export and filter vet and test compilation passed. Native execution remains pending.
+
+### Rapid SSH reconnect under concurrent disk load
+
+- [x] Reproduce the mutation coverage failure at 4846925 with the PCAPNG changes. The stress test reported only ten failures in five seconds. An isolated set of 32 clients passed within 0.90 seconds per client. The same temporary clients in the concurrent coverage suite missed the deadline along with the original case. One failed command took 4.69 seconds to report.
+- [x] Inject an absent executable in both retry tests. Both passed incorrectly without starting any child process.
+- [x] Separate real empty-output failures from start errors. Keep the five-second deadline, 20 failures, actual process exits and bounded shutdown.
+- [x] Verify a missing subprocess fails both tests. Repeat concurrent atomic coverage, race, outage recovery, live SSH, 5,000 packets and mutation checks.
+
+On hosts with POSIX `false`, the rapid failure fixture now starts that small program instead of reloading the whole instrumented test binary for every attempt. The portable helper remains available. The tests require an empty stream from the child, so a failure to start the command no longer counts toward the retry target. Production retry behavior is unchanged.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Wrapped EOF and retry count | Passed |
+| Integration | Actual subprocesses, fallback with no false executable on PATH and authenticated OpenSSH replay on Linux | Passed |
+| Positive | Initial failure followed by retry | Passed |
+| Negative | Missing executable on both retry paths | Both tests rejected the fault |
+| Stress | 32 simultaneous clients, 20 failures each, full concurrent atomic coverage under 4 GiB without swap | Passed, slowest client 0.66 s |
+| Chaos | Blocked stream shutdown, TCP half-close, silent replies and private link loss | Passed, 2,048 packets per live session |
+| Load | 5,000 packets under the race detector | Passed |
+| Mutation | Missing command in each retry test and exit after the first attempt | All three caught |
