@@ -430,3 +430,43 @@ At a49e73e the reader opened all ten conflicting fixtures. Per-block state now r
 | Chaos | Reject an invalid trailing interface without a partial index, restore and reopen | Passed |
 | Load | Four three-million-frame workloads under 4 GiB without swap, maximum p95 47.02 ms | Passed |
 | Mutation | Explicit state-loss fault caught, all 10 selected Gremlins changes killed and 1,301 skipped | Passed |
+
+### PCAPNG option multiplicity in draft 06
+
+- [x] Exercise multiple process/thread options, duplicate section and DNS metadata in both byte orders. Draft 06 [allows multiple candidate processes](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.3), superseding the draft 05 rule above.
+- [x] Keep every process/thread field exactly eight bytes. Enforce per-block uniqueness for [section metadata](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.1) and [DNS metadata](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.5).
+- [x] Check the parser, read-only terminal, export, summary, race, load and mutation gates.
+
+The original reader at 4846925 rejected the second valid process/thread pair and exposed an index for every duplicated section and DNS field tested. The new checks require the expected record number and reject a partial index. The compiled CLI also passed 14 independent fixtures per byte order. Valid process metadata left the JSON output unchanged. Invalid captures returned an error without a partial report. All input bytes remained unchanged.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Option validation for both byte orders | Passed |
+| Integration | Real captures through indexing, export, CLI and read-only PTY | Passed |
+| Positive | Repeated process/thread pairs, comments and extensions, independent blocks | Passed |
+| Negative | Duplicate single-value metadata and malformed process/thread pairs | Passed |
+| Stress | Thousands of intervening options | Passed |
+| Chaos | Reject damaged trailing block, restore and reopen without an incomplete index | Passed |
+| Load | Three million frames per offline workload, p95 below 100 ms | All eight passed on rotational ext4 with 4 GiB and no swap. Slowest p95 was 46.25 ms on the initial array implementation and 63.30 ms on the final bit mask with custom extension checks |
+| Mutation | Bounded Gremlins and explicit removal of repeat checks | Passed, 13 of 13 selected killed, 1,397 skipped. Interleaving the three single-value codes caught the assignment that forgot earlier fields. Explicit state-loss mutation caught |
+
+### PCAPNG custom extension boundaries
+
+- [x] Test missing Private Enterprise Numbers in [custom options](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-3.5.1) and [custom blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-4.8). Padding and the trailing block length cannot supply those bytes.
+- [x] Keep vendor data opaque, allow repeated extensions, and retain offsets through skipped blocks.
+- [x] Verify both byte orders at the option boundary, real file indexing, read-only terminal, CLI summary and packet export. Inject truncation after a valid packet and restore it. Exercise large repeated options, eight three-million-frame loads and bounded mutation.
+
+Before the change the compiled CLI printed a summary for a bare 12-byte custom block. All four custom option codes accepted fields shorter than the enterprise number. Test both copy modes, binary and text options, and an unrelated unknown code.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Declared option widths zero through five | Passed |
+| Integration | File indexing and selection export in both byte orders, 134 independent CLI fixtures | Passed |
+| Positive | Repeated vendor fields, minimum four-byte ID, unknown extensions | Passed |
+| Negative | Short ID hidden by padding or the block trailer | Passed, no partial CLI output and original bytes unchanged |
+| Stress | 1,024 repetitions of each vendor option in one packet | Passed |
+| Chaos | Replace the malformed block between packets and verify both on re-export | Passed |
+| Load | Eight three-million-frame workloads under 4 GiB without swap | All 64 p95 measurements passed. Slowest was 63.30 ms selecting a flow across a long timestamp gap |
+| Mutation | Bounded Gremlins against 8857cb0 with all parser changes | Passed, 16 selected killed and 1,397 skipped |
+
+The final read-only PTY run measured a worst interaction p95 of 50.60 ms for PCAP and 66.88 ms for PCAPNG. Startup took 6.58 and 7.88 seconds respectively. Strict docs and make check passed at 97.7% aggregate coverage. The ten fuzz targets passed, including 96,882 PCAP and 135,323 PCAPNG executions. Three four-core runs of the previous Linux timing failures with race and atomic coverage passed, reaching 3.70 s for the slowest clock case and 1.42 s for 100 flow selections.

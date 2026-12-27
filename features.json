@@ -238,6 +238,8 @@
       "go test -race ./internal/capture -run TestOfflineInterfaceOptions",
       "go test -race ./internal/capture -run TestOfflineEnhancedOptions",
       "go test -race ./internal/capture -run TestOfflineEnhancedMultiplicity",
+      "go test -race ./internal/capture -run TestOfflineOptionMultiplicity",
+      "go test -race ./internal/capture -run 'TestOffline(Custom|MetadataOptions)'",
       "go test -race ./internal/capture -run TestOfflineNames",
       "go test -race . -run TestSummaryTrailingMetadata",
       "go test -race . -run TestSummaryTruncation",
@@ -260,7 +262,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Complete packet-block rereads with bounded option and header buffers, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed."
+    "notes": "Complete packet-block rereads with bounded option and header buffers, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed. Draft 06 repeated process/thread fields, single-value section and DNS options, and custom enterprise number lengths passed both byte orders. Read-only terminal p95 peaked at 66.88 ms."
   },
   {
     "id": "offline-dashboard",

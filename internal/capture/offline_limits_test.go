@@ -312,6 +312,10 @@ func TestOfflineMetadataOptions(t *testing.T) {
 					{"comment includes trailer", comment, 8},
 					{"bytes after terminator", 0, 0},
 					{"nonempty terminator", 0, 4},
+					{"short copyable text enterprise number", 2988, 3},
+					{"short copyable binary enterprise number", 2989, 3},
+					{"short local text enterprise number", 19372, 3},
+					{"short local binary enterprise number", 19373, 3},
 				} {
 					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{
 						Inject: write(fault.code, fault.length), Remediate: restore,
@@ -327,6 +331,109 @@ func TestOfflineMetadataOptions(t *testing.T) {
 					}}, After: []func(*testing.T){check}}.Build()
 					run(t)
 				}
+			})
+		}
+	}
+}
+
+// TestOfflineCustomOptions distinguishes enterprise numbers from option padding and opaque extensions.
+func TestOfflineCustomOptions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		code   uint16
+		custom bool
+	}{
+		{"copyable text", 2988, true}, {"copyable binary", 2989, true},
+		{"local text", 19372, true}, {"local binary", 19373, true},
+		{"opaque", 65535, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			order := binary.BigEndian
+			blocks := ngBlocks{order: order}
+			for _, width := range []uint16{0, 1, 2, 3, 4, 5} {
+				opt := order.AppendUint16(nil, tc.code)
+				opt = order.AppendUint16(opt, width)
+				opt = append(opt, make([]byte, paddedSize(int(width)))...)
+				_, err := blocks.validateOptions(opt, enhancedBlock)
+				if (err != nil) != (tc.custom && width < 4) {
+					t.Errorf("code %d width %d: %v", tc.code, width, err)
+				}
+			}
+		})
+	}
+}
+
+// checkMetadataRecovery requires a precise rejection and a complete, exportable index after repair.
+func checkMetadataRecovery(t *testing.T, name, diagnostic string, corrupt, repaired []byte) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "metadata.pcapng")
+	write := func(data []byte) func() {
+		return func() {
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	run := chaos.Builder{
+		Name:   name,
+		Faults: []chaos.Fault{{Inject: write(corrupt), Remediate: write(repaired)}},
+		During: []func(*testing.T){func(t *testing.T) {
+			f, err := OpenOffline(path)
+			if f != nil {
+				f.Close()
+				t.Error("published partial index")
+			}
+			if err == nil || !strings.Contains(err.Error(), diagnostic) {
+				t.Errorf("unexpected diagnostic: %v, want %q", err, diagnostic)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			f, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if f.Len() != 2 {
+				t.Fatal(f.Len())
+			}
+			checkOfflineExport(t, f, []int{0, 1})
+		}},
+	}.Build()
+	run(t)
+}
+
+// TestOfflineCustomBlocks rejects a trailer masquerading as a vendor ID between valid packets.
+func TestOfflineCustomBlocks(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, tc := range []struct {
+			name string
+			code uint32
+		}{{"copyable", 0x00000bad}, {"local", 0x40000bad}} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				section := limitSection(order, enhancedBlock, 4, false)
+				block := func(code uint32, body ...uint32) []byte {
+					const framing, word = 12, 4
+					size := uint32(framing + word*len(body))
+					data := order.AppendUint32(nil, code)
+					data = order.AppendUint32(data, size)
+					for _, field := range body {
+						data = order.AppendUint32(data, field)
+					}
+					return order.AppendUint32(data, size)
+				}
+				const exampleEnterprise, unknown = 32473, 0xabba1234
+				capture := func(custom []byte) []byte {
+					return bytes.Join([][]byte{section, block(unknown), custom, block(tc.code, exampleEnterprise, 1), section}, nil)
+				}
+				checkMetadataRecovery(t, tc.name, "index record 2: missing pcapng custom block enterprise number",
+					capture(block(tc.code)), capture(block(tc.code, exampleEnterprise)))
 			})
 		}
 	}
@@ -1102,8 +1209,13 @@ func TestOfflineEnhancedMultiplicity(t *testing.T) {
 				name        string
 				code, width uint16
 			}
-			single := []option{{"flags", flags, 4}, {"drops", drops, 8}, {"ID", packetID, 8}, {"queue", queue, 4}, {"process", processThread, 8}}
-			repeat := []option{{"comment", comment, 4}, {"hash", hash, 2}, {"verdict", verdict, 2}, {"extension", extension, 1}}
+			single := []option{{"flags", flags, 4}, {"drops", drops, 8}, {"ID", packetID, 8}, {"queue", queue, 4}}
+			repeat := []option{
+				{"process", processThread, 8}, {"comment", comment, 4}, {"hash", hash, 2},
+				{"verdict", verdict, 2}, {"extension", extension, 1},
+				{"copyable text", 2988, 4}, {"copyable binary", 2989, 8},
+				{"local text", 19372, 4}, {"local binary", 19373, 8},
+			}
 			packet := func(options []option) []byte {
 				data := limitSection(order, enhancedBlock, 4, false)
 				block := data[len(data)-originalSize : len(data)-trailerSize]
@@ -1343,6 +1455,89 @@ func TestOfflineInterfaceOptions(t *testing.T) {
 					}
 				}}}.Build()
 			run(t)
+		})
+	}
+}
+
+// TestOfflineOptionMultiplicity checks that each block has its own option namespace.
+func TestOfflineOptionMultiplicity(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			const comment, extension, processThread = 1, 65535, 8
+			const spacing = 4096
+			option := func(code, width uint16, value byte) []byte {
+				data := order.AppendUint16(nil, code)
+				data = order.AppendUint16(data, width)
+				return append(data, bytes.Repeat([]byte{value}, paddedSize(int(width)))...)
+			}
+			gap := bytes.Repeat(append(option(comment, 4, 'a'), option(extension, 4, 'b')...), spacing)
+			blocks := ngBlocks{order: order}
+			first := append(option(processThread, 8, 1), gap...)
+			for _, width := range []uint16{7, 8, 9} {
+				opts := append(first, option(processThread, width, 2)...)
+				if _, err := blocks.validateOptions(opts, enhancedBlock); (err == nil) != (width == 8) {
+					t.Errorf("second process/thread width %d: %v", width, err)
+				}
+			}
+			cases := []struct {
+				name        string
+				kind        uint32
+				code, width uint16
+			}{
+				{"hardware", sectionType, 2, 4}, {"OS", sectionType, 3, 4}, {"application", sectionType, 4, 4},
+				{"DNS name", nameBlock, 2, 4}, {"DNS IPv4", nameBlock, 3, 4}, {"DNS IPv6", nameBlock, 4, 16},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					const sectionSize, sizeOffset = 28, 4
+					section := limitSection(order, enhancedBlock, 4, false)
+					capture := func(options []byte) []byte {
+						header := bytes.Clone(section[:sectionSize-trailerSize])
+						if tc.kind == nameBlock {
+							header = order.AppendUint32(nil, nameBlock)
+							header = order.AppendUint32(header, 0)
+							header = order.AppendUint32(header, 0) // Mandatory end record before DNS options.
+						}
+						size := uint32(len(header) + len(options) + trailerSize)
+						order.PutUint32(header[sizeOffset:], size)
+						block := order.AppendUint32(append(header, options...), size)
+						if tc.kind == nameBlock {
+							return append(bytes.Clone(section), block...)
+						}
+						return append(block, section[sectionSize:]...)
+					}
+					// All three single-value fields can coexist. Seeing another field must
+					// not make the reader forget the first one before its duplicate.
+					single := option(tc.code, tc.width, 'a')
+					for _, other := range cases {
+						if other.kind == tc.kind && other.code != tc.code {
+							single = append(single, option(other.code, other.width, 'x')...)
+						}
+					}
+					single = append(single, gap...)
+					prefix := capture(single)
+					repaired := bytes.Repeat(prefix, 2)
+					record := 2
+					if tc.kind == nameBlock {
+						record = 3
+					}
+					diagnostic := fmt.Sprintf("index record %d: duplicate pcapng metadata option", record)
+					for _, value := range []byte{'a', 'b'} {
+						duplicate := append(single, option(tc.code, tc.width, value)...)
+						if _, err := blocks.validateOptions(duplicate, tc.kind); err == nil {
+							t.Errorf("accepted duplicate %s value %c", tc.name, value)
+						}
+						checkMetadataRecovery(t, fmt.Sprintf("%s value %c", tc.name, value), diagnostic,
+							append(prefix, capture(duplicate)...), repaired)
+					}
+				})
+			}
 		})
 	}
 }

@@ -359,18 +359,20 @@ func (o *Offline) appendRecord(r record) {
 }
 
 const (
-	sectionType     = 0x0a0d0d0a
-	byteOrderMagic  = 0x1a2b3c4d
-	interfaceBlock  = 1
-	simpleBlock     = 3
-	nameBlock       = 4
-	statisticsBlock = 5
-	enhancedBlock   = 6
-	legacyBlock     = 2
-	blockHeader     = 12
-	packetPrefix    = 28
-	capturedOffset  = 20
-	trailerSize     = 4
+	sectionType         = 0x0a0d0d0a
+	byteOrderMagic      = 0x1a2b3c4d
+	interfaceBlock      = 1
+	simpleBlock         = 3
+	nameBlock           = 4
+	statisticsBlock     = 5
+	enhancedBlock       = 6
+	legacyBlock         = 2
+	copyableCustomBlock = 0x00000bad
+	localCustomBlock    = 0x40000bad
+	blockHeader         = 12
+	packetPrefix        = 28
+	capturedOffset      = 20
+	trailerSize         = 4
 )
 
 // ngInterfaceRef keeps the display label, source clock and file position local to one section.
@@ -482,6 +484,11 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			}
 			// The browser uses numeric addresses. Keep offsets but do not cache names in pcapgo.
 			continue
+		case copyableCustomBlock, localCustomBlock:
+			// A bare 12-byte block has no room for the mandatory enterprise number.
+			if size == blockHeader {
+				return 0, errors.New("missing pcapng custom block enterprise number")
+			}
 		case statisticsBlock:
 			const statisticsPrefix = 20 // Block header, interface ID and timestamp.
 			if size < statisticsPrefix+trailerSize {
@@ -579,7 +586,7 @@ func (b *ngBlocks) validatePacketOptions() error {
 const enhancedProcessThread = 8
 
 // enhancedOptions tracks single-value fields for one Enhanced Packet Block.
-// Only the known fixed-width codes below index the array.
+// Candidate process/thread pairs may repeat, but each must have the full width.
 type enhancedOptions [enhancedProcessThread + 1]bool
 
 // validate checks option widths and multiplicity while preserving opaque extensions.
@@ -605,6 +612,9 @@ func (seen *enhancedOptions) validate(code uint16, length int) error {
 	}
 	if length != width {
 		return errors.New("invalid pcapng enhanced packet option length")
+	}
+	if code == enhancedProcessThread {
+		return nil
 	}
 	if seen[code] {
 		return errors.New("duplicate pcapng enhanced packet option")
@@ -673,8 +683,11 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	const word = 4
 	const lengthOffset = 2
 	const endOfOptions = 0
+	const copyableText, copyableBinary, localText, localBinary = 2988, 2989, 19372, 19373
 	const startTime, delivered, statisticSize = 2, 8, 8
 	var seenStatistics [delivered + 1]bool
+	const dnsName, dnsIPv4, dnsIPv6 = 2, 3, 4
+	var seenMetadata uint16
 	var seenResolution, seenOffset bool
 	var packetOptions enhancedOptions
 	var metadata interfaceOptions
@@ -688,6 +701,13 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 		if length > len(options) {
 			return 0, errors.New("pcapng option exceeds block")
 		}
+		switch code {
+		case copyableText, copyableBinary, localText, localBinary:
+			// Alignment padding is outside the option's enterprise number.
+			if length < word {
+				return 0, errors.New("incomplete pcapng custom option enterprise number")
+			}
+		}
 		if kind == interfaceBlock {
 			if err := metadata.validate(code, length); err != nil {
 				return 0, err
@@ -698,7 +718,15 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 				return 0, err
 			}
 		}
-		const dnsIPv4, dnsIPv6 = 3, 4
+		// Section hardware, OS and application use the same three single-value
+		// codes as the DNS server name and addresses in name resolution blocks.
+		if (kind == sectionType || kind == nameBlock) && code >= dnsName && code <= dnsIPv6 {
+			mask := uint16(1) << code
+			if seenMetadata&mask != 0 {
+				return 0, errors.New("duplicate pcapng metadata option")
+			}
+			seenMetadata |= mask
+		}
 		if kind == nameBlock && (code == dnsIPv4 && length != net.IPv4len || code == dnsIPv6 && length != net.IPv6len) {
 			return 0, errors.New("invalid pcapng DNS address length")
 		}

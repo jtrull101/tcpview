@@ -58,6 +58,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"untimed block edge", browser, "return j", "return fallbackStart", "TestOfflineBlockSeek", "position "},
 		{"reverse seek direction", browser, "at.Sub(candidate)", "candidate.Sub(at)", navigation, "moved to"},
 		{"forget enhanced option", offline, "seen[code] = true", "seen[code] = false", "TestOfflineEnhancedMultiplicity", "accepted conflicting options"},
+		{"forget section or DNS option", offline, "seenMetadata |= mask", "seenMetadata = 0", "TestOfflineOptionMultiplicity", "accepted duplicate"},
 		{"forget statistics option", offline, "seenStatistics[code] = true", "seenStatistics[code] = false", "TestOfflineStatisticsMultiplicity", "accepted duplicate statistics"},
 		{"discard retention storage", archive, "a.retention = files[:cap(files)]", "a.retention = nil", "TestRetentionGrowth", "missing retention storage"},
 		{"forget interface option", offline, "fields[code] = true", "fields[code] = false", "TestOfflineInterfaceOptions", "published partial interface index"},
