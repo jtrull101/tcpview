@@ -2799,3 +2799,8 @@ The table allocated a slice sized for the whole selection at every move. A 2,048
 | Load | Full HDD retention under 4 GiB without a competing test writer | Failed at 87,617 frames/s and two missed reads. Final sync took 10.84 s. Snapshot p95 67.52 ms. All six million records verified after reopen |
 
 - [ ] Diagnose rotational disk stalls and late history visibility. Requalify throughput, history, competing syncs and snapshot latency together before claiming lossless HDD performance.
+
+### Full retention stall diagnosis at 9c31c1c
+
+- [x] Measure append, flush, range submission, remaining bytes at rotation, sync and replay using temporary overlays. [Four full-retention trials](../../docs/performance.md#full-retention-under-writeback-stalls) showed stalls in both submission and file flush. Reject the early segment sync and single outstanding range variants. The larger capture buffer still lost records downstream.
+- [ ] Measure the device service rate and dirty backlog during the longest flush. Verify lossless capture, both history reads per sample and the final barrier before adopting a writer change. A larger queue alone cannot meet the 75,000-frame history cadence.

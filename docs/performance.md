@@ -329,6 +329,21 @@ The earlier experimental profile kept requests at 8 MiB. With four or more compl
 
 All four trials reopened every payload. Under rolling retention with 400 competing syncs, the prototype passed at 104,931 frames/s. The integrated 30-million-frame run acknowledged 100,797 records/s but dropped 265,021 frames and missed 19 of 798 disk reads. The first miss occurred with 83,502 frames pending and no reported drops yet. The scheduling change remains experimental. These runs do not establish reliable shared-drive performance.
 
+### Full retention under writeback stalls
+
+At `9c31c1c`, temporary Linux overlays timed `make performance-hdd-full` on rotational ext4 with 4 GiB and no swap. Each run targeted six million private loopback frames, with no competing test writer. The final file and directory barriers and complete replay checks stayed enabled. Host I/O varied. All four trials failed a required gate.
+
+| Trial | Records acknowledged | Frames/s through shutdown | Final sync | Failure |
+| --- | ---: | ---: | ---: | --- |
+| Current writer with timing probes | 6,000,000 | 94,871 | 3.80 s | Exceeded 60 seconds. All records verified on reopen |
+| Sync one completed segment in the background when idle | 4,645,438 | 68,815 | 6.48 s | 1,354,562 queue drops and 63 missed history reads |
+| One outstanding 8 MiB range request, joined before rotation | Incomplete | Unavailable | Unavailable | 987 kernel drops and terminal timeout |
+| Same range experiment with a 32 MiB capture buffer | 5,907,142 | 92,404 | 6.58 s | 92,858 queue drops, five incomplete snapshots and six missed reads |
+
+For the current writer, 246 batches took at least 5 ms. Their elapsed time totaled 37.02 seconds, including 35.64 seconds in range submission. At rotation or close, 42 of 55 segments had at least one full 8 MiB range outside explicit writeback. The 3.89 GB outside those requests may include bytes already written by Linux.
+
+In the last experiment, one buffered file flush blocked for 2.08 seconds. At the 105,000 frames/s input rate, that interval can bring about 218,400 frames into a queue with capacity for 125,000 waiting frames plus 128 in flight. The kernel reported no drops in that trial. Enlarging the capture buffer alone cannot protect the archive from a stall of that duration. No experimental changes were adopted.
+
 ### Shared HDD writer timing
 
 Three consecutive runs of `make performance-soak-writeback` at `9c26272` used a rotational ext4 drive, 4 GiB without swap, 1 GiB rolling retention and 400 competing file syncs per run. Each acknowledged all 30 million synthetic frames, passed both history reads per sample and reopened the retained suffix. The rates include shutdown. Snapshot and live p95 measure the loopback harness.
