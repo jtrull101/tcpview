@@ -369,6 +369,19 @@ At `8aef947`, three consecutive `make performance-hdd-full` runs held the catch-
 
 All three failed the 60-second gate with zero reported kernel drops. Both alternatives filled the queue and wrote less data, so their shorter sync times do not establish an improvement. The control passed snapshot and live p95 at 65.68 and 16.57 ms. Input and interactions took 57.52 seconds, leaving 2.48 seconds for shutdown, which took 9.92 seconds. Keep the 8 MiB setting. One trial per size cannot establish a stable ranking under varying drive load.
 
+### Binary timestamps and reproducible summaries
+
+At `fc4fb76`, a temporary format with a distinct signature used Go binary timestamps and a checksummed flag for summaries matching `Packet.String()` exactly. It stored other summaries verbatim. Two `make performance-hdd-full` trials retained the 129 MiB rotation threshold and 8 MiB writeback requests. Both verified six million live and reopened records with zero drops under the 4 GiB memory limit.
+
+| Trial | Bytes | Frames/s through sync | Snapshot / live p95 | Final sync | Overall |
+| --- | ---: | ---: | ---: | ---: | --- |
+| First | 6,750,000,000 | 100,505 | 83.12 / 17.90 ms | 1.46 s | Passed in 59.70 s |
+| Repeat | 6,750,000,000 | 94,626 | 82.61 / 18.77 ms | 3.81 s | Failed in 63.41 s |
+
+Each frame took 1,125 bytes on this workload, lowering the archive bandwidth requirement to 112.5 MB/s. The repeat spent 6.17 seconds shutting down, including 2.36 seconds outside final sync. A diagnostic run with an 8 GiB segment threshold lost 797,940 frames at the queue and failed the rotation assertion. Removing rotation did not prevent stalls.
+
+Keep the existing format. The space saving alone did not reliably meet the deadline. A future format would need independent compatibility tests for older archives, time zones and summary reconstruction across software versions.
+
 ### Shared HDD writer timing
 
 Three consecutive runs of `make performance-soak-writeback` at `9c26272` used a rotational ext4 drive, 4 GiB without swap, 1 GiB rolling retention and 400 competing file syncs per run. Each acknowledged all 30 million synthetic frames, passed both history reads per sample and reopened the retained suffix. The rates include shutdown. Snapshot and live p95 measure the loopback harness.
