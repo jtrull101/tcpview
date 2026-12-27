@@ -2903,3 +2903,9 @@ Across three runs of the same 25,000-frame benchmark, parallel allocation fell f
 | Chaos | Conflicting process environment | Passed in child probe. No external service added |
 | Load | HDD PTY rewind and full capture through sync | Failed. Rewind p95 100.25, 49.59 and 50.05 ms with zero drops. Six million frames received, 393,959 queue drops, 19 missed reads and 21 incomplete snapshots at 87,858 acknowledged/s |
 | Mutation | Remove the environment reset in a private Makefile | Passed, fixture check rejected the change |
+
+### Rotating disk controls
+
+- [x] Compare buffered and direct writes on ext4 under 4 GiB. All 878 blocks matched on reread in each [control](../../docs/performance.md#rotating-sequential-writes-and-ordered-writeback). Neither direct trial sustained the offered rate, and one buffered write took 14.355 seconds.
+- [x] Reject cross-rotation range scheduling with a single worker and 30 queued operations. Both temporary builds saturated the worker queue and failed live history and replay.
+- [ ] Measure when archive queue growth starts relative to disk reads, dirty pages and kernel writeback on the verified workspace drive before choosing the next writer change.

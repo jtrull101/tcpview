@@ -359,6 +359,27 @@ The first archive required 7,360,669,356 bytes, or 122.68 MB/s through sync to f
 
 A separate placement run lost 1,883 frames in the kernel before sync. Moving the extent inspection to cleanup in the 32 MiB run showed 182 extents across 54 files. Only 16 files occupied a single extent. This shows fragmented placement, but cannot isolate its cost from other drive traffic. The larger capture buffer still failed the loss gate.
 
+### Rotating sequential writes and ordered writeback
+
+At `287adc5`, three temporary controls wrote 878 aligned 8 MiB blocks to 55 private files on rotational ext4 (`/dev/sda4`). Each file held up to 128 MiB. All ran under 4 GiB without swap and verified every block on reread against the original 16-block random pattern. Rates include file and directory sync. Single-outstanding trials copied each block into an aligned buffer. The two-outstanding trial reused aligned buffers and joined outstanding writes at rotation. No capture, indexing, history queries or competing workload generator ran in these controls.
+
+| Control | MB/s | Write p95 | Longest write | Final sync |
+| --- | ---: | ---: | ---: | ---: |
+| Buffered | 132.74 | 71.62 ms | 14.355 s | 17.16 s |
+| Direct, one outstanding | 122.85 | 134.15 ms | 282 ms | 0.56 s |
+| Direct, two outstanding | 124.22 | 225.05 ms | 613 ms | 3.11 s |
+
+The current archive needs about 122.68 MB/s through sync at 100,000 frames/s and 128.82 MB/s at the 105,000 frames/s offered rate. Both direct runs fell below the offered rate. The buffered run exceeded it on average but its longest write exceeded the buffered capture queue's roughly 1.19 seconds of capacity. These single trials include varying host traffic and cannot establish a drive limit.
+
+Two temporary builds ran `make performance-hdd-full` with one worker processing completed 8 MiB ranges and segment closes in order across rotations. Each retained the 125,000-frame waiting queue, 128 in flight and the full six-million-frame requirement. Both filled the 30-entry work queue, reported zero kernel drops and failed replay at a sequence gap.
+
+| Worker operation | Acknowledged/s | Queue drops | Missed history reads out of 158 | Worker drain | Final sync |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Submit range | 64,097 | 1,766,919 | 113 | 4.52 s | 1.59 s |
+| Wait before and after submission | 73,010 | 1,456,681 | 116 | 2.18 s | 0.59 s |
+
+Reject both worker variants. Their shorter final sync times reflect less archived data and additional time draining work during shutdown. Neither result supports changing the production writer.
+
 ### Writeback request size
 
 At `8aef947`, three consecutive `make performance-hdd-full` runs held the catch-up threshold at 32 MiB, rotation at 129 MiB and memory at 4 GiB without swap. Temporary Go overlays changed only request size and the equivalent number of requests at the catch-up threshold.
