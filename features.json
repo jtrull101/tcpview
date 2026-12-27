@@ -531,6 +531,7 @@
       "go test -race ./internal/store -run TestArchiveEncoderPayload",
       "go test ./internal/store -run TestArchiveEncoderBlocks",
       "make performance-stall-live",
+      "go test -race ./internal/capture -run '^TestOffline(PacketBounds|EmptyPacket)$'",
       "make performance-offline-hdd",
       "make performance-offline-clock",
       "make performance-offline-terminal-clock",

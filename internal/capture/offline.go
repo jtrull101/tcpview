@@ -193,7 +193,11 @@ func (o *Offline) TimestampBlock(i int) (TimedBlock, bool) {
 func (o *Offline) CapturedLength(i int) int { return o.recordAt(i).size }
 
 // Packet reads the original bytes for an indexed frame, rejecting stale offsets after file changes.
+// An index outside [0, Len) returns os.ErrInvalid without reading the file.
 func (o *Offline) Packet(i int) (store.Packet, error) {
+	if i < 0 || i >= o.Len() {
+		return store.Packet{}, os.ErrInvalid
+	}
 	if err := o.verify(); err != nil {
 		return store.Packet{}, err
 	}

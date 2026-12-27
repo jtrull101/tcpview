@@ -2807,3 +2807,21 @@ The table allocated a slice sized for the whole selection at every move. A 2,048
 - [x] Reject 16 MiB and 4 MiB requests at a fixed 32 MiB catch-up threshold. Both lost records. The 8 MiB control preserved all six million but took 67.44 seconds.
 - [x] Test binary timestamps with exact summary reconstruction. Both rotating runs verified six million records at 1,125 bytes each, but only one met the deadline. A single segment lost 797,940 frames. Keep the existing format.
 - [ ] Verify lossless capture, both history reads per sample and the final barrier before adopting a writer change. A larger queue alone cannot meet the 75,000-frame history cadence.
+
+### Offline detail index boundaries
+
+- [x] Reproduced a panic at index -1 on PCAP and PCAPNG. Return `os.ErrInvalid` before file access for every index outside the indexed range.
+- [x] Check valid reads after rejection, truncation recovery, read-only terminal interaction, high-volume detail latency and bounded mutation.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Empty index without a backing file | Passed |
+| Integration | Compiled terminal on read-only PCAP and both PCAPNG byte orders | Passed |
+| Positive | First and last payloads after rejected requests | Passed |
+| Negative | Negative index, one past the end and a nonexistent block | Passed |
+| Stress | Three million indexed frames per format | Passed |
+| Chaos | Truncate during use, reject export, restore and reopen | Passed |
+| Load | HDD detail p95 from Enter through model view generation after cache advice | Passed, 102.155 µs PCAP and 63.862 µs PCAPNG |
+| Mutation | Bounded Gremlins on the index guard | Passed, 5 killed and 1,376 skipped |
+
+- [ ] Isolate the concurrent rewind latency failure before delivery. With 32 workers and uncached tests, suites 1–9 passed all eight packages. Suite 10 failed TestRewindRefreshLoad at 106.12 ms p95. A focused CPU profile measured 0.98 ms and a concurrent UI trace measured 20.36 ms. Neither explains the full-suite miss. Preserve the 100 ms threshold and require ten consecutive passes after correction.

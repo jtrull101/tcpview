@@ -1282,3 +1282,43 @@ func TestOfflineTimestampBlock(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflinePacketBounds keeps invalid detail requests from disrupting subsequent reads.
+func TestOfflinePacketBounds(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"pcap", "pcapng"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "capture")
+			const size = 64
+			if err := os.WriteFile(path, replacementFixture(t, format, size), 0400); err != nil {
+				t.Fatal(err)
+			}
+			file, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			for _, index := range []int{-1, file.Len(), recordsPerBlock} {
+				if p, err := file.Packet(index); !errors.Is(err, os.ErrInvalid) || !reflect.DeepEqual(p, store.Packet{}) {
+					t.Fatalf("index %d returned %+v, %v", index, p, err)
+				}
+			}
+			for index := range file.Len() {
+				p, err := file.Packet(index)
+				if err != nil || !bytes.Equal(p.Raw, bytes.Repeat([]byte{byte(index)}, size)) {
+					t.Fatalf("index %d after rejection: %v, %x", index, err, p.Raw)
+				}
+			}
+		})
+	}
+}
+
+// TestOfflineEmptyPacket rejects a missing frame before accessing a backing file.
+func TestOfflineEmptyPacket(t *testing.T) {
+	t.Parallel()
+	var empty Offline
+	if _, err := empty.Packet(0); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("empty capture returned %v", err)
+	}
+}
