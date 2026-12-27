@@ -2932,3 +2932,19 @@ The interrupted soak bypassed normal terminal completion. After the initial live
 | Mutation | Remove the final drain in a temporary overlay | All three cases failed as expected. Bounded Gremlins selected no production mutations, 1,397 skipped |
 
 - [ ] Establish repeatable lossless full-retention throughput during multi-second reductions in HDD service.
+
+### Resumed Linux checks at 92805a7
+
+- [x] Repeat the production HDD trial on rotational ext4 under 4 GiB with no swap. All six million frames reopened with zero drops. Snapshot and live p95 were 33.31 and 16.42 ms. Input and interaction took 57.26 seconds, shutdown took 7.97 seconds including 7.25 seconds of sync. Throughput failed at 91,982 frames/s.
+- [x] Reproduce the abandoned terminal failure on suite eight. Closing the controller before the renderer exited caused a PTY error. Race detection also found Bubble Tea closing the cancellation pipe while reading it. Request graceful quit on context completion, drain output until the result arrives and report deadline expiry independently of graceful exit.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Expired budget before startup | Failed before correction, passed with deadline error |
+| Integration | Real Linux PTY and archive teardown | Passed |
+| Positive | Keyboard quit and final capture drain | Passed |
+| Negative | Abandoned session and saturated terminal output | Passed |
+| Stress | 50 focused race runs and ten uncached 32-worker suites | Passed 1–10, all eight packages |
+| Chaos | Source outage and recovery with cancellation cleanup | Passed |
+| Load | One million frames and 50,000-row rewind | Passed at 104,848 frames/s, 49.65 ms rewind p95 and no drops |
+| Mutation | Restore premature controller close in a temporary overlay | Caught by the saturated-output regression |

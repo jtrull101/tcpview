@@ -67,18 +67,8 @@ func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File,
 	if err := controller.SetReadDeadline(time.Now().Add(budget)); err != nil {
 		t.Fatal(err)
 	}
-	program := tea.NewProgram(m, tea.WithInput(terminal), tea.WithOutput(terminal), tea.WithContext(ctx), tea.WithAltScreen(), tea.WithoutSignalHandler())
-	done := make(chan terminalResult, 1)
-	go func() {
-		defer close(done)
-		final, err := program.Run()
-		model, ok := final.(Model)
-		if !ok {
-			model = m
-			err = errors.Join(err, fmt.Errorf("invalid terminal result %T", final))
-		}
-		done <- terminalResult{model, errors.Join(err, model.ShutdownError())}
-	}()
+	program := tea.NewProgram(m, tea.WithInput(terminal), tea.WithOutput(terminal), tea.WithAltScreen(), tea.WithoutSignalHandler())
+	done := runTerminalProgram(ctx, program, m)
 	// A full width table can span many rows between ANSI commands.
 	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
 	if err := awaitTerminalFrame(reader, liveMarker); err != nil {
@@ -88,16 +78,7 @@ func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File,
 	// and drain any unclaimed model before the archive fixture is removed.
 	t.Cleanup(func() {
 		cancel()
-		controller.Close()
-		for result := range done {
-			if result.err != nil && !errors.Is(result.err, context.Canceled) {
-				t.Errorf("unclaimed terminal result: %v", result.err)
-			}
-			result.model.Shutdown()
-			if err := result.model.ShutdownError(); err != nil {
-				t.Errorf("interrupted terminal shutdown: %v", err)
-			}
-		}
+		drainAbandonedTerminal(t, controller, done)
 	})
 	return controller, reader, done
 }
@@ -245,5 +226,85 @@ func TestTerminalAbandoned(t *testing.T) {
 			})
 			startTerminal(t, m)
 		})
+	}
+}
+
+// drainAbandonedTerminal owns terminal output when a trial exits without collecting its result.
+func drainAbandonedTerminal(t *testing.T, controller *os.File, done <-chan terminalResult) {
+	t.Helper()
+	drained := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, controller)
+		// A failed read must unblock any writer still waiting for PTY space.
+		controller.Close()
+		drained <- err
+	}()
+	for result := range done {
+		if result.err != nil {
+			t.Errorf("unclaimed terminal result: %v", result.err)
+		}
+		result.model.Shutdown()
+		if err := result.model.ShutdownError(); err != nil {
+			t.Errorf("interrupted terminal shutdown: %v", err)
+		}
+	}
+	controller.Close()
+	if err := <-drained; err != nil && !errors.Is(err, os.ErrClosed) {
+		t.Errorf("drain abandoned terminal: %v", err)
+	}
+}
+
+// TestTerminalAbandonedOutput requires the final redraw to finish before controller closure.
+func TestTerminalAbandonedOutput(t *testing.T) {
+	t.Parallel()
+	controller, terminal := terminalPair(t)
+	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan terminalResult, 1)
+	m := NewModelWithSource("eth0", newFakeSource())
+	go func() {
+		defer close(done)
+		const saturated = 1 << 20
+		_, err := terminal.Write(make([]byte, saturated))
+		done <- terminalResult{model: m, err: err}
+	}()
+	drainAbandonedTerminal(t, controller, done)
+}
+
+// runTerminalProgram requests an orderly exit on cancellation and returns the last model.
+func runTerminalProgram(ctx context.Context, program *tea.Program, m Model) <-chan terminalResult {
+	// Bubble Tea's context cancellation kills the renderer without joining
+	// the input reader. Quit lets the reader finish before its pipe closes.
+	stopQuit := context.AfterFunc(ctx, program.Quit)
+	done := make(chan terminalResult, 1)
+	go func() {
+		defer close(done)
+		defer stopQuit()
+		final, err := program.Run()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = errors.Join(err, ctx.Err())
+		}
+		model, ok := final.(Model)
+		if !ok {
+			model = m
+			err = errors.Join(err, fmt.Errorf("invalid terminal result %T", final))
+		}
+		done <- terminalResult{model, errors.Join(err, model.ShutdownError())}
+	}()
+	return done
+}
+
+// TestTerminalExpiredBudget preserves the deadline error even when graceful quit succeeds.
+func TestTerminalExpiredBudget(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
+	defer cancel()
+	m := NewModelWithSource("eth0", newFakeSource())
+	program := tea.NewProgram(m, tea.WithInput(nil), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	result := <-runTerminalProgram(ctx, program, m)
+	result.model.Shutdown()
+	if !errors.Is(result.err, context.DeadlineExceeded) {
+		t.Fatalf("deadline returned %v", result.err)
 	}
 }
