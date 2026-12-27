@@ -32,6 +32,7 @@ TestSummaryExecutable/invalid_filter
 TestSummaryExecutable/little_endian
 TestSummaryExecutable/malformed_capture
 TestSummaryExecutable/next_generation
+TestSummaryExecutable/reserved_link_flag
 TestSummaryExecutable/truncated_big_endian
 TestSummaryExecutable/truncated_little_endian
 TestSummaryFailure

@@ -470,3 +470,29 @@ Before the change the compiled CLI printed a summary for a bare 12-byte custom b
 | Mutation | Bounded Gremlins against 8857cb0 with all parser changes | Passed, 16 selected killed and 1,397 skipped |
 
 The final read-only PTY run measured a worst interaction p95 of 50.60 ms for PCAP and 66.88 ms for PCAPNG. Startup took 6.58 and 7.88 seconds respectively. Strict docs and make check passed at 97.7% aggregate coverage. The ten fuzz targets passed, including 96,882 PCAP and 135,323 PCAPNG executions. Three four-core runs of the previous Linux timing failures with race and atomic coverage passed, reaching 3.70 s for the slowest clock case and 1.42 s for 100 flow selections.
+
+### Classic PCAP reserved link flags
+
+The [PCAP file header](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcap-09#section-4) recommends rejecting the ten Reserved3 bits and the separate R bit. The decoder converts the 32-bit network field directly to a 16-bit link type. Inspect the original word before that conversion loses the flags. Preserve the existing compatibility policy for zero snapshot lengths. Ignore the historical timezone and accuracy fields. Leave FCS bytes and the link type intact.
+
+- [x] Reproduce acceptance of all 88 malformed inputs in a compiled CLI with 40 valid controls. Test both packet counts, both byte orders and both timestamp resolutions.
+- [x] Reproduce in the permanent real-file suite, then check the full word before publishing an index.
+- [x] Verify all high words in memory and repair the malformed files through the shared chaos harness.
+- [x] Recheck summaries, exports, terminal navigation, load, mutation and the combined repository gates.
+
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Enumerate allowed FCS flags independently of the implementation | Passed, all 65,536 high words |
+| Integration | File index, CLI, PCAPNG export and reopen | Passed under race detection. All 62 named CLI results passed for native and staged static Linux builds |
+| Positive | FCS length and presence flag, old timezone and accuracy fields | Passed, 40 independent valid files with unchanged contents and metadata |
+| Negative | Each reserved bit alone, both byte orders and resolutions, zero or two packets | All 88 files published an index before the fix. All were rejected afterwards with no summary and unchanged input |
+| Stress | Bounded parser fuzzing | All ten targets passed, including 118,614 PCAP and 175,628 PCAPNG executions |
+| Chaos | Replace damaged captures and reopen after repair | Passed, including export of both repaired packets |
+| Load | Three-million-frame read-only terminal runs under 4 GiB without swap | Passed at worst p95 of 66.78 ms for PCAP and 66.71 ms for PCAPNG. Startup took 6.43 and 7.29 seconds respectively |
+| Mutation | Invert the check, drop each reserved field, reject FCS flags, change byte order or read the wrong field | One of one selected by bounded Gremlins killed, 1,413 skipped. All five temporary overlays were detected |
+
+The eight three-million-frame workloads passed all 64 p95 checks with a 4 GiB memory ceiling and swap disabled. Flow selection on classic PCAP was slowest at 41.18 ms. After Linux cache eviction advice on the rotational workspace, packet detail p95 was 13.79 ms for PCAP and 9.26 ms for PCAPNG. Cache advice cannot establish that every read reached the drive.
+
+Windows amd64 vet, application and eight test binaries passed cross-compilation checks, including the performance profile. For macOS Intel and Arm, the storage, export and filter test programs compiled and passed vet. Native execution of the staged CLI on Windows and macOS remains a separate platform check.
+
+Strict docs, shell checks and `make check` passed. Aggregate coverage was 97.7%. All eight packages passed ten consecutive uncached runs with 32 workers.

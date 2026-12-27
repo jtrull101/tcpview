@@ -703,37 +703,96 @@ func TestOfflineShortRead(t *testing.T) {
 	}
 }
 
-// TestOfflineClassicFraction checks raw subsecond boundaries before timestamp normalization.
-func TestOfflineClassicFraction(t *testing.T) {
-	t.Parallel()
-	const micros, nanos = 1000000, 1000000000
-	for _, format := range []struct {
-		name         string
-		order        binary.ByteOrder
-		magic, limit uint32
-	}{
+// classicFormat describes one independent PCAP header fixture.
+type classicFormat struct {
+	name         string
+	order        binary.ByteOrder
+	magic, limit uint32
+}
+
+const classicHeaderBytes = 24
+
+// classicFormats covers each byte order and clock resolution.
+func classicFormats() []classicFormat {
+	const micros, nanos = 1_000_000, 1_000_000_000
+	return []classicFormat{
 		{"little micros", binary.LittleEndian, 0xa1b2c3d4, micros},
 		{"big micros", binary.BigEndian, 0xa1b2c3d4, micros},
 		{"little nanos", binary.LittleEndian, 0xa1b23c4d, nanos},
 		{"big nanos", binary.BigEndian, 0xa1b23c4d, nanos},
-	} {
+	}
+}
+
+// twoPackets returns independent PCAP bytes and the second record's start.
+func (format classicFormat) twoPackets() ([]byte, int) {
+	const record, frame = 16, 64
+	const second = classicHeaderBytes + record + frame
+	data := make([]byte, second+record+frame)
+	order := format.order
+	order.PutUint32(data, format.magic)
+	order.PutUint16(data[4:], 2)
+	order.PutUint16(data[6:], 4)
+	order.PutUint32(data[16:], frame)
+	order.PutUint32(data[20:], uint32(layers.LinkTypeEthernet))
+	for _, offset := range []int{classicHeaderBytes, second} {
+		order.PutUint32(data[offset:], 42)
+		order.PutUint32(data[offset+8:], frame)
+		order.PutUint32(data[offset+12:], frame)
+	}
+	return data, second
+}
+
+// TestOfflineClassicLinkFlags enumerates the allowed FCS encodings independently of the reader's mask.
+func TestOfflineClassicLinkFlags(t *testing.T) {
+	t.Parallel()
+	const present = 1 << 10
+	var allowed [1 << 16]bool
+	for words := range 16 {
+		allowed[words<<12] = true
+		allowed[words<<12|present] = true
+	}
+	for flags := range uint32(len(allowed)) {
+		const allLinkBits = 0xffff
+		if got := validPCAPLinkFlags(flags<<16 | allLinkBits); got != allowed[flags] {
+			t.Fatalf("flags %#04x accepted=%v, want %v", flags, got, allowed[flags])
+		}
+	}
+}
+
+// TestOfflineClassicLinkBits checks every reserved bit before any index becomes visible.
+func TestOfflineClassicLinkBits(t *testing.T) {
+	t.Parallel()
+	const linkOffset = 20
+	const ethernetWithFCS = 0x24000001 // Four FCS bytes, present bit and Ethernet.
+	for _, format := range classicFormats() {
+		for _, bit := range []uint{16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 27} {
+			name := fmt.Sprintf("%s/reserved bit %d", format.name, bit)
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				repaired, _ := format.twoPackets()
+				// Legacy timezone and timestamp accuracy fields must be ignored.
+				format.order.PutUint32(repaired[8:], 3600)
+				format.order.PutUint32(repaired[12:], 10)
+				format.order.PutUint32(repaired[linkOffset:], ethernetWithFCS)
+				bad := bytes.Clone(repaired)
+				format.order.PutUint32(bad[linkOffset:], ethernetWithFCS|1<<bit)
+				const diagnostic = "index record 1: reserved pcap link-type bits"
+				checkMetadataRecovery(t, "header only", diagnostic, bad[:classicHeaderBytes], repaired)
+				checkMetadataRecovery(t, "two packets", diagnostic, bad, repaired)
+			})
+		}
+	}
+}
+
+// TestOfflineClassicFraction checks raw subsecond boundaries before timestamp normalization.
+func TestOfflineClassicFraction(t *testing.T) {
+	t.Parallel()
+	for _, format := range classicFormats() {
 		t.Run(format.name, func(t *testing.T) {
 			t.Parallel()
-			const header, record, frame = 24, 16, 64
-			const second = header + record + frame
 			path := filepath.Join(t.TempDir(), "clock.pcap")
-			data := make([]byte, second+record+frame)
+			data, second := format.twoPackets()
 			order := format.order
-			order.PutUint32(data, format.magic)
-			order.PutUint16(data[4:], 2)
-			order.PutUint16(data[6:], 4)
-			order.PutUint32(data[16:], frame)
-			order.PutUint32(data[20:], uint32(layers.LinkTypeEthernet))
-			for _, offset := range []int{header, second} {
-				order.PutUint32(data[offset:], 42)
-				order.PutUint32(data[offset+8:], frame)
-				order.PutUint32(data[offset+12:], frame)
-			}
 			write := func(fraction uint32) {
 				order.PutUint32(data[second+4:], fraction)
 				if err := os.WriteFile(path, data, 0600); err != nil {
@@ -746,7 +805,7 @@ func TestOfflineClassicFraction(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer file.Close()
-				want := time.Unix(43, -int64(nanos/format.limit))
+				want := time.Unix(43, -int64(time.Second)/int64(format.limit))
 				if file.Len() != 2 || !file.Metadata(1).Time.Equal(want) {
 					t.Fatalf("last tick: want %v", want)
 				}

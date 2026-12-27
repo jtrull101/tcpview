@@ -116,7 +116,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "All 61 named summary and source-selection results passed on native and staged static Linux builds. Windows and macOS execution of the shared runner awaits publication."
+    "notes": "All 62 named summary and source-selection results, including rejection of a reserved PCAP link flag, passed on native and staged static Linux builds. Windows and macOS execution of the shared runner awaits publication."
   },
   {
     "id": "historical-index",
@@ -228,6 +228,8 @@
     "status": "done",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run 'TestOfflineClassicLink|TestOfflineClassicFraction'",
+      "make test-summary",
       "go test -race ./internal/filter ./internal/capture -run TestOfflineView",
       "go test -race ./internal/capture -run TestOfflineDecode",
       "go test -race ./internal/capture -run TestOfflineIndexGrowth",
@@ -262,7 +264,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Complete packet-block rereads with bounded option and header buffers, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed. Draft 06 repeated process/thread fields, single-value section and DNS options, and custom enterprise number lengths passed both byte orders. Read-only terminal p95 peaked at 66.88 ms."
+    "notes": "Complete packet-block rereads with bounded option and header buffers, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed. Draft 06 repeated process/thread fields, single-value section and DNS options, and custom enterprise number lengths passed both byte orders. Classic PCAP link flags passed all 65,536 high words, 128 independent CLI inputs, 62 named executable results and read-only Linux terminal p95 up to 66.78 ms."
   },
   {
     "id": "offline-dashboard",

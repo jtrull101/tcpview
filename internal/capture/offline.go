@@ -258,15 +258,20 @@ func (o *Offline) scan() error {
 	if magic[0] == bigEndianPrefix {
 		order = binary.BigEndian
 	}
-	const globalHeader = 24
+	const globalHeader, linkOffset = 24, 20
 	global, err := input.Peek(globalHeader)
 	if err != nil {
 		return io.ErrUnexpectedEOF
 	}
 	globalRef := indexHeader(0, global, nil)
+	// Read the full word before NewReader consumes the buffer and narrows the link type.
+	link := order.Uint32(global[linkOffset:])
 	reader, err := pcapgo.NewReader(input)
 	if err != nil {
 		return err
+	}
+	if !validPCAPLinkFlags(link) {
+		return errors.New("reserved pcap link-type bits")
 	}
 	iface := pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap", SnapLength: reader.Snaplen()}
 	reader.SetSnaplen(min(iface.SnapLength, maxRecordSize))
@@ -297,6 +302,12 @@ func (o *Offline) scan() error {
 		offset += int64(len(data))
 	}
 	return o.verify()
+}
+
+// validPCAPLinkFlags permits the FCS length and its presence flag alongside the 16-bit link type.
+func validPCAPLinkFlags(word uint32) bool {
+	const reserved = 0x0bff0000 // Reserved3 occupies bits 16–25 and R occupies bit 27.
+	return word&reserved == 0
 }
 
 // shortEthernet detects captures too short for the decoder to expose any layers.

@@ -152,26 +152,34 @@ func TestSummaryLoad(t *testing.T) {
 // TestSummaryExecutable checks native process exits and stream separation without a terminal.
 func TestSummaryExecutable(t *testing.T) {
 	t.Parallel()
-	binary := buildSummaryCLI(t)
+	exe := buildSummaryCLI(t)
+	type damage uint8
+	const (
+		unchanged damage = iota
+		cutTrailer
+		reservedLink
+	)
 	const classic = "pcap/test_ethernet.pcap"
 	const big = "pcapgo/tests/be/test001.pcapng"
 	const little = "pcapgo/tests/le/test001.pcapng"
 	for _, tc := range []struct {
 		name, fixture, filter string
 		code, frames          int
-		archive, truncated    bool
+		archive               bool
+		fault                 damage
 	}{
-		{"classic outbound", classic, "proto=tcp dport=80", 0, 5, false, false},
-		{"explicit archive ignored", classic, "proto=tcp dport=80", 0, 5, true, false},
-		{"explicit archive invalid input", "", "proto=tcp", 1, 0, true, false},
-		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1, false, false},
-		{"empty selection", classic, "proto=udp", 0, 0, false, false},
-		{"malformed capture", "", "proto=tcp", 1, 0, false, false},
-		{"invalid filter", classic, "invalid", 2, 0, false, false},
-		{"big endian", big, "proto=udp dport=67", 0, 2, false, false},
-		{"little endian", little, "proto=udp dport=67", 0, 2, false, false},
-		{"truncated big endian", big, "proto=udp dport=67", 1, 0, true, true},
-		{"truncated little endian", little, "proto=udp dport=67", 1, 0, true, true},
+		{"classic outbound", classic, "proto=tcp dport=80", 0, 5, false, unchanged},
+		{"explicit archive ignored", classic, "proto=tcp dport=80", 0, 5, true, unchanged},
+		{"explicit archive invalid input", "", "proto=tcp", 1, 0, true, unchanged},
+		{"reserved link flag", classic, "proto=tcp", 1, 0, true, reservedLink},
+		{"next generation", "pcapgo/tests/epb.pcapng", "proto=tcp", 0, 1, false, unchanged},
+		{"empty selection", classic, "proto=udp", 0, 0, false, unchanged},
+		{"malformed capture", "", "proto=tcp", 1, 0, false, unchanged},
+		{"invalid filter", classic, "invalid", 2, 0, false, unchanged},
+		{"big endian", big, "proto=udp dport=67", 0, 2, false, unchanged},
+		{"little endian", little, "proto=udp dport=67", 0, 2, false, unchanged},
+		{"truncated big endian", big, "proto=udp dport=67", 1, 0, true, cutTrailer},
+		{"truncated little endian", little, "proto=udp dport=67", 1, 0, true, cutTrailer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -182,8 +190,13 @@ func TestSummaryExecutable(t *testing.T) {
 					t.Fatal(err)
 				}
 				input = data
-				if tc.truncated {
+				switch tc.fault {
+				case cutTrailer:
 					input = data[:len(data)-1]
+				case reservedLink:
+					const linkOffset, reservedBit = 20, 1 << 27
+					word := binary.LittleEndian.Uint32(input[linkOffset:])
+					binary.LittleEndian.PutUint32(input[linkOffset:], word|reservedBit)
 				}
 			}
 			dir := t.TempDir()
@@ -208,7 +221,7 @@ func TestSummaryExecutable(t *testing.T) {
 			if tc.archive {
 				args = append(args, "-archive-dir", filepath.Join(dir, "explicit archive"))
 			}
-			cmd := exec.CommandContext(t.Context(), binary, args...)
+			cmd := exec.CommandContext(t.Context(), exe, args...)
 			cmd.Dir = dir
 			// Route platform-specific default archive locations into the inspected directory.
 			cmd.Env = append(cmd.Environ(), "HOME="+dir, "XDG_CACHE_HOME="+dir, "LOCALAPPDATA="+dir, "USERPROFILE="+dir, "TMPDIR="+dir, "TEMP="+dir, "TMP="+dir)
@@ -237,7 +250,10 @@ func TestSummaryExecutable(t *testing.T) {
 				t.Fatalf("unexpected summary directory contents %v: %v", entries, err)
 			}
 			if tc.code != 0 {
-				if tc.truncated && !strings.Contains(diagnostic.String(), "index record 4: incomplete pcapng block") {
+				if tc.fault == reservedLink && !strings.Contains(diagnostic.String(), "index record 1: reserved pcap link-type bits") {
+					t.Fatalf("missing link-type diagnostic: %q", diagnostic.String())
+				}
+				if tc.fault == cutTrailer && !strings.Contains(diagnostic.String(), "index record 4: incomplete pcapng block") {
 					t.Fatalf("missing final record diagnostic: %q", diagnostic.String())
 				}
 				if out.Len() != 0 || diagnostic.Len() == 0 {

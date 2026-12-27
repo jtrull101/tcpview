@@ -106,3 +106,10 @@ At a247185 the summary runner accepted a missing source-argument suite. A succes
 | Chaos | Successful no-op executable and nonzero runner after successful output | Both rejected |
 | Mutation | Remove repeated-file and repeated-host requirements independently | Both caught. Bounded Gremlins selected no production Go mutants and skipped 1,346 |
 | Platforms | Windows amd64 test compilation passed | Native Windows and macOS blocked pending publication and runners |
+
+### Reserved classic link flag
+
+- [x] Require the compiled executable to return status 1, identify the invalid link field at record 1 and produce no JSON. Preserve the fixture contents, identity and metadata and create no archive.
+- [x] Fail the release smoke test if the exact new subtest is absent. A similarly named pass is insufficient.
+
+The Linux CLI from before the parser change returned success. The test runner also passed when the required result was missing. The new binary passed all 62 named checks both locally and in `make test-static`. Running the same script against the earlier executable rejected it for the missing pass. See [the parser coverage](../offline-browser/plan.md#classic-pcap-reserved-link-flags).

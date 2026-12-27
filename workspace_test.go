@@ -466,7 +466,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 			"TestSummaryTruncation/be",
 			"TestSummaryTruncation/le",
 			executable + "classic_outbound", executable + "explicit_archive_ignored", executable + "explicit_archive_invalid_input",
-			executable + "next_generation", executable + "empty_selection", executable + "malformed_capture", executable + "invalid_filter",
+			executable + "reserved_link_flag", executable + "next_generation", executable + "empty_selection", executable + "malformed_capture", executable + "invalid_filter",
 			executable + "big_endian", executable + "little_endian", executable + "truncated_big_endian", executable + "truncated_little_endian",
 			metadata + "names_big", metadata + "names_little", metadata + "packet_big", metadata + "packet_little", metadata + "duplicate_big", metadata + "duplicate_little",
 		}},
