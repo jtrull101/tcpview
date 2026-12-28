@@ -541,6 +541,69 @@ func TestOfflineClassicRecovery(t *testing.T) {
 	run(t)
 }
 
+// TestOfflineBeforeIndex substitutes an equally sized file after stat and checks for reads before validation.
+func TestOfflineBeforeIndex(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"pcap", "pcapng"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "capture")
+			original := filepath.Join(dir, "original")
+			data := replacementFixture(t, format, 1024)
+			at := time.Unix(42, 0)
+			create := func() {
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			create()
+			initial, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			move := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := chaos.Builder{Name: "input replaced before open", Faults: []chaos.Fault{{
+				Inject: func() {
+					move(path, original)
+					create()
+				},
+				Remediate: func() {
+					move(path, filepath.Join(dir, "substitute"))
+					move(original, path)
+				},
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				f, err := store.OpenCaptureFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				input := Offline{file: f, initial: initial}
+				scanErr := input.scan()
+				offset, err := f.Seek(0, io.SeekCurrent)
+				if !errors.Is(scanErr, errCaptureChanged) || input.Len() != 0 || err != nil || offset != 0 {
+					t.Fatalf("replacement indexed %d records at offset %d: %v, %v", input.Len(), offset, scanErr, err)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				f, err := OpenOffline(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				checkOfflineExport(t, f, []int{0, 1})
+			}}}.Build()
+			run(t)
+		})
+	}
+}
+
 // TestOfflineFrameReplacement rejects a same-size edit even on filesystems with coarse timestamps.
 func TestOfflineFrameReplacement(t *testing.T) {
 	t.Parallel()

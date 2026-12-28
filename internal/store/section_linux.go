@@ -29,10 +29,12 @@ func finishSectionOpen(f *os.File, err, closeErr error) (*os.File, error) {
 
 // openSectionReadOnly avoids access-time writes on the capture disk when the caller owns the file.
 func openSectionReadOnly(open func(string, int, os.FileMode) (*os.File, error), name string) (*os.File, error) {
-	f, err := open(name, syscall.O_NOATIME, 0)
+	// The name may now point at a pipe or terminal. Check the descriptor before reading.
+	const flags = os.O_RDONLY | syscall.O_NONBLOCK | syscall.O_NOCTTY
+	f, err := open(name, flags|syscall.O_NOATIME, 0)
 	// Linux requires ownership or CAP_FOWNER for O_NOATIME even on a readable file.
 	if errors.Is(err, syscall.EPERM) {
-		return open(name, os.O_RDONLY, 0)
+		return open(name, flags, 0)
 	}
 	return f, err
 }

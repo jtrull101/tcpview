@@ -8,6 +8,10 @@ tcpview -read trace.pcapng
 
 File mode bypasses live interfaces, remote connections, configuration and automatic archives. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
 
+tcpview opens the source read-only and checks the file identity, size and modification time before indexing and again at the end. If a check fails, reopen the capture after the writer has finished.
+
+On Linux, tcpview requests [`O_NOATIME`](https://man7.org/linux/man-pages/man2/open.2.html) to preserve the last access time. If the caller lacks permission, for example when reading another user's file, tcpview falls back to an ordinary read-only open. In that case and on other platforms the filesystem may update the access time. If you need to preserve all file metadata, use a read-only mount.
+
 For classic PCAP, tcpview checks the [link-type field](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcap-09#section-4) even when the file contains no packets. A set Reserved3 or R bit stops indexing. The frame check sequence (FCS) length and presence flag are allowed. Packet bytes include any captured FCS. The browser does not verify the FCS. For compatibility with older writers, tcpview ignores the historical timezone and accuracy fields and treats a zero snapshot length as unspecified.
 
 If a PCAPNG file ends partway through a block, tcpview reports the record number and exits before opening the browser or printing a summary. If another tool is still writing the capture, wait for it to finish and reopen the file.

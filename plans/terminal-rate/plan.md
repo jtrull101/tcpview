@@ -3054,7 +3054,7 @@ The user approved reserving bit two for exact summaries in Linux HDD archives. O
 - [x] Prove the existing writer stores redundant text. Check old and new bytes independently, including redacted and custom summaries.
 - [x] Keep the v1 renderer stable, preserve the stored timestamp spelling, bound reconstruction and reject contradictory flags before selecting records.
 - [ ] Document the extension and recovery behavior, run the full gates and repeat dedicated and competing HDD trials.
-- [ ] Measure concurrent directory inspection on large archives with the same metadata freshness and ordering.
+- [x] Measure concurrent directory inspection on large archives with the same metadata freshness and ordering.
 
 | Coverage | Scenario | Result |
 | --- | --- | --- |
@@ -3075,9 +3075,9 @@ With no competing test writer the 30-million-frame trial acknowledged 29,883,606
 
 ### Linux offline access times
 
-- [ ] Check the current executable with owned, read-only PCAP and PCAPNG inputs whose access time predates the modification time. Include invalid input.
-- [ ] If reading advances the access time, reproduce it through the Go reader and use the existing confined open path. Preserve the ownership fallback, syntax errors and source verification.
-- [ ] Verify the selected file and the directory after indexing, detail reads, export and CLI summaries. Repeat the large offline workloads.
+- [x] Check the current executable with owned, read-only PCAP and PCAPNG inputs whose access time predates the modification time. Include invalid input.
+- [x] If reading advances the access time, reproduce it through the Go reader and use the existing confined open path. Preserve the ownership fallback, syntax errors and source verification.
+- [x] Verify the selected file and the directory after indexing, detail reads, export and CLI summaries. Repeat the large offline workloads.
 
 Before the change the Linux CLI updated the access time on all three private 0400 fixtures, including a truncated PCAPNG file that failed validation. The bytes, inode, mode, change time, modification time and directory timestamps stayed unchanged.
 
@@ -3091,3 +3091,36 @@ Before the change the Linux CLI updated the access time on all three private 040
 | Chaos | Replace, truncate and restore an input, retaining the existing shared fault checks |
 | Load | Compare terminal and model latency on three million records per format |
 | Mutation | Restore ordinary opens, break fallback and run bounded Gremlins |
+
+All four new Linux cases failed before the change. Three race-enabled runs now pass for valid and truncated PCAP and PCAPNG inputs. On tmpfs and rotational ext4 the rebuilt CLI left the bytes, file and directory metadata intact in all six trials. Both valid formats produced JSON. Truncated PCAPNG returned status 1 without a report. Tests rejected ordinary opens at both call sites, a missing permission fallback and incorrect fallback flags.
+
+### File replacement before indexing
+
+- [x] Simulate a changed input between the initial regular-file check and the first read. Check descriptor position and index length as well as the returned error.
+- [x] Verify that a substituted Linux pipe cannot leave the caller waiting for a writer. Exercise the normal and fallback permissions paths.
+- [x] Preserve the post-index check and existing export safeguards. Verify malformed inputs, recovery, large files and both offline formats.
+
+Use real temporary files for integration and the shared fault builder for replacement and recovery. Cover the open flags and error identity in unit tests. Include correct and incorrect descriptors, large captures, the read-only terminal workload and bounded mutation checks.
+
+The original scanner read 2,104 bytes of replacement PCAP and 2,236 bytes of replacement PCAPNG. Both reported the identity error after indexing two records. It now returns the same error at offset zero with an empty index. The archive reader also accepted a named pipe in place of an empty segment. Both Linux open attempts now request nonblocking access without acquiring a controlling terminal. A nonregular segment returns `os.ErrInvalid`.
+
+| Coverage | Linux result |
+| --- | --- |
+| Unit | Exact open flags, descriptor comparison and permission fallback passed |
+| Integration | Six CLI checks passed across tmpfs and ext4. Read-only mounts passed in a real terminal |
+| Positive | PCAP and PCAPNG detail, export and reopen passed. Both retained original input metadata |
+| Negative | Truncated input, missing files, denied fallback and invalid segments passed |
+| Stress | Three race-enabled runs rejected 2,048 named pipe opens each without a writer |
+| Chaos | Replacement with equal length and modification time, recovery and export passed |
+| Load | All 64 model measurements passed across eight three-million-frame workloads. Maximum p95 was 47.11 ms. All 20 terminal measurements passed with slowest p95 of 52.91 ms for PCAP and 66.24 ms for PCAPNG. Startup took 6.72 and 7.69 seconds respectively |
+| Mutation | All eight explicit faults were caught, including removal of early identity checks, accepting a pipe and dropping either protective flag. Bounded Gremlins killed all four selected mutants against `9bd9bc1`. There were 1,426 outside the changed lines |
+
+### Directory inspection and submission delays
+
+- [x] Compare one, two, four and eight inspectors using the same names and refreshed metadata. Alternate their order within each run.
+- [x] Test a temporary Linux build with four inspectors for at least 96 entries. Preserve the queue, file layout, latency and replay gates.
+- [ ] Separate drive traffic from capture process I/O. Compare the existing range size with a smaller request when several ranges are outstanding. Keep the same catch-up and pending limits for the first comparison.
+
+At `9bd9bc1`, 384 scans per treatment of 255 names measured 623 µs median and 764 µs p95 with one inspector. Four measured 253 and 353 µs. During the 30-million-frame trial the first gap occurred at sequence 2,509,140 before the parallel path was eligible. Across 242 rotations, no retention check exceeded 23 ms. The longest flush took 2.28 seconds and the longest writeback request took 843 ms. The writer rejected 1,477,496 frames. There were 110 incomplete snapshots and 106 failed live disk reads. Keep the sequential implementation.
+
+Across rotations 13 through 17 the device read 642.15 MB and wrote 120.59 MB in 5.217 seconds. Dirty and writeback bytes in the capture scope grew from 202 to 622 MiB. They later peaked at 772 MiB. Device counters alone cannot identify which process performed the reads.

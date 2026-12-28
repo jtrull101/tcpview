@@ -520,6 +520,8 @@
     "tests": [
       "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",
       "go test -race ./internal/store -run TestHDDSummary",
+      "go test -race ./internal/capture ./internal/store -run 'TestOfflineAccessTimes|TestArchiveReadAccessTime'",
+      "go test -race ./internal/capture ./internal/store -run 'TestOfflineBeforeIndex|TestCapturePipe'",
       "make fuzz",
       "go test -race . -run TestWorkspaceHDDRequirement",
       "go test -race ./internal/ui -run TestHDDDevice",
@@ -649,7 +651,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "HDD summaries passed byte, redaction, corruption, fuzz and mutation checks. The 30-million-frame run lost one stretch of 116,394 records. Reduce stalls and repeat full and competing trials. Linux offline opens still advance file access times."
+    "notes": "Linux read-only opens and file replacement checks passed 64 model and 20 terminal measurements. The full HDD writer lost 116,394 of 30 million frames. Parallel retention did not prevent earlier losses. Check writeback pressure against process and drive traffic."
   },
   {
     "id": "windows-archive-scan",

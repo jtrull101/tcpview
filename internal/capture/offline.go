@@ -11,7 +11,6 @@ import (
 	"math/big"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -123,7 +122,7 @@ func OpenOffline(path string) (*Offline, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("capture: expected a regular file")
 	}
-	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	f, err := store.OpenCaptureFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -238,8 +237,11 @@ func (o *Offline) verify() error {
 	return nil
 }
 
-// scan uses the magic number rather than a filename extension to choose the decoder.
+// scan verifies the open descriptor before reading the magic number to choose the decoder.
 func (o *Offline) scan() error {
+	if err := o.verify(); err != nil {
+		return err
+	}
 	input := bufio.NewReader(o.file)
 	magic, err := input.Peek(4)
 	if err != nil {

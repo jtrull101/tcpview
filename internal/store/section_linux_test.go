@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -53,6 +54,24 @@ func TestArchiveReadAccessTime(t *testing.T) {
 	}
 }
 
+// TestCapturePipe rejects a named pipe substituted after a regular segment was enumerated.
+func TestCapturePipe(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "replaced.tv1")
+	if err := unix.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Hold a peer open so a regression to a blocking open fails without hanging the test.
+	peer, err := os.OpenFile(path, os.O_RDWR|unix.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if packets, skipped, err := readSegment(path, 0); !errors.Is(err, os.ErrInvalid) || len(packets) != 0 || skipped != 0 {
+		t.Fatalf("pipe produced %d packets, %d skipped: %v", len(packets), skipped, err)
+	}
+}
+
 // TestArchiveReadAccessTimeFallback verifies the exact open flags and preserves unrelated errors.
 func TestArchiveReadAccessTimeFallback(t *testing.T) {
 	t.Parallel()
@@ -69,12 +88,13 @@ func TestArchiveReadAccessTimeFallback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const segment = "history.tv1"
+			const readFlags = os.O_RDONLY | unix.O_NONBLOCK | unix.O_NOCTTY
 			calls := 0
 			file := new(os.File)
 			got, err := openSectionReadOnly(func(name string, flags int, mode os.FileMode) (*os.File, error) {
-				expected, fault := unix.O_NOATIME, tc.first
+				expected, fault := readFlags|unix.O_NOATIME, tc.first
 				if calls > 0 {
-					expected, fault = os.O_RDONLY, tc.second
+					expected, fault = readFlags, tc.second
 				}
 				calls++
 				if name != segment || flags != expected || mode != 0 {

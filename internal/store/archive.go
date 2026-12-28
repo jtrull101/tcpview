@@ -807,22 +807,28 @@ func readSegment(path string, size int64) ([]Packet, int, error) {
 	return readSection(path, 0, size, nil, nil, nil)
 }
 
+// OpenCaptureFile confines reads to the parent directory and avoids Linux access-time updates when permitted.
+func OpenCaptureFile(path string) (*os.File, error) {
+	return openArchiveReadOnly(filepath.Dir(path), filepath.Base(path))
+}
+
 // readSection decodes complete records between the frozen snapshot boundaries.
 func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo, window *packetWindow) (pkts []Packet, skipped int, err error) {
-	f, err := openArchiveReadOnly(filepath.Dir(path), filepath.Base(path))
+	f, err := OpenCaptureFile(path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }() // read-only handle; a close error here is inconsequential
 
-	if expected != nil {
-		current, err := f.Stat()
-		if err != nil {
-			return nil, 0, err
-		}
-		if !os.SameFile(expected, current) {
-			return nil, 0, fmt.Errorf("store: session segment replaced: %s", path)
-		}
+	current, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if !current.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("store: expected a regular archive segment %s: %w", path, os.ErrInvalid)
+	}
+	if expected != nil && !os.SameFile(expected, current) {
+		return nil, 0, fmt.Errorf("store: session segment replaced: %s", path)
 	}
 	if window.parallelWindow(path) {
 		return readIndexedWindow(f, path, start, start+size, window)
