@@ -75,7 +75,7 @@ func TestBinaryRecovery(t *testing.T) {
 	t.Parallel()
 	at := time.Unix(1700000000, 0).UTC()
 	original := archivePacket(at, "valid")
-	valid, err := encodeBinary(nil, original)
+	valid, err := encodeBinary(nil, original, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,12 +132,12 @@ func TestBinaryRecordLimits(t *testing.T) {
 	t.Parallel()
 	p := archivePacket(time.Unix(1700000000, 0).UTC(), "limit")
 	p.Raw = nil
-	encoded, err := encodeBinary(nil, p)
+	encoded, err := encodeBinary(nil, p, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.Raw = make([]byte, maxBinarySize-(len(encoded)-binaryHeaderSize))
-	encoded, err = encodeBinary(encoded, p)
+	encoded, err = encodeBinary(encoded, p, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,12 +146,12 @@ func TestBinaryRecordLimits(t *testing.T) {
 		t.Fatalf("limit: %d frames %d skipped: %v", len(frames), skipped, err)
 	}
 	p.Raw = append(p.Raw, 1)
-	if _, err := encodeBinary(encoded, p); err == nil {
+	if _, err := encodeBinary(encoded, p, false); err == nil {
 		t.Fatal("oversize record accepted")
 	}
 	p.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 	p.Raw = nil
-	if _, err := encodeBinary(nil, p); err == nil {
+	if _, err := encodeBinary(nil, p, false); err == nil {
 		t.Fatal("invalid timestamp accepted")
 	}
 }
@@ -178,7 +178,7 @@ func TestBinaryFieldBounds(t *testing.T) {
 	}
 	frame := archivePacket(time.Unix(1700000000, 0).UTC(), "sample")
 	frame.Raw = nil
-	encoded, err := encodeBinary(nil, frame)
+	encoded, err := encodeBinary(nil, frame, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestBinaryTrailer(t *testing.T) {
 	p.HasLinkType = true
 	p.Length = 0
 	p.Raw = nil
-	encoded, err := encodeBinary(nil, p)
+	encoded, err := encodeBinary(nil, p, false)
 	if err != nil {
 		t.Fatal(err)
 	}

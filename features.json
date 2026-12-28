@@ -520,6 +520,7 @@
     "tests": [
       "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",
       "go test -race ./internal/store -run TestHDDSummary",
+      "make fuzz",
       "go test -race . -run TestWorkspaceHDDRequirement",
       "go test -race ./internal/ui -run TestHDDDevice",
       "make performance-hdd-full REQUIRE_ROTATIONAL=true",
@@ -648,7 +649,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Resolve two store deadlines under concurrent race checks, then implement the approved bit for exact summaries on opt-in HDD writes. Keep the independent live reads, competing syncs, replay and timing gates."
+    "notes": "HDD summaries passed byte, redaction, corruption, fuzz and mutation checks. The 30-million-frame run lost one stretch of 116,394 records. Reduce stalls and repeat full and competing trials. Linux offline opens still advance file access times."
   },
   {
     "id": "windows-archive-scan",

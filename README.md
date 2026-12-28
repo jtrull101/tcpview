@@ -260,6 +260,8 @@ For high-volume capture, use `tcpview -archive-binary` to write compact `.tv1` s
 
 For brief disk stalls, try `tcpview -archive-binary -archive-buffered`. This increases memory use and can still drop frames during sustained contention. Press `?` to check archive loss. See [queue limits](docs/capture.md#retention).
 
+On Linux, add `-archive-hdd` to schedule writeback and [reconstruct exact summaries](docs/adr/0003-hdd-summaries.md) from stored packet fields. Older draft binary readers show those summaries as empty.
+
 [Binary records](docs/adr/0001-opt-in-binary-archive.md) include a version marker, length and CRC32C checksum. A damaged record triggers a rewind warning and blocks export of the incomplete window. The checksum detects accidental damage. It provides no encryption or authentication.
 
 With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets using the selected retention mode. A failed shutdown write returns a nonzero exit status. Use `-no-archive` to keep capture history in memory only.
@@ -269,7 +271,7 @@ With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets usi
 -archive-cap-gib float     archive limit in GiB, at least 1 byte and below 8 EiB (default 1)
 -archive-buffered          allow 125,000 waiting frames and 128 MiB of pending payloads (default false)
 -archive-binary            write versioned binary segments (default false)
--archive-hdd               schedule Linux writeback based on queue depth (requires -archive-binary and -archive-buffered)
+-archive-hdd               schedule Linux writeback and compact summaries (requires -archive-binary and -archive-buffered)
 -archive-metadata-only     omit raw frames and summaries from disk history
 -no-archive                disable the on-disk archive entirely (rewind then limited to what's still in memory)
 ```

@@ -38,7 +38,7 @@ func (s ArchiveSession) Reader(dir string) *ArchiveReader {
 
 // ArchiveOptions configures a rotating, size-capped on-disk archive.
 type ArchiveOptions struct {
-	HDD          bool // Request queue-aware writeback for a Linux binary archive.
+	HDD          bool // Schedule Linux writeback and omit exact, reconstructible binary summaries.
 	Binary       bool // Write versioned binary segments. Readers always accept JSONL too.
 	MetadataOnly bool // Omit raw frames and free-form summaries before encoding.
 	Session      ArchiveSession
@@ -292,7 +292,7 @@ func (a *Archive) appendLocked(p Packet) error {
 // encode returns storage owned by the writer until the next record.
 func (a *Archive) encode(p Packet) ([]byte, error) {
 	if a.opts.Binary {
-		record, err := encodeBinary(a.scratch, p)
+		record, err := encodeBinary(a.scratch, p, a.opts.HDD)
 		a.scratch = record
 		return record, err
 	}

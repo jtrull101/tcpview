@@ -111,7 +111,7 @@ func TestArchiveEncoderAddresses(t *testing.T) {
 			t.Parallel()
 			frame := archivePacket(time.Unix(42, 123).UTC(), "address")
 			frame.SrcIP, frame.DstIP = netip.MustParseAddr(tc.src), netip.MustParseAddr(tc.dst)
-			record, err := encodeBinary(nil, frame)
+			record, err := encodeBinary(nil, frame, false)
 			if err != nil {
 				t.Fatal(err)
 			}

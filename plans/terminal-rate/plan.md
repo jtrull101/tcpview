@@ -3051,18 +3051,43 @@ In three samples of 1 KiB records without IP addresses, median encoding fell fro
 
 The user approved reserving bit two for exact summaries in Linux HDD archives. Older draft readers present an empty summary on those records. Plain binary and JSONL must retain their wire formats.
 
-- [ ] Prove the existing writer stores redundant text. Check old and new bytes independently, including redacted and custom summaries.
-- [ ] Keep the v1 renderer stable, preserve the stored timestamp spelling, bound reconstruction and reject contradictory flags before selecting records.
+- [x] Prove the existing writer stores redundant text. Check old and new bytes independently, including redacted and custom summaries.
+- [x] Keep the v1 renderer stable, preserve the stored timestamp spelling, bound reconstruction and reject contradictory flags before selecting records.
 - [ ] Document the extension and recovery behavior, run the full gates and repeat dedicated and competing HDD trials.
 - [ ] Measure concurrent directory inspection on large archives with the same metadata freshness and ordering.
 
+| Coverage | Scenario | Result |
+| --- | --- | --- |
+| Unit | Compare the v1 wire bytes to a fixed UDP fixture with and without the bit | Passed. Old writer and reader failed the flagged fixture |
+| Integration | Real writer, rotations, historical reopen and indexed group boundaries | Passed. 1,025 mixed records shrank from 1,194,320 to 1,124,335 bytes. The redacted case kept the original representation |
+| Positive | Explicit +00:00, mapped IPv6, scopes, absent addresses, missing ports and link metadata | Passed. A temporary renderer using parsed time lost the exact offset spelling |
+| Negative | Redaction, empty and custom text, stale metadata, contradictory flags, literal field and damaged CRC | Passed. Malformed records outside the selected window also raised corruption warnings |
+| Stress | 128-byte input boundary, long zones and six real-file trials across two segment limits and three offsets | Passed. All 72,000 records matched. The differential fuzzer passed 1,452,825 executions |
+| Chaos | Corrupt the third record of a rotated segment and restore it | Passed for full and redacted history. Both readers kept the surrounding packets and then recovered every record |
+| Load | Six million and 30 million live 1 KiB UDP frames on the rotational workspace | Failed. Details below and in [the guide](../../docs/performance.md#exact-summaries-in-hdd-mode) |
+| Mutation | Bounded Gremlins against e6a1466 and eight targeted code mutations | Passed. Sixteen killed, 1,412 outside the diff. All eight manual regressions and the missing fuzz target were caught |
+
+In three samples of a 1,066-byte frame the median write took 242.5 ns with literal text and 352.3 ns with an exact match. The custom-text path took 304.4 ns. All three reused the writer buffer with zero allocations per operation. The CLI help check now includes the additional behavior of the HDD switch.
+
+The first six-million-frame trial missed the deadline and rejected 568,005 frames. The timing build reopened all frames but took 63.30 seconds through sync. A separate single-file control wrote exactly the same 6,869,334,615 bytes in 46.80 seconds through sync. The longest 1 MiB write stalled for 10.40 seconds despite a write p95 of 22.92 ms.
+
+With no competing test writer the 30-million-frame trial acknowledged 29,883,606 records in 297.23 seconds through sync. One 116,394-frame gap began at 20,693,404. Eight of 798 live disk reads failed, seven of 1,428 snapshots were incomplete and a missing live result failed the history gate. The final sync took 7.41 seconds. Whole-drive writes averaged 117.60 MB/s. All 30 million frames reached capture and the libpcap sample showed zero kernel and device drops. No throughput figure for an incomplete archive counts as a pass.
+
+### Linux offline access times
+
+- [ ] Check the current executable with owned, read-only PCAP and PCAPNG inputs whose access time predates the modification time. Include invalid input.
+- [ ] If reading advances the access time, reproduce it through the Go reader and use the existing confined open path. Preserve the ownership fallback, syntax errors and source verification.
+- [ ] Verify the selected file and the directory after indexing, detail reads, export and CLI summaries. Repeat the large offline workloads.
+
+Before the change the Linux CLI updated the access time on all three private 0400 fixtures, including a truncated PCAPNG file that failed validation. The bytes, inode, mode, change time, modification time and directory timestamps stayed unchanged.
+
 | Coverage | Scenario |
 | --- | --- |
-| Unit | Compare all endpoint shapes against standard JSON. Check HDD flag and byte-level fixtures |
-| Integration | Rotate and reopen mixed records through indexed and historical readers |
-| Positive | Exact timestamps, mapped IPv6, scopes, absent addresses, missing ports and link metadata |
-| Negative | Redaction, custom text, invalid time, conflicting bits, nonempty field and damaged CRC |
-| Stress | Reconstruction size boundary, large metadata, multiple rotations, concurrent load with 65,536 records |
-| Chaos | Damage a middle record, read through a narrow window and verify repair and recovery |
-| Load | Ten-second store deadlines and real six-million and 30-million-frame trials under 4 GiB with sync |
-| Mutation | Run bounded Gremlins on changed Go lines and revert optimization decisions in temporary builds |
+| Unit | Check the exact flags and the ownership fallback on Linux |
+| Integration | Read real files on tmpfs and a rotational drive with fixed metadata |
+| Positive | Preserve access time when permitted for both formats and the owning directory |
+| Negative | Reject damaged records and fail cleanly when access is denied |
+| Stress | Exercise large inputs, repeated opens and indexing boundaries |
+| Chaos | Replace, truncate and restore an input, retaining the existing shared fault checks |
+| Load | Compare terminal and model latency on three million records per format |
+| Mutation | Restore ordinary opens, break fallback and run bounded Gremlins |

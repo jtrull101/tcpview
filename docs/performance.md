@@ -2,7 +2,7 @@
 
 The target is at least 100,000 frames/s with 1 KiB payloads, zero loss and p95 key response below 100 ms. Throughput includes shutdown. The short check allows ten seconds for one million frames. The sustained check allows sixty seconds for six million frames per workload. Run benchmarks separately on an idle host with enough free space for the temporary archive.
 
-A rotational HDD is required for acceptance. SSD results are supplementary. Verify the checkout and temporary archive are on the HDD. Record the drive, queue settings and competing writes with each result. At the target rate, payloads alone require 102.4 MB/s before headers and encoding. A queue absorbs short stalls only. If the writer consistently falls behind, any finite queue will fill.
+A rotational HDD is required for acceptance. SSD results are supplementary. Verify the checkout and temporary archive are on the HDD. Record the drive, queue settings and competing writes with each result. At the target rate, payloads alone require 102.4 MB/s before headers and encoding. See the [HDD storage budget and timing results](#exact-summaries-in-hdd-mode). A queue absorbs short stalls only. If the writer consistently falls behind, any finite queue will fill.
 
 Workspace trials clear `GOTMPDIR` for the test process and point `TMPDIR` at the checkout's `internal` directory. Go 1.27 uses `GOTMPDIR` for `t.TempDir()` when set, so a compiler scratch directory on tmpfs can silently move the archive into RAM. Keep both settings when overriding `WORKSPACE_EXEC`. Run `go test -count=1 . -run '^TestWorkspaceTempDir$'` to check the launcher with a conflicting scratch directory.
 
@@ -171,6 +171,29 @@ A temporary Linux build based on `e1bd89d` used the existing binary format and b
 All four trials passed the history checks with zero dropped or failed archive records. The full archive used an 8 GiB cap and verified every payload after reopening. Its timed shutdown included 1.92 seconds of file and directory sync. The rolling trials used a 1 GiB cap and timed normal shutdown. The longest run completed 400 competing synced writes, 1,428 transitions per view and 399 live rewind queries. Reopening verified the retained suffix from sequence 29,219,430 through 29,999,999.
 
 Earlier tracing with compact summaries found consecutive 376 ms and 240 ms requests while the gap between received and acknowledged counts grew from 35,050 to 94,471 records. A disk query targets a packet 75,000 frames behind capture. Limiting optional requests when behind gives the writer time to catch up. The threshold and segment size remain experimental. The trials used private loopback on one host. Qualification still requires independent repetitions, error handling and platform checks before changing the shipping writer.
+
+### Exact summaries in HDD mode
+
+Only `-archive-hdd` enables the [summary flag](adr/0003-hdd-summaries.md). Six million UDP records occupied 6,869,334,615 bytes on the rotational ext4 workspace. That is about 1,145 bytes per frame, including the 1 KiB payload, link and network headers and archive fields. Record sizes depend on your traffic.
+
+| Workload | Minimum sustained writes before filesystem overhead |
+| --- | ---: |
+| Payloads alone at 100,000/s | 102.40 MB/s |
+| Ordinary binary records at 100,000/s | 122.68 MB/s |
+| HDD records at 100,000/s | 114.49 MB/s |
+| HDD records at the offered 105,000/s | 120.21 MB/s |
+| HDD records at 100,000/s plus 400 competing 16 MiB writes in 300 seconds | 136.86 MB/s |
+
+Average bandwidth alone cannot establish lossless operation. With 4 GiB and swap disabled, a single sequential file of the same size reached 146.79 MB/s through sync. All 6,552 blocks matched on reread, but one 1 MiB write took 10.40 seconds. Starting empty at 105,000 frames/s, the buffered queue fills in about 1.19 seconds for this traffic. The live disk readers need records no more than 75,000 arrivals behind input, about 714 ms.
+
+| Six-million-frame run | Acknowledged/s through sync | Queue drops | Snapshot / live p95 | Final sync | Reopen |
+| --- | ---: | ---: | --- | ---: | --- |
+| Regular build | 76,620 | 568,005 | 8 snapshots incomplete | 6.87 s | First gap at 5,156,195 |
+| With timing probes | 94,793 | 0 | 32.18 / 15.62 ms | 5.60 s | All records verified |
+
+Both runs failed the 60-second gate. Whole-device writes averaged 89.41 and 109.96 MB/s through sync. The second run spent 37.73 seconds in writeback requests, 9.20 seconds in batch flushes and 3.91 seconds checking retention. One request took 595 ms while the queue grew from 11,911 to 74,528 frames. These runs took place during other host activity without the benchmark's competing writer.
+
+The five-minute trial with the same writer reached 100,541 acknowledged records/s through sync. A single gap of 116,394 frames began at sequence 20,693,404. Seven snapshots were incomplete and eight live disk reads failed. The test rejected the run even though throughput exceeded 100,000/s.
 
 ### Integrated HDD tests
 
@@ -409,7 +432,7 @@ At `287adc5`, three temporary controls wrote 878 aligned 8 MiB blocks to 55 priv
 | Direct, one outstanding | 122.85 | 134.15 ms | 282 ms | 0.56 s |
 | Direct, two outstanding | 124.22 | 225.05 ms | 613 ms | 3.11 s |
 
-The current archive needs about 122.68 MB/s through sync at 100,000 frames/s and 128.82 MB/s at the 105,000 frames/s offered rate. Both direct runs fell below the offered rate. The buffered run exceeded it on average but its longest write exceeded the buffered capture queue's roughly 1.19 seconds of capacity. These single trials include varying host traffic and cannot establish a drive limit.
+The ordinary binary archive needs about 122.68 MB/s through sync at 100,000 frames/s and 128.82 MB/s at the 105,000 frames/s offered rate. Both direct runs fell below the offered rate. The buffered run exceeded it on average but its longest write exceeded the buffered capture queue's roughly 1.19 seconds of capacity. These single trials include varying host traffic and cannot establish a drive limit.
 
 Two temporary builds ran `make performance-hdd-full` with one worker processing completed 8 MiB ranges and segment closes in order across rotations. Each retained the 125,000-frame waiting queue, 128 in flight and the full six-million-frame requirement. Both filled the 30-entry work queue, reported zero kernel drops and failed replay at a sequence gap.
 
@@ -443,7 +466,7 @@ At `fc4fb76`, a temporary format with a distinct signature used Go binary timest
 
 Each frame took 1,125 bytes on this workload, lowering the archive bandwidth requirement to 112.5 MB/s. The repeat spent 6.17 seconds shutting down, including 2.36 seconds outside final sync. A diagnostic run with an 8 GiB segment threshold lost 797,940 frames at the queue and failed the rotation assertion. Removing rotation did not prevent stalls.
 
-Keep the existing format. The space saving alone did not reliably meet the deadline. A future format would need independent compatibility tests for older archives, time zones and summary reconstruction across software versions.
+The experimental timestamp format did not reliably meet the deadline. The [HDD summary flag](#exact-summaries-in-hdd-mode) keeps the existing timestamp field and has separate compatibility tests.
 
 ### Shared HDD writer timing
 

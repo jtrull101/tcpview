@@ -75,14 +75,19 @@ func (p Packet) Valid() bool {
 	return !p.Time.IsZero()
 }
 
+// Ordinary summaries fit on the stack. Long zone names may grow the buffer.
+const summaryCapacity = 192
+
 // String renders a single-line, tcpdump-ish summary, used as a fallback
 // display and in tests/log output.
 func (p Packet) String() string {
-	// Keep ordinary summaries on the stack until the final string copy.
-	// Long zone names can grow the slice without truncation.
-	const summaryCapacity = 192
 	var scratch [summaryCapacity]byte
 	text := p.Time.AppendFormat(scratch[:0], time.RFC3339Nano)
+	return string(p.appendSummaryV1(text))
+}
+
+// appendSummaryV1 completes the stored timestamp using the version-one archive spelling.
+func (p *Packet) appendSummaryV1(text []byte) []byte {
 	proto := p.Proto
 	if proto == "" {
 		proto = ProtoOther
@@ -92,7 +97,7 @@ func (p Packet) String() string {
 	text = appendEndpoint(append(text, ' '), p.SrcIP, p.SrcPort)
 	text = appendEndpoint(append(text, " > "...), p.DstIP, p.DstPort)
 	text = append(text, " len="...)
-	return string(strconv.AppendInt(text, int64(p.Length), 10))
+	return strconv.AppendInt(text, int64(p.Length), 10)
 }
 
 // appendEndpoint preserves unbracketed IPv6 and omits ports for missing addresses.

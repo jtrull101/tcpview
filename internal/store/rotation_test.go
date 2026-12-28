@@ -523,7 +523,7 @@ func TestRotationDefaultBoundary(t *testing.T) {
 			t.Parallel()
 			at := time.Unix(1, 0).UTC()
 			first, last := archivePacket(at, "first"), archivePacket(at, "final")
-			data, err := encodeBinary(nil, first)
+			data, err := encodeBinary(nil, first, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -582,7 +582,7 @@ func TestRotationDefaultRecovery(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "unavailable")
 	at := time.Unix(1, 0).UTC()
 	first := archivePacket(at, "first")
-	data, err := encodeBinary(nil, first)
+	data, err := encodeBinary(nil, first, false)
 	if err != nil {
 		t.Fatal(err)
 	}

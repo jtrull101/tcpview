@@ -70,6 +70,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	$(call fuzz_case,./internal/store/...,FuzzReadArchiveFile)
 	$(call fuzz_case,./internal/store/...,FuzzArchiveEncoder)
 	$(call fuzz_case,./internal/store/...,FuzzBinaryClock)
+	$(call fuzz_case,./internal/store/...,FuzzBinarySummary)
 	$(call fuzz_case,./internal/remote/...,FuzzParseTcpdumpList)
 	$(call fuzz_case,.,FuzzParseCapEff)
 

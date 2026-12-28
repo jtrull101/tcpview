@@ -91,7 +91,7 @@ func TestHDDPressureAfterFlush(t *testing.T) {
 			}
 			defer a.Close()
 			small := archivePacket(time.Unix(1, 0), "pressure")
-			encoded, err := encodeBinary(nil, small)
+			encoded, err := encodeBinary(nil, small, false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -23,7 +23,7 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 | --- | --- |
 | Default | Retain JSONL history with frame bytes under a shared 1 GiB directory cap |
 | `-archive-buffered` | Raise the waiting queue to 125,000 frames and the pending payload limit to 128 MiB |
-| `-archive-hdd` | Experimental Linux writeback scheduling. Requires binary storage and the buffered queue |
+| `-archive-hdd` | Experimental Linux writeback scheduling and compact summaries. Requires binary storage and the buffered queue |
 | `-archive-binary` | Write [compact binary segments](adr/0001-opt-in-binary-archive.md) for high-volume workloads |
 | `-archive-metadata-only` | Omit raw bytes and free-form summaries from disk history |
 | `-no-archive` | Keep history in memory only |
@@ -32,7 +32,9 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 
 Use `-archive-buffered` or set `"archive_buffered": true` in the JSON config for local or SSH capture. Override it with `-archive-buffered=false` to restore the default 50,000 waiting frames and 64 MiB. Both profiles allow up to 128 additional frames in flight within the payload limit. Metadata, summaries and the live ring need extra memory. Offline browsing and `-no-archive` bypass the archive queue.
 
-For live capture on Linux, `tcpview -archive-binary -archive-buffered -archive-hdd` schedules disk writes while the queue is short. This mode uses the existing binary format and 129 MiB segments, limited by the configured cap. As with ordinary segments, a single oversized record can exceed a tiny cap.
+For live capture on Linux, `tcpview -archive-binary -archive-buffered -archive-hdd` schedules disk writes while the queue is short. This mode uses 129 MiB segments, limited by the configured cap. As with ordinary segments, a single oversized record can exceed a tiny cap.
+
+HDD mode [reconstructs exact summaries](adr/0003-hdd-summaries.md) from fields already stored in the binary record. It preserves raw frames and custom text. Metadata-only history stays redacted. Earlier draft binary readers display empty text for the reconstructed summaries. Omit `-archive-hdd` if you need to read new records with those versions.
 
 After flushing a batch, the writer checks the pending frame count before requesting one complete 8 MiB range. With less than 32 MiB of unsubmitted data it defers the request at 3,072 pending frames. With 32 MiB or more it defers at 12,000 pending frames. The count includes the current batch.
 

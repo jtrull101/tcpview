@@ -110,7 +110,7 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	remoteIface := singleInputFlag(fs, "remote-iface", "remote interface to start capturing on (with -remote; omit to pick from the remote's interface list)")
 	archiveDir := fs.String("archive-dir", defaultArchiveDir(), "directory for the on-disk rewind archive")
 	archiveCapGiB := fs.Float64("archive-cap-gib", 1.0, "max total disk space (GiB) the rewind archive may use")
-	hddArchive := fs.Bool("archive-hdd", false, "schedule Linux HDD writeback (requires -archive-binary and -archive-buffered)")
+	hddArchive := fs.Bool("archive-hdd", false, "schedule Linux writeback and compact summaries (requires -archive-binary and -archive-buffered)")
 	bufferedArchive := fs.Bool("archive-buffered", false, "allow 125,000 waiting frames and 128 MiB of pending payloads for disk stalls")
 	binaryArchive := fs.Bool("archive-binary", false, "write compact binary rewind segments instead of JSONL")
 	metadataOnly := fs.Bool("archive-metadata-only", false, "omit frame bytes and free-form summaries from disk history")

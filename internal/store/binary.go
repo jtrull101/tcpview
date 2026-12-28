@@ -20,6 +20,7 @@ const binaryHeaderSize = 16
 const (
 	linkKnown byte = 1 << iota
 	metadataRecord
+	derivedSummary
 )
 const (
 	checksumOffset = 4
@@ -38,11 +39,21 @@ func field(out, data []byte) []byte {
 	return append(binary.AppendUvarint(out, uint64(len(data))), data...)
 }
 
-// encodeBinary serializes a frame with a bounded length and CRC32C.
-func encodeBinary(dst []byte, p Packet) ([]byte, error) {
+// binaryFields holds the timestamp, addresses, interface, protocol and literal summary in wire order.
+type binaryFields [6][]byte
+
+// summaryFits bounds the variable input used to reconstruct text, including address zones.
+func (f *binaryFields) summaryFits() bool {
+	const inputLimit = 128
+	return len(f[0])+len(f[1])+len(f[2])+len(f[4]) <= inputLimit
+}
+
+// encodeBinary writes a bounded CRC32C record. Only HDD writers may elide exact v1 summaries.
+func encodeBinary(dst []byte, p Packet, hdd bool) ([]byte, error) {
 	out := dst[:0]
 	out = append(out, make([]byte, binaryHeaderSize)...)
-	ts, err := p.Time.MarshalText()
+	var text [summaryCapacity]byte
+	ts, err := p.Time.AppendText(text[:0])
 	if err != nil {
 		return nil, err
 	}
@@ -56,20 +67,24 @@ func encodeBinary(dst []byte, p Packet) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, value := range [][]byte{ts, src, dest, []byte(p.Iface), []byte(p.Proto), []byte(p.Summary)} {
-		out = field(out, value)
-	}
-	out = binary.LittleEndian.AppendUint16(out, p.SrcPort)
-	out = binary.LittleEndian.AppendUint16(out, p.DstPort)
-	out = binary.LittleEndian.AppendUint16(out, p.LinkType)
-	out = binary.AppendVarint(out, int64(p.Length))
+	values := binaryFields{ts, src, dest, []byte(p.Iface), []byte(p.Proto), []byte(p.Summary)}
 	var flags byte
 	if p.HasLinkType {
 		flags = linkKnown
 	}
 	if p.MetadataOnly {
 		flags |= metadataRecord
+	} else if hdd && values.summaryFits() && string(p.appendSummaryV1(ts)) == p.Summary {
+		values[5] = nil
+		flags |= derivedSummary
 	}
+	for _, value := range values {
+		out = field(out, value)
+	}
+	out = binary.LittleEndian.AppendUint16(out, p.SrcPort)
+	out = binary.LittleEndian.AppendUint16(out, p.DstPort)
+	out = binary.LittleEndian.AppendUint16(out, p.LinkType)
+	out = binary.AppendVarint(out, int64(p.Length))
 	out = append(out, flags)
 	out = append(out, p.Raw...)
 	body := out[binaryHeaderSize:]
@@ -131,7 +146,7 @@ func (c *binaryClock) parse(data []byte) (time.Time, error) {
 // decodeBinary validates the full record and returns only its timestamp for unmatched frames.
 func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
 	var p Packet
-	var values [6][]byte
+	var values binaryFields
 	for i := range values {
 		size, n := binary.Uvarint(data)
 		if n <= 0 {
@@ -170,12 +185,21 @@ func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, b
 	if n == len(data) {
 		return Packet{}, false, io.ErrUnexpectedEOF
 	}
+	flags := data[n]
+	derived := flags&derivedSummary != 0
+	if derived && (flags&metadataRecord != 0 || len(values[5]) != 0 || !values.summaryFits()) {
+		return Packet{}, false, errors.New("invalid derived summary")
+	}
 	if !window.contains(p.Time) {
 		return Packet{Time: p.Time}, false, nil
 	}
 	p.Iface, p.Proto, p.Summary = string(values[3]), Proto(values[4]), string(values[5])
 	p.Length = int(length)
-	flags := data[n]
+	if derived {
+		// Parsing can normalize +00:00 to Z. Copy the exact prefix before appending into it.
+		var text [summaryCapacity]byte
+		p.Summary = string(p.appendSummaryV1(append(text[:0], values[0]...)))
+	}
 	p.HasLinkType, p.MetadataOnly = flags&linkKnown != 0, flags&metadataRecord != 0
 	raw := data[n+1:]
 	if len(raw) != 0 {
