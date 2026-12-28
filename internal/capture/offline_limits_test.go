@@ -818,6 +818,36 @@ func TestOfflineDisplayName(t *testing.T) {
 	}
 }
 
+// TestClassicIndexCapacity exercises the lower bound independently of file parsing.
+func TestClassicIndexCapacity(t *testing.T) {
+	t.Parallel()
+	const maxPayload = 16 << 20
+	const header = 16
+	const full = maxPayload + header
+	for _, tc := range []struct {
+		name      string
+		remaining int64
+		snap      uint32
+		want      int64
+	}{
+		{"file grew during header read", -24, 1, 0},
+		{"header only", 0, 64, 0},
+		{"partial record", header + 63, 64, 0},
+		{"one full record", header + 64, 64, 1},
+		{"one full plus partial", 2*(header+64) - 1, 64, 1},
+		{"unknown snapshot limit", 2*full - 1, 0, 1},
+		{"limit exceeds decoder", 2 * full, ^uint32(0), 2},
+		{"large sparse input", 1 << 50, 1, 32768},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := classicIndexCapacity(tc.remaining, tc.snap); got != tc.want {
+				t.Fatalf("reserved %d records, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestInitialIndexCapacity guards against reserving an entire untrusted file size.
 func TestInitialIndexCapacity(t *testing.T) {
 	t.Parallel()

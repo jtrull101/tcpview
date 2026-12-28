@@ -261,6 +261,17 @@ func (o *Offline) verify() error {
 	return nil
 }
 
+const classicRecordHeader = 16
+
+// classicIndexCapacity reserves at most one block using the fewest records that could fill a valid file.
+func classicIndexCapacity(remaining int64, snapLength uint32) int64 {
+	if snapLength == 0 {
+		snapLength = maxRecordSize
+	}
+	largest := classicRecordHeader + int64(min(snapLength, maxRecordSize))
+	return min(max(remaining, 0)/largest, recordsPerBlock)
+}
+
 // scan verifies the open descriptor before reading the magic number to choose the decoder.
 func (o *Offline) scan() error {
 	if err := o.verify(); err != nil {
@@ -301,13 +312,14 @@ func (o *Offline) scan() error {
 	}
 	iface := pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap", SnapLength: reader.Snaplen()}
 	reader.SetSnaplen(min(iface.SnapLength, maxRecordSize))
-	const packetHeader, fractionOffset = 16, 4
+	const fractionOffset = 4
 	ticksPerSecond := int64(time.Second / reader.Resolution().ToDuration())
 	offset := int64(globalHeader)
+	o.records = make([]record, 0, classicIndexCapacity(o.initial.Size()-offset, iface.SnapLength))
 	for offset < o.initial.Size() {
 		// pcapgo shares this buffered reader. Check the original fraction
 		// before time.Unix can normalize it or scaling can overflow.
-		header, err := input.Peek(packetHeader)
+		header, err := input.Peek(classicRecordHeader)
 		if err != nil {
 			return io.ErrUnexpectedEOF
 		}
@@ -315,13 +327,13 @@ func (o *Offline) scan() error {
 			return errors.New("invalid pcap timestamp fraction")
 		}
 		// Peek aliases the reader buffer, which may refill while reading the payload.
-		var prefix [packetHeader]byte
+		var prefix [classicRecordHeader]byte
 		copy(prefix[:], header)
 		data, ci, err := reader.ZeroCopyReadPacketData()
 		if err != nil {
 			return err
 		}
-		offset += packetHeader
+		offset += classicRecordHeader
 		if err := o.add(prefix[:], data, nil, ci, iface, offset, globalRef); err != nil {
 			return err
 		}

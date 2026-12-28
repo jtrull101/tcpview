@@ -827,6 +827,39 @@ func (format classicFormat) twoPackets() ([]byte, int) {
 	return data, second
 }
 
+// TestOfflineClassicReservation checks that complete fixed-size packets do not outgrow the first index allocation.
+func TestOfflineClassicReservation(t *testing.T) {
+	t.Parallel()
+	const frames, recordHeader = 257, 16
+	for _, format := range classicFormats() {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+			const payload = 1
+			data, second := format.twoPackets()
+			header := data[:classicHeaderBytes]
+			record := data[second : second+recordHeader+payload]
+			format.order.PutUint32(header[16:], payload)
+			format.order.PutUint32(record[8:], payload)
+			path := filepath.Join(t.TempDir(), "fixed.pcap")
+			if err := os.WriteFile(path, append(header, bytes.Repeat(record, frames)...), 0400); err != nil {
+				t.Fatal(err)
+			}
+			source, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close()
+			if source.Len() != frames || cap(source.records) != frames {
+				t.Fatalf("indexed %d frames in %d slots, want %d", source.Len(), cap(source.records), frames)
+			}
+			last, err := source.Packet(frames - 1)
+			if err != nil || !bytes.Equal(last.Raw, record[recordHeader:]) || last.SnapLength != payload {
+				t.Fatalf("last frame %+v: %v", last, err)
+			}
+		})
+	}
+}
+
 // TestOfflineClassicLinkFlags enumerates the allowed FCS encodings independently of the reader's mask.
 func TestOfflineClassicLinkFlags(t *testing.T) {
 	t.Parallel()
@@ -1338,6 +1371,9 @@ func TestOfflineIndexGrowthRecovery(t *testing.T) {
 	})
 	if file.Chronological() || file.Len() != count {
 		t.Fatalf("chronological %t length %d", file.Chronological(), file.Len())
+	}
+	if capacity := cap(file.blocks[0].records); capacity != recordsPerBlock {
+		t.Fatalf("first block retained %d slots for %d records", capacity, recordsPerBlock)
 	}
 	indices := []int{0, recordsPerBlock - 1, recordsPerBlock, count - 1}
 	for _, i := range indices {

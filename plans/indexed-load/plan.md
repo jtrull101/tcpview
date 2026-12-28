@@ -199,3 +199,48 @@ The full suites varied with contention. Keep the original ten-second limit. Exer
 | Mutation | Alter block reuse, error propagation and range checks, then run bounded mutation |
 
 At `174a7c4` all four split and exact body fixtures failed with a short buffer. A discarded 65,537-byte body also backed the next small record. The revised reader passed ten focused race runs including live indexing, boundary cases, chaos recovery, HDD checks and oversized records. The first bounded mutation run killed 25 of 26. An extra read after an exact delivery survived. A regression test then caught that exact mutation on both header and body input and passed on the corrected reader. Repeat the full mutation gate, ten concurrent suites and HDD acceptance after integrating the new dependency versions from main.
+
+## Reducing packet copies during live indexing
+
+At `0ca9be4`, the first 32-worker race suite exceeded the ten-second limit at 10.488 s. The separate backlog and real export checks passed. Keep all packages, 64 concurrent write and snapshot pairs, file checks and the original time and retention limits.
+
+- [x] Measure actual reads and writes. An isolated race profile took 0.729 s. Range tracking accounted for 37.29% of samples. Reader allocations included 67 MiB of record storage and 48 MiB in slice growth. A full timing build spent 2.49 s writing, 3.33 s in overlapping reads, 1.23 s waiting for previous reads and 67 ms taking snapshots.
+- [x] Compare avoiding the temporary binary payload copy with bounded capacity for overlaps at the edges of complete groups. Six runs per case gave 878 ms for the control, 848 ms for the split copy, 914 ms for the reserved edge space and 947 ms for both. Keep the existing writer and reader.
+- [ ] Select a measured improvement, test failure handling and verify the full suite under contention.
+- [ ] Run mutation, replay and full HDD acceptance.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check scratch space, record size, group boundaries and checksum |
+| Integration | Reopen indexed and rotated archives with a real reader |
+| Positive | Recover the original metadata, timestamp, length and payload in capture order |
+| Negative | Validate oversized input, malformed checksums and partial writes |
+| Stress | Cross buffer, grouping and rotation boundaries, including clock jumps |
+| Chaos | Interrupt a write or read, report incomplete data, then reopen a healthy selection |
+| Load | Compare the indexed load, binary encoder and actual Linux HDD workload |
+| Mutation | Damage size accounting, ownership, bounds and checksums, then run the full bounded comparison |
+
+## Reducing allocation pressure in concurrent capture loads
+
+On `0ca9be4` the store race profile attributed about 0.70 GiB to metadata lookups. A separate Windows lint run rejected the existing segment lock import and the placement of the Unix close reservation helper. Decide the allowed OS adapters before changing the architecture policy.
+
+The capture and UI race profiles together attributed 582 MiB of cumulative allocation to offline index growth. Classic PCAP grows from an empty slice even when the global header and file size provide a lower bound on the number of frames.
+
+- [x] Compare first-record prediction, sampling, the existing 128-byte PCAPNG estimate and a conservative count from the snapshot limit. Avoid guessing from a small sample or trusting an unbounded file length. With an exact snapshot limit on 32,770 frames of 1 KiB, reserving at most one block reduced race-enabled allocation from 74.2 to 33.3 MB per file and median elapsed time from 478 to 296 ms in four samples.
+- [x] Reproduce unnecessary growth with real classic PCAP input. Keep indexing every frame and verifying each read against the original file.
+- [x] Use the decoder's maximum record size for an unspecified or oversized snapshot length. Verify short, variable and malformed inputs and rollover before running the combined gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Bound initial capacity for short and sparse files, unknown lengths and partial records |
+| Integration | Open real PCAP files, verify payloads and timestamps and close each source |
+| Positive | Full and varying frame sizes, both byte orders, both resolutions |
+| Negative | Reject truncated, over-limit and invalid inputs without publishing a partial index |
+| Stress | Cross the 32,768-record boundary and bound speculative allocation |
+| Chaos | Change the file before export, restore it and verify a complete selection |
+| Load | Profile indexing, repeat real read and rotation workloads, then validate the three-million-frame browser |
+| Mutation | Change file and header arithmetic, snapshot bounds and first-block capacity under the bounded gate |
+
+At `0ca9be4` the new checks found 301 slots for 257 frames in all four PCAP byte-order and resolution combinations, and 39,484 slots retained in a 32,768-frame block. With a full block reserved only when warranted by the input, the checks passed. Smaller frames can still require growth. No packet is accepted on the basis of the estimate.
+
+Unit, integration, positive, negative, stress and chaos scenarios passed in ten focused race runs. An instrumented full race run reduced cumulative allocations attributed to offline index growth in capture and UI from 582 to 447 MiB. The live archive test took 8.437 s. All six selected Gremlins mutations and four explicit capacity changes were caught under 4 GiB without swap. The uncached `make check` passed at 97.9% aggregate, as did strict docs, read-only browsing, summaries and export. The full browser load, full mutation comparison, ten concurrent suites and live HDD checks remain open.

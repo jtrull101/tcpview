@@ -191,7 +191,7 @@
   {
     "id": "indexed-load",
     "title": "Stabilize concurrent indexed reads under the race detector",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/indexed-load/plan.md",
     "tests": [
       "internal/store/index_test.go",
@@ -213,9 +213,12 @@
       "make test-race",
       "make benchmark-retention",
       "make mutation-bounded",
-      "make check"
+      "make check",
+      "internal/capture/offline_test.go",
+      "internal/capture/offline_limits_test.go",
+      "make performance-offline"
     ],
-    "notes": "Ten focused race runs passed. The first mutation run killed 25 of 26 and a new test caught the remaining exact-read fault in isolation. Full mutation, ten suites, HDD and native CI remain open at the Windows handoff."
+    "notes": "The first PCAP index reservation passed ten focused race runs and bounded mutation. Investigate small archive reads and Linux metadata costs. The full mutation, ten concurrent suite runs, live HDD and native gates remain open."
   },
   {
     "id": "installer-verification",
@@ -468,7 +471,7 @@
   {
     "id": "quality-audit",
     "title": "Audit combined mutation coverage and build the user guide",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/quality-audit/plan.md",
     "tests": [
       "go test -race . -run TestWorkspaceOffline",
@@ -500,7 +503,7 @@
       "make check",
       "go test -race -count=1 . -run '^TestWorkspaceMutation(Storage|Cleanup)$'"
     ],
-    "notes": "At 7a12b6e all 1,231 mutants against 2b61a35 were killed under 4 GiB without swap. Recheck the corrected terminal parser, ten full suites, HDD acceptance and native CI."
+    "notes": "At 0ca9be4 the real live export trial passed. The next trial lost 216,970 frames during elevated disk reads. Race run one missed the indexed load deadline at 10.49 s. Mutation, full HDD and native CI checks remain open."
   },
   {
     "id": "quality-roadmap",
