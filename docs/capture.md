@@ -44,7 +44,7 @@ The test used about 32 GiB for 30 million 1 KiB UDP payloads. Larger packets and
 
 HDD mode [reconstructs exact summaries](adr/0003-hdd-summaries.md) from fields already stored in the binary record. It preserves raw frames and custom text. Metadata-only history stays redacted. Earlier draft binary readers display empty text for the reconstructed summaries. Omit `-archive-hdd` if you need to read new records with those versions.
 
-After flushing a batch, the writer checks the pending frame count before requesting one complete 8 MiB range. With less than 32 MiB of unsubmitted data it defers the request at 3,072 pending frames. With 32 MiB or more it defers at 12,000 pending frames. The count includes the current batch.
+After flushing a batch, the writer can ask Linux to write back one complete 8 MiB range. It normally defers the request at 3,072 pending frames, including the current batch. It uses a higher limit of 12,000 pending frames when at least 32 MiB awaits submission or when a segment larger than 32 MiB has less than 16 MiB of space left. This gives Linux more time to start writing the last ranges before rotation.
 
 The kernel can block a writeback request. Writeback errors mark the batch as failed even if some bytes reached disk. Acknowledgment does not guarantee durability after power loss. The [shared HDD tests](performance.md#integrated-hdd-tests) observed drops during long runs.
 

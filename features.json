@@ -720,7 +720,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Two paired trials with 20 exports showed less pending disk work at shutdown when requesting writeback earlier near rotation. Verify pressure boundaries and all sustained HDD trials."
+    "notes": "All 102 million frames acknowledged on a rotational HDD, including 72 million verified in full. Slowest snapshot p95 48.96 ms. Full race repetition four failed rewind navigation at 101.38 ms. Investigate rendering with 32 workers."
   },
   {
     "id": "windows-archive-scan",

@@ -244,6 +244,8 @@ A single `make -j8 performance-hdd-check` run with the `40e3003` writer on a WDC
 
 All 66 million frames matched on replay with zero reported kernel, device or archive drops. The shared workload completed all 400 competing 16 MiB syncs by 293.89 seconds. These results apply to this drive and workload. Separate trials [missed deadlines or lost records](#exact-summaries-in-hdd-mode) under heavier I/O stalls.
 
+With earlier writeback near segment rotation, a second combined check on the same drive verified all 66 million records. Rates were 102,412, 104,327 and 103,335 frames/s respectively. The slowest snapshot p95 was 48.96 ms. All 1,754 disk reads and 400 competing syncs passed. A separate 30-million-frame rolling trial acknowledged 104,931 frames/s and verified the last 935,727 frames under the 1 GiB cap.
+
 The log names the Linux block device, reports the kernel's rotational flag and shows average read and write rates in decimal MB/s. The runner samples [completed 512-byte sectors](https://docs.kernel.org/block/stat.html) before input and after final sync, excluding replay. For a partition it samples the parent disk. The figures include other users of that disk. They cannot establish the bandwidth available to tcpview alone. Check the physical backing separately for virtual or layered storage.
 
 Run `make performance-hdd-full` with the same private loopback and user systemd prerequisites. Allow at least 9 GiB free on the workspace drive. The test uses the buffered binary HDD writer with an 8 GiB retention cap under a 4 GiB no-swap ceiling. It sends six million high-entropy 1 KiB UDP payloads without a competing test writer. It performs 79 live rewind queries and 158 independent disk reads. The first sample must remain available. The rolling targets still require eviction.
@@ -300,7 +302,7 @@ Of 798 disk reads, 149 missed. The first miss targeted sequence 13,500,000 with 
 
 ### Shared HDD writeback threshold
 
-The Linux binary HDD writer now defers catch-up writeback at 12,000 pending frames. This leaves space for 63,000 arrivals before a 75,000-frame history sample falls behind, about 600 ms at the offered 105,000 frames/s. The regular threshold remains 3,072 frames. Queue size, payload limits, 8 MiB requests and the 32 MiB catch-up trigger are unchanged.
+The Linux binary HDD writer defers catch-up writeback at 12,000 pending frames. This leaves space for 63,000 arrivals before a 75,000-frame history sample falls behind, about 600 ms at the offered 105,000 frames/s. The regular threshold remains 3,072 frames. The [current policy](capture.md#retention) also allows catch-up near segment rotation.
 
 The writer checks the queue immediately before each eligible submission. Capture can continue during a file flush. In a six-million-frame diagnostic on `c92d57c`, ten requests crossed a pressure limit between the start of the batch and the end of the flush. The longest of those requests took 227 ms.
 
@@ -819,6 +821,8 @@ Times end at the complete terminal frame. The first response confirms the reques
 Run `make performance-hdd-export REQUIRE_ROTATIONAL=true` with the [full HDD prerequisites](#full-archive-on-a-linux-hdd) and 10 GiB free. The six-million-frame test adds 20 exports of complete 250 ms snapshots to the scheduled keyboard input. Each extra key leaves the next return to live view on its original schedule. The timer includes syncing the archive, the exports and both directories. After reopening the archive, the test checks the live digest and compares each PCAPNG file with the row count on screen and the archived timestamps, lengths and bytes.
 
 On the same WDC drive, the first two trials with background export missed the 60-second limit at 99,407 and 98,567 frames/s. Both verified every frame. Syncing each private export before publication moved some disk work earlier. The integrated trial then verified 522,891 exported packets and all six million archive records at 100,043 frames/s. Snapshot, live and export feedback p95 were 32.30, 15.69 and 16.70 ms. The trial finished only 26 ms inside the deadline. Other disk traffic can consume that margin.
+
+The writer now [requests writeback earlier](capture.md#retention) near rotation. Repeating this trial verified all six million frames and 523,680 exported packets at 101,761 frames/s. Snapshot, live and export p95 were 33.47, 16.63 and 16.70 ms. Two earlier paired comparisons also reduced outstanding disk work, at the cost of more queued frames.
 
 ## Isolate a failure
 

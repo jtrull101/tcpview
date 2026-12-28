@@ -3231,10 +3231,10 @@ The [rolling archive](../../docs/performance.md#integrated-hdd-tests) passed at 
 The [concurrent export trial](../live-export-response/plan.md#exports-during-full-retention) passed by only 26 ms. Measure the data still awaiting writeback when capture stops. Keep the same 8 MiB requests, one request per batch, pending capacity and deadlines. The writer must still check pressure after flushing the batch.
 
 - [x] Record the existing writeback behavior with 20 exports, then compare the same workload with the catch-up threshold in the final 16 MiB.
-- [ ] Cover both space and queue boundaries, including small segment caps. Reproduce the last eligible range being deferred.
-- [ ] Adopt the earlier threshold only for HDD segments larger than 32 MiB. Preserve JSONL, standard binary, small segment behavior and delayed error reporting.
-- [ ] Verify export, full retention and shared rolling retention on the same rotational disk. Keep every history query and all durability checks.
-- [ ] Run race, mutation, documentation and repository checks.
+- [x] Cover both space and queue boundaries, including small segment caps. Reproduce the last eligible range being deferred.
+- [x] Adopt the earlier threshold only for HDD segments larger than 32 MiB. Preserve JSONL, standard binary, small segment behavior and delayed error reporting.
+- [x] Verify export, full retention and shared rolling retention on the same rotational disk. Keep every history query and all durability checks.
+- [x] Run race, mutation, documentation and repository checks.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -3257,3 +3257,55 @@ The first diagnostic captured 258 MiB dirty or under writeback at the last segme
 | 2 | Earlier | 101,510 | 154 MiB | 1.83 s | 42,114 |
 
 Both comparisons improved throughput with a slightly higher peak frame backlog. The test drive, competing traffic and extent placement can affect these results. Keep the existing pressure ceiling and require the longer trials before accepting the change.
+
+At `d46bc08` the writer deferred the last full range under pressure. The failing cases covered the first byte inside the 16 MiB window, 11,999 pending frames and the smallest eligible cap. A real file still had no request after pressure fell, so a simulated writeback failure went undetected. The new rule keeps the regular threshold for segments no larger than 32 MiB unless 32 MiB already awaits submission.
+
+Ten race-enabled HDD store runs passed with the rule in place. The tests check both sides of each boundary, the pressure count after flush, a full queue, retention after an injected failure, a retry from a nonzero offset and rotation back to the first range. The capture pipeline and HDD CLI and UI tests also passed.
+
+The production implementation killed all 11 selected mutants with `make mutation-bounded MUTATION_BASE=HEAD`. Explicit failure controls also passed. No queue, segment cap, request size, byte or time budget changed.
+
+With 20 concurrent exports, the full six-million-frame run sustained 101,761 frames/s through file and directory sync (1.68 s for final sync). The peak was 43,178 pending frames. All 523,680 exported packets matched. Recent, live and export feedback p95 measured 33.47, 16.63 and 16.70 ms. The drive averaged 127.03 MB/s of writes. All 79 live samples completed, with two reads per sample.
+
+A single `make -j8 performance-hdd-check` passed on the WDC WD6003FZBX with private loopback, a real PTY and 4 GiB without swap. Each of the 66 million frames matched after reopen. No kernel, device or archive losses, failures or pending frames were reported.
+
+| Workload | Frames/s through sync | Snapshot p95 | Live p95 | Live disk reads | Final sync | Peak pending |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Six million dedicated | 102,412 | 33.64 ms | 16.95 ms | 158/158 | 1.30 s | 41,338 |
+| 30 million dedicated | 104,327 | 48.96 ms | 15.82 ms | 798/798 | 1.71 s | 57,613 |
+| 30 million shared | 103,335 | 32.81 ms | 15.51 ms | 798/798 | 2.17 s | 70,215 |
+
+The shared run completed 400 of 400 competing syncs by 288.11 seconds. The separate 1 GiB rolling trial acknowledged all 30 million frames at 104,931 frames/s through shutdown with zero losses and all 400 competing syncs. Snapshot and live p95 were 33.80 and 17.28 ms. The 798 live reads succeeded. After expiry, all 935,727 retained frames reopened in sequence in eight segments. Rolling retention does not require syncing every expired record.
+
+These five runs accepted 102 million frames. The shared full run peaked at 70,215 queued frames against a 125,000-frame queue. History samples are 75,000 frames apart. A longer device stall can still exhaust the remaining margin.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive, negative | Passed. All pressure, file size and offset boundaries, including small caps |
+| Integration | Passed on rotational Linux ext4. The CLI and offline terminal also passed with static libpcap |
+| Stress, chaos | Passed. Full queue, rolling eviction, post-flush pressure, failed request, retention and recovery |
+| Load | Passed all five HDD trials and both one-million-frame synthetic TCP retention trials. The slowest of 64 indexed PCAP and PCAPNG interaction p95 values was 37.40 ms |
+| Mutation | Passed for the changed writer. All 11 selected mutations killed. The full branch gate still needs a decision on the PCAPNG tracker |
+
+Strict documentation and `make check` passed at 97.7% aggregate coverage. The fourth full race repetition failed in UI navigation as detailed below. Cross-builds passed for the Windows CLI and test suites and Darwin store, filter and export. Native CI remains open. The Material notice and 11 module advisories remain visible. The scan reported no affected calls.
+
+### Rewind navigation under parallel race tests
+
+The first three full race runs at 32 workers passed. The fourth failed `TestRewindRefreshLoad` at 101.38 ms p95. It measures a capture tick, a down key and a complete View while receiving packets during rewind through a 50,000-frame window. The original 100 ms limit and all 100 steps stay in place.
+
+- [x] Reproduce under the full parallel load and isolate the cost in a CPU profile.
+- [ ] Reduce repeated styling of cached rows while preserving terminal widths, selection, key bindings and visible output.
+- [ ] Verify row layout, navigation boundaries, filtering, exports and live return. Repeat the 32-terminal comparison.
+- [ ] Verify all interactions and ingestion on rotational storage. Run bounded mutation and ten consecutive uncached race suites.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Cached text, page and line movement, active cursor and scroll position |
+| Integration | Bubbles table parity, real PTY, snapshot export and live return |
+| Positive | Move up and down with arrivals, select the visible packet and export the complete window |
+| Negative | Empty and narrow tables, first and last rows, truncated and non-ASCII cells |
+| Stress | Resize while navigating large snapshots, with 32 simultaneous rendering tests |
+| Chaos | Resize and resume while archive writes stall, then return to live capture |
+| Load | Original refresh p95 gate and high-rate capture through a real terminal |
+| Mutation | Bounded changed-line testing plus targeted faults for visible text and cursor alignment |
+
+On the same machine, five isolated repetitions measured 1.27 to 2.42 ms p95. The table viewport refresh contributed 280 ms of the 340 ms of CPU samples attributed to the test. Rendering rows took 270 ms, including 230 ms in Lip Gloss style rendering. The slowest p95 across 32 concurrent instances alone was 43.55 ms. The full race suite with these additional instances failed the original test at 112.37 ms. A successful disk benchmark alone cannot settle this failure.

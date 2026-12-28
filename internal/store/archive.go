@@ -219,14 +219,16 @@ func (a *Archive) writeback(pending func() int) error {
 	const (
 		regularLimit = 3072
 		// Leave room for roughly 600 ms of arrivals before a 75,000-frame rewind at 105k/s.
-		catchUpLimit = 12000
-		catchUpBytes = 4 * stripe
+		catchUpLimit     = 12000
+		catchUpBytes     = 4 * stripe
+		rotationHeadroom = 2 * stripe
 	)
 	remaining := a.curBytes - a.submitted
-	// Avoid carrying several deferred ranges into rotation. Keep each request
-	// small and leave queue capacity for a slow kernel submission.
+	// Rotation closes the opportunity to request the final ranges. Keep
+	// the regular pressure limit for small segments that rotate frequently.
+	nearRotation := a.opts.MaxFileBytes > catchUpBytes && a.opts.MaxFileBytes-a.curBytes < rotationHeadroom
 	pendingLimit := regularLimit
-	if remaining >= catchUpBytes {
+	if remaining >= catchUpBytes || nearRotation {
 		pendingLimit = catchUpLimit
 	}
 	// A flush can stall while capture continues filling the queue.

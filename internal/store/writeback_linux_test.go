@@ -16,41 +16,58 @@ func fixedPending(n int) func() int { return func() int { return n } }
 // TestHDDRequests checks range selection and exact queue boundaries.
 func TestHDDRequests(t *testing.T) {
 	t.Parallel()
-	const stripe = 8 << 20
+	const (
+		stripe   = 8 << 20
+		segment  = 129 << 20
+		boundary = segment - 2*stripe
+	)
 	for _, tc := range []struct {
-		name         string
-		size, offset int64
-		pending      int
-		want         bool
+		name                   string
+		size, offset, capBytes int64
+		pending                int
+		want                   bool
 	}{
-		{"short", stripe - 1, 0, 0, false},
-		{"exact", stripe, 0, 3071, true},
-		{"pressure", stripe, 0, 3072, false},
-		{"overload", stripe * 3, 0, 125128, false},
-		{"second short", 2*stripe - 1, stripe, 0, false},
-		{"second exact", 2 * stripe, stripe, 0, true},
-		{"one per batch", 3 * stripe, 0, 1, true},
-		{"one byte below catch-up", 5*stripe - 1, stripe, 3072, false},
-		{"exact catch-up", 5 * stripe, stripe, 3072, true},
-		{"last catch-up slot", 5 * stripe, stripe, 11999, true},
-		{"catch-up threshold", 5 * stripe, stripe, 12000, false},
-		{"observed slow request backlog", 5 * stripe, stripe, 19812, false},
-		{"previous catch-up slot", 5 * stripe, stripe, 23999, false},
-		{"large range under pressure", 16 * stripe, 2 * stripe, 23999, false},
-		{"catch-up blocked", 5 * stripe, stripe, 24000, false},
-		{"large deferred range", 16 * stripe, 2 * stripe, 11999, true},
-		{"full queue defers large range", 16 * stripe, 2 * stripe, 125128, false},
+		{"short", stripe - 1, 0, 0, 0, false},
+		{"exact", stripe, 0, 0, 3071, true},
+		{"pressure", stripe, 0, 0, 3072, false},
+		{"overload", stripe * 3, 0, 0, 125128, false},
+		{"second short", 2*stripe - 1, stripe, 0, 0, false},
+		{"second exact", 2 * stripe, stripe, 0, 0, true},
+		{"one per batch", 3 * stripe, 0, 0, 1, true},
+		{"one byte below catch-up", 5*stripe - 1, stripe, 0, 3072, false},
+		{"exact catch-up", 5 * stripe, stripe, 0, 3072, true},
+		{"last catch-up slot", 5 * stripe, stripe, 0, 11999, true},
+		{"catch-up threshold", 5 * stripe, stripe, 0, 12000, false},
+		{"observed slow request backlog", 5 * stripe, stripe, 0, 19812, false},
+		{"previous catch-up slot", 5 * stripe, stripe, 0, 23999, false},
+		{"large range under pressure", 16 * stripe, 2 * stripe, 0, 23999, false},
+		{"catch-up blocked", 5 * stripe, stripe, 0, 24000, false},
+		{"large deferred range", 16 * stripe, 2 * stripe, 0, 11999, true},
+		{"full queue defers large range", 16 * stripe, 2 * stripe, 0, 125128, false},
+		{"one byte before final ranges", boundary - 1, 13 * stripe, segment, 3072, false},
+		{"exactly two ranges free", boundary, 13 * stripe, segment, 3072, false},
+		{"inside final ranges", boundary + 1, 13 * stripe, segment, 3072, true},
+		{"near rotation last slot", boundary + 1, 13 * stripe, segment, 11999, true},
+		{"near rotation limit", boundary + 1, 13 * stripe, segment, 12000, false},
+		{"near rotation saturated", boundary + 1, 13 * stripe, segment, 125128, false},
+		{"short last range", 16*stripe - 1, 15 * stripe, segment, 11999, false},
+		{"last complete range", 16 * stripe, 15 * stripe, segment, 11999, true},
+		{"one of two near rotation", 16 * stripe, 14 * stripe, segment, 11999, true},
+		{"smallest eligible segment", 3 * stripe, 2 * stripe, 4*stripe + 1, 11999, true},
+		{"small segment pressure", 3 * stripe, 2 * stripe, 4 * stripe, 3072, false},
+		{"small segment idle", 3 * stripe, 2 * stripe, 4 * stripe, 3071, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			calls := 0
-			a := Archive{curBytes: tc.size, submitted: tc.offset, request: func(f *os.File, offset, length int64) error {
+			a := Archive{opts: ArchiveOptions{MaxFileBytes: tc.capBytes}, curBytes: tc.size, submitted: tc.offset}
+			a.request = func(f *os.File, offset, length int64) error {
 				calls++
 				if offset != tc.offset || length != stripe {
 					t.Fatalf("request %d %d", offset, length)
 				}
 				return nil
-			}}
+			}
 			samples := 0
 			if err := a.writeback(func() int {
 				samples++
@@ -79,13 +96,15 @@ func TestHDDPressureAfterFlush(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		stripes, limit int
+		maxTotal       int64
 	}{
-		{"regular", 1, 3072},
-		{"catch-up", 4, 12000},
+		{"regular", 1, 3072, 0},
+		{"catch-up", 4, 12000, 0},
+		{"near rotation", 3, 12000, 4*stripe + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Binary: true, HDD: true})
+			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Binary: true, HDD: true, MaxTotalBytes: tc.maxTotal})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,45 +164,67 @@ func TestHDDPressureAfterFlush(t *testing.T) {
 func TestHDDRecovery(t *testing.T) {
 	t.Parallel()
 	const stripe = 8 << 20
-	a, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Binary: true, HDD: true, MaxTotalBytes: 2 * stripe})
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name        string
+		capBytes    int64
+		seed, limit int
+	}{
+		{"small segment", 2 * stripe, 1, 3072},
+		{"near rotation", 4*stripe + 1, 3, 12000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Binary: true, HDD: true, MaxTotalBytes: tc.capBytes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			if a.opts.MaxFileBytes != tc.capBytes {
+				t.Fatal(a.opts.MaxFileBytes)
+			}
+			frame := archivePacket(time.Unix(1, 0), "disk")
+			frame.Raw = make([]byte, stripe)
+			small := archivePacket(frame.Time, "small")
+			var submitted int64
+			for i := range tc.seed {
+				pending := tc.limit
+				if i == 0 && tc.seed > 1 {
+					// Submit the first range to catch a retry that restarts from zero.
+					pending, submitted = 0, stripe
+				}
+				if failed, err := a.WriteQueued([]Packet{frame}, fixedPending(pending)); failed != 0 || err != nil || a.submitted != submitted {
+					t.Fatal(failed, err, a.submitted)
+				}
+			}
+			previous := uint64(tc.seed)
+			eligible := fixedPending(tc.limit - 1)
+			writeArchiveFile(t, a.opts.Dir, time.Unix(0, 0), strings.Repeat(" ", stripe))
+			original := a.request
+			fault := errors.New("writeback failure")
+			scenario := chaos.Builder{Name: "writeback unavailable", Faults: []chaos.Fault{{Inject: func() { a.request = func(*os.File, int64, int64) error { return fault } }, Remediate: func() { a.request = original }}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if failed, err := a.WriteQueued([]Packet{small, small}, eligible); failed != 2 || !errors.Is(err, fault) || a.Acknowledged() != previous || a.submitted != submitted {
+						t.Fatal(failed, err, a.Acknowledged(), a.submitted)
+					}
+					if n, err := a.TotalBytes(); err != nil || n > tc.capBytes {
+						t.Fatal("retention after writeback error", n, err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if failed, err := a.WriteQueued([]Packet{small}, eligible); failed != 0 || err != nil || a.Acknowledged() != previous+1 || a.submitted != submitted+stripe {
+						t.Fatal(failed, err, a.Acknowledged(), a.submitted)
+					}
+					old := a.curPath
+					if err := a.Write(frame); err != nil || a.curPath == old || a.submitted != stripe || a.Acknowledged() != previous+2 {
+						t.Fatal(err, a.curPath, a.submitted)
+					}
+					if n, err := a.TotalBytes(); err != nil || n > tc.capBytes {
+						t.Fatal(n, err)
+					}
+				}}}.Build()
+			scenario(t)
+		})
 	}
-	defer a.Close()
-	if a.opts.MaxFileBytes != 2*stripe {
-		t.Fatal(a.opts.MaxFileBytes)
-	}
-	frame := archivePacket(time.Unix(1, 0), "disk")
-	frame.Raw = make([]byte, stripe)
-	small := archivePacket(frame.Time, "small")
-	if failed, err := a.WriteQueued([]Packet{frame}, fixedPending(3072)); failed != 0 || err != nil || a.submitted != 0 {
-		t.Fatal(failed, err, a.submitted)
-	}
-	writeArchiveFile(t, a.opts.Dir, time.Unix(0, 0), strings.Repeat(" ", stripe))
-	original := a.request
-	fault := errors.New("writeback failure")
-	scenario := chaos.Builder{Name: "writeback unavailable", Faults: []chaos.Fault{{Inject: func() { a.request = func(*os.File, int64, int64) error { return fault } }, Remediate: func() { a.request = original }}},
-		During: []func(*testing.T){func(t *testing.T) {
-			if failed, err := a.WriteQueued([]Packet{small, small}, fixedPending(3071)); failed != 2 || !errors.Is(err, fault) || a.Acknowledged() != 1 || a.submitted != 0 {
-				t.Fatal(failed, err, a.Acknowledged(), a.submitted)
-			}
-			if n, err := a.TotalBytes(); err != nil || n > 2*stripe {
-				t.Fatal("retention after writeback error", n, err)
-			}
-		}},
-		After: []func(*testing.T){func(t *testing.T) {
-			if err := a.Write(small); err != nil || a.Acknowledged() != 2 || a.submitted != stripe {
-				t.Fatal(err, a.Acknowledged(), a.submitted)
-			}
-			old := a.curPath
-			if err := a.Write(frame); err != nil || a.curPath == old || a.submitted != stripe {
-				t.Fatal(err, a.curPath, a.submitted)
-			}
-			if n, err := a.TotalBytes(); err != nil || n > 2*stripe {
-				t.Fatal(n, err)
-			}
-		}}}.Build()
-	scenario(t)
 }
 
 // TestHDDClosed skips pending ranges once their descriptor has been released.
