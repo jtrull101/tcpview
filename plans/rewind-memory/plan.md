@@ -61,7 +61,7 @@ The bounded comparison to `3e5d8af` killed all six selected production mutations
 
 - [x] Run both three-million-frame detail tests after requesting file-cache eviction. Check p95 against the original 100 ms limit with all record comparisons enabled.
 - [x] Separate storage latency, verification and model rendering under contention. Check for repeated reads, avoid stale data and preserve verification of both packet and shared headers.
-- [ ] Repeat the full regression workload once the cause is understood. Keep failed observations in the record.
+- [x] Repeat the full regression workload once the cause is understood. Keep failed observations in the record.
 
 After the host restarted, under competing disk activity on the same WDC disk, the PCAPNG trial took 88.041 ms p95 and 112.627 ms maximum. Classic PCAP failed at 100.048 ms p95 and 100.509 ms maximum. Before the restart, the same workload had taken 9.750 and 9.486 ms p95 respectively. This test loads indexed data in the offline browser and does not call the archive rewind path.
 
@@ -73,9 +73,9 @@ The diagnostic p95 values were 40.026 ms for PCAPNG and 99.943 ms for PCAP. The 
 
 `make check` on the first full Linux run after restart failed in `TestIndexLiveLoad`. All 65,536 packets were present, but the 64 concurrent write and read batches took 11.149 s against a 10 s deadline. The static build, offline action tests, retention, both cross-builds and security checks had passed before this failure.
 
-- [ ] Profile allocation and timing in the indexed lookup and in parallel package execution. Compare the previous version and isolate any avoidable work.
-- [ ] Preserve 64 rotations, 1 KiB payloads, all record and recovery checks, full test concurrency and the existing deadline.
-- [ ] Verify `make check` and ten consecutive high-concurrency race suites.
+- [x] Profile allocation and timing in the indexed lookup and in parallel package execution. Compare the previous version and isolate any avoidable work.
+- [x] Preserve 64 rotations, 1 KiB payloads, all record and recovery checks, full test concurrency and the existing deadline.
+- [x] Verify `make check` and ten consecutive high-concurrency race suites.
 
 At 32 workers, two comparisons with the full storage suite took 3.476 and 2.920 seconds on the joined-window version and 3.306 and 3.022 seconds with the previous reader. Only the previous reader failed the two new segment-capacity checks. An instrumented full race run took 4.385 seconds at 16 workers and 7.764 seconds at 32. The slower trial spent 3.779 seconds waiting for reads. The longest read took 1.149 seconds. One isolated run took 0.864 seconds. These results show sensitivity to concurrent work and do not isolate a regression in joining segments.
 
@@ -95,3 +95,17 @@ Profiling the storage race suite showed 3,563 MiB of cumulative allocations. Lin
 | Mutation | Passed all six selected mutations and seven explicit faults. Combined gate awaits the approved option tracker change |
 
 `make docs` passed with the existing Material support warning. Static analysis, secrets and dependency checks passed with 11 module advisories outside the call graph. Both Windows test profiles built and scoped macOS amd64 and arm64 vet and builds passed. The failed `make check` stopped before coverage and the ten full race runs. This is an intermediate result.
+
+## HDD regression checks on 4a67329
+
+Both cold detail checks passed with all three million indexed records per file. The earlier misses under disk contention remain relevant. A cache eviction request affects only the test file.
+
+| Measurement | PCAP | PCAPNG |
+| --- | ---: | ---: |
+| Full packet detail p95 | 23.35 ms | 12.33 ms |
+| Longest packet detail | 26.60 ms | 19.67 ms |
+| Slowest of ten terminal actions at p95 | 50.54 ms | 66.66 ms |
+| Mixed TCP and UDP terminal, slowest p95 | 66.65 ms | 50.54 ms |
+| Reset clock or missing timestamps, slowest p95 | 66.64 ms | 50.65 ms |
+
+The 4 GiB rewind trial drained 124,507 live frames and reached 124,506 pending frames and 134,217,468 payload bytes. Loading each full million-frame window took 5.38 to 12.78 seconds. Each key through model feedback took under 0.13 ms. The slowest terminal filter p95 was 33.89 ms. The separate rewind export test replayed all one million packets. See the [ten full race runs](../indexed-load/plan.md#concurrent-verification-on-4a67329) and the [independent live export failure](../live-export-response/plan.md#writer-and-export-contention-at-4a67329).

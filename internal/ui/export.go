@@ -51,12 +51,21 @@ func (job *exportRequest) run() tea.Msg {
 	return exportResultMsg{job: job, result: result, err: err}
 }
 
-// statusText keeps the pending write visible while the user changes selections.
+const exportBusyNotice = "new export skipped, another was already running"
+
+// statusText distinguishes a refused key from the pending write or its result.
 func (m Model) statusText() string {
+	status := m.status
 	if job := m.pendingExport; job != nil {
-		return fmt.Sprintf("exporting %d packet(s) to %s", job.count, job.path)
+		status = fmt.Sprintf("exporting %d packet(s) to %s", job.count, job.path)
 	}
-	return m.status
+	if m.exportDeclined {
+		if status == "" {
+			return exportBusyNotice
+		}
+		return exportBusyNotice + "\n" + status
+	}
+	return status
 }
 
 // finishExport accepts only the active request and reports exit failures to the caller.

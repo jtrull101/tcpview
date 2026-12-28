@@ -265,6 +265,50 @@ func TestTerminalCaptureExit(t *testing.T) {
 	}
 }
 
+// TestTerminalExportBusy waits for a real refusal frame while the first write is still queued.
+func TestTerminalExportBusy(t *testing.T) {
+	t.Parallel()
+	m := NewModelWithSource("eth0", nil)
+	dir := snapshotExportDir(t)
+	m.SetExportDir(dir)
+	packet := samplePacket(1)
+	packet.Raw = []byte("original")
+	m.ring.Add(packet)
+	m.refreshRows()
+	m, write := update(t, m, keyMsg("e"))
+	if write == nil || m.pendingExport == nil {
+		t.Fatal("first export was not scheduled")
+	}
+	controller, terminal := terminalPair(t)
+	ctx, cancel := context.WithTimeout(t.Context(), terminalTimeout)
+	defer cancel()
+	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	done := runTerminalProgram(ctx, terminal, m)
+	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
+	first := snapshotConfirmation{name: filepath.Base(m.pendingExport.path), rows: m.pendingExport.count}
+	requests := snapshotExports{dir: dir}
+	name, err := requests.awaitExport(reader, first.rows)
+	if err == nil && name != first.name {
+		err = fmt.Errorf("initial export got %q, want %q", name, first.name)
+	}
+	if err == nil {
+		requests.confirmed = append(requests.confirmed, first)
+		err = requests.request(controller, reader, m.pendingExport.count)
+	}
+	// A direct terminal exit runs the queued command once before returning.
+	cancel()
+	result := finishCaptureTerminal(controller, done)
+	if !errors.Is(err, errExportBusy) || len(requests.confirmed) != 1 || requests.confirmed[0] != first || result.err != nil {
+		t.Fatalf("refusal %v, selections %v, shutdown %v", err, requests.confirmed, result.err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(m.pendingExport.path) {
+		t.Fatalf("expected just the original file, got %v: %v", files, err)
+	}
+}
+
 // TestTerminalExportInterrupted expires the terminal after capture stops but before publication.
 func TestTerminalExportInterrupted(t *testing.T) {
 	t.Parallel()

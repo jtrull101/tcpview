@@ -60,7 +60,7 @@ Each terminal loads one archive window at a time. Moving to a different window, 
 
 Press `e` to export the filtered live or rewound selection to a new PCAPNG file in the working directory. Export requires raw frames for every match. The status line shows the packet count and path. You can change filters, switch interfaces or return to live capture while the file is written. A filtered export can keep the full rewind window in memory until the write finishes, even when only a few packets match. Large exports can compete with archive writes on the same disk.
 
-Only one export runs at a time. Pressing `e` again while it is running has no effect. tcpview [syncs the file before publication](offline.md#export-a-selection). Quitting with `q` or Ctrl+C stops capture, drains buffered packets and waits for any pending export. Check the exit status for write errors.
+Only one export runs at a time. Pressing `e` during a write shows a notice that the new request was skipped. Wait for the first export to finish, then press `e` again to save the current selection. tcpview [syncs the file before publication](offline.md#export-a-selection). Quitting with `q` or Ctrl+C stops capture, drains buffered packets and waits for any pending export. Check the exit status for write errors.
 
 ## Interpret capture health
 

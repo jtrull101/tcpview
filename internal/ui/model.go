@@ -103,6 +103,7 @@ type Model struct {
 	statusIsExport bool   // A retry supersedes only the last export confirmation.
 	exportDir      string // directory export writes land in; "" means the process's cwd
 	pendingExport  *exportRequest
+	exportDeclined bool
 
 	// archive/archiveReader are nil unless EnableArchive was called -
 	// archiving to disk is opt-in (main.go wires it from a flag), not a
@@ -288,6 +289,7 @@ func (m Model) exportBlockReason() string {
 // exportCurrentView starts one export of the selection visible at the keypress.
 func (m *Model) exportCurrentView() tea.Cmd {
 	if m.pendingExport != nil {
+		m.exportDeclined = true
 		return nil
 	}
 	if m.statusIsExport {
@@ -823,6 +825,8 @@ func (m *Model) refreshProgress() {
 
 // handleKey routes keys according to the active view.
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// A completion can arrive before the renderer draws the rejected key.
+	m.exportDeclined = false
 	// ctrl+c always quits, even mid-filter-edit; plain "q" only quits
 	// outside filter-editing, since "q" needs to be typeable there.
 	if msg.String() == "ctrl+c" {

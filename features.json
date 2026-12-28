@@ -138,7 +138,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "All 66 million frames matched, 1,754 live reads and 400 competing syncs passed. Five Makefile mutations caught. The repository-wide gate is blocked by an equivalent PCAPNG option tracker mutation."
+    "notes": "All 66 million frames, 1,754 live reads and 400 competing syncs passed in the prior sequence. The PCAPNG mutation issue is resolved. Requalify after the failed live export trial on 4a67329."
   },
   {
     "id": "headless-summary",
@@ -211,7 +211,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "d312628 plus smaller model passed make check, UI race and fault tests. Rewind p95 passed, but the 32-worker series missed live index time on the second run. Full branch mutation, consecutive runs and physical disk checks remain."
+    "notes": "Ten uncached 32-worker race suites passed at 4a67329. A subsequent full run took 10.0035 s for the live index. Profile binary copies and keep the ten-second limit."
   },
   {
     "id": "installer-verification",
@@ -231,6 +231,7 @@
     "status": "blocked",
     "plan": "plans/live-export-response/plan.md",
     "tests": [
+      "go test -count=1 -race ./internal/ui -run '^Test(RejectedExportFeedback|OfflineExportSelection|LiveExportStall|SnapshotExportBusy|SnapshotExportRedraw|SnapshotExportTrial|TerminalExportBusy|TerminalMarker|IncompleteSnapshotFrame)$'",
       "make performance-rewind-export REQUIRE_ROTATIONAL=true",
       "make performance-hdd-export REQUIRE_ROTATIONAL=true",
       "make performance-offline-export",
@@ -242,7 +243,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "Linux verified seven million exported packets and 20 snapshots during six million live frames at 100,043/s. Native execution and the full mutation gate remain pending."
+    "notes": "The corrected terminal test verified all six million frames and 20 exports with no drops but missed throughput at 99,065/s. Focused race and mutation checks passed. HDD throughput, full mutation and native CI remain open."
   },
   {
     "id": "live-history",
@@ -485,7 +486,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "The tracker bound now uses the queue code. The changed arithmetic mutant was killed. Full origin/main mutation, platform CI and ten parallel runs remain."
+    "notes": "At 4a67329 all 1,202 mutations on changed lines and ten full 32-worker race runs passed. Live export under disk pressure and native CI remain open."
   },
   {
     "id": "quality-roadmap",
@@ -636,7 +637,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "Three 4 GiB HDD trials passed with an export and 124,506 queued frames. Six selected and seven explicit mutations caught. Cold detail and concurrent index timings missed their deadlines. Full qualification remains open."
+    "notes": "At 4a67329 both cold detail checks and ten 32-worker race suites passed. The 4 GiB trial drained all 124,507 live packets with a pending export. Live export throughput and native CI remain open."
   },
   {
     "id": "session-isolation",

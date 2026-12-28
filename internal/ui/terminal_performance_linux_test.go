@@ -155,7 +155,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	m.EnableArchive(writer, session.Reader(dir))
 	var exports *snapshotExports
 	if overlay == recentExportTrial {
-		exports = &snapshotExports{dir: t.TempDir()}
+		exports = &snapshotExports{dir: snapshotExportDir(t)}
 		m.SetExportDir(exports.dir)
 		overlay = recentReadyTrial
 	}
@@ -210,6 +210,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	start := time.Now()
 	decoded := offer(start, writer)
 	var firstGap error
+	var refusedExports error
 	var incomplete int
 	for i := range pairs {
 		keys, markers := [2]string{key, key}, [2]string{marker, liveMarker}
@@ -243,7 +244,12 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 				opened[i] = elapsed
 				if exports != nil && exportDue(i) {
 					if err := exports.request(controller, reader, rows); err != nil {
-						t.Fatalf("export after snapshot %d: %v", i, terminalFailure(err, m.pipeline))
+						failure := fmt.Errorf("export after snapshot %d: %w", i, terminalFailure(err, m.pipeline))
+						if !errors.Is(err, errExportBusy) {
+							t.Fatal(failure)
+						}
+						// A refusal ends a complete frame. Fail after draining and replaying the archive.
+						refusedExports = errors.Join(refusedExports, failure)
 					}
 				}
 			} else {
@@ -253,7 +259,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	}
 	// A failed history check still needs keyboard shutdown so the pipeline
 	// cannot write into the temporary directory during teardown.
-	verificationErr := errors.Join(<-decoded, deviceErr)
+	verificationErr := errors.Join(<-decoded, deviceErr, refusedExports)
 	if history != nil {
 		select {
 		case report := <-history.reports:

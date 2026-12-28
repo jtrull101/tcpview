@@ -7,7 +7,7 @@ The [first race run after restart](../rewind-memory/plan.md#indexed-load-under-t
 - [x] Remove per-check notification buffer allocations without caching file sizes or directory identities across invalidations.
 - [x] Test detachment and order across ring wraparound and eliminate per-packet snapshot copying overhead.
 - [x] Replace both fixed delays. Drive concurrent readers from write progress and check actual observation counts and rotation.
-- [ ] Check the full race and coverage workloads, all deadlines, bounded mutations and ten repeated runs.
+- [x] Check the full race and coverage workloads, all deadlines, bounded mutations and ten repeated runs.
 
 | Coverage | Planned verification |
 | --- | --- |
@@ -30,7 +30,7 @@ The first change to buffer reuse and event-driven reads passed the original inde
 
 - [x] Profile the 100-step 50,000-row navigation workload. Preserve the tick, key, full view, 100 ms limit and native terminal checks.
 - [x] Check narrow and wide rows, color and Unicode, clipping, new arrivals, canceled reads and selection parity. Measure both isolated and 32-way navigation.
-- [ ] Verify the same mixed workload under full repository concurrency after addressing the measured source of pressure.
+- [x] Verify the same mixed workload under full repository concurrency after addressing the measured source of pressure.
 
 The first new 32-worker check on the full suite failed at 102.980 ms navigation p95 after the isolated stress workload passed. Three full-suite traces ranged from 17.072 to 75.668 ms p95. One key spent 46 ms waiting for garbage collection. Other slow steps remained runnable or running across the tick, key and view. A race allocation profile of the UI package attributed 939.57 MiB out of 3,008.57 MiB to ring creation. Draining an interface creates a fresh ring even if that view will never receive another packet.
 
@@ -70,7 +70,7 @@ Three paired isolated trials tested reading a whole indexed section and encoding
 A trial with one reusable snapshot per reader performed the same 16,000 snapshots without repeatedly allocating arrays of 500 packets. The 65,536-frame index test took 8.353 s at 16 workers and 8.785 s at 32. Preserve the independently owned snapshot API. Only reuse an exact-length destination if its owner has no other use for the old contents. Transfer ownership on export and drop the live reference on rewind and source changes.
 
 - [x] Test full and partial ring replacement, storage detachment, filtering, held export and return from history.
-- [ ] Verify 16,000 concurrent reads, the 32-worker suite, RAM bounds and both capture profiles without reducing the workload.
+- [x] Verify 16,000 concurrent reads, the 32-worker suite, RAM bounds and both capture profiles without reducing the workload.
 
 Tests at 16 and 32 workers checked reuse on wraparound, a length change, a filter, rewind and a pending export. An export launched before both visible packets changed still reopened with the original frames. Two one-million-frame TCP trials retained all packets at 104,966 and 104,977 frames/s. Model response p95 measured 7.95 and 6.51 ms. These runs do not establish disk throughput or terminal latency.
 
@@ -100,7 +100,7 @@ The next unmodified race suite passed the index check in 9.154 seconds. It faile
 - [x] Measure live model copies, fixed-page rendering, cursor updates and complete views. Compare allocation, isolated time and 32-way stress.
 - [x] Preserve cursor semantics, cancellation, filters, focus and responsive updates across live, history and offline views.
 - [x] Prove copy ownership during partial failure and recovery. Retain the full tests, all-workload concurrency and timing budgets.
-- [ ] Run bounded mutation, `make check` and ten consecutive uncached 32-worker suites.
+- [x] Run bounded mutation, `make check` and ten consecutive uncached 32-worker suites.
 
 | Coverage | Verification |
 | --- | --- |
@@ -146,3 +146,30 @@ The static Linux build, offline and summary checks, private read-only mounts, SS
 All eight three-million-frame offline cases passed 64 key-to-view checks. The highest p95 was 94.257 ms for the PCAPNG five-field filter. Synthetic TCP retained every packet in both one-million-frame runs. With fixed and high-entropy input, rates including drain were 104,958 and 104,971 frames/s and p95 measured 4.181 and 3.510 ms. With 50,001 and 125,001 pending records during a writer stall, preview p95 measured 1.158 and 4.431 ms. The independent 32-terminal check passed again at 3.371 ms worst p95.
 
 The complete uncached `make check` at 32 workers and the strict guide build passed. Aggregate coverage was 97.9%. The Windows-only Npcap integration check cannot run on Linux. The earlier interrupted flake check still needs ten consecutive passes.
+
+## Concurrent verification on 4a67329
+
+The same 32-worker suite ran ten times without cached results. Each run passed all eight packages with 2,428 passing tests and subtests. The Windows-only Npcap diagnostic requires native CI. The host's other work consumed 0.64 to 3.36 logical cores on average during these runs. No priorities, worker counts or timing budgets changed.
+
+| Run | Other cores | Indexed writes and reads, s | JSONL retention, s | Rewind p95, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2.59 | 8.339 | 6.31 | 28.80 |
+| 2 | 1.63 | 8.018 | 6.31 | 34.69 |
+| 3 | 3.36 | 8.327 | 7.20 | 24.41 |
+| 4 | 2.04 | 8.361 | 5.43 | 54.83 |
+| 5 | 2.82 | 7.555 | 4.65 | 26.14 |
+| 6 | 3.23 | 8.739 | 5.10 | 34.24 |
+| 7 | 0.98 | 7.588 | 7.28 | 31.11 |
+| 8 | 1.70 | 7.781 | 7.38 | 43.20 |
+| 9 | 1.13 | 7.871 | 5.95 | 19.65 |
+| 10 | 0.64 | 7.360 | 5.20 | 13.73 |
+
+All indexed load checks passed, including 16,000 snapshots per run. The earlier misses remain evidence of CPU contention. The [combined audit](../quality-audit/plan.md#combined-audit-at-4a67329) covers mutation, fuzzing and repository checks. [Concurrent export](../live-export-response/plan.md#writer-and-export-contention-at-4a67329) has a separate disk throughput gate.
+
+## Index pressure during export qualification
+
+With the first export feedback changes on top of `4a67329`, a full `make check` measured 10.00348833 seconds for 65,536 indexed writes and reads. Preserve the ten-second limit, 64 overlapping batches, full storage workload and concurrent race suite.
+
+- [x] Compare isolated and concurrent race profiles. The isolated runs took 1.164, 0.957 and 0.980 seconds. The 32-worker storage suite took 4.401 seconds for the index. The isolated race profile spent 38.51% of CPU samples in range tracking. The concurrent allocation profile attributed 73.40 MiB of 138.15 MiB on the reader path to binary record storage.
+- [ ] Measure how many byte copies can be removed while preserving independent retained data, checksums and partial-read behavior.
+- [ ] Verify corruption, interrupted reads and recovery, rotation, capacity, ownership, full load and mutation against the same criteria.

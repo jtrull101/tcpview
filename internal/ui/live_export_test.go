@@ -103,6 +103,48 @@ func TestLivePageOwnership(t *testing.T) {
 	}
 }
 
+// TestRejectedExportFeedback keeps the refusal visible even if the first job finishes before redraw.
+func TestRejectedExportFeedback(t *testing.T) {
+	t.Parallel()
+	const notice = "new export skipped, another was already running"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"first export succeeds", nil, "exported 1 packet(s) to first.pcapng"},
+		{"first export fails", io.ErrClosedPipe, io.ErrClosedPipe.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			original := NewModelWithSource("eth0", nil)
+			original.ring.Add(samplePacket(1))
+			original.refreshRows()
+			job := &exportRequest{path: "first.pcapng", count: 1}
+			original.pendingExport = job
+			m, duplicate := update(t, original, keyMsg("e"))
+			if duplicate != nil || m.pendingExport != job || strings.Contains(original.View(), notice) {
+				t.Fatal("second key changed the pending job or the previous view")
+			}
+			if view := m.View(); !strings.Contains(view, notice+"\nexporting 1 packet(s) to first.pcapng") {
+				t.Fatalf("no refusal alongside the active file: %s", view)
+			}
+			result := exportResultMsg{job: job, result: export.Result{Packets: 1}, err: tc.err}
+			m, _ = update(t, m, result)
+			if view := m.View(); !strings.Contains(view, notice) || !strings.Contains(view, tc.want) {
+				t.Fatalf("completion lost the refusal or the write result: %s", view)
+			}
+			if tc.err != nil && m.statusText() != notice {
+				t.Fatalf("failed write left an empty confirmation after %q", m.statusText())
+			}
+			m, _ = update(t, m, keyMsg("j"))
+			if view := m.View(); strings.Contains(view, notice) || !strings.Contains(view, tc.want) {
+				t.Fatalf("next key must clear only the refusal: %s", view)
+			}
+		})
+	}
+}
+
 // TestLiveExportSelection replaces the entire filtered ring and switches interfaces before writing.
 func TestLiveExportSelection(t *testing.T) {
 	t.Parallel()
@@ -318,6 +360,10 @@ func TestLiveExportStall(t *testing.T) {
 						source.packets <- samplePacket(i)
 					}
 					var early tea.Cmd
+					m, early = update(t, m, keyMsg("e"))
+					if early != nil || m.pendingExport != stalled || !strings.Contains(m.View(), exportBusyNotice) {
+						t.Fatal("stalled publication did not report the rejected key")
+					}
 					m, early = update(t, m, keyMsg("q"))
 					if early != nil || !source.closed || m.archive.Acknowledged() != arrivals+1 || m.View() != exportExitMarker {
 						t.Fatal("stalled export delayed capture drain")

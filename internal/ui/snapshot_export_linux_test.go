@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -20,11 +21,39 @@ import (
 
 const snapshotExportCount = 20
 
+var errExportBusy = errors.New(exportBusyNotice)
+
+var exportBasename = regexp.MustCompile(`^(tcpview-export-[0-9]+[.]pcapng)([[:space:]\x1b]|$)`)
+
+// snapshotConfirmation binds a timed terminal reply to one exported file.
+type snapshotConfirmation struct {
+	name    string
+	rows    int
+	latency time.Duration
+}
+
 // snapshotExports ties each archive comparison to a complete terminal response.
 type snapshotExports struct {
-	dir      string
-	rows     []int
-	feedback []time.Duration
+	dir       string
+	confirmed []snapshotConfirmation
+}
+
+// snapshotExportDir keeps the generated filename visible on the fixed-width terminal.
+func snapshotExportDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(wd, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(relative) < len(dir) {
+		return relative
+	}
+	return dir
 }
 
 // exportDue spaces 20 exports across the 285 scheduled snapshot and live pairs.
@@ -39,35 +68,79 @@ func (s *snapshotExports) request(input io.StringWriter, output *bufio.Reader, r
 	if _, err := input.WriteString("e"); err != nil {
 		return err
 	}
-	// A fast publication can replace the pending message before the next redraw.
-	if err := awaitTerminalFrame(output, fmt.Sprintf(" %d packet(s) to ", rows)); err != nil {
+	name, err := s.awaitExport(output, rows)
+	if err != nil {
 		return err
 	}
-	s.feedback = append(s.feedback, time.Since(start))
-	s.rows = append(s.rows, rows)
+	s.confirmed = append(s.confirmed, snapshotConfirmation{name: name, rows: rows, latency: time.Since(start)})
 	return nil
+}
+
+// awaitExport ignores queued redraws and accepts either the pending or published name.
+func (s *snapshotExports) awaitExport(output *bufio.Reader, rows int) (string, error) {
+	marker := []byte(fmt.Sprintf(" %d packet(s) to ", rows) + s.dir + string(os.PathSeparator))
+	var frame []byte
+	for {
+		// A directory name may contain H, the final byte of a cursor command.
+		span, err := output.ReadSlice('H')
+		if err != nil {
+			return "", err
+		}
+		if len(frame)+len(span) > bufio.MaxScanTokenSize {
+			return "", bufio.ErrBufferFull
+		}
+		frame = append(frame, span...)
+		if !terminalFrameEnd.Match(span) {
+			continue
+		}
+		if bytes.Contains(frame, []byte(exportBusyNotice)) {
+			return "", errExportBusy
+		}
+		if _, tail, ok := bytes.Cut(frame, marker); ok {
+			if match := exportBasename.FindSubmatch(tail); match != nil {
+				name := string(match[1])
+				if !s.seen(name) {
+					return name, nil
+				}
+			}
+		}
+		frame = frame[:0]
+	}
+}
+
+// seen rejects a previous command's completion even if the new snapshot has the same count.
+func (s *snapshotExports) seen(name string) bool {
+	for _, prior := range s.confirmed {
+		if prior.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // verify checks every export after the full archive digest comparison, outside the throughput timer.
 func (s *snapshotExports) verify(t *testing.T, history *store.ArchiveReader) {
 	t.Helper()
 	files, err := os.ReadDir(s.dir)
-	if err != nil || len(files) != snapshotExportCount || len(s.rows) != snapshotExportCount || len(s.feedback) != snapshotExportCount {
-		t.Fatalf("expected %d exports, got %d files, %d selections and %d responses: %v", snapshotExportCount, len(files), len(s.rows), len(s.feedback), err)
+	if err != nil || len(files) != snapshotExportCount || len(s.confirmed) != snapshotExportCount {
+		t.Fatalf("expected %d exports, got %d files and %d confirmations: %v", snapshotExportCount, len(files), len(s.confirmed), err)
 	}
 	var prior time.Time
+	feedback := make([]time.Duration, len(s.confirmed))
 	total := 0
 	for i, f := range files {
-		if filepath.Ext(f.Name()) != ".pcapng" {
-			t.Fatalf("unexpected export entry %s", f.Name())
+		selection := s.confirmed[i]
+		if filepath.Ext(f.Name()) != ".pcapng" || f.Name() != selection.name {
+			t.Fatalf("unexpected export entry %s, terminal reported %s", f.Name(), selection.name)
 		}
-		prior, err = checkSnapshotExport(filepath.Join(s.dir, f.Name()), history, s.rows[i], prior)
+		prior, err = checkSnapshotExport(filepath.Join(s.dir, f.Name()), history, selection.rows, prior)
 		if err != nil {
 			t.Fatalf("export %d: %v", i, err)
 		}
-		total += s.rows[i]
+		total += selection.rows
+		feedback[i] = selection.latency
 	}
-	p95 := historyP95(s.feedback)
+	p95 := historyP95(feedback)
 	t.Logf("verified %d complete exports, %d frames, p95 export feedback %s", len(files), total, p95)
 	if p95 >= renderInterval {
 		t.Error("export terminal latency target missed")
@@ -115,13 +188,77 @@ func checkSnapshotExport(path string, history *store.ArchiveReader, count int, p
 	return last, nil
 }
 
+// TestSnapshotExportBusy rejects an older job's count even when it matches the new snapshot.
+func TestSnapshotExportBusy(t *testing.T) {
+	t.Parallel()
+	const notice = exportBusyNotice
+	const active = "\nexporting 1 packet(s) to dir/tcpview-export-123.pcapng"
+	const published = "\nexported 1 packet(s) to dir/tcpview-export-123.pcapng"
+	for _, tc := range []struct {
+		name, output, want string
+	}{
+		{"same row count", notice + active + frameEnd, notice},
+		{"different row count", notice + " exporting 2 packet(s) to previous.pcapng" + frameEnd, notice},
+		{"finished before redraw", notice + published + frameEnd, notice},
+		{"refusal after matching count", active + "\x1b[H" + notice + frameEnd, notice},
+		{"partial redraw", notice + active, io.EOF.Error()},
+		{"cursor home without completed frame", notice + active + "\x1b[H", io.EOF.Error()},
+		{"oversize fragmented reply", strings.Repeat("H", bufio.MaxScanTokenSize) + frameEnd, bufio.ErrBufferFull.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			trial := snapshotExports{dir: "dir"}
+			var keys strings.Builder
+			err := trial.request(&keys, bufio.NewReader(strings.NewReader(tc.output)), 1)
+			if err == nil || err.Error() != tc.want || keys.String() != "e" || len(trial.confirmed) != 0 {
+				t.Fatalf("invalid feedback accepted or lost: %v, keys %q, confirmations %v", err, keys.String(), trial.confirmed)
+			}
+		})
+	}
+}
+
+// TestSnapshotExportRedraw prevents stale confirmations from satisfying a later key.
+func TestSnapshotExportRedraw(t *testing.T) {
+	t.Parallel()
+	const previous = "exporting 1 packet(s) to HDD/tcpview-export-123.pcapng" + frameEnd
+	const completed = "exported 1 packet(s) to HDD/tcpview-export-123.pcapng" + frameEnd
+	const fresh = "exporting 1 packet(s) to HDD/tcpview-export-124.pcapng" + frameEnd
+	for _, tc := range []struct {
+		name, response string
+		want           error
+	}{
+		{"old count before refusal", previous + exportBusyNotice + frameEnd, errExportBusy},
+		{"original job completed", completed, io.EOF},
+		{"unfinished path", "exporting 1 packet(s) to HDD/tcpview-export-124" + frameEnd, io.EOF},
+		{"backup file", "exported 1 packet(s) to HDD/tcpview-export-124.pcapng.bak" + frameEnd, io.EOF},
+		{"old count before new path", completed + fresh, nil},
+		{"different directory", "exported 1 packet(s) to elsewhere/tcpview-export-124.pcapng" + frameEnd, io.EOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			trial := snapshotExports{dir: "HDD"}
+			var keys strings.Builder
+			if err := trial.request(&keys, bufio.NewReader(strings.NewReader(previous)), 1); err != nil {
+				t.Fatal(err)
+			}
+			stream := strings.NewReader(tc.response)
+			output := bufio.NewReader(stream)
+			err := trial.request(&keys, output, 1)
+			if !errors.Is(err, tc.want) || stream.Len()+output.Buffered() != 0 || keys.String() != "ee" {
+				t.Fatalf("stale export reply, got %v with %d bytes left, want %v", err, stream.Len()+output.Buffered(), tc.want)
+			}
+		})
+	}
+}
+
 // TestSnapshotExportTrial exercises the schedule, response markers and independent file checks together.
 func TestSnapshotExportTrial(t *testing.T) {
 	t.Parallel()
 	m, dir := archivedModelWithFormat(t, true)
 	output := snapshotExports{dir: t.TempDir()}
 	var keys strings.Builder
-	if err := output.request(&keys, bufio.NewReader(strings.NewReader("exported 11 packet(s) to file"+frameEnd)), 1); !errors.Is(err, io.EOF) || len(output.feedback) != 0 {
+	wrongCount := "exported 11 packet(s) to " + filepath.Join(output.dir, "tcpview-export-001.pcapng")
+	if err := output.request(&keys, bufio.NewReader(strings.NewReader(wrongCount+frameEnd)), 1); !errors.Is(err, io.EOF) || len(output.confirmed) != 0 {
 		t.Fatalf("accepted incorrect export count: %v", err)
 	}
 	keys.Reset()
@@ -138,14 +275,14 @@ func TestSnapshotExportTrial(t *testing.T) {
 			t.Fatal(err)
 		}
 		state := "exporting"
-		if len(output.rows)%2 != 0 {
+		if len(output.confirmed)%2 != 0 {
 			state = "exported"
 		}
-		response := bufio.NewReader(strings.NewReader(state + " 1 packet(s) to file" + frameEnd))
+		path := filepath.Join(output.dir, fmt.Sprintf("tcpview-export-%03d.pcapng", pair))
+		response := bufio.NewReader(strings.NewReader(state + " 1 packet(s) to " + path + frameEnd))
 		if err := output.request(&keys, response, 1); err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(output.dir, fmt.Sprintf("%03d.pcapng", pair))
 		if _, err := export.WritePcapNG(path, []store.Packet{packet}); err != nil {
 			t.Fatal(err)
 		}

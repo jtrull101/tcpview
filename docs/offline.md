@@ -48,7 +48,7 @@ In packet detail, scroll with ↑/↓ or Page Up/Down. Home and End jump to the 
 
 Press `e` to export **all matches at that moment** to a new PCAPNG in the current directory. Export reads the original frames and may include sensitive payloads. Choose a writable working directory before starting tcpview. The input directory can stay read-only.
 
-You can keep browsing and change filters or flows during the write. These changes leave the active export unchanged. Further presses of `e` have no effect until the export finishes. Check the table for the filename or an error. Pressing `q` in the table or Ctrl+C during export waits for the write and cleanup before exiting. An export failure during exit gives a nonzero exit status.
+You can keep browsing and change filters or flows during the write. These changes leave the active export unchanged. If you press `e` while an export is running, tcpview reports that it skipped the new request. Press `e` after completion to export the new selection. Check the table for the filename or an error. Pressing `q` in the table or Ctrl+C during export waits for the write and cleanup before exiting. An export failure during exit gives a nonzero exit status.
 
 tcpview flushes the PCAPNG stream and syncs the temporary file before publishing it under the final name. A failed sync stops publication and triggers cleanup. Existing files keep their names and contents. The application does not sync the directory entry after publication, so a sudden power loss can still affect the final name.
 

@@ -11,11 +11,19 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const device = "internal/ui/hdd_device_linux_test.go"
 	const terminal = "internal/ui/terminal_linux_test.go"
 	const exported = "internal/ui/snapshot_export_linux_test.go"
+	const busy = "TestSnapshotExportBusy"
 	const file = "internal/ui/sync_traffic_linux_test.go"
 	const check = "if err := ctx.Err(); err != nil {\n\t\t\treturn err\n\t\t}\n\t\t"
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"missed export refusal", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if false {", busy, "invalid feedback accepted or lost"},
+		{"credit previous export", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if !bytes.Contains(frame, marker) && bytes.Contains(frame, []byte(exportBusyNotice)) {", busy, "invalid feedback accepted or lost"},
+		{"partial export refusal", exported, "if !terminalFrameEnd.Match(span) {", "if !terminalFrameEnd.Match(span) && !bytes.Contains(frame, []byte(exportBusyNotice)) {", busy, "invalid feedback accepted or lost"},
+		{"credit stale redraw", exported, "!s.seen(name)", "true", "TestSnapshotExportRedraw", "stale export reply"},
+		{"reuse terminal frame", exported, "frame = frame[:0]", "", "TestSnapshotExportRedraw", "stale export reply"},
+		{"unbounded terminal frame", exported, "len(frame)+len(span) > bufio.MaxScanTokenSize", "false", busy, "invalid feedback accepted or lost"},
+		{"wrong export file", exported, "f.Name() != selection.name", "f.Name() == selection.name", "TestSnapshotExportTrial", "unexpected export entry"},
 		{"truncate inotify buffer", "internal/store/listing_linux.go", "l.notifications[:]", "l.notifications[:1]", "TestNotificationBatches", "retained old events"},
 		{"missing export", exported, "first, stride = 5, 14", "first, stride = 5, 15", "TestSnapshotExportTrial", "wrong scheduled exports"},
 		{"wrong export key", exported, `input.WriteString("e")`, `input.WriteString("L")`, "TestSnapshotExportTrial", "wrong scheduled exports"},

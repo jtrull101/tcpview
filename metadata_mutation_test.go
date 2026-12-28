@@ -19,6 +19,7 @@ func TestMetadataMutations(t *testing.T) {
 	const remote = "internal/remote/ssh.go"
 	const model = "internal/ui/model.go"
 	const exportUI = "internal/ui/export.go"
+	const feedback = "TestRejectedExportFeedback"
 	const packetTable = "internal/ui/packet_table.go"
 	const filterBar = "internal/ui/filterbar.go"
 	const copies = "TestModelTableCopies"
@@ -26,6 +27,10 @@ func TestMetadataMutations(t *testing.T) {
 	const rewind = "internal/ui/rewind.go"
 	const selection = "internal/ui/selection.go"
 	for _, tc := range []sourceMutation{
+		{"silent duplicate key", model, "m.exportDeclined = true", "m.exportDeclined = false", feedback, "no refusal alongside the active file"},
+		{"sticky export refusal", model, "m.exportDeclined = false", "", feedback, "next key must clear only the refusal"},
+		{"lost refusal on completion", exportUI, "m.pendingExport = nil", "m.pendingExport = nil; m.exportDeclined = false", feedback, "completion lost the refusal"},
+		{"hidden active file", exportUI, "exportBusyNotice + \"\\n\" + status", "exportBusyNotice", feedback, "no refusal alongside the active file"},
 		{"restore full table copy", model, "type Model struct {", "type Model struct { unused table.Model", "TestModelEventSize", "each UI event copies"},
 		{"shared table cursor", packetTable, "t.Model = &next", "*t.Model = next", copies, "navigation moved both cursors"},
 		{"shared captured rows", model, "m.table.edit()\n\tif len(m.table.Columns())", "if len(m.table.Columns())", copies, "empty replacement changed"},

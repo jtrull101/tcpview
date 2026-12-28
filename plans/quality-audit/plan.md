@@ -331,7 +331,7 @@ The full comparison of `40e3003` to `cc189b0` killed 1,123 of 1,124 generated mu
 - [x] Obtain approval to use the queue code as the upper bound and keep the 100% mutation gate.
 - [x] Prove the tracker extends only through the last single-value option and accepts valid queue metadata. Check duplicates and repeated higher codes independently.
 - [x] Use a shared queue constant for sizing and validation. Verify malformed and restored captures in both byte orders, summary generation, export and read-only browsing.
-- [ ] Run focused and combined mutation checks under the memory cap. Run the repository gates and the flake check on the publication candidate.
+- [x] Run focused and combined mutation checks under the memory cap. Run the repository gates and the flake check on the publication candidate.
 
 | Coverage | Planned verification |
 | --- | --- |
@@ -347,3 +347,9 @@ The full comparison of `40e3003` to `cc189b0` killed 1,123 of 1,124 generated mu
 The new boundary assertion failed with nine slots, requiring seven through queue. The production tracker now uses the queue constant for size and width validation. Verdict and process/thread metadata bypass single-value tracking as before. The focused race tests, `make test-offline test-export test-summary test-offline-readonly` and formatting and lint passed. In each byte order the fault test separated a duplicate from its original with 1,024 groups of nine repeatable options. The reader rejected the damaged second packet, then reopened and exported both after restoration.
 
 Against `3b8c5c7`, bounded mutation killed the sole arithmetic change to the tracker size. Both explicit fault suites passed. Unit, integration, positive, negative, stress, chaos and focused mutation checks passed. Load and full-branch mutation remain pending on the publication candidate.
+
+## Combined audit at 4a67329
+
+The baseline was `cc189b0` on `origin/main`. The explicit source and workspace faults passed. The bounded mutation run killed 1,202 of 1,202 selected mutants. A separate comparison of each reported line with the Git diff located all 288 skips on unchanged lines. There were zero survivors, uncovered mutations, errors and timeouts. Linux reclaimed file cache at the 4 GiB limit with no swap or out-of-memory kills.
+
+All 12 fuzz targets passed 10,847,700 executions. The [ten uncached race suites](../indexed-load/plan.md#concurrent-verification-on-4a67329) passed. A fresh `make check` reported 97.9% aggregate and 99.3% UI coverage. Strict guide validation passed. Govulncheck reported no affected symbols or imported packages on Linux or in the Windows amd64 executable. It listed 11 advisories at module level on Linux and two in the Windows binary. Native Windows and macOS verification still require CI.

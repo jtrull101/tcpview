@@ -106,7 +106,7 @@ func TestOfflineExportSelection(t *testing.T) {
 			t.Fatal("a second export replaced the pending selection")
 		}
 	}
-	if !strings.Contains(m.View(), "exporting 5 packet(s)") {
+	if !strings.Contains(m.View(), "exporting 5 packet(s)") || !strings.Contains(m.View(), exportBusyNotice) {
 		t.Fatal(m.View())
 	}
 	delivery := write()
@@ -116,7 +116,7 @@ func TestOfflineExportSelection(t *testing.T) {
 	}
 	m, retry := update(t, m, keyMsg("e"))
 	m, _ = update(t, m, delivery)
-	if retry == nil || !strings.Contains(m.View(), "exporting 0 packet(s)") || strings.Contains(m.View(), "exported 5 packet(s)") {
+	if retry == nil || !strings.Contains(m.View(), "exporting 0 packet(s)") || strings.Contains(m.View(), "exported 5 packet(s)") || strings.Contains(m.View(), exportBusyNotice) {
 		t.Fatalf("stale export result changed retry: %s", m.View())
 	}
 	m, _ = update(t, m, retry())

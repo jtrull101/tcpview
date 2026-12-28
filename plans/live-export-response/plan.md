@@ -89,3 +89,72 @@ After adding the file sync, the terminal verified one million packets from rewin
 | Mutation | Passed for this change. All 13 selected mutants were killed in a 4 GiB scope. Full branch coverage remains blocked on the PCAPNG option tracker |
 
 `make check` passed with 97.7% aggregate and 99.3% UI coverage. The race detector ran in `make check` and the focused tests. Ten additional uncached `make test` runs at 32 workers passed across eight packages. The Windows CLI and both Windows test profiles cross-compiled. Both Darwin architectures passed cross-compilation and vet for store, filter and export. The documentation build passed with a Material end-of-life notice. The vulnerability scan reported no affected calls and 11 advisories in required modules.
+
+## Writer and export contention at 4a67329
+
+The rotational HDD first passed both cold detail trials, all six terminal browsing trials, two read-only export trials and the rewind filter, memory and export checks. The independent readers matched all seven million exported frames. PCAP and PCAPNG export feedback took 17.05 ms and 66.46 ms. Navigation during each export stayed below 17.20 ms p95. Rewind export and return to live took 16.25 and 16.84 ms.
+
+The six-million-frame live trial timed out waiting for export feedback at pair 75. The queue rejected 317,214 frames in total and 196,311 consecutively at worst. Peak pending was 125,128 frames and 133,386,448 payload bytes. Libpcap reported zero kernel or interface drops. The early terminal exit prevented replay. Over a 67.75 s interval covering most of the trial, the whole drive wrote 105.22 MiB/s. That includes other processes. At 100,000 frames/s, the archive alone needs about 109.2 MiB/s on this input.
+
+- [x] Measure archive batches and export requests independently under the same workload. Account separately for competing writes and incomplete history.
+- [x] Reproduce any missed feedback with a held publication. Keep the single outstanding export, the original selection and the full packet checks.
+- [ ] Verify six million archived frames, 20 exports, 285 pairs of complete terminal updates, all live reads and both final syncs. Preserve the 60 s deadline, 100 ms response limit, 128 MiB queue and 4 GiB process limit.
+- [ ] Verify the full and rolling HDD trials separately. Record observed conditions and failures.
+
+| Category | Check |
+| --- | --- |
+| Unit | Distinguish a requested export from a prior result and an unavailable selection |
+| Integration | Observe the terminal, original archive and exclusive PCAPNG publication together |
+| Positive | Verify each completed export in order against the reopened archive |
+| Negative | Reject wrong counts, stale replies, duplicate publication and incomplete history |
+| Stress | Preserve bounded storage and feedback while repeated keys arrive |
+| Chaos | Hold one write, change selection, then release or fail the write and check recovery |
+| Load | Retain the full HDD, rewind and offline response deadlines |
+| Mutation | Exercise request identity, terminal response recognition and export counts |
+
+### Refused export requests
+
+A temporary timing probe reproduced the missing response. Syncing a staged export took 4.54 seconds. The next scheduled export arrived after 2.8 seconds while the previous one was still running. The terminal kept showing the old count. A later archive flush blocked for 2.08 seconds. That run rejected 722,889 packets with zero reported kernel and interface drops.
+
+The original tests reproduced two problems. Pressing `e` during a write gave no feedback, and a previous export with the requested count could be credited as a fresh one. Report the skipped key alongside the original filename or its outcome. Keep that notice through any completion before redraw, then clear it on the next key. Keep only one write outstanding.
+
+The benchmark rejects a complete refusal frame immediately and records the error for the final result. It still requires all 20 exports. Holding the first command until the next request originally stopped the run at pair 19, after 419,749 pipeline frames. The amended trial completed 285 pairs, drained and reopened all six million packets, and failed as required. It identified refusals at pairs 19 and 243. It reached 91,425/s through sync with 18 exports.
+
+The new terminal tests caught a silent refusal and a previous count matching the requested count. Both completion outcomes, a real terminal shutdown with the first job still queued and 2,048 more keys during a pending offline selection passed. The shared chaos test held publication while capture continued. Three existing partial-history fault injections needed updated source locations. One further injected fault accepted the home cursor as the end of a refusal. The new partial-frame fixture caught it. All ten focused fault injections then passed within the 4 GiB scope.
+
+### Temporary HDD comparisons
+
+The two sequences below used the same drive, queues, input schedule, data verification and final file and directory syncs. The export variant requested Linux range writeback immediately before each staged file sync. The segment variant requested only a remaining partial range at rotation. Each change ran separately in a temporary build. The last column counts published files, which can be fewer than expected when snapshots are incomplete or writes overlap.
+
+| Order | Build | Acknowledged | Frames/s through sync | Dirty or writing at close | Exports |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Control | 6,000,000 | 99,164 | 360 MiB | 19 |
+| 2 | Export writeback | 6,000,000 | 100,933 | 209 MiB | 20 |
+| 3 | Segment tail | 6,000,000 | 101,692 | 146 MiB | 20 |
+| 4 | Segment tail | 6,000,000 | 96,528 | 394 MiB | 18 |
+| 5 | Export writeback | 5,402,796 | 76,843 | 560 MiB | 15 |
+| 6 | Control | 5,172,955 | 83,552 | 366 MiB | 13 |
+
+Only trials two and three passed. Trial five recorded 11.16 MB/s of reads and 94.95 MB/s of writes across the drive. A six-second interval included approximately 43 MB/s of reads and 44 MB/s of writes. Neither policy passed twice. Keep both out of the shipping code.
+
+### HDD file allocation
+
+On the same rotational ext4 workspace, compare the existing writer with Linux keep-size allocation for each new segment and for each private export. Inspect extents only after the timed sync and verification. Counts include one unwritten extent in the segment reservation run.
+
+| Temporary build | Frames/s | Queue drops | Archive extents / files | Export extents / files | Drive writes through sync, MB/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Existing | 96,346 | 0 | 301 / 51 | 39 / 20 | 119.82 |
+| Reserve segments | 70,846 | 1,427,408 | 245 / 39 | 30 / 13 | 89.70 |
+| Reserve export bytes | 90,505 | 313,660 | 380 / 49 | 17 / 16 | 112.33 |
+
+The first run verified all six million archived packets and 486,693 exported packets. The archive and exports occupied 7.40 GB, requiring at least 123.4 MB/s over the 60-second budget. The drive delivered less across all writers. Terminal p95 was 65.55 ms for snapshots, 17.02 ms for returning to live and 17.61 ms for exports. Both reservation variants also failed. Export reservation reduced fragmentation in the exported files but still left 513 MiB dirty or in writeback at the last segment. These were different allocations and concurrent workloads. Keep all reservation changes out.
+
+### Queued terminal redraws
+
+A complete race suite then exposed a stale redraw before the refusal. The terminal test accepted the previous count. Five deterministic cases reproduced accepting an older pending or completed job, an incomplete filename, another destination and a stale frame before a new filename. Confirm a request only after a complete screen with its row count, destination and a new name. Match the displayed name to the file on disk. Bound the full reply, even when directory names contain the cursor delimiter. Leave the separate incomplete-history detector unchanged.
+
+At 140 columns the absolute workspace path clipped the filename, causing the real PTY test to reach its 20-second deadline. Use the shorter of the relative and absolute paths to the same private directory. Keep the refusal and the active filename on separate lines. A failed write leaves no blank confirmation.
+
+Twenty race-enabled repetitions passed with the real workspace path. Twenty more passed the focused live, offline, terminal, marker and stalled-publication cases. All 17 targeted mutation checks passed in the 4 GiB scope, including stale replies, incomplete or unbounded frames and mismatched filenames. The bounded mutation run against `4a67329` killed the single generated mutant. Repository-wide mutation, live HDD acceptance and native CI remain open.
+
+The corrected terminal trial verified every one of 6,000,000 frames and all 20 named exports containing 524,810 packets. Archive and libpcap loss counts were zero. Peak pending was 84,406. The 285 snapshot and live pairs measured 34.01 and 17.12 ms p95. Export feedback p95 was 17.04 ms. The complete run failed at 99,065 frames/s. Input and interaction took 57.23 s and final file and directory sync took 3.30 s, leaving total time at 60.57 s. Device writes through sync averaged 123.63 MB/s across all workloads. The guide, export, pipeline and shutdown checks passed. The concurrent [index deadline](../indexed-load/plan.md#index-pressure-during-export-qualification) and HDD throughput remain open.
