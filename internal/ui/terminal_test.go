@@ -23,8 +23,26 @@ const (
 	frameEnd             = "\x1b[40;H"
 )
 
-// Bubble Tea's alternate-screen renderer ends a frame by positioning the cursor on its last line.
-var terminalFrameEnd = regexp.MustCompile(`\x1b\[[0-9]+;H$`)
+// terminalFrameEnd recognizes Bubble Tea's final numbered cursor command, excluding cursor home.
+func terminalFrameEnd(span []byte) bool {
+	const prefix = "\x1b["
+	command, ok := bytes.CutSuffix(span, []byte(";H"))
+	if !ok {
+		return false
+	}
+	start := bytes.LastIndex(command, []byte(prefix))
+	return start >= 0 && decimalDigits(command[start+len(prefix):])
+}
+
+// decimalDigits accepts a nonempty ASCII numeral without converting it to a machine integer.
+func decimalDigits(text []byte) bool {
+	for _, c := range text {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(text) > 0
+}
 
 // awaitTerminalFrame requires the requested view and the final cursor command in the same frame.
 func awaitTerminalFrame(r *bufio.Reader, marker string) error {
@@ -60,7 +78,7 @@ func awaitTableFrame(r *bufio.Reader, marker string) (int, error) {
 		if marker == recentSnapshotMarker && bytes.Contains(span, []byte("incomplete history, export unavailable")) {
 			incomplete = true
 		}
-		if terminalFrameEnd.Match(span) {
+		if terminalFrameEnd(span) {
 			if incomplete {
 				return 0, errIncompleteSnapshot
 			}
@@ -68,6 +86,38 @@ func awaitTableFrame(r *bufio.Reader, marker string) (int, error) {
 				return rows, nil
 			}
 		}
+	}
+}
+
+// checkByteInsertions exercises empty input at the boundary, then every byte including invalid UTF-8.
+func checkByteInsertions(before, after string, check func(string)) {
+	check(before + after)
+	for value := range 256 {
+		check(before + string([]byte{byte(value)}) + after)
+	}
+}
+
+// TestTerminalFrameEnd checks the byte parser against the original expression at every byte value.
+func TestTerminalFrameEnd(t *testing.T) {
+	t.Parallel()
+	pattern := regexp.MustCompile(`\x1b\[[0-9]+;H$`)
+	for _, tc := range []struct{ name, before, after string }{
+		{"row", "\x1b[Htext\x1b[", ";H"},
+		{"inside row", "\x1b[9", "0;H"},
+		{"trailing byte", frameEnd, ""},
+		{"escape", "text", "[40;H"},
+		{"bracket", "\x1b", "40;H"},
+		{"separator", "\x1b[40", "H"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkByteInsertions(tc.before, tc.after, func(in string) {
+				t.Helper()
+				if got := terminalFrameEnd([]byte(in)); got != pattern.MatchString(in) {
+					t.Fatalf("cursor recognition differs for %q: %t", in, got)
+				}
+			})
+		})
 	}
 }
 

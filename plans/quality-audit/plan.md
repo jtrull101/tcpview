@@ -394,7 +394,8 @@ At `6212777`, the full comparison with `2b61a35` stopped after 976 of 1,227 sele
 - [x] Reproduce a fixture left by a failed child with the actual Go execution settings.
 - [x] Give each bounded test executable a private directory under the system temporary directory. Reclaim it when the child exits and preserve the child's result.
 - [x] Keep compiler and Gremlins scratch on disk, two workers, the 4 GiB limit, no swap and both 100% thresholds.
-- [ ] Run the full comparison, verify disk acceptance independently and check CI after publication.
+- [x] Run the full comparison on the new launcher.
+- [ ] Verify disk acceptance independently and check CI after publication.
 
 | Category | Scenario |
 | --- | --- |
@@ -410,3 +411,7 @@ At `6212777`, the full comparison with `2b61a35` stopped after 976 of 1,227 sele
 An abrupt child exit left an unclaimed test directory with the original Go execution settings. The same check and recovery passed after giving each bounded executable its own directory under `/tmp`. The launcher owns cleanup and returns the child status. Terminating the entire process group can still interrupt the launcher.
 
 Ten race-enabled runs with 32 workers passed the compiler and fixture location checks, abnormal exit and recovery, sibling directory protection, and controls for a missing launcher, absent cleanup, shared directory and discarded failure. ShellCheck and the uncached `make check docs` passed with 98.0% aggregate coverage. The original Linux test files accounted for the entire shared memory measurement. They were reclaimed after verifying the owner, timestamps and identities. The full mutation and load gates remain open.
+
+At `7a12b6e` the full bounded comparison with `2b61a35` completed in 42m04s. Both explicit suites passed, all 1,231 generated mutations in scope were killed and the 287 skipped sites fell outside the changed lines. No mutation timed out, remained uncovered, errored or survived. No private mutation fixture directories remained after the run.
+
+The 100 synced exports took 1.76 seconds on the rotational workspace. The combined HDD run stopped at the first gate. It reopened all six million frames at 97,774/s through sync with 32.44 ms snapshot and 15.90 ms live p95. A separate live export run lost 128,934 frames. The eighth concurrent race suite exposed a [slow export reply check](../live-export-response/plan.md#export-confirmation-parsing-under-contention). Verify all three gates on the corrected branch.

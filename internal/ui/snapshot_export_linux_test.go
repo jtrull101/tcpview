@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +22,19 @@ const snapshotExportCount = 20
 
 var errExportBusy = errors.New(exportBusyNotice)
 
-var exportBasename = regexp.MustCompile(`^(tcpview-export-[0-9]+[.]pcapng)([[:space:]\x1b]|$)`)
+// exportBasename borrows a complete filename ending at a space, control sequence or the end of the reply.
+func exportBasename(reply []byte) []byte {
+	const delimiters = " \t\n\v\f\r\x1b"
+	body, ok := bytes.CutPrefix(reply, []byte("tcpview-export-"))
+	if !ok {
+		return nil
+	}
+	number, tail, ok := bytes.Cut(body, []byte(".pcapng"))
+	if !ok || !decimalDigits(number) || len(tail) > 0 && !strings.ContainsRune(delimiters, rune(tail[0])) {
+		return nil
+	}
+	return reply[:len(reply)-len(tail)]
+}
 
 // snapshotConfirmation binds a timed terminal reply to one exported file.
 type snapshotConfirmation struct {
@@ -90,18 +101,15 @@ func (s *snapshotExports) awaitExport(output *bufio.Reader, rows int) (string, e
 			return "", bufio.ErrBufferFull
 		}
 		frame = append(frame, span...)
-		if !terminalFrameEnd.Match(span) {
+		if !terminalFrameEnd(span) {
 			continue
 		}
 		if bytes.Contains(frame, []byte(exportBusyNotice)) {
 			return "", errExportBusy
 		}
 		if _, tail, ok := bytes.Cut(frame, marker); ok {
-			if match := exportBasename.FindSubmatch(tail); match != nil {
-				name := string(match[1])
-				if !s.seen(name) {
-					return name, nil
-				}
+			if name := string(exportBasename(tail)); name != "" && !s.seen(name) {
+				return name, nil
 			}
 		}
 		frame = frame[:0]

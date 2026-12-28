@@ -208,3 +208,35 @@ The original fault probe missed an ignored error from the final timed section. T
 In the Linux HDD trial using the temporary version of this buffer, 100 synced exports took 4.57 s. The separate live workload failed. All six million frames arrived, but the archive queue lost 690,274 and 17 of 20 exports completed. The whole drive averaged 99.98 MB/s written through final sync. The supplied payloads alone require 102.4 MB/s. No snapshot p95 is valid because 46 of 285 snapshots were incomplete.
 
 An independent prototype allowed one outstanding Linux writeback request per segment and waited before rotation. It lost 856,865 frames. A single flush took 2.28 s, longer than the queue can absorb. Keep that writer out of the branch.
+
+## Export confirmation parsing under contention
+
+At `7a12b6e` seven consecutive 32-worker race suites passed. In the eighth, `TestSnapshotExportTrial` verified all 20 files but measured 147.96 ms p95 for a key written to a string builder and a complete reply in memory. Keep the wall clock and the 100 ms limit. Add a backlog of stale replies to exercise the same recognizers under sustained load.
+
+- [x] Time the recognizers in a temporary build. Of 18 intervals over ten milliseconds during a 320-fixture concurrent run with the full suite, eight were in cursor matching and nine were in filename matching. The longest cursor check took 90.37 ms.
+- [x] Reproduce with queued complete redraws. Compare the two recognizers to the original expressions across valid, malformed and truncated replies.
+- [x] Remove measured overhead from the test reader. Preserve the scheduled key time, all observed replies, the final cursor, identity checks and every deadline.
+- [x] Check interrupted reads, compare the benchmark and exercise focused race and mutation tests.
+- [ ] Verify consecutive full suites, full mutation, the real terminal and HDD acceptance.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Recognize numbered cursor commands and export names with exact boundaries |
+| Integration | Parse complete PTY output and independently read the confirmed files |
+| Positive | Accept fresh pending and published names after stale replies |
+| Negative | Reject partial responses, invalid digits, extra suffixes and incomplete cursor commands |
+| Stress | Process thousands of queued redraws under the race detector |
+| Chaos | Interrupt the last cursor command and verify recovery without crediting a partial response |
+| Load | Time 20 requests against the original strict budget, then run the live HDD trial |
+| Mutation | Break cursor and name validation, timing and stale frame rejection independently |
+
+The separate instrumented HDD trial verified all six million records and 522,639 exported frames at 100,259/s, with p95 snapshot, live and export times of 33.61, 17.02 and 16.69 ms. It measured drive activity and listed extents of the synthetic files after sync. The unmodified build previously lost 128,934 frames during a concurrent export run. The instrumented run cannot qualify the branch.
+
+The new test queues 2,048 stale redraws before each of 20 fresh confirmations. With 32 workers and all packages under race detection, p95 fell from 1.584 s to 39.36 ms. The original trial with independently reopened files took 35.75 µs p95. All 3,341 boundary inputs agreed with the original expressions. They remain in tests as independent reference parsers.
+
+| Per reply on Linux | Original | Byte parser |
+| --- | ---: | ---: |
+| Ordinary build | 1,517 ns, 282 B | 545 ns, 136 B |
+| Race build | 36,736 ns, 28,293 B | 3,526 ns, 188 B |
+
+Ten focused race runs verified all export files and the original deadline. The worst backlog p95 was 7.51 ms. The interrupted reader rejected the partial cursor and recovered on a complete response. All 17 explicit fault controls passed, including malformed timestamps in filenames, stale replies, incomplete screens and an added 100 ms delay. No clocks or response thresholds changed.

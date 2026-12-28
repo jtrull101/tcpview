@@ -238,7 +238,7 @@
       "go test -race -count=1 ./internal/export -run '^TestExport(Stage|Sync)'",
       "make performance-export-load",
       "go test -count=1 -race ./internal/ui -run '^Test(ExportWhileSwitching|LiveExportSelection|LiveExportStall|RejectedExportFeedback|IfacePicker_.*|IfaceSwitch_.*|OfflineExportSelection|ExportRetry)$'",
-      "go test -count=1 -race ./internal/ui -run '^Test(RejectedExportFeedback|OfflineExportSelection|LiveExportStall|SnapshotExportBusy|SnapshotExportRedraw|SnapshotExportTrial|TerminalExportBusy|TerminalMarker|IncompleteSnapshotFrame)$'",
+      "go test -count=1 -race ./internal/ui -run '^Test(RejectedExportFeedback|OfflineExportSelection|LiveExportStall|SnapshotExportBusy|SnapshotExportRedraw|SnapshotExportTrial|SnapshotExportBacklog|ExportReplyRecovery|ExportBasename|TerminalFrameEnd|TerminalExportBusy|TerminalMarker|IncompleteSnapshotFrame)$'",
       "make performance-rewind-export REQUIRE_ROTATIONAL=true",
       "make performance-hdd-export REQUIRE_ROTATIONAL=true",
       "make performance-offline-export",
@@ -248,9 +248,10 @@
       "make performance-hdd-check",
       "make mutation-bounded",
       "make docs",
-      "make check"
+      "make check",
+      "make benchmark-export-feedback"
     ],
-    "notes": "The picker, switch replies and 64 KiB export buffer passed Linux race and fault checks. The live HDD prototype lost 690,274 of six million frames at 99.98 MB/s whole-device writes. Require the full workload, mutation and native CI."
+    "notes": "The byte recognizers passed 3,341 comparisons to the original expressions, ten race runs and 17 fault checks. Backlog p95 was 39.36 ms in the first full suite. Whole-branch mutation, repeated suites, HDD acceptance and native CI remain open."
   },
   {
     "id": "live-history",
@@ -499,7 +500,7 @@
       "make check",
       "go test -race -count=1 . -run '^TestWorkspaceMutation(Storage|Cleanup)$'"
     ],
-    "notes": "After 976 mutations, interrupted tests had left 3.01 GB in the 4 GiB scope. Private per-executable cleanup passed ten race runs, four fault controls and make check. Verify the full comparison, separate HDD gates and native CI."
+    "notes": "At 7a12b6e all 1,231 mutants against 2b61a35 were killed under 4 GiB without swap. Recheck the corrected terminal parser, ten full suites, HDD acceptance and native CI."
   },
   {
     "id": "quality-roadmap",
