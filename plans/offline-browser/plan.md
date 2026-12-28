@@ -496,3 +496,29 @@ The eight three-million-frame workloads passed all 64 p95 checks with a 4 GiB me
 Windows amd64 vet, application and eight test binaries passed cross-compilation checks, including the performance profile. For macOS Intel and Arm, the storage, export and filter test programs compiled and passed vet. Native execution of the staged CLI on Windows and macOS remains a separate platform check.
 
 Strict docs, shell checks and `make check` passed. Aggregate coverage was 97.7%. All eight packages passed ten consecutive uncached runs with 32 workers.
+
+## Windows identity before the first read
+
+At `733d36f` the [Windows test job](https://github.com/jtrull101/tcpview/actions/runs/52341622274/job/161886153292) indexed both records from each same-size replacement. The descriptor advanced to byte 2,104 in PCAP and 2,236 in PCAPNG. Linux, static Linux and the guide passed. The macOS job was cancelled before reporting a step.
+
+- [x] Trace the discrepancy in Go 1.27.5. Windows path metadata can defer the file ID lookup until comparison. A rooted stat obtains it from the opened handle.
+- [x] Keep the initial metadata lookup inside the same parent directory boundary used to open data. Reject a changed identity before reading a byte.
+- [x] Verify replacement, restoration and read-only browsing on Linux. Cross-compile the CLI and both test configurations for Windows.
+- [ ] Confirm the native Windows and macOS jobs, including replacement and restoration for both formats.
+
+| Category | Check |
+| --- | --- |
+| Unit | Check identity, size and time independently of the decoder |
+| Integration | Inspect real files through the directory root and compare with the opened handle |
+| Positive | Both formats index and export again after the original file returns |
+| Negative | Reject a different file with matching bytes, size and time. Reject an inaccessible parent or escaped target |
+| Stress | Repeated parallel identity and replacement checks plus large captures |
+| Chaos | Rename, substitute and restore a file between inspection and open |
+| Load | Keep the read-only three-million-frame browser and 100 ms response gate |
+| Mutation | Remove initial identity validation or allow an unconfined lookup. Run the bounded mutation gate |
+
+Retain the native file checks, zero offset and empty index assertions. No format or public API changes.
+
+The unconfined lookup followed a link outside the capture directory in the regression test. Rooted inspection rejects that link and still reads and exports a sibling target. Twenty focused race runs, the three injected faults, `make check` (98.0% aggregate), the guide build and the compiled summary checks passed. Both terminal runs covered valid and truncated PCAP and both PCAPNG byte orders, including on a read-only mount. The Windows CLI, vet and all eight test packages built with the default and performance test configurations. Native execution remains open.
+
+The bounded mutation run passed the injected-fault suites. Gremlins stopped during baseline coverage when `TestExportLoad` took 15.46 seconds for 100,000 frames against a 10-second budget. No mutation score was produced. Diagnose the export delay on the busy HDD and repeat the gate without changing the budget.

@@ -317,9 +317,10 @@
   {
     "id": "offline-browser",
     "title": "Browse capture files without copying packets to disk",
-    "status": "done",
+    "status": "blocked",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race -count=1 ./internal/capture -run '^TestOffline(BeforeIndex|Inspection|InspectionErrors|StaleIndex|FrameReplacement|AccessTimes)$'",
       "go test -race ./internal/capture -run 'TestOfflineClassicLink|TestOfflineClassicFraction'",
       "make test-summary",
       "go test -race ./internal/filter ./internal/capture -run TestOfflineView",
@@ -356,7 +357,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Complete packet-block rereads with bounded option and header buffers, shared sanitized interface labels, duplicate interface clock rejection, generated PCAP to PCAPNG round trips, declared section lengths, section option boundaries, shared header, packet prefix and payload checks, classic timestamp boundaries, PCAPNG clock exponents through 127, signed offsets and metadata checks passed for both byte orders. Linux race, terminal, load and mutation checks passed. Draft 06 repeated process/thread fields, single-value section and DNS options, and custom enterprise number lengths passed both byte orders. Classic PCAP link flags passed all 65,536 high words, 128 independent CLI inputs, 62 named executable results and read-only Linux terminal p95 up to 66.78 ms."
+    "notes": "The Windows job at 733d36f indexed a replacement file before checking its identity. Rooted inspection passed Linux race, replacement, restoration, terminal and read-only tests. Windows cross-builds passed. Native Windows and macOS checks remain pending."
   },
   {
     "id": "offline-dashboard",

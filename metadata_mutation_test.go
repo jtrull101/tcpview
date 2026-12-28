@@ -117,6 +117,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"lost seek fallback", browser, "fallbackStart = i", "", navigation, "moved to"},
 		{"untimed block edge", browser, "return j", "return fallbackStart", "TestOfflineBlockSeek", "position "},
 		{"reverse seek direction", browser, "at.Sub(candidate)", "candidate.Sub(at)", navigation, "moved to"},
+		{"lost capture identity", offline, "!os.SameFile(o.initial, info) || ", "", "TestOfflineBeforeIndex", "replacement indexed"},
+		{"lost capture stat error", offline, "errors.Join(err, root.Close())", "root.Close()", "TestOfflineInspectionErrors", "missing input returned"},
 		{"forget enhanced option", offline, "seen[code] = true", "seen[code] = false", "TestOfflineEnhancedMultiplicity", "accepted conflicting options"},
 		{"forget section or DNS option", offline, "seenMetadata |= mask", "seenMetadata = 0", "TestOfflineOptionMultiplicity", "accepted duplicate"},
 		{"forget statistics option", offline, "seenStatistics[code] = true", "seenStatistics[code] = false", "TestOfflineStatisticsMultiplicity", "accepted duplicate statistics"},

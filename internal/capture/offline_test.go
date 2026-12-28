@@ -541,6 +541,28 @@ func TestOfflineClassicRecovery(t *testing.T) {
 	run(t)
 }
 
+// TestOfflineInspectionErrors keeps missing directory and file errors visible to callers.
+func TestOfflineInspectionErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, relative string
+	}{
+		{"no parent", filepath.Join("missing", "capture")},
+		{"no file", "capture"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), tc.relative)
+			if info, err := inspectOffline(path); !errors.Is(err, os.ErrNotExist) || info != nil {
+				t.Fatalf("missing input returned metadata %v, %v", info, err)
+			}
+			if file, err := OpenOffline(path); !errors.Is(err, os.ErrNotExist) || file != nil {
+				t.Fatalf("missing input returned %v, %v", file, err)
+			}
+		})
+	}
+}
+
 // TestOfflineBeforeIndex substitutes an equally sized file after stat and checks for reads before validation.
 func TestOfflineBeforeIndex(t *testing.T) {
 	t.Parallel()
@@ -561,7 +583,7 @@ func TestOfflineBeforeIndex(t *testing.T) {
 				}
 			}
 			create()
-			initial, err := os.Stat(path)
+			initial, err := inspectOffline(path)
 			if err != nil {
 				t.Fatal(err)
 			}
