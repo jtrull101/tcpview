@@ -21,3 +21,9 @@ At b104b82 a diskless Linux 7.3.6 guest with a QEMU e1000 and an isolated socket
 The display regression initially lacked the sample source and the help caveat. It now covers unavailable, zero, nonzero, failed and recovered samples. The isolated loopback test matched 8,161 kernel drops and recovered on a fresh handle. The terminal workload acknowledged one million frames at 104,855/s with no loss and 17.17 ms worst p95 rounded up. Gremlins selected no mutants for the text changes. Four bounded overlays removing the source label, swapping values, omitting the help caveat and reporting unavailable as zero all failed the display test.
 
 Race checks, strict docs and make check passed with 97.3% aggregate coverage.
+
+## Physical adapter
+
+- [x] Compare one per-handle statistics sample on an authorized Linux PCI adapter without reading packets or generating traffic.
+
+At `3e5d8af`, `TestPhysicalNICStats` passed once on `eno1`, matching both zeros from libpcap. The transient service ended after 65 ms. This comparison [verifies reporting](../quality-roadmap/plan.md#counter-only-linux-hardware-check) for this handle. It does not demonstrate that the driver exposes nonzero interface drops.

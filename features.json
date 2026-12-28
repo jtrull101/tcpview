@@ -455,7 +455,7 @@
       "make test-nic-stats",
       "End-to-end capture and recovery benchmarks"
     ],
-    "notes": "Split each milestone into independently tested changes before implementation."
+    "notes": "One Linux physical counter sample matched libpcap. Native platforms, independent physical-host recovery, full review and release evidence remain open."
   },
   {
     "id": "release-provenance",
@@ -617,9 +617,11 @@
       "internal/capture/live_source_test.go",
       "internal/ui/pipeline_test.go",
       "make check",
-      "make mutation"
+      "make mutation",
+      "internal/capture/nic_stats_linux_test.go",
+      "make test-nic-stats"
     ],
-    "notes": "Live loopback kernel drops and guest e1000 zero samples matched libpcap. Physical NIC and nonzero device losses remain unverified. Remote loss unavailable."
+    "notes": "One authorized eno1 counter sample matched libpcap at zero for kernel and interface. Deliberate private-loopback overflow matched 8,161 kernel drops. Nonzero device losses and remote loss counts remain unverified."
   },
   {
     "id": "ssh-interruption",

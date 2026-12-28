@@ -15,7 +15,7 @@ Goal is reproducible evidence for each scorecard rating. Establish reliability b
 - [x] Verify Linux kernel drop reporting on isolated loopback.
 - [x] Verify one million numbered 1 KiB UDP datagrams through Linux loopback, libpcap, indexed binary archive and PTY.
 - [x] Verify one remote stream gap per interrupted live loopback SSH session.
-- [ ] Verify physical NIC counters.
+- [x] Verify physical NIC counters.
 - [x] Bound remote discovery output and time. Verify a stalled OpenSSH handshake and local tcpdump discovery.
 - [x] Verify authenticated SSH reconnects with tcpdump fixture replay and display stream gaps.
 - [x] Measure live remote capture across an established TCP socket interruption on Linux loopback.
@@ -54,10 +54,12 @@ Latency runs from scheduled input through model rendering, rounded up. The test 
 
 - [x] Require an explicitly named hardware-backed adapter and reject loopback, virtual and aggregate capture selectors.
 - [x] Compare one real libpcap sample to CaptureDrops without reading packets or changing interface settings. Verify the probe in an isolated namespace first.
-- [ ] Run on an authorized physical NIC. Record separately from proof of nonzero driver losses.
+- [x] Run on an authorized physical NIC. Record separately from proof of nonzero driver losses.
 
 At afc6964 the active PCI adapter eno1 reported 271,350 cumulative receive drops through both sysfs and netlink at one observation. No packet handle was opened on that adapter. The host process has no effective capture capabilities. Aggregate OS counters cannot validate a per-handle libpcap statistic.
 
-The counter-only check requires an explicit hardware-backed device. It never starts a packet reader or elevates permissions. Private loopback matched zero drops with the reject-all filter. A separate 4,096-datagram burst matched 8,161 kernel drops and zero interface drops. Missing, aggregate, loopback and path selectors failed. Three temporary mutations to the kernel, interface and availability values all triggered the expected comparison failure. Three race-enabled repetitions passed concurrent requests, failed statistics and recovery, and repeated source closure. Physical adapter validation is still pending.
+The counter-only check requires an explicit hardware-backed device. It never starts a packet reader or elevates permissions. Private loopback matched zero drops with the reject-all filter. A separate 4,096-datagram burst matched 8,161 kernel drops and zero interface drops. Missing, aggregate, loopback and path selectors failed. Three temporary mutations to the kernel, interface and availability values all triggered the expected comparison failure. Three race-enabled repetitions passed concurrent requests, failed statistics and recovery, and repeated source closure.
+
+On 28 December 2026, the capture package at `3e5d8af` passed one authorized physical check on the active PCI adapter `eno1`. A temporary systemd service ran only `TestPhysicalNICStats` as the current user with `CAP_NET_RAW` and no new privileges. The non-promiscuous handle used a one-byte snapshot and a reject-all filter. It made no packet reads. The test matched libpcap at zero kernel and zero interface drops and the service exited successfully. A nonzero driver sample and sustained live adapter throughput remain unverified.
 
 The Windows amd64 release-style executable and all eight test binaries with and without the performance tag cross-compiled at afc6964. The macOS Intel and arm64 store, export and filter tests cross-compiled. Windows and scoped macOS vet checks passed. These are build checks only. Linux summary, export, discovery, authenticated SSH replay, TCP interruption, silent replies and private link failure tests passed. Independent hosts and native Windows and macOS execution remain separate gates.
