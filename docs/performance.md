@@ -224,19 +224,24 @@ A separate temporary full-archive test retained all six million payloads and pas
 
 ### Full archive on a Linux HDD
 
-Run **`make performance-hdd-check`** with 48 GiB free in the checkout. It requires the private loopback setup and a user systemd session. It runs the three trials below in order, even with parallel Make jobs. Each has its own 4 GiB memory limit with swap disabled. Allow time for replay after each capture. The command stops at the first failure, including a skipped or missing test.
+Run **`make performance-hdd-check`** with 48 GiB free in the checkout. It requires the private loopback setup and a user systemd session. It runs three capture trials and a separate export test in the order below, even with parallel Make jobs. Each has its own 4 GiB memory limit with swap disabled. Allow time for replay after each capture. The command stops at the first failure, including a skipped or missing test.
 
-The combined check always requires rotational storage. The runner checks the archive directory before opening the capture source or starting the competing writer. If Linux reports nonrotational storage or the device cannot be identified, the trial fails. To investigate a failure, run the corresponding command below. Omit `REQUIRE_ROTATIONAL=true` on an individual command for comparisons on other storage. Only `true` and `false` are accepted.
+The combined check always requires rotational storage. Each capture checks the archive directory before opening the source or starting the competing writer. If Linux reports nonrotational storage or cannot identify the device, the trial fails. The export test uses the same workspace drive after the first capture.
+
+To investigate a failure, run the corresponding command below. To compare storage devices, omit `REQUIRE_ROTATIONAL=true` on an individual capture command. The flag accepts only `true` and `false`. The standalone export command measures the workspace drive without identifying its medium.
 
 | Command | Frames | Free workspace space |
 | --- | ---: | ---: |
 | `make performance-hdd-full REQUIRE_ROTATIONAL=true` | 6 million | 9 GiB |
+| `make performance-export-load` | 100 exports of 1,000 frames each | 10 MiB |
 | `make performance-soak-hdd-full REQUIRE_ROTATIONAL=true` | 30 million | 41 GiB |
 | `make performance-soak-hdd-shared-full REQUIRE_ROTATIONAL=true` | 30 million plus 400 competing syncs | 48 GiB |
 
-For acceptance, all three trials must sustain at least 100,000 frames/s through shutdown and final sync, lose no frames and keep p95 response under 100 ms for both opening the recent snapshot and returning to live view. Every sampled history read must find the requested record, every frame must match on replay and the shared trial must finish every competing sync on time. Preserve the full output from one invocation.
+The export test must finish 100 consecutive PCAPNG files, including a sync on each, within ten seconds. This uncached run measures the drive independently of `make mutation-bounded`, which leaves test fixtures in the usual temporary directory and places Go build files in `/var/tmp`. Both gates must pass.
 
-A single `make -j8 performance-hdd-check` run with the `40e3003` writer on a WDC WD6003FZBX and ext4 passed all three trials. Each used 1 KiB high-entropy UDP payloads, private Linux loopback, a 140 × 40 terminal, buffered binary HDD mode and a 4 GiB memory limit without swap.
+All three capture trials must sustain at least 100,000 frames/s through shutdown and final sync, lose no frames and keep p95 response under 100 ms for both opening the recent snapshot and returning to live view. Every sampled history read must find the requested record, every frame must match on replay and the shared trial must finish every competing sync on time. Preserve the full output from one invocation.
+
+Before the separate export step was added, one `make -j8 performance-hdd-check` run with the `40e3003` writer on a WDC WD6003FZBX and ext4 passed all three captures. Each used 1 KiB high-entropy UDP payloads, private Linux loopback, a 140 × 40 terminal, buffered binary HDD mode and a 4 GiB memory limit without swap.
 
 | Workload | Frames/s through sync | Snapshot p95 | Live p95 | Live disk reads | Final sync |
 | --- | ---: | ---: | ---: | ---: | ---: |

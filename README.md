@@ -311,7 +311,7 @@ On Linux each archive writer can close up to two evicted files in the background
 
 Verify lossless capture on a rotational HDD. An SSD is optional. Run `make performance-sustained` on Linux for six million numbered 1 KiB UDP payloads per history, JSONL inspection and binary inspection trial on private loopback. The terminal benchmarks report input and acknowledged archive rates separately, including shutdown. Every record must be acknowledged after flushing to the OS and checking retention. This total includes later evictions and does not guarantee survival after power loss.
 
-Run [`make performance-hdd-check`](docs/performance.md#full-archive-on-a-linux-hdd) on Linux with 48 GiB free on the HDD. It runs three trials in order, including one with a competing writer. Each trial times file and directory sync and reopens every frame for comparison with the live capture. For just the six-million-frame trial, use `make performance-hdd-full REQUIRE_ROTATIONAL=true` with 9 GiB free.
+Run [`make performance-hdd-check`](docs/performance.md#full-archive-on-a-linux-hdd) on Linux with 48 GiB free on the HDD. It requires three lossless captures and 100 synced PCAPNG exports in one run. Each capture includes final sync and full replay. The last capture also runs a competing writer. For just the six-million-frame trial, use `make performance-hdd-full REQUIRE_ROTATIONAL=true` with 9 GiB free.
 
 Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.
 
@@ -349,7 +349,7 @@ Two things worth knowing before re-recording. Capture runs on a real interface (
 
 ### Linux mutation testing
 
-Run `make mutation-bounded` with a user systemd session and cgroup v2 memory controls. The command applies a 4 GiB ceiling without swap to each stage and uses `/var/tmp` for temporary files. Verify that directory is disk-backed first. RAM-backed test fixtures can exhaust the limit. The same mutation thresholds and `MUTATION_BASE` apply as for `make mutation`.
+Run `make mutation-bounded` with a user systemd session and cgroup v2 memory controls. Each stage has a 4 GiB limit and no swap. Go builds and mutation files use `/var/tmp`. Verify that directory is disk-backed first. Test fixtures use the system temporary directory and any memory-backed files count toward the limit. The same thresholds and `MUTATION_BASE` apply as for `make mutation`. Run `make performance-hdd-check` separately to verify durability and speed on the HDD. Both checks must pass.
 
 Both targets run up to two source overlay tests at once. Each builds a separate executable. Each Go invocation in a mutation stage schedules up to two packages at a time to bound compiler memory and concurrent disk traffic. Gremlins uses two workers. The normal test and race suites keep their usual concurrency.
 

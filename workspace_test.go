@@ -18,7 +18,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 	for _, target := range []string{
 		"performance", "profile-performance", "performance-rate", "performance-binary",
 		"performance-rewind", "performance-rewind-export", "performance-rewind-filter", "performance-rewind-memory",
-		"performance-hdd-full", "performance-hdd-export", "performance-offline-hdd",
+		"performance-hdd-full", "performance-hdd-export", "performance-export-load", "performance-offline-hdd",
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
@@ -159,6 +159,25 @@ func TestWorkspaceHDDMediaOverride(t *testing.T) {
 	}
 }
 
+// TestWorkspaceExportLoad requires a fresh run of the durable export test in its own memory scope.
+func TestWorkspaceExportLoad(t *testing.T) {
+	t.Parallel()
+	out, err := exec.CommandContext(t.Context(), "make", "-n", "performance-export-load").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	recipe := strings.Join(strings.Fields(string(out)), " ")
+	for _, part := range []string{
+		"sh scripts/require-pass.sh TestExportLoad go test -v -count=1 -exec ",
+		"systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 ",
+		"./internal/export -run '^TestExportLoad$'",
+	} {
+		if !strings.Contains(recipe, part) {
+			t.Fatalf("missing export load step %q in %s", part, recipe)
+		}
+	}
+}
+
 // TestWorkspaceHDDCheck fails each child after its pass line and checks ordered recovery with parallel Make.
 func TestWorkspaceHDDCheck(t *testing.T) {
 	t.Parallel()
@@ -166,14 +185,18 @@ func TestWorkspaceHDDCheck(t *testing.T) {
 set -eu
 if [ "$1" = env ]; then echo linux; exit 0; fi
 while [ "$1" != -run ]; do shift; done
-test "$#" = 5
-test "$3 $4 $5" = "-args -buffered-archive-queue -require-rotational=true"
 trial=$(printf '%s' "$2" | tr -d '^$')
+if [ "$trial" = TestExportLoad ]; then
+ test "$#" = 2
+else
+ test "$#" = 5
+ test "$3 $4 $5" = "-args -buffered-archive-queue -require-rotational=true"
+fi
 printf '%s\n' "$trial" >> "$TRACE"
 echo "--- PASS: $trial (0.01s)"
 test "$trial" != "$FAULT"
 `
-	trials := []string{"TestFullHDDTargetRate", "TestFullHDDSoak", "TestSharedFullHDDSoak"}
+	trials := []string{"TestFullHDDTargetRate", "TestExportLoad", "TestFullHDDSoak", "TestSharedFullHDDSoak"}
 	for i, name := range trials {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -246,6 +269,8 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"unchecked page reference", "!(target in pages)", "0", "missed guide fault", navigation},
 		{"override accepted device", "override HDD_MEDIA_FLAG := -require-rotational=true", "HDD_MEDIA_FLAG := -require-rotational=true", "replaced medium flag", "^TestWorkspaceHDDMediaOverride$/^true$"},
 		{"check accepts SSD", dedicatedHDD, "$(MAKE) REQUIRE_ROTATIONAL=false performance-soak-hdd-full", "wrong HDD sequence", qualification},
+		{"check omits synced exports", "$(MAKE) performance-export-load", "", "wrong HDD sequence", qualification},
+		{"cached synced exports", "TestExportLoad go test -v -count=1", "TestExportLoad go test -v", "missing export load step", "^TestWorkspaceExportLoad$"},
 		{"check omits shared load", "$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full", "", "wrong HDD sequence", qualification},
 		{"check repeats trial", dedicatedHDD, dedicatedHDD + " performance-hdd-full", "wrong HDD sequence", qualification},
 		{"check misses failed child", dedicatedHDD, dedicatedHDD + " FAULT=", "wrong HDD sequence", qualification},
@@ -268,9 +293,12 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"bounded inherited Go scratch", "env -u GOTMPDIR TMPDIR=/var/tmp", "env TMPDIR=/var/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"cached metadata mutation", "-count=1 -tags=mutation", "-tags=mutation", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
 		{"unbounded overlay builds", "-tags=mutation -parallel=2", "-tags=mutation", "overlay build budget", "^TestWorkspaceBoundedMutation$"},
-		{"unbounded mutation packages", " -p=2\"", " -p=16\"", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
+		{"unbounded mutation packages", " -p=2$(if", " -p=16$(if", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
 		{"discard inherited mutation options", "$${GOFLAGS} -p=2", "-p=2", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
 		{"cached workspace mutation", "-count=1 . -run \"^Test(Installer", ". -run \"^Test(Installer", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
+		{"redirected mutation fixtures", "env -u GOTMPDIR -u TMPDIR", "env -u GOTMPDIR", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
+		{"inherited worker scratch", "env -u GOTMPDIR -u TMPDIR", "env -u TMPDIR", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
+		{"compiler without disk scratch", "MUTATION_DRIVER := -exec env", "MUTATION_DRIVER :=", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"bounded temp", "TMPDIR=/var/tmp", "TMPDIR=/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},
 		{"inherited Go temporary directory", "env -u GOTMPDIR ", "env ", "test must use workspace", fixture},
@@ -378,7 +406,7 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
-		return string(out)
+		return strings.Join(strings.Fields(string(out)), " ")
 	}
 	const prefix = "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=/var/tmp "
 	regular, bounded := recipe("mutation"), recipe("mutation-bounded")
@@ -392,7 +420,11 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 	if strings.Count(regular, packages+"go test -race") != 2 || !strings.Contains(regular, packages+"GOTOOLCHAIN=") {
 		t.Errorf("missing mutation package budget: %s", regular)
 	}
-	if strings.Count(bounded, prefix) != 3 || strings.ReplaceAll(bounded, prefix, "") != regular {
+	const fixtures = `GOFLAGS="${GOFLAGS} -p=2 '-exec=env -u GOTMPDIR -u TMPDIR'" `
+	want := strings.ReplaceAll(regular, packages, prefix+fixtures)
+	want = strings.Replace(want, "-parallel=2 .", "-parallel=2 -exec env .", 1)
+	want = strings.Replace(want, "go run ", "go run -exec env ", 1)
+	if bounded != want {
 		t.Fatalf("missing mutation limits or changed recipe: %s", bounded)
 	}
 }
@@ -634,7 +666,8 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-soak-defaults", shared},
 		{"performance-soak-defaults-buffered", shared},
 		{"performance-hdd-writeback", []string{"TestHDDTargetRate"}},
-		{"performance-hdd-check", []string{"TestFullHDDTargetRate", "TestFullHDDSoak", "TestSharedFullHDDSoak"}},
+		{"performance-export-load", []string{"TestExportLoad"}},
+		{"performance-hdd-check", []string{"TestFullHDDTargetRate", "TestExportLoad", "TestFullHDDSoak", "TestSharedFullHDDSoak"}},
 		{"performance-hdd-full", []string{"TestFullHDDTargetRate"}},
 		{"performance-hdd-export", []string{"TestFullHDDExport"}},
 		{"performance-rewind-navigation", []string{"TestRewindNavigationStress"}},

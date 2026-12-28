@@ -134,12 +134,14 @@
     "tests": [
       "go test -race . -run '^TestWorkspaceHDD'",
       "go test -race . -run '^TestWorkspaceTrialEvidence$/^performance-hdd-check$'",
+      "go test -race . -run '^TestWorkspace(BoundedMutation|MutationStorage|ExportLoad|Fixtures|Mutations)$'",
+      "make performance-export-load",
       "make performance-hdd-check",
       "make mutation-bounded",
       "make docs",
       "make check"
     ],
-    "notes": "All 66 million frames, 1,754 live reads and 400 competing syncs passed in the prior sequence. The PCAPNG mutation issue is resolved. Requalify after the failed live export trial on 4a67329."
+    "notes": "All 19 follow-up mutations were killed. The real directory probe passed ten race runs and 100 synced exports took 8.06 s on the HDD. The full PR comparison and one combined four-step HDD run remain open."
   },
   {
     "id": "headless-summary",
@@ -492,7 +494,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "At 4a67329 all 1,202 mutations on changed lines and ten full 32-worker race runs passed. Live export under disk pressure and native CI remain open."
+    "notes": "Test the 100 serial exports separately on the verified HDD as well as in mutation coverage. Keep the 4 GiB no-swap limit, on-disk Go build scratch, all clock fixtures and the ten-second budget."
   },
   {
     "id": "quality-roadmap",

@@ -123,14 +123,14 @@ help: ## Show this help
 GREMLINS_VERSION := v0.9.2
 MUTATION_BASE ?= origin/main
 # Bound concurrent package builds and disk-heavy coverage suites inside each mutation stage.
-MUTATION_PACKAGES := GOFLAGS="$${GOFLAGS} -p=2"
+MUTATION_PACKAGES = GOFLAGS="$${GOFLAGS} -p=2$(if $(MUTATION_TEST_EXEC), '-exec=$(MUTATION_TEST_EXEC)')"
 
 .PHONY: mutation
 # Each source overlay invokes its own Go build, including a compiler and linker.
 mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
-	$(MUTATION_EXEC) $(MUTATION_PACKAGES) go test -race -count=1 -tags=mutation -parallel=2 . -run "^Test(Metadata|SyncDeadline)Mutations$$"
+	$(MUTATION_EXEC) $(MUTATION_PACKAGES) go test -race -count=1 -tags=mutation -parallel=2 $(MUTATION_DRIVER) . -run "^Test(Metadata|SyncDeadline)Mutations$$"
 	$(MUTATION_EXEC) $(MUTATION_PACKAGES) go test -race -count=1 . -run "^Test(Installer|Release|Workspace)Mutations$$"
-	$(MUTATION_EXEC) $(MUTATION_PACKAGES) GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
+	$(MUTATION_EXEC) $(MUTATION_PACKAGES) GOTOOLCHAIN=go1.27.5 go run $(MUTATION_DRIVER) github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
 		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
 		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
 
@@ -497,8 +497,12 @@ test-static: ## Build with pinned static libpcap and verify Linux linkage and of
 	$(MAKE) test-offline-terminal offline_args="-args -offline-executable=$$work/tcpview"
 
 .PHONY: mutation-bounded
+# Both the source-overlay driver and Gremlins launch more Go builds. Keep their
+# scratch on disk. Only test binaries clear the build and worker directories.
 mutation-bounded: MUTATION_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=/var/tmp
-mutation-bounded: mutation ## Limit each mutation stage to 4 GiB on Linux and place temporary files in /var/tmp
+mutation-bounded: MUTATION_TEST_EXEC := env -u GOTMPDIR -u TMPDIR
+mutation-bounded: MUTATION_DRIVER := -exec env
+mutation-bounded: mutation ## Limit each Linux stage to 4 GiB without swap and use /var/tmp for Go build files
 
 .PHONY: performance-hdd-writeback performance-soak-writeback
 performance-soak-writeback: hdd_duration := ,soak
@@ -522,10 +526,16 @@ endif
 
 # Separate invocations keep the timed disk workloads apart even under make -j.
 .PHONY: performance-hdd-check
-performance-hdd-check: ## Verify all three full-retention workloads on a Linux HDD with 48 GiB free
+performance-hdd-check: ## Verify three captures and 100 synced exports on a Linux HDD with 48 GiB free
 	$(MAKE) REQUIRE_ROTATIONAL=true performance-hdd-full
+	$(MAKE) performance-export-load
 	$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-full
 	$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full
+
+.PHONY: performance-export-load
+performance-export-load: ## Time 100 synced exports of 1,000 frames each on the Linux workspace drive
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	sh scripts/require-pass.sh TestExportLoad go test -v -count=1 -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)' ./internal/export -run '^TestExportLoad$$'
 
 .PHONY: performance-hdd-full
 performance-hdd-full: ## Verify six million HDD records through final sync and full reopen under 4 GiB

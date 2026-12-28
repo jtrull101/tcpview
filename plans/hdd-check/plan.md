@@ -30,3 +30,39 @@ One [full HDD run](../../docs/performance.md#full-archive-on-a-linux-hdd) at `40
 All eight categories passed for the command. Bounded mutation against `40e3003` ran the explicit fault tests. Gremlins found no changed production Go code. Strict documentation and `make check` passed at 97.7% aggregate coverage. Ten consecutive uncached suites passed all eight packages with 32 workers.
 
 The wider mutation run against `cc189b0` killed 1,123 of 1,124 selected mutants before this Makefile change. The surviving array length mutation in PCAPNG option validation needs a decision. Keep the 100% gate.
+
+## Separate mutation fixtures from HDD acceptance
+
+On the busy workspace drive, 100 file sync calls alone took 17.15 seconds without tcpview. The export gate allows ten seconds for all 100 exports, including generation and sync. A coverage run can therefore fail before any mutation runs. Keep the existing export test in every suite. With approval, use the normal temporary directory for test fixtures during mutation and require an additional uncached pass on the verified workspace HDD.
+
+- [x] Reproduce the mixed scratch placement and missing HDD export gate with workspace tests.
+- [x] Keep Go build scratch in `/var/tmp`, use the system temporary directory for tests and retain each 4 GiB no-swap scope.
+- [x] Require the existing 100 synced exports between the rotational trial and the two soaks. Preserve the ten-second limit, fail-fast ordering, replay and throughput checks.
+- [ ] Verify both gates on the same revision and document the result.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Compare the expanded mutation commands and exact uncached export invocation |
+| Integration | Exercise Make, the pass checker, systemd limits and a real workspace on Linux |
+| Positive | Require all four named trials in order |
+| Negative | Reject missing export evidence, redirected test fixtures and cached exports |
+| Stress | Run parallel workspace checks with eight Make jobs and per-run traces |
+| Chaos | Inject an error after each named pass, stop immediately and verify clean recovery |
+| Load | Time 100 serial exports of 1,000 frames and replay 66 million frames on the HDD |
+| Mutation | Check explicit Makefile faults and both 100% production mutation thresholds |
+
+No open design questions. A standalone workspace export run can diagnose latency on any drive. Only the combined run proves the medium and all four workloads together.
+
+At `aca1fc8`, the new checks saw the old `TMPDIR` override, no export command, an incomplete sequence and a missing export pass that did not stop the combined run. With the updated recipes, ten race-enabled repetitions passed. The shared chaos scenario failed each child in turn after a pass line, checked the exact prefix and reran all four in order after recovery. All workspace mutations passed under the memory limit, including omitted exports, cached runs and redirected fixtures.
+
+### Verify the actual test directory
+
+The first attempt set only `GOTMPDIR=/var/tmp`. Both explicit suites passed, but coverage took 42.54 seconds for the 100 exports. In Go 1.27, `testing.T.TempDir` honors `GOTMPDIR` in preference to the system directory. A recipe-only check missed this.
+
+- [x] Check the compiler executable and a real test directory under the nested coverage command.
+- [x] Keep build and mutation scratch on disk, including the Gremlins worker directory. Clear both temporary overrides only when executing tests.
+- [ ] Recheck the original budget, memory and full mutation scores.
+
+The new directory probe failed before the fix because the compiler and test used the same directory. Its ten race-enabled repetitions now confirm that the test executable lives under the build directory and the test fixture under the Linux system temporary directory. The explicit controls also catch losing either clearance or running a compiler driver with the fixture settings.
+
+With application code at `aca1fc8`, all 19 generated mutations since `a1a9633` were killed. The remaining 1,517 sites were outside the changes. Both explicit fault suites and the strict guide build passed. On rotational ext4 `/dev/sda4`, the standalone export command passed in 8.06 seconds. This diagnostic does not count toward the four-step qualification. Keep the full comparison to `origin/main` and the combined run open.
