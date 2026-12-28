@@ -117,6 +117,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"lost seek fallback", browser, "fallbackStart = i", "", navigation, "moved to"},
 		{"untimed block edge", browser, "return j", "return fallbackStart", "TestOfflineBlockSeek", "position "},
 		{"reverse seek direction", browser, "at.Sub(candidate)", "candidate.Sub(at)", navigation, "moved to"},
+		{"collapsed capture parent", archive, "dir, name = filepath.Split(path)", "dir, name = filepath.Dir(path), filepath.Base(path)", "TestSplitCapturePath", "split "},
+		{"inferred capture name", archive, "dir, name = filepath.Split(path)", "dir, name = filepath.Split(path); name = filepath.Base(path)", "TestCaptureDirectoryPath", "opened a directory path as a file"},
 		{"lost capture identity", offline, "!os.SameFile(o.initial, info) || ", "", "TestOfflineBeforeIndex", "replacement indexed"},
 		{"lost capture stat error", offline, "errors.Join(err, root.Close())", "root.Close()", "TestOfflineInspectionErrors", "missing input returned"},
 		{"forget enhanced option", offline, "seen[code] = true", "seen[code] = false", "TestOfflineEnhancedMultiplicity", "accepted conflicting options"},

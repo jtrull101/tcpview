@@ -3,6 +3,7 @@
 package capture
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,6 +54,59 @@ func TestOfflineInspection(t *testing.T) {
 			}
 			defer f.Close()
 			checkOfflineExport(t, f, []int{0, 1})
+		})
+	}
+}
+
+// TestOfflineParentTraversal leaves resolution of a parent step to the filesystem.
+func TestOfflineParentTraversal(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		linked bool
+	}{
+		{"missing directory", false},
+		{"symlink to nested directory", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "capture"), replacementFixture(t, "pcap", 96), 0600); err != nil {
+				t.Fatal(err)
+			}
+			parent := filepath.Join(dir, "parent")
+			// Join would collapse the very component under test.
+			path := parent + "/../capture"
+			const captured = 64
+			if tc.linked {
+				child := filepath.Join(dir, "other", "child")
+				if err := os.MkdirAll(child, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(child, parent); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "other", "capture"), replacementFixture(t, "pcapng", captured), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f, err := OpenOffline(path)
+			if f != nil {
+				defer f.Close()
+			}
+			if !tc.linked {
+				if f != nil || !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("missing ancestor resolved to another capture: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := f.Packet(0)
+			if err != nil || len(p.Raw) != captured {
+				t.Fatalf("resolved wrong parent: got %d bytes and %v", len(p.Raw), err)
+			}
 		})
 	}
 }

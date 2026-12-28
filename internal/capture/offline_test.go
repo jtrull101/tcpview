@@ -1466,3 +1466,31 @@ func TestOfflineEmptyPacket(t *testing.T) {
 		t.Fatalf("empty capture returned %v", err)
 	}
 }
+
+// TestOfflineDirectoryPath never treats an explicit directory as its same-named child.
+func TestOfflineDirectoryPath(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"pcap", "pcapng"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, filepath.Base(dir))
+			if err := os.WriteFile(path, replacementFixture(t, format, 64), 0600); err != nil {
+				t.Fatal(err)
+			}
+			parent := dir + string(filepath.Separator)
+			if f, err := OpenOffline(parent); f != nil || !errors.Is(err, os.ErrInvalid) {
+				if f != nil {
+					f.Close()
+				}
+				t.Fatalf("directory selected a child or returned the wrong error: %v", err)
+			}
+			f, err := OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			checkOfflineExport(t, f, []int{0, 1})
+		})
+	}
+}

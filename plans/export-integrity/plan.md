@@ -99,3 +99,10 @@ A separate tmux exercise ran the compiled CLI against private copies of PCAP and
 - [x] Check mixed selections, parallel reduction, signed clock boundaries, malformed-clock recovery, archive export load, race, mutation and repository gates.
 
 At f17cad9 all four signed-offset cases produced one missing timestamp and no time bounds. Explicit packet presence now survives seek, rendering, parallel reduction, JSON and PCAPNG round trips. Both byte orders and packet types passed. Simple blocks remain untimed. Malformed-clock recovery, race, compiled terminal, export load, summary, strict docs and three-million-frame benchmarks passed. Worst reverse seek p95 was 88.86 ms in the final trial. Bounded Gremlins killed all eight selected mutants, with 1,201 skipped. Updated UI fault overlays passed. Windows tests cross-compiled. Final make check passed at 97.3% aggregate. Native CI remains pending.
+
+## Resolve the export parent as supplied
+
+- [x] Reproduce a directory name creating a same-named file on `a1a9633`.
+- [x] Share the [capture path checks](../offline-browser/plan.md#preserve-the-callers-file-path) and keep exclusive publication inside the directory chosen by the OS.
+- [x] Check the final entry, competing files and stage cleanup on failure and recovery.
+- [ ] Verify load and mutation independently.

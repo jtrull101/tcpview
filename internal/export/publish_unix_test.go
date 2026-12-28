@@ -46,6 +46,37 @@ func TestExportRenameResult(t *testing.T) {
 	}
 }
 
+// TestExportParentTraversal checks both recovery and the location of the published file.
+func TestExportParentTraversal(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	alias := filepath.Join(dir, "alias")
+	target := filepath.Join(dir, "other")
+	child := filepath.Join(target, "child")
+	if err := os.MkdirAll(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const name = "export.pcapng"
+	// Keep the parent step until the OS has resolved the symlink.
+	path := alias + "/../" + name
+	frames := []store.Packet{exportPacket(time.Unix(42, 0), "payload")}
+	if _, err := WritePcapNG(path, frames); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing parent accepted: %v", err)
+	}
+	if err := os.Symlink(child, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WritePcapNG(path, frames); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("wrote to the cleaned path: %v", err)
+	}
+	if got := readBackPcapNG(t, filepath.Join(target, name)); len(got) != 1 || string(got[0]) != "payload" {
+		t.Fatalf("wrong output in the original parent: %v", got)
+	}
+}
+
 // TestExportClosedDirectory rejects publication after the parent handle closes.
 func TestExportClosedDirectory(t *testing.T) {
 	t.Parallel()

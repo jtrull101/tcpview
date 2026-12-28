@@ -101,6 +101,7 @@
     "status": "blocked",
     "plan": "plans/export-integrity/plan.md",
     "tests": [
+      "go test -race -count=1 ./internal/store ./internal/capture ./internal/export -run '^Test(SplitCapturePath|CaptureDirectoryPath|OfflineDirectoryPath|OfflineParentTraversal|OfflineBeforeIndex|OfflineInspection|OfflineInspectionErrors|OfflineAccessTimes|ExportDirectoryPath|ExportParentTraversal|ExportPublication|ExportContention|ExportSync)$'",
       "go test -race ./internal/capture -run TestOfflineWholeSeconds",
       "internal/export/pcapng_test.go",
       "make test-export",
@@ -109,7 +110,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Interface name byte limits, per-interface clock export and rewind request isolation passed Linux checks. Windows handle-relative publication and mutation tests await native CI approval."
+    "notes": "Directory inputs now fail before staging and OS parent traversal is preserved. Linux race, publication, read-only and export checks passed. Verify native Windows publication, durable export timing and full mutation."
   },
   {
     "id": "guide-navigation",
@@ -320,6 +321,7 @@
     "status": "blocked",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race -count=1 ./internal/store ./internal/capture ./internal/export -run '^Test(SplitCapturePath|CaptureDirectoryPath|OfflineDirectoryPath|OfflineParentTraversal|OfflineBeforeIndex|OfflineInspection|OfflineInspectionErrors|OfflineAccessTimes|ExportDirectoryPath|ExportParentTraversal|ExportPublication|ExportContention|ExportSync)$'",
       "go test -race -count=1 ./internal/capture -run '^TestOffline(BeforeIndex|Inspection|InspectionErrors|StaleIndex|FrameReplacement|AccessTimes)$'",
       "go test -race ./internal/capture -run 'TestOfflineClassicLink|TestOfflineClassicFraction'",
       "make test-summary",
@@ -357,7 +359,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "The Windows job at 733d36f indexed a replacement file before checking its identity. Rooted inspection passed Linux race, replacement, restoration, terminal and read-only tests. Windows cross-builds passed. Native Windows and macOS checks remain pending."
+    "notes": "Windows passed the identity test on a1a9633. Original parent traversal, invalid file names, substitution and read-only browsing passed on Linux. Native CI, full mutation and sustained timing remain open."
   },
   {
     "id": "offline-dashboard",

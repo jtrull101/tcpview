@@ -17,7 +17,7 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
-		{"unconfined inspection", "internal/capture/offline.go", "root.Stat(filepath.Base(path))", "os.Stat(path)", "TestOfflineInspection", "inspection followed an escaped target"},
+		{"unconfined inspection", "internal/capture/offline.go", "root.Stat(name)", "os.Stat(root.Name() + name)", "TestOfflineInspection", "inspection followed an escaped target"},
 		{"missed export refusal", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if false {", busy, "invalid feedback accepted or lost"},
 		{"credit previous export", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if !bytes.Contains(frame, marker) && bytes.Contains(frame, []byte(exportBusyNotice)) {", busy, "invalid feedback accepted or lost"},
 		{"partial export refusal", exported, "if !terminalFrameEnd.Match(span) {", "if !terminalFrameEnd.Match(span) && !bytes.Contains(frame, []byte(exportBusyNotice)) {", busy, "invalid feedback accepted or lost"},

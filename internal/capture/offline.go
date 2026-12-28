@@ -11,7 +11,6 @@ import (
 	"math/big"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -117,11 +116,15 @@ const maxRecordSize = 16 << 20
 // inspectOffline captures the file ID before the path can be replaced between
 // inspection and open. On Windows os.Stat can defer that lookup until SameFile.
 func inspectOffline(path string) (os.FileInfo, error) {
-	root, err := store.OpenCaptureRoot(filepath.Dir(path))
+	dir, name, err := store.SplitCapturePath(path)
 	if err != nil {
 		return nil, err
 	}
-	info, err := root.Stat(filepath.Base(path))
+	root, err := store.OpenCaptureRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	info, err := root.Stat(name)
 	return info, errors.Join(err, root.Close())
 }
 

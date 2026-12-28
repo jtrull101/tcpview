@@ -837,9 +837,27 @@ func readSegment(path string, size int64) ([]Packet, int, error) {
 	return readSection(context.Background(), path, 0, size, nil, nil, nil)
 }
 
+// SplitCapturePath preserves parent traversal for the OS, including symlinks before "..".
+// A trailing separator denotes a directory and must never supply a file name.
+func SplitCapturePath(path string) (dir, name string, err error) {
+	dir, name = filepath.Split(path)
+	switch name {
+	case "", ".", "..":
+		return "", "", &os.PathError{Op: "open", Path: path, Err: os.ErrInvalid}
+	}
+	if dir == "" {
+		dir = "."
+	}
+	return dir, name, nil
+}
+
 // OpenCaptureFile confines reads to the parent directory and avoids Linux access-time updates when permitted.
 func OpenCaptureFile(path string) (*os.File, error) {
-	return openArchiveReadOnly(filepath.Dir(path), filepath.Base(path))
+	dir, name, err := SplitCapturePath(path)
+	if err != nil {
+		return nil, err
+	}
+	return openArchiveReadOnly(dir, name)
 }
 
 // archiveInput carries a single query across sequential and parallel decoders.

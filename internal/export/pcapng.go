@@ -14,7 +14,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/gopacket/gopacket"
@@ -134,7 +133,11 @@ func writeFrames(path string, syncStage func(*os.File) error, count int,
 		}
 		plans[p.SectionOffset] = plan
 	}
-	dir, err := store.OpenCaptureRoot(filepath.Dir(path))
+	parent, name, err := store.SplitCapturePath(path)
+	if err != nil {
+		return Result{}, fmt.Errorf("export: open destination: %w", err)
+	}
+	dir, err := store.OpenCaptureRoot(parent)
 	if err != nil {
 		return Result{}, fmt.Errorf("export: open destination: %w", err)
 	}
@@ -155,7 +158,7 @@ func writeFrames(path string, syncStage func(*os.File) error, count int,
 			err = errors.Join(err, dir.Remove(stage))
 			return
 		}
-		if publishErr := publishCapture(dir, stage, filepath.Base(path), renameExclusive); publishErr != nil {
+		if publishErr := publishCapture(dir, stage, name, renameExclusive); publishErr != nil {
 			err = fmt.Errorf("export: publish %s: %w", path, publishErr)
 		}
 	}()

@@ -522,3 +522,25 @@ Retain the native file checks, zero offset and empty index assertions. No format
 The unconfined lookup followed a link outside the capture directory in the regression test. Rooted inspection rejects that link and still reads and exports a sibling target. Twenty focused race runs, the three injected faults, `make check` (98.0% aggregate), the guide build and the compiled summary checks passed. Both terminal runs covered valid and truncated PCAP and both PCAPNG byte orders, including on a read-only mount. The Windows CLI, vet and all eight test packages built with the default and performance test configurations. Native execution remains open.
 
 The bounded mutation run passed the injected-fault suites. Gremlins stopped during baseline coverage when `TestExportLoad` took 15.46 seconds for 100,000 frames against a 10-second budget. No mutation score was produced. Diagnose the export delay on the busy HDD and repeat the gate without changing the budget.
+
+## Preserve the caller's file path
+
+[The Windows job on a1a9633](https://github.com/jtrull101/tcpview/actions/runs/52356189647/job/161936154372) passed the capture package including the identity test. The export workload took 10.67 seconds against a 10-second budget. GitHub cancelled macOS before starting a runner.
+
+- [x] Reproduce wrong input selection. `case/` indexed `case/case`, a missing parent before `..` disappeared, and a symlink traversal returned the wrong packet length. The exporter also created a same-named child.
+- [x] Split the input and output names once at the last separator. Preserve the parent exactly for OS resolution. Keep rooted metadata and read-only access.
+- [x] Exercise relative names, missing components, link traversal, substitution and restoration.
+- [ ] Check read-only operation and the timing and mutation gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Separate file name from parent, including a relative file and a trailing separator |
+| Integration | Index matching PCAP and PCAPNG fixtures on disk and reopen exported bytes |
+| Positive | Read a real file through a parent symlink and an explicit parent step |
+| Negative | Reject directories and unresolved parents without creating an output or selecting another capture |
+| Stress | Run path and substitution tests concurrently and repeatedly |
+| Chaos | Replace and restore a capture between inspection and open |
+| Load | Browse each three-million-frame fixture and export 100 consecutive views |
+| Mutation | Detect unconfined metadata access, an altered parent and a recovered file name for a directory |
+
+Twenty race-enabled runs passed across path selection, restoration, publication and access-time checks. All five injected faults were caught. `make check` passed at 97.9% aggregate coverage. The guide, compiled summary, offline, read-only terminal and export targets passed. The Linux job on `a1a9633` timed out on the background close counter mutation at `internal/store/retirement.go:29`. That run killed 1,224 other mutations. Full mutation and native jobs remain open.

@@ -538,6 +538,24 @@ func TestExportBlockLength(t *testing.T) {
 	}
 }
 
+// TestExportDirectoryPath rejects a missing file name before staging an export.
+func TestExportDirectoryPath(t *testing.T) {
+	t.Parallel()
+	for _, suffix := range []string{"/", "//"} {
+		t.Run(fmt.Sprintf("%d separators", len(suffix)), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := dir + filepath.FromSlash(suffix)
+			if _, err := WritePcapNG(path, nil); !errors.Is(err, os.ErrInvalid) {
+				t.Errorf("directory accepted as output: %v", err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("unexpected child or leaked stage: %v, %v", files, err)
+			}
+		})
+	}
+}
+
 // TestWriteSimple checks byte order, padding and both block lengths against a known encoding.
 func TestWriteSimple(t *testing.T) {
 	t.Parallel()
