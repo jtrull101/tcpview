@@ -16,8 +16,92 @@ import (
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/filter"
+	"github.com/jtrull101/tcpview/internal/store"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
+
+// TestLivePageOwnership keeps a full live ring reusable only until export or rewind borrows it.
+func TestLivePageOwnership(t *testing.T) {
+	t.Parallel()
+	const capacity = 2
+	for _, tc := range []struct {
+		name   string
+		filter bool
+	}{
+		{"all packets", false}, {"filter after export", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", nil)
+			m.ring = store.NewRing(capacity, 0)
+			dir := t.TempDir()
+			m.SetExportDir(dir)
+			show := func(first byte) *store.Packet {
+				for i := range capacity {
+					p := samplePacket(i)
+					p.Time = time.Unix(1700000000, int64(i)).UTC()
+					p.Raw = []byte{first, byte(i)}
+					m.ring.Add(p)
+				}
+				m.refreshRows()
+				if m.displayed.count() != capacity || m.displayed.at(0).Raw[0] != first {
+					t.Fatalf("wrong replacement page %d", first)
+				}
+				return m.displayed.at(0)
+			}
+			initial := show(1)
+			atExport := show(2)
+			if initial != atExport {
+				t.Error("allocated another full live page")
+			}
+			write := m.exportCurrentView()
+			if write == nil {
+				t.Fatal("no export command")
+			}
+			if tc.filter {
+				active, err := filter.ParseExpression("dport=443")
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.filterBar.apply(active)
+			}
+			replacement := show(3)
+			show(4)
+			if replacement == atExport || atExport.Raw[0] != 2 {
+				t.Fatal("reused an exported page")
+			}
+			result := write().(exportResultMsg)
+			if result.err != nil {
+				t.Fatal(result.err)
+			}
+			file, err := capture.OpenOffline(result.job.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if file.Len() != capacity {
+				t.Fatal(file.Len())
+			}
+			for i := range capacity {
+				packet, err := file.Packet(i)
+				if err != nil || !bytes.Equal(packet.Raw, []byte{2, byte(i)}) {
+					t.Fatalf("published row %d = %x: %v", i, packet.Raw, err)
+				}
+			}
+			m, _ = update(t, m, result)
+			m.timeline = timelineState{active: true, at: m.displayed.at(1).Time}
+			m.refreshRows()
+			if m.displayed.count() != capacity {
+				t.Fatal("lost rewind rows")
+			}
+			rewind := m.displayed.at(0)
+			m.timeline.jumpToLive()
+			if show(5) == rewind || rewind.Raw[0] != 4 {
+				t.Fatal("reused a historical page")
+			}
+		})
+	}
+}
 
 // TestLiveExportSelection replaces the entire filtered ring and switches interfaces before writing.
 func TestLiveExportSelection(t *testing.T) {

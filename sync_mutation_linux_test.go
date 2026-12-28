@@ -16,6 +16,7 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"truncate inotify buffer", "internal/store/listing_linux.go", "l.notifications[:]", "l.notifications[:1]", "TestNotificationBatches", "retained old events"},
 		{"missing export", exported, "first, stride = 5, 14", "first, stride = 5, 15", "TestSnapshotExportTrial", "wrong scheduled exports"},
 		{"wrong export key", exported, `input.WriteString("e")`, `input.WriteString("L")`, "TestSnapshotExportTrial", "wrong scheduled exports"},
 		{"mismatched response", exported, `" %d packet(s) to "`, `"%d packet(s) to "`, "TestSnapshotExportTrial", "accepted incorrect export count"},

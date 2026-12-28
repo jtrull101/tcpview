@@ -7,11 +7,15 @@ import (
 	"syscall"
 )
 
+const notificationBytes = 4 << 10
+
 // directoryListing retains sorted names under the archive mutex, never file metadata.
 type directoryListing struct {
 	events *os.File
 	root   os.FileInfo
 	cached []string
+	// The race-enabled syscall wrapper otherwise allocates a page on every batch.
+	notifications [notificationBytes]byte
 }
 
 // names opens the current directory on every call to enforce access and identity checks.
@@ -48,8 +52,7 @@ func (l *directoryListing) names(dir string) ([]string, error) {
 
 // unchanged consumes one pending event batch. Any event, overflow or read error requires enumeration.
 func (l *directoryListing) unchanged() bool {
-	var buf [4096]byte
-	_, err := syscall.Read(int(l.events.Fd()), buf[:])
+	_, err := syscall.Read(int(l.events.Fd()), l.notifications[:])
 	return err == syscall.EAGAIN
 }
 

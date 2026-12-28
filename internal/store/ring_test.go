@@ -24,6 +24,49 @@ func pkt(t time.Time, summary string) Packet {
 
 // --- positive ---
 
+// TestRingFirstWrite checks that idle rings retain no packet storage and reserve it only once.
+func TestRingFirstWrite(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name              string
+		request, capacity int
+	}{
+		{"minimum", 0, 1}, {"small", 4, 4}, {"live", 1000, 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := NewRing(tc.request, 0)
+			at := time.Unix(1, 0)
+			_, oldest := r.Oldest()
+			_, newest := r.Newest()
+			if r.Cap() != tc.capacity || r.Len() != 0 || oldest || newest ||
+				len(r.Range(at, at)) != 0 || len(r.Snapshot()) != 0 {
+				t.Fatal("idle ring did not report an empty view at the requested capacity")
+			}
+			if cap(r.buf) != 0 {
+				t.Fatalf("idle ring reserved %d slots", cap(r.buf))
+			}
+			if evicted := r.Add(pkt(at, "first")); len(evicted) != 0 || len(r.buf) != tc.capacity {
+				t.Fatalf("first insertion evicted %d and reserved %d slots", len(evicted), len(r.buf))
+			}
+			first := &r.buf[0]
+			for i := range tc.capacity {
+				evicted := r.Add(pkt(at, "next"))
+				if i == tc.capacity-1 {
+					if len(evicted) != 1 || evicted[0].Summary != "first" {
+						t.Fatal("wrap lost the first packet")
+					}
+				} else if len(evicted) != 0 {
+					t.Fatal("early eviction")
+				}
+			}
+			if first != &r.buf[0] || r.Len() != tc.capacity {
+				t.Fatal("wrap replaced the backing array or lost packets")
+			}
+		})
+	}
+}
+
 func TestRing_AddAndSnapshot_Order(t *testing.T) {
 	t.Parallel()
 	r := NewRing(10, 0)
@@ -229,72 +272,158 @@ func TestRing_Chaos_OutOfOrderTimestampsDoNotPanic(t *testing.T) {
 	}
 }
 
-func TestRing_Chaos_ConcurrentReadersAndWriters(t *testing.T) {
+// TestRingSnapshotInto preserves earlier pages on size changes and copies both wrapped spans.
+func TestRingSnapshotInto(t *testing.T) {
 	t.Parallel()
-	const cap = 500
-	const writers = 8
-	const perWriter = 2000
-	r := NewRing(cap, 0)
-	base := time.Now()
-
-	var readersWG, writersWG sync.WaitGroup
-	stop := make(chan struct{})
-
-	// Concurrent readers hammering Snapshot/Len/Oldest/Newest while writers
-	// run. A tiny sleep between iterations (rather than a pure busy-spin)
-	// keeps this representative of real usage (the UI polls on a tick, it
-	// never spins) and avoids the readers monopolizing CPU on a
-	// resource-constrained runner - a pure spin loop here was observed to
-	// make this test time out under -race on GitHub Actions' shared CI
-	// runners (plenty fast on a many-core dev machine, but Snapshot()
-	// allocates a fresh slice every call, and four unthrottled readers doing
-	// that back-to-back under race instrumentation starved the writers of
-	// CPU/memory bandwidth badly enough to blow the deadline).
-	for i := 0; i < 4; i++ {
-		readersWG.Add(1)
-		go func() {
-			defer readersWG.Done()
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-					_ = r.Snapshot()
-					_ = r.Len()
-					_, _ = r.Oldest()
-					_, _ = r.Newest()
-					time.Sleep(50 * time.Microsecond)
+	const capacity = 3
+	for _, tc := range []struct {
+		name  string
+		size  int
+		reuse bool
+	}{
+		{"short", capacity - 1, false}, {"exact", capacity, true}, {"long", capacity + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := NewRing(capacity, 0)
+			for i := range capacity + 1 {
+				r.Add(Packet{Length: i})
+			}
+			previous := make([]Packet, tc.size)
+			got := r.SnapshotInto(previous)
+			if len(got) != capacity || (&got[0] == &previous[0]) != tc.reuse {
+				t.Fatalf("size %d, wanted reuse %t", len(got), tc.reuse)
+			}
+			for i, p := range got {
+				if p.Length != i+1 {
+					t.Fatalf("position %d got %d", i, p.Length)
 				}
 			}
-		}()
-	}
-
-	for w := 0; w < writers; w++ {
-		writersWG.Add(1)
-		go func(w int) {
-			defer writersWG.Done()
-			for i := 0; i < perWriter; i++ {
-				r.Add(pkt(base.Add(time.Duration(w*perWriter+i)*time.Microsecond), "c"))
+			if !tc.reuse && previous[0].Length != 0 {
+				t.Fatal("overwrote previous page")
 			}
-		}(w)
+			frozen := r.Snapshot()
+			r.Add(Packet{Length: capacity + 1})
+			r.SnapshotInto(got)
+			if frozen[0].Length != 1 || got[0].Length != 2 {
+				t.Fatal("snapshots share mutable rows")
+			}
+		})
 	}
+}
 
-	// Wait for writers only, then stop readers.
-	writerDone := make(chan struct{})
+// TestRingSnapshotStorage checks wraparound, independent ownership and age eviction.
+func TestRingSnapshotStorage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		adds int
+		age  time.Duration
+		want string
+	}{
+		{"empty", 0, 0, ""},
+		{"partial", 2, 0, "ab"},
+		{"full", 4, 0, "abcd"},
+		{"wrap at first", 5, 0, "bcde"},
+		{"wrap at last", 7, 0, "defg"},
+		{"partial after expiry", 6, time.Second, "ef"},
+		{"wrapped after expiry", 5, time.Second, "de"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const capacity = 4
+			r := NewRing(capacity, tc.age)
+			for i := range tc.adds {
+				r.Add(pkt(time.Unix(int64(i), 0), "abcdefg"[i:i+1]))
+			}
+			snapshot := r.Snapshot()
+			if len(snapshot) != len(tc.want) || cap(snapshot) != len(tc.want) {
+				t.Fatalf("retained %d/%d slots, want %d", len(snapshot), cap(snapshot), len(tc.want))
+			}
+			for i, frame := range snapshot {
+				if frame.Summary != tc.want[i:i+1] {
+					t.Fatalf("position %d was %q, want %q", i, frame.Summary, tc.want[i:i+1])
+				}
+				snapshot[i].Summary = "changed"
+			}
+			for i, frame := range r.Snapshot() {
+				if frame.Summary != tc.want[i:i+1] {
+					t.Fatalf("snapshot replaced ring position %d", i)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkRingSnapshot reads a wrapped queue at the concurrent workload's capacity.
+func BenchmarkRingSnapshot(b *testing.B) {
+	const capacity = 500
+	r := NewRing(capacity, 0)
+	for i := range capacity + capacity/2 {
+		r.Add(Packet{Length: i})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := r.Snapshot(); len(got) != capacity || got[0].Length != capacity/2 {
+			b.Fatal("missing ring prefix")
+		}
+	}
+}
+
+// TestRing_Chaos_ConcurrentReadersAndWriters exercises all ring accessors during wraps.
+func TestRing_Chaos_ConcurrentReadersAndWriters(t *testing.T) {
+	t.Parallel()
+	const capacity, writers, perWriter, readers = 500, 8, 2000, 4
+	r := NewRing(capacity, 0)
+	base := time.Unix(1, 0)
+	var readersWG, writersWG sync.WaitGroup
+	var changes [readers]chan struct{}
+	// Every write schedules a read. Bound the backlog so activity overlaps
+	// even when the writer goroutines get a head start on a busy host.
+	for i := range changes {
+		changes[i] = make(chan struct{}, 1)
+		readersWG.Go(func() {
+			observed := 0
+			var snapshot []Packet
+			for range changes[i] {
+				snapshot = r.SnapshotInto(snapshot)
+				size := r.Len()
+				_, oldest := r.Oldest()
+				_, newest := r.Newest()
+				if len(snapshot) == 0 || len(snapshot) > capacity || size < len(snapshot) || size > capacity || !oldest || !newest {
+					t.Errorf("reader %d saw %d packets, size %d, endpoints %t/%t", i, len(snapshot), size, oldest, newest)
+				}
+				observed++
+			}
+			if want := writers * perWriter / readers; observed != want {
+				t.Errorf("reader %d observed %d writes, want %d", i, observed, want)
+			}
+		})
+	}
+	for w := range writers {
+		writersWG.Go(func() {
+			for i := range perWriter {
+				r.Add(pkt(base.Add(time.Duration(w*perWriter+i)*time.Microsecond), "c"))
+				changes[w%readers] <- struct{}{}
+			}
+		})
+	}
+	done := make(chan struct{})
 	go func() {
 		writersWG.Wait()
-		close(writerDone)
+		for _, ch := range changes {
+			close(ch)
+		}
+		readersWG.Wait()
+		close(done)
 	}()
 	select {
-	case <-writerDone:
+	case <-done:
 	case <-time.After(60 * time.Second):
 		t.Fatal("concurrent chaos test timed out - possible deadlock")
 	}
-	close(stop)
-	readersWG.Wait()
-
-	if r.Len() > cap {
-		t.Fatalf("Len() = %d exceeds cap %d after concurrent chaos", r.Len(), cap)
+	if r.Len() != capacity {
+		t.Fatalf("Len() = %d, want %d after concurrent chaos", r.Len(), capacity)
 	}
 }
 

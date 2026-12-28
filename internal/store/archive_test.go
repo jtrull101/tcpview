@@ -109,10 +109,12 @@ func TestArchive_WriteAndReadBackRoundTrip(t *testing.T) {
 	}
 }
 
+// TestArchive_RotatesOnFileAge expires the first segment independently of packet timestamps.
 func TestArchive_RotatesOnFileAge(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileAge: 10 * time.Millisecond, MaxFileBytes: 1 << 30, MaxTotalBytes: 1 << 30})
+	const age = 10 * time.Millisecond
+	a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileAge: age, MaxFileBytes: 1 << 30, MaxTotalBytes: 1 << 30})
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
@@ -122,7 +124,10 @@ func TestArchive_RotatesOnFileAge(t *testing.T) {
 	if err := a.Write(archivePacket(base, "a")); err != nil {
 		t.Fatalf("Write error: %v", err)
 	}
-	time.Sleep(20 * time.Millisecond)
+	if a.curOpenedAt.IsZero() {
+		t.Fatal("missing first segment open time")
+	}
+	a.curOpenedAt = a.curOpenedAt.Add(-age)
 	if err := a.Write(archivePacket(base.Add(time.Second), "b")); err != nil {
 		t.Fatalf("Write error: %v", err)
 	}

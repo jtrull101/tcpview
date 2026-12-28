@@ -66,7 +66,7 @@ func TestJSONParts(t *testing.T) {
 // TestJSONWindowRecovery compares parallel reads with the original stream across damage and restoration.
 func TestJSONWindowRecovery(t *testing.T) {
 	t.Parallel()
-	for _, fault := range []string{"delimiter", "records", "truncated boundary", "truncated last record"} {
+	for _, fault := range []string{"delimiter", "records", "payload", "truncated boundary", "truncated last record"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -83,6 +83,12 @@ func TestJSONWindowRecovery(t *testing.T) {
 					stamp = at.Add(-time.Second)
 				}
 				frames[i] = archivePacket(stamp, fmt.Sprint(i))
+				if fault == "payload" {
+					const size = 1024
+					payload := make([]byte, size)
+					copy(payload, frames[i].Raw)
+					frames[i].Raw, frames[i].Length = payload, size
+				}
 			}
 			if failed, err := a.WriteBatch(frames); err != nil || failed != 0 {
 				t.Fatalf("write %d %v", failed, err)
@@ -112,6 +118,17 @@ func TestJSONWindowRecovery(t *testing.T) {
 				corruptCount = len(missing)
 				for _, row := range missing {
 					damaged[offset(row)] = '!'
+				}
+			case "payload":
+				const marker = `,"Raw":"`
+				missing = []int{recordsPerGroup, 9*recordsPerGroup - 1}
+				corruptCount = len(missing)
+				for _, row := range missing {
+					field := bytes.Index(lines[row], []byte(marker))
+					if field < 0 {
+						t.Fatal("missing payload")
+					}
+					damaged[offset(row)+field+len(marker)] = '!'
 				}
 			case "truncated boundary":
 				damaged = damaged[:offset(recordsPerGroup)]

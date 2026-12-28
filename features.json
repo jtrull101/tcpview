@@ -172,6 +172,31 @@
     "notes": "Keep legacy filename pruning isolated from session captures."
   },
   {
+    "id": "indexed-load",
+    "title": "Stabilize concurrent indexed reads under the race detector",
+    "status": "blocked",
+    "plan": "plans/indexed-load/plan.md",
+    "tests": [
+      "internal/store/index_test.go",
+      "internal/store/listing_linux_test.go",
+      "internal/store/ring_test.go",
+      "internal/store/archive_test.go",
+      "internal/store/json_decode_test.go",
+      "internal/store/json_window_test.go",
+      "internal/ui/live_export_test.go",
+      "internal/ui/packet_table_test.go",
+      "make benchmark-ring",
+      "make benchmark-json-reader",
+      "make performance-rewind-navigation",
+      "make fuzz",
+      "make test-race",
+      "make benchmark-retention",
+      "make mutation-bounded",
+      "make check"
+    ],
+    "notes": "Focused checks passed, including 26 mutations. Two 1M-frame TCP runs passed. The 32-worker series missed the 10 s live index deadline on run two. Full branch gates remain open."
+  },
+  {
     "id": "installer-verification",
     "title": "Require an exact release checksum before installing",
     "status": "done",

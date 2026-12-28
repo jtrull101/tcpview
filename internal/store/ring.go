@@ -24,15 +24,13 @@ type Ring struct {
 	maxAge time.Duration
 }
 
-// NewRing creates a Ring holding at most maxLen packets (minimum 1). If
-// maxAge is nonzero, packets older than maxAge relative to the most recently
-// added packet are evicted even if the ring isn't full.
+// NewRing reserves space on first insertion for at most maxLen packets (minimum 1).
+// A nonzero maxAge also evicts packets older than that relative to the newest insertion.
 func NewRing(maxLen int, maxAge time.Duration) *Ring {
 	if maxLen <= 0 {
 		maxLen = 1
 	}
 	return &Ring{
-		buf:    make([]Packet, maxLen),
 		cap:    maxLen,
 		maxAge: maxAge,
 	}
@@ -51,6 +49,10 @@ func (r *Ring) AppendEvictions(p Packet, dst []Packet) []Packet {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	// An interface switch may retire the ring before the source opens.
+	if r.buf == nil {
+		r.buf = make([]Packet, r.cap)
+	}
 	if r.count == r.cap {
 		dst = append(dst, r.evictOldestLocked())
 	}
@@ -93,12 +95,20 @@ func (r *Ring) Cap() int {
 // Snapshot returns a copy of all currently held packets, oldest first. Safe
 // to use concurrently with Add; it never observes a torn/partial state.
 func (r *Ring) Snapshot() []Packet {
+	return r.SnapshotInto([]Packet{})
+}
+
+// SnapshotInto overwrites a caller-owned slice only when its length matches the ring.
+// Passing nil requests new storage. Frame payloads remain immutable and shared.
+func (r *Ring) SnapshotInto(out []Packet) []Packet {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := make([]Packet, r.count)
-	for i := 0; i < r.count; i++ {
-		out[i] = r.buf[(r.start+i)%r.cap]
+	if len(out) != r.count {
+		out = make([]Packet, r.count)
 	}
+	// The result length bounds the first span even when the ring isn't full.
+	n := copy(out, r.buf[r.start:])
+	copy(out[n:], r.buf)
 	return out
 }
 

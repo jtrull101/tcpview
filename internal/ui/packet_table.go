@@ -54,9 +54,38 @@ func (t *packetTable) renderSnapshot(styles table.Styles) {
 		}
 		lines[i] = line
 	}
+	if pad, ok := t.pagePadding(visible); ok {
+		t.rendered = title + "\n" + strings.Join(lines, pad+"\n") + pad
+		return
+	}
 	vp := viewport.New(t.Width(), height)
 	vp.SetContent(strings.Join(lines, "\n"))
 	t.rendered = title + "\n" + vp.View()
+}
+
+// pagePadding avoids measuring a complete fixed-width page again on each key.
+// Bubbles still handles clipping, vertical padding and nontrivial terminal widths.
+func (t *packetTable) pagePadding(rows []table.Row) (string, bool) {
+	if len(rows) == 0 || len(rows) != t.Height() {
+		return "", false
+	}
+	width := t.Columns()[0].Width
+	for _, row := range rows {
+		// Prepared rows already have the column's display width. Wide characters
+		// and escape sequences take more bytes than the cells they occupy.
+		if len(row[0]) != width {
+			return "", false
+		}
+	}
+	if t.Width() == 0 {
+		return "", true
+	}
+	const outerSpaces = 2
+	extra := t.Width() - width - outerSpaces
+	if extra < 0 {
+		return "", false
+	}
+	return strings.Repeat(" ", extra), true
 }
 
 // View reuses the rendered page between changes to a fixed selection.

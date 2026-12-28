@@ -69,6 +69,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	$(call fuzz_case,./internal/capture/...,FuzzOfflinePCAPNG)
 	$(call fuzz_case,./internal/store/...,FuzzReadArchiveFile)
 	$(call fuzz_case,./internal/store/...,FuzzArchiveEncoder)
+	$(call fuzz_case,./internal/store/...,FuzzArchiveDecoder)
 	$(call fuzz_case,./internal/store/...,FuzzBinaryClock)
 	$(call fuzz_case,./internal/store/...,FuzzBinarySummary)
 	$(call fuzz_case,./internal/remote/...,FuzzParseTcpdumpList)
@@ -158,7 +159,11 @@ benchmark-retention: ## Measure archive scans using the default temporary direct
 benchmark-retention-workspace: ## Measure the same archive scans on the workspace filesystem
 benchmark-retention-workspace: retention_exec := -exec '$(WORKSPACE_EXEC)'
 benchmark-retention benchmark-retention-workspace:
-	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed|Writer)$$" -benchmem
+	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed|Writer|Notifications)$$" -benchmem
+
+.PHONY: benchmark-json-reader
+benchmark-json-reader: ## Measure JSONL readback across short, standard and large payloads
+	go test ./internal/store -run '^$$' -bench '^BenchmarkJSONReader$$' -benchmem
 
 .PHONY: benchmark-archive-blocks
 benchmark-archive-blocks: ## Compare plain and compressed archive blocks with numbered and high-entropy payloads
@@ -471,8 +476,8 @@ performance-offline: ## Measure filtering and seeking three million indexed fram
 	sh scripts/offline-response.sh
 
 .PHONY: benchmark-ring
-benchmark-ring: ## Measure live rewind allocations for empty, narrow and full windows
-	go test -count=1 ./internal/store -run '^$$' -bench '^BenchmarkRingRange$$' -benchmem
+benchmark-ring: ## Measure allocations for wrapped snapshots and rewind windows
+	go test -count=1 ./internal/store -run '^$$' -bench '^BenchmarkRing(Range|Snapshot)$$' -benchmem
 
 .PHONY: test-static
 test-static: ## Build with pinned static libpcap and verify Linux linkage and offline browsing

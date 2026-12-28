@@ -8,6 +8,7 @@ import "testing"
 func TestMetadataMutations(t *testing.T) {
 	t.Parallel()
 	const ring = "internal/store/ring.go"
+	const jsonLine = "internal/store/json_line.go"
 	const retained = "internal/ui/retained_test.go"
 	const browser = "internal/ui/offline.go"
 	const navigation = "TestOfflineUntimed"
@@ -22,6 +23,14 @@ func TestMetadataMutations(t *testing.T) {
 	const rewind = "internal/ui/rewind.go"
 	const selection = "internal/ui/selection.go"
 	for _, tc := range []sourceMutation{
+		{"reuse exported live rows", model, "m.displayed.reusable = false", "m.displayed.reusable = true", "TestLivePageOwnership", "reused an exported page"},
+		{"lose live storage ownership", model, "m.displayed.reusable = true", "m.displayed.reusable = false", "TestLivePageOwnership", "allocated another full live page"},
+		{"retain broken payload", jsonLine, "return err == nil", "return err == nil || raw != nil", "TestJSONLinePayload", "direct payload decoding"},
+		{"detach wrong raw field", jsonLine, "!bytes.Equal(tail, appendLiveTail(b[:0], p))", "len(tail) == 0", "TestJSONLinePayload", "direct payload decoding"},
+		{"allocate idle ring", ring, "cap:    maxLen,", "buf: make([]Packet, maxLen), cap: maxLen,", "TestRingFirstWrite", "idle ring reserved"},
+		{"copy ring from zero", ring, "copy(out, r.buf[r.start:])", "copy(out, r.buf)", "TestRingSnapshotStorage", "position 0 was"},
+		{"lose wrapped ring tail", ring, "copy(out[n:], r.buf)", "copy(out[n:], r.buf[:0])", "TestRingSnapshotStorage", "position"},
+		{"lose final viewport padding", packetTable, `strings.Join(lines, pad+"\n") + pad`, `strings.Join(lines, pad+"\n")`, "TestFullSnapshotPage", "cursor 0:"},
 		{"retain previous archive", rewind, "!m.timeline.active || !m.rewindArchiveAt.Equal(m.timeline.at)", "!m.timeline.active", "TestRewindRetire", "retained obsolete window"},
 		{"erase pending export packet", rewind, "m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}", "if len(m.rewindArchive)>1 { m.rewindArchive[1].Raw=nil }; m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}", "TestRewindFilterExport", "exported 256 frames"},
 		{"miss deferred cleanup", rewind, "reclaim()", "_ = reclaim", "TestRewindReclamationDispatch", "active read missed cleanup"},

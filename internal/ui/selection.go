@@ -5,11 +5,12 @@ import (
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
-// packetSelection borrows a fixed window. Only noncontiguous matches need a separate index.
+// packetSelection indexes noncontiguous matches and tracks ownership of the backing slice.
 type packetSelection struct {
 	packets         []store.Packet
 	offsets         []int
 	hasMetadataOnly bool
+	reusable        bool // Only live snapshots still owned exclusively by the UI.
 }
 
 // count includes all matching packets, even those outside the rendered page.

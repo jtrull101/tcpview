@@ -908,13 +908,14 @@ func decodeSection(path string, input io.Reader, idx *sessionIndex, window *pack
 		return advance, token, err
 	})
 	scanner.Buffer(make([]byte, 64*1024), 16<<20) // allow for large payload packets
+	var buffer jsonLineBuffer
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {
 			continue
 		}
-		var p Packet
-		if err := json.Unmarshal(line, &p); err != nil {
+		p, decodeErr := buffer.decode(line)
+		if decodeErr != nil {
 			skipped++
 			continue
 		}

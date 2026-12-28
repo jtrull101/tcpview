@@ -301,6 +301,8 @@ func (m *Model) exportCurrentView() tea.Cmd {
 	if m.offline.file != nil {
 		m.pendingExport = newOfflineExport(path, m.offline.file, m.offline.matches)
 	} else {
+		// A deferred export borrows this selection across subsequent capture ticks.
+		m.displayed.reusable = false
 		m.pendingExport = newLiveExport(path, m.displayed)
 	}
 	return m.pendingExport.run
@@ -968,6 +970,7 @@ func (m *Model) refreshRows() {
 	}
 	m.setRows(m.packetsForDisplay())
 	if !m.timeline.active {
+		m.displayed.reusable = true
 		// Live tail always pins to the newest row; a rewound view is a
 		// fixed historical window that doesn't grow, so leave the user's
 		// scroll position alone instead of yanking it to the bottom.
@@ -1138,12 +1141,13 @@ func (m Model) showingSnapshot() bool {
 	return m.rewindPreview != nil || (m.timeline.active && m.snapshot && m.rewindArchiveAt.Equal(m.timeline.at))
 }
 
-// packetsForDisplay returns the packets refreshRows should render: the
-// full live ring when not rewound, or a merged, time-sorted view of
-// whatever the ring and the cached archive window (once loaded) hold
-// within the current rewind window otherwise.
+// packetsForDisplay may overwrite the previous live snapshot if the UI still owns it.
+// Rewind merges the ring and archive in time order without reusing either selection.
 func (m Model) packetsForDisplay() []store.Packet {
 	if !m.timeline.active {
+		if m.displayed.reusable {
+			return m.ring.SnapshotInto(m.displayed.packets)
+		}
 		return m.ring.Snapshot()
 	}
 

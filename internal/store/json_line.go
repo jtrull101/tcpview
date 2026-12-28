@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"slices"
 	"strconv"
 )
@@ -114,6 +116,11 @@ func appendLiveLine(dst []byte, p *Packet) []byte {
 		dst = appendPayload(append(dst, '"'), p.Raw)
 		dst = append(dst, '"')
 	}
+	return append(appendLiveTail(dst, p), '\n')
+}
+
+// appendLiveTail writes the optional fields after Raw and closes the packet object.
+func appendLiveTail(dst []byte, p *Packet) []byte {
 	if p.LinkType != 0 {
 		dst = strconv.AppendUint(append(dst, `,"LinkType":`...), uint64(p.LinkType), 10)
 	}
@@ -123,5 +130,50 @@ func appendLiveLine(dst []byte, p *Packet) []byte {
 	if p.MetadataOnly {
 		dst = append(dst, `,"MetadataOnly":true`...)
 	}
-	return append(dst, '}', '\n')
+	return append(dst, '}')
+}
+
+// jsonLineBuffer holds only the metadata of an ordinary live record.
+// Small lines and exceptional headers use the general decoder directly.
+type jsonLineBuffer [1024]byte
+
+// decode always falls back with a fresh packet, including after a partial metadata decode.
+func (b *jsonLineBuffer) decode(line []byte) (Packet, error) {
+	var p Packet
+	if b.decodePayload(line, &p) {
+		return p, nil
+	}
+	p = Packet{}
+	err := json.Unmarshal(line, &p)
+	return p, err
+}
+
+// decodePayload skips the JSON string scan for large unescaped Base64 fields.
+// On failure the caller must discard any partially decoded fields.
+func (b *jsonLineBuffer) decodePayload(line []byte, p *Packet) bool {
+	if len(line) <= len(b) {
+		return false
+	}
+	const marker = `,"Raw":"`
+	prefix, rest, _ := bytes.Cut(line, []byte(marker))
+	encoded, tail, closed := bytes.Cut(rest, []byte{'"'})
+	if !closed || len(line)-len(encoded) > len(b) {
+		return false
+	}
+	// Base64 permits literal line breaks. JSON strings do not.
+	if bytes.IndexByte(encoded, '\r') >= 0 || bytes.IndexByte(encoded, '\n') >= 0 {
+		return false
+	}
+	metadata := append(b[:0], prefix...)
+	metadata = append(metadata, marker...)
+	metadata = append(metadata, '"')
+	metadata = append(metadata, tail...)
+	// Only the writer's scalar flags and a single closing brace may follow.
+	// This rules out a nested Raw field or a later key overriding the payload.
+	if json.Unmarshal(metadata, p) != nil || !bytes.Equal(tail, appendLiveTail(b[:0], p)) {
+		return false
+	}
+	raw, err := base64.StdEncoding.Strict().AppendDecode(nil, encoded)
+	p.Raw = raw
+	return err == nil
 }

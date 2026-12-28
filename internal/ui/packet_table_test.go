@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/table"
+	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/store"
@@ -107,6 +108,92 @@ func TestSnapshotPaint(t *testing.T) {
 			tab.SetRows([]table.Row{{"live"}})
 			if tab.fixed != nil || tab.rendered != "" || !strings.Contains(tab.View(), "live") {
 				t.Fatal("live view retained a fixed page")
+			}
+		})
+	}
+}
+
+// TestSnapshotPagePadding checks which prepared rows already fit without clipping.
+func TestSnapshotPagePadding(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		width, height int
+		rows          []table.Row
+		padding       string
+		ready         bool
+	}{
+		{"unmeasured", 0, 1, []table.Row{{"ABC"}}, "", true},
+		{"exact", 5, 1, []table.Row{{"ABC"}}, "", true},
+		{"trailing spaces", 7, 2, []table.Row{{"ABC"}, {"123"}}, "  ", true},
+		{"clipping", 4, 1, []table.Row{{"ABC"}}, "", false},
+		{"incomplete", 6, 2, []table.Row{{"ABC"}}, "", false},
+		{"no body", 5, 0, nil, "", false},
+		{"wide second row", 5, 2, []table.Row{{"ABC"}, {"界 "}}, "", false},
+		{"shorter", 6, 1, []table.Row{{"AB"}}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tab := newTable()
+			tab.SetColumns([]table.Column{{Title: "ABC", Width: 3}})
+			tab.SetWidth(tc.width)
+			tab.SetHeight(tc.height + 1)
+			if pad, ok := tab.pagePadding(tc.rows); pad != tc.padding || ok != tc.ready {
+				t.Fatalf("padding %q, ready %t, want %q and %t", pad, ok, tc.padding, tc.ready)
+			}
+		})
+	}
+}
+
+// TestFullSnapshotPage compares every cursor position against Bubbles' full viewport.
+func TestFullSnapshotPage(t *testing.T) {
+	t.Parallel()
+	const firstWidth = 82
+	for _, tc := range []struct {
+		name  string
+		width int
+		proto store.Proto
+	}{
+		{"before resize", 0, "TCP"}, {"one short", firstWidth - 1, "UDP"},
+		{"exact", firstWidth, "TCP"}, {"one spare", firstWidth + 1, "UDP"},
+		{"wider than columns", 140, "TCP"}, {"wide characters", 140, "界"},
+		{"combining characters", 83, "e\u0301"}, {"clipped", 13, "界"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const count = 24
+			frames := make([]store.Packet, count)
+			for i := range frames {
+				frames[i] = samplePacket(i)
+				frames[i].Proto = tc.proto
+			}
+			m := NewModelWithSource("fixture", nil)
+			if tc.width != 0 {
+				m, _ = update(t, m, tea.WindowSizeMsg{Width: tc.width, Height: 14})
+			}
+			m.snapshot, m.timeline.active = true, true
+			m.setRows(frames)
+			styles := table.DefaultStyles()
+			for pos := range frames {
+				if pos > 0 {
+					m, _ = update(t, m, keyMsg("down"))
+				}
+				tab := m.table
+				first := max(0, pos-tab.Height()+1)
+				lines := make([]string, tab.Height())
+				for i := range lines {
+					line := " " + tab.Rows()[first+i][0] + " "
+					if first+i == pos {
+						line = styles.Selected.Render(line)
+					}
+					lines[i] = line
+				}
+				vp := viewport.New(tab.Width(), tab.Height())
+				vp.SetContent(strings.Join(lines, "\n"))
+				want := styles.Header.Render(tab.Columns()[0].Title) + "\n" + vp.View()
+				if tab.Cursor() != pos || tab.View() != want {
+					t.Fatalf("cursor %d: got %q want %q", pos, tab.View(), want)
+				}
 			}
 		})
 	}

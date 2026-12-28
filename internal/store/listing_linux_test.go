@@ -12,6 +12,54 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// BenchmarkRetentionNotifications measures the common no-event path between rotations.
+func BenchmarkRetentionNotifications(b *testing.B) {
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		b.Fatal(err)
+	}
+	listing := directoryListing{events: os.NewFile(uintptr(fd), "empty event queue")}
+	defer listing.close()
+	b.ReportAllocs()
+	for b.Loop() {
+		if !listing.unchanged() {
+			b.Fatal("idle notification descriptor invalidated the listing")
+		}
+	}
+}
+
+// TestNotificationBatches requires every new event to invalidate once, even after buffer reuse.
+func TestNotificationBatches(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing := directoryListing{events: os.NewFile(uintptr(fd), "notification batches")}
+	defer listing.close()
+	if _, err := unix.InotifyAddWatch(fd, dir, unix.IN_CREATE); err != nil {
+		t.Fatal(err)
+	}
+	for batch, count := range []int{32, 1, 16} {
+		if !listing.unchanged() {
+			t.Fatalf("batch %d retained old events", batch)
+		}
+		for i := range count {
+			name := fmt.Sprintf("%d-%d.tv1", batch, i)
+			if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if listing.unchanged() {
+			t.Fatalf("missed batch %d", batch)
+		}
+	}
+	if !listing.unchanged() {
+		t.Fatal("last event batch was not drained")
+	}
+}
+
 // TestStableRetentionListing observes directory reads independently of the writer.
 func TestStableRetentionListing(t *testing.T) {
 	t.Parallel()

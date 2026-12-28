@@ -6,7 +6,13 @@ linters:
     # SAST: Go security checks (hardcoded credentials, unsafe exec, weak crypto, file permissions, ...).
     - gosec
     - depguard
+    - forbidigo
   settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^time\.Sleep$'
+          msg: 'Wait for a completion signal or control the clock explicitly.'
     depguard:
       rules:
         # Production edges only. Integration tests connect layers using real files and decoders.
