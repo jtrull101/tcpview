@@ -1,0 +1,330 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
+)
+
+// completeOfflineExport delivers the write result before checking the published capture.
+func completeOfflineExport(t *testing.T, m *Model) {
+	t.Helper()
+	next, write := update(t, *m, keyMsg("e"))
+	if write == nil {
+		t.Fatal("missing export command")
+	}
+	*m, _ = update(t, next, write())
+}
+
+// TestOfflineExportStatus routes replies by request identity even when the output names match.
+func TestOfflineExportStatus(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		active, current bool
+	}{
+		{"current", true, true},
+		{"stale", true, false},
+		{"idle", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			job := &offlineExport{path: "saved.pcapng"}
+			m := Model{state: viewDetail, err: os.ErrClosed}
+			if tc.active {
+				m.offline.pending = job
+			}
+			reply := offlineExportMsg{job: &offlineExport{path: job.path}, result: export.Result{Packets: 3, LinkTypes: 2}}
+			if tc.current {
+				reply.job = job
+			}
+			next, cmd := update(t, m, reply)
+			if cmd != nil || next.state != viewDetail || next.err != os.ErrClosed {
+				t.Fatal("export response displaced newer detail state")
+			}
+			if tc.current {
+				if next.offline.pending != nil || !next.statusIsExport || !strings.Contains(next.status, "exported 3 packet(s) to saved.pcapng (mixes 2 link types") {
+					t.Fatalf("unreported mixed export: %s", next.status)
+				}
+			} else if next.offline.pending != m.offline.pending || next.status != "" || next.statusIsExport {
+				t.Fatal("unrelated reply changed the export")
+			}
+		})
+	}
+}
+
+// TestOfflineExportCommand requires the export key to return control before any filesystem work.
+func TestOfflineExportCommand(t *testing.T) {
+	t.Parallel()
+	m, _ := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	dir := t.TempDir()
+	m.SetExportDir(dir)
+	m, cmd := update(t, m, keyMsg("e"))
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 || cmd == nil || !strings.Contains(m.View(), "exporting 10 packet(s)") {
+		t.Fatalf("export key blocked on the output or failed to schedule it: files %v, command %t, error %v, status %q", files, cmd != nil, err, m.status)
+	}
+	m, _ = update(t, m, cmd())
+	if m.err != nil || !strings.Contains(m.View(), "exported 10 packet(s)") {
+		t.Fatalf("export completion: %s", m.View())
+	}
+}
+
+// TestOfflineExportSelection changes filters while a flow export is pending, then replays an old result.
+func TestOfflineExportSelection(t *testing.T) {
+	t.Parallel()
+	m, _ := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	first := t.TempDir()
+	m.SetExportDir(first)
+	flowPress(&m, "/")
+	m.filterBar.input.SetValue("dport=80")
+	flowPress(&m, "enter", "f")
+	m, write := update(t, m, keyMsg("e"))
+	if write == nil || !strings.Contains(m.View(), "exporting 5 packet(s)") {
+		t.Fatal("no pending flow export")
+	}
+	second := t.TempDir()
+	m.SetExportDir(second)
+	flowPress(&m, "f", "/")
+	m.filterBar.input.SetValue("dport=65534")
+	flowPress(&m, "enter")
+	const attempts = 2048
+	for range attempts {
+		var duplicate tea.Cmd
+		m, duplicate = update(t, m, keyMsg("e"))
+		if duplicate != nil {
+			t.Fatal("a second export replaced the pending selection")
+		}
+	}
+	if !strings.Contains(m.View(), "exporting 5 packet(s)") {
+		t.Fatal(m.View())
+	}
+	delivery := write()
+	m, _ = update(t, m, delivery)
+	if m.err != nil || len(m.offline.matches) != 0 || !strings.Contains(m.View(), "exported 5 packet(s)") {
+		t.Fatal(m.View())
+	}
+	m, retry := update(t, m, keyMsg("e"))
+	m, _ = update(t, m, delivery)
+	if retry == nil || !strings.Contains(m.View(), "exporting 0 packet(s)") || strings.Contains(m.View(), "exported 5 packet(s)") {
+		t.Fatalf("stale export result changed retry: %s", m.View())
+	}
+	m, _ = update(t, m, retry())
+	if m.err != nil || !strings.Contains(m.View(), "exported 0 packet(s)") {
+		t.Fatal(m.View())
+	}
+	for _, selection := range []struct {
+		dir   string
+		count int
+	}{{first, 5}, {second, 0}} {
+		files, err := os.ReadDir(selection.dir)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected one file, got %v: %v", files, err)
+		}
+		file, err := capture.OpenOffline(filepath.Join(selection.dir, files[0].Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := file.Len(); got != selection.count {
+			t.Errorf("export has %d frames, want %d", got, selection.count)
+		}
+		for i := range file.Len() {
+			if file.Metadata(i).DstPort != 80 {
+				t.Error("flow export leaked a reply")
+			}
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestOfflineExportQuit keeps the file open until an accepted export succeeds or fails.
+func TestOfflineExportQuit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		key    string
+		broken bool
+	}{{"q", false}, {"ctrl+c", true}} {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Parallel()
+			m, _ := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+			dir := t.TempDir()
+			if tc.broken {
+				dir = filepath.Join(dir, "missing")
+			}
+			m.SetExportDir(dir)
+			m, write := update(t, m, keyMsg("e"))
+			m, early := update(t, m, keyMsg(tc.key))
+			if early != nil || write == nil || m.closed || !strings.Contains(m.View(), "Finishing export before exit") {
+				t.Fatal("quit did not wait for the offline export")
+			}
+			for _, key := range []string{"e", "?", "j", "/", "q", "ctrl+c"} {
+				var command tea.Cmd
+				m, command = update(t, m, keyMsg(key))
+				if command != nil || m.offline.position != 0 || m.filterBar.editing || !strings.Contains(m.View(), "Finishing export before exit") {
+					t.Fatalf("key %q disrupted shutdown", key)
+				}
+			}
+			m, quit := update(t, m, write())
+			if quit == nil || !m.closed || (m.ShutdownError() != nil) != tc.broken {
+				t.Fatalf("wrong export exit: %v", m.ShutdownError())
+			}
+			if _, ok := quit().(tea.QuitMsg); !ok {
+				t.Fatal("export did not complete quit")
+			}
+			if tc.broken {
+				if !strings.Contains(m.ShutdownError().Error(), "export: open destination") {
+					t.Fatal(m.ShutdownError())
+				}
+			} else if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+				t.Fatalf("quit lost the export: %v %v", files, err)
+			}
+		})
+	}
+}
+
+// TestOfflineExportDirectExit verifies command dispatch and terminal shutdown can win in either order.
+func TestOfflineExportDirectExit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		exitFirst, missing bool
+	}{
+		{"exit before command", true, false},
+		{"exit before failed command", true, true},
+		{"exit before result", false, false},
+		{"exit before failed result", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+			dir := t.TempDir()
+			if tc.missing {
+				dir = filepath.Join(dir, "missing")
+			}
+			m.SetExportDir(dir)
+			m, write := update(t, m, keyMsg("e"))
+			if write == nil {
+				t.Fatal("missing export command")
+			}
+			if tc.exitFirst {
+				m.Shutdown()
+			}
+			reply := write().(offlineExportMsg)
+			m.Shutdown()
+			if (reply.err != nil) != tc.missing || (m.ShutdownError() != nil) != tc.missing || m.offline.pending != nil {
+				t.Fatalf("direct exit outcome: command %v, shutdown %v, pending %t", reply.err, m.ShutdownError(), m.offline.pending != nil)
+			}
+			if !tc.missing && reply.result.Packets != 10 {
+				t.Fatalf("command did not observe the original result: %v", reply.result)
+			}
+			for _, late := range []offlineExportMsg{reply, {}} {
+				next, cmd := update(t, m, late)
+				if cmd != nil || next.statusIsExport || next.err != nil || !next.closed {
+					t.Fatal("accepted a result without an active job")
+				}
+			}
+		})
+	}
+}
+
+// stalledSelection holds a real indexed export after its first staged packet.
+type stalledSelection struct {
+	*capture.Offline
+	pause func()
+}
+
+// Packet releases the second read only after the test has exercised in-flight interactions.
+func (s stalledSelection) Packet(i int) (store.Packet, error) {
+	if i == 1 {
+		s.pause()
+	}
+	return s.Offline.Packet(i)
+}
+
+// TestOfflineExportRecovery changes the open capture while its selection is being streamed.
+func TestOfflineExportRecovery(t *testing.T) {
+	t.Parallel()
+	m, path := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	m.SetExportDir(dir)
+	paused, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	source := stalledSelection{m.offline.file, func() {
+		close(paused)
+		<-resume
+	}}
+	job := newOfflineExport(filepath.Join(dir, "first.pcapng"), source, m.offline.matches)
+	m.offline.pending = job
+	result := make(chan tea.Msg, 1)
+	finished := make(chan struct{})
+	setTime := func(at time.Time) {
+		t.Helper()
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := chaos.Builder{
+		Name: "input changed after first staged frame",
+		Faults: []chaos.Fault{{
+			Inject: func() {
+				go func() {
+					defer close(finished)
+					result <- job.run()
+				}()
+				select {
+				case <-paused:
+				case reply := <-result:
+					t.Fatalf("export finished without second read: %v", reply)
+				}
+			},
+			Remediate: func() {
+				release()
+				<-finished
+			},
+		}, {
+			Inject:    func() { setTime(info.ModTime().Add(time.Hour)) },
+			Remediate: func() { setTime(info.ModTime()) },
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != 1 || filepath.Ext(files[0].Name()) != ".tmp" {
+				t.Fatalf("expected only the stage: %v %v", files, err)
+			}
+			flowPress(&m, "j", "enter")
+			if m.offline.position != 1 || m.state != viewLiveTail || !strings.Contains(m.View(), "capture changed") {
+				t.Fatal(m.View())
+			}
+			release()
+			m, _ = update(t, m, <-result)
+			if !strings.Contains(m.View(), "export: read frame 1") || !strings.Contains(m.View(), "capture changed") {
+				t.Fatal(m.View())
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("interrupted export left files: %v %v", files, err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			completeOfflineExport(t, &m)
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || m.err != nil || !strings.Contains(m.View(), "exported 10 packet(s)") {
+				t.Fatalf("recovery %v %v: %s", files, err, m.View())
+			}
+		}},
+	}.Build()
+	run(t)
+}

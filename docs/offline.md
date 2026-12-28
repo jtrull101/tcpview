@@ -44,7 +44,13 @@ Filters remain active inside a flow. For example, `dport=443` can hide replies. 
 
 In packet detail, scroll with ↑/↓ or Page Up/Down. Home and End jump to the first and last lines. Hex offsets start at the beginning of the original frame. Press Esc, Enter or `q` to return.
 
-Press `e` to export **all matches** to a new PCAPNG in the current directory. Untimed Simple Packet Blocks stay untimed. An explicit timestamp of `0001-01-01T00:00:00Z` remains a real timestamp in navigation, reports and exports. The exported capture preserves original wire lengths and the count of missing timestamps. Interface names must fit the PCAPNG option limit of 65,535 bytes. Longer names stop export without publishing a file. Export reads the original frames and may include sensitive payloads. Press `q` in the table to quit.
+### Export a selection
+
+Press `e` to export **all matches at that moment** to a new PCAPNG in the current directory. Export reads the original frames and may include sensitive payloads. Choose a writable working directory before starting tcpview. The input directory can stay read-only.
+
+You can keep browsing and change filters or flows during the write. These changes leave the active export unchanged. Further presses of `e` have no effect until the export finishes. Check the table for the filename or an error. Pressing `q` in the table or Ctrl+C during export waits for the write and cleanup before exiting. An export failure during exit gives a nonzero exit status.
+
+Untimed Simple Packet Blocks stay untimed. An explicit timestamp of `0001-01-01T00:00:00Z` remains a real timestamp in navigation, reports and exports. The exported capture preserves original wire lengths and the count of missing timestamps. Interface names must fit the PCAPNG option limit of 65,535 bytes. Longer names stop export without publishing a file.
 
 PCAPNG export keeps packet times to nanosecond precision. It uses a separate clock for each source interface, so two packets on the same interface can stay together even when their timestamps straddle 1970. If the selected times on one interface span about 272 years or more, the export may need multiple interface descriptions. Following a flow after reopening the file then shows only the packets in the selected description.
 

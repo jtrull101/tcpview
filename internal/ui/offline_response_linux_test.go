@@ -19,21 +19,29 @@ import (
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
+// offlineTerminalTrial selects the file encoding, packet mix and keyboard workload.
+type offlineTerminalTrial struct {
+	name        string
+	write       func(*testing.T, string, []store.Packet)
+	destination int
+	mixed       bool
+	export      bool
+}
+
 // TestOfflineTerminalResponse measures complete frames on a private read-only mount.
 func TestOfflineTerminalResponse(t *testing.T) {
 	t.Parallel()
 	binary := offlineBinary(t)
 	const regularDestination = 1 + targetRate*10
-	for _, tc := range []struct {
-		name        string
-		mixed       bool
-		destination int
-		write       func(*testing.T, string, []store.Packet)
-	}{
-		{"pcapng", false, regularDestination, writeNGHistory}, {"pcap", false, regularDestination, writeClassicHistory},
-		{"mixed-pcapng", true, regularDestination, writeNGHistory}, {"mixed-pcap", true, regularDestination, writeClassicHistory},
-		{"jump-pcap", false, offlineHistoryCount, writeResetHistory},
-		{"gap-pcapng", false, offlineHistoryCount, writeUntimedHistory},
+	for _, tc := range []offlineTerminalTrial{
+		{name: "pcapng", write: writeNGHistory, destination: regularDestination},
+		{name: "pcap", write: writeClassicHistory, destination: regularDestination},
+		{name: "mixed-pcapng", write: writeNGHistory, destination: regularDestination, mixed: true},
+		{name: "mixed-pcap", write: writeClassicHistory, destination: regularDestination, mixed: true},
+		{name: "jump-pcap", write: writeResetHistory, destination: offlineHistoryCount},
+		{name: "gap-pcapng", write: writeUntimedHistory, destination: offlineHistoryCount},
+		{name: "export-pcap", write: writeClassicHistory, export: true},
+		{name: "export-pcapng", write: writeNGHistory, export: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -57,9 +65,16 @@ func TestOfflineTerminalResponse(t *testing.T) {
 			tc.write(t, path, packets)
 			before := historyDigest(t, path)
 			watchReadOnlyDirectory(t, dir)
-			timeOfflineTerminal(t, binary, path, tc.mixed, tc.destination)
+			cwd := dir
+			if tc.export {
+				cwd = t.TempDir()
+			}
+			timeOfflineTerminal(t, binary, path, cwd, tc)
 			if historyDigest(t, path) != before {
 				t.Error("input changed during browsing")
+			}
+			if tc.export {
+				checkTerminalExport(t, cwd, base, raw)
 			}
 		})
 	}
@@ -117,13 +132,17 @@ func checkTerminalClock(t *testing.T, name string, write func(*testing.T, string
 }
 
 // timeOfflineTerminal measures post-index actions through the final cursor command of each view.
-func timeOfflineTerminal(t *testing.T, binary, path string, mixed bool, destination int) {
+func timeOfflineTerminal(t *testing.T, binary, path, cwd string, trial offlineTerminalTrial) {
 	t.Helper()
 	const indexTimeout = 3 * time.Minute
-	ctx, cancel := context.WithTimeout(t.Context(), indexTimeout+terminalTimeout)
+	budget := indexTimeout + terminalTimeout
+	if trial.export {
+		budget += offlineExportBudget
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
 	controller, terminal := terminalPair(t)
-	cmd := offlineCommand(ctx, binary, path)
+	cmd := offlineCommandIn(ctx, binary, path, cwd)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+filepath.Dir(path))
 	r := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
@@ -147,9 +166,13 @@ func timeOfflineTerminal(t *testing.T, binary, path string, mixed bool, destinat
 		t.Fatal(err)
 	}
 	t.Log("startup", time.Since(start))
+	if trial.export {
+		timeTerminalExport(t, controller, r, cwd)
+		return
+	}
 	dashboard := fmt.Sprintf("Selection dashboard • %d frames", offlineHistoryCount)
 	query := "src=10.0.0.0/24 dst=10.0.0.2 sport=1234 dport=443"
-	if mixed {
+	if trial.mixed {
 		dashboard = fmt.Sprintf("%-10s %10d", store.ProtoUDP, offlineHistoryCount/2)
 	} else {
 		query += " proto=tcp"
@@ -159,7 +182,7 @@ func timeOfflineTerminal(t *testing.T, binary, path string, mixed bool, destinat
 		label, key, want string
 		times            [trials]time.Duration
 	}{
-		{label: "right", key: "\x1b[C", want: fmt.Sprintf("• %d of %d matches", destination, offlineHistoryCount)},
+		{label: "right", key: "\x1b[C", want: fmt.Sprintf("• %d of %d matches", trial.destination, offlineHistoryCount)},
 		{label: "left", key: "\x1b[D", want: first},
 		{label: "detail", key: "\r", want: "tcpview - packet detail"},
 		{label: "back", key: "q", want: first},

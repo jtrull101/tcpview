@@ -85,7 +85,7 @@ func TestOfflineNavigation(t *testing.T) {
 	press("x")
 	dir := t.TempDir()
 	m.SetExportDir(dir)
-	press("e")
+	completeOfflineExport(t, &m)
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || m.err != nil {
 		t.Fatalf("export: %v %v", err, m.err)
@@ -111,7 +111,7 @@ func TestOfflineNavigation(t *testing.T) {
 	if m.state != viewLiveTail || !strings.Contains(m.View(), "capture changed") {
 		t.Fatal(m.View())
 	}
-	press("e")
+	completeOfflineExport(t, &m)
 	if !strings.Contains(m.View(), "export: read frame") || strings.Contains(m.View(), "exported ") {
 		t.Fatal(m.View())
 	}

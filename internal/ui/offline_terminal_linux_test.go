@@ -83,23 +83,30 @@ func TestOfflineTerminal(t *testing.T) {
 	}
 }
 
-// offlineCommand optionally isolates the fixture mount, then re-enters it so relative writes also fail.
+// offlineCommand runs in the fixture directory so incidental relative writes are detectable.
 func offlineCommand(ctx context.Context, executable, path string) *exec.Cmd {
+	return offlineCommandIn(ctx, executable, path, filepath.Dir(path))
+}
+
+// offlineCommandIn optionally mounts the source read-only before entering the requested working directory.
+func offlineCommandIn(ctx context.Context, executable, path, cwd string) *exec.Cmd {
 	dir := filepath.Dir(path)
 	args := []string{"-read", path, "-archive-dir", filepath.Join(dir, "archive")}
 	if *offlineReadOnly {
-		const mountFixture = `dir=$PWD
+		const mountFixture = `dir=$1
+dest=$2
+shift 2
 cd /
 mount -o bind,ro "$dir" "$dir"
-cd "$dir"
+cd "$dest"
 findmnt -rn -M "$dir" -O ro >/dev/null || { echo "expected read-only fixture mount" >&2; exit 1; }
 exec "$@"`
 		args = append([]string{"--user", "--map-root-user", "--mount", "--propagation", "private",
-			"sh", "-ec", mountFixture, "offline", executable}, args...)
+			"sh", "-ec", mountFixture, "offline", dir, cwd, executable}, args...)
 		executable = "unshare"
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
-	cmd.Dir = dir
+	cmd.Dir = cwd
 	return cmd
 }
 

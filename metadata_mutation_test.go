@@ -16,7 +16,15 @@ func TestMetadataMutations(t *testing.T) {
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	const remote = "internal/remote/ssh.go"
+	const model = "internal/ui/model.go"
+	const offlineExport = "internal/ui/offline_export.go"
 	for _, tc := range []sourceMutation{
+		{"blocking offline export", model, "return m.offline.pending.run", "m.offline.pending.run(); return nil", "TestOfflineExportCommand", "export key blocked"},
+		{"lost export offsets", model, "newOfflineExport(path, m.offline.file, m.offline.matches)", "newOfflineExport(path, m.offline.file, nil)", "TestOfflineExportSelection", "no pending flow export"},
+		{"accepted stale export", offlineExport, "job == nil || job != msg.job", "job == nil", "TestOfflineExportSelection", "stale export result changed retry"},
+		{"lost export exit error", offlineExport, "errors.Join(m.shutdownErr, msg.err)", "errors.Join(m.shutdownErr, nil)", "TestOfflineExportQuit", "wrong export exit"},
+		{"lost terminal export", model, "_, err := job.write()", "var err error", "TestOfflineExportDirectExit", "direct exit outcome"},
+		{"missed export exit screen", "internal/ui/terminal_test.go", "if marker == exportExitMarker {", "if marker == \"\" {", "TestTerminalExportExitFrame", "expected complete true"},
 		{"missing reconnect process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_Stress_RapidReconnectDoesNotHang", "expected empty command output"},
 		{"missing retry process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_CommandFailureReportsErrorAndRetries", "expected empty command output"},
 		{"lost retry", remote, "backoff *= 2", "return", "TestSSH_CommandFailureReportsErrorAndRetries", "stream ended after 1 of 2 failures"},

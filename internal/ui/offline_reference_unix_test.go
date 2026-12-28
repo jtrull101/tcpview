@@ -66,7 +66,7 @@ func TestOfflineReferenceWorkflow(t *testing.T) {
 			}
 			dir := t.TempDir()
 			m.SetExportDir(dir)
-			press("e")
+			completeOfflineExport(t, &m)
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 1 || m.err != nil {
 				t.Fatalf("export %v: %v", err, m.err)

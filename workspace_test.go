@@ -22,7 +22,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
 		"performance-soak-recent", "performance-soak-recent-compact", "performance-soak-dedicated",
-		"performance-offline-clock", "performance-history", "test-ssh-replay", "test-ssh-live",
+		"performance-offline-clock", "performance-offline-export", "performance-history", "test-ssh-replay", "test-ssh-live",
 	} {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
@@ -553,6 +553,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-offline-hdd", []string{"TestOfflineDiskDetail", "TestClassicOfflineDiskDetail"}},
 		{"performance-offline-clock", []string{"TestOfflineClockJumpResponse/pcap", "TestOfflineClockJumpResponse/pcapng", "TestOfflineClockJumpResponse/partial", "TestOfflineClockJumpResponse/gap"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
+		{"performance-offline-export", []string{response + "export-pcap", response + "export-pcapng"}},
 		{"performance-offline-terminal-clock", []string{response + "jump-pcap", response + "gap-pcapng"}},
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
 		{"test-loopback", []string{"TestIsolatedLoopback"}},

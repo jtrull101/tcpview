@@ -34,6 +34,7 @@ const (
 	viewDetail
 	viewHelp
 	viewDashboard
+	viewFinishingExport
 )
 
 const ringCapacity = 1000
@@ -278,29 +279,35 @@ func (m Model) exportBlockReason() string {
 	return ""
 }
 
-// exportCurrentView writes whatever's currently displayed (post-filter,
-// live or rewound) to a new pcap file, named uniquely by the current time.
-func (m *Model) exportCurrentView() {
+// exportCurrentView starts one export of the selection visible at the keypress.
+func (m *Model) exportCurrentView() tea.Cmd {
+	if m.offline.pending != nil {
+		return nil
+	}
 	if m.statusIsExport {
 		m.SetStatus("")
 	}
 	if m.exportBlockReason() != "" {
-		return
+		return nil
 	}
 	name := fmt.Sprintf("tcpview-export-%d.pcapng", time.Now().UnixNano())
 	path := filepath.Join(m.exportDir, name)
-	var res export.Result
-	var err error
+	m.err = nil
 	if m.offline.file != nil {
-		res, err = export.WriteSelection(path, m.offline.file, m.offline.matches)
-	} else {
-		res, err = export.WritePcapNG(path, m.displayed)
+		m.offline.pending = newOfflineExport(path, m.offline.file, m.offline.matches)
+		return m.offline.pending.run
 	}
+	res, err := export.WritePcapNG(path, m.displayed)
+	m.reportExport(path, res, err)
+	return nil
+}
+
+// reportExport preserves any new read error that arose while a successful export was in flight.
+func (m *Model) reportExport(path string, res export.Result, err error) {
 	if err != nil {
 		m.err = err
 		return
 	}
-	m.err = nil
 	m.statusIsExport = true
 	m.status = fmt.Sprintf("exported %d packet(s) to %s", res.Packets, path)
 	if res.LinkTypes > 1 {
@@ -636,8 +643,12 @@ func (m Model) ShutdownError() error {
 	return m.shutdownErr
 }
 
-// quit detaches the source before flushing so outstanding reads cannot refill the ring.
+// quit keeps the terminal responsive until any pending offline export delivers its result.
 func (m Model) quit() (tea.Model, tea.Cmd) {
+	if m.offline.pending != nil {
+		m.state = viewFinishingExport
+		return m, nil
+	}
 	m.Shutdown()
 	return m, tea.Quit
 }
@@ -648,6 +659,12 @@ func (m *Model) Shutdown() {
 		return
 	}
 	m.closed = true
+	if job := m.offline.pending; job != nil {
+		// A direct terminal exit can race with command dispatch or result delivery.
+		_, err := job.write()
+		m.shutdownErr = errors.Join(m.shutdownErr, err)
+		m.offline.pending = nil
+	}
 	m.shutdownErr = errors.Join(m.shutdownErr, m.opens.stop())
 	m.err = m.drain()
 	m.shutdownErr = errors.Join(m.shutdownErr, m.err)
@@ -677,7 +694,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.state == viewFinishingExport {
+			return m, nil
+		}
 		return m.handleKey(msg)
+
+	case offlineExportMsg:
+		return m.finishOfflineExport(msg)
 
 	case fromSourceMsg:
 		// Source implementations can contain functions or slices. Their channels identify the stream.
@@ -907,8 +930,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.state = viewHelp
 		return m, nil
 	case "e":
-		m.exportCurrentView()
-		return m, nil
+		cmd := m.exportCurrentView()
+		return m, cmd
 	}
 	if m.offline.file != nil {
 		return m.handleOfflineKey(msg.String()), nil
@@ -1223,6 +1246,8 @@ func (m Model) View() string {
 		return m.viewDetail()
 	case viewDashboard:
 		return m.offline.dashboard
+	case viewFinishingExport:
+		return "Finishing export before exit…"
 	case viewHelp:
 		if m.offline.file != nil {
 			return offlineHelp

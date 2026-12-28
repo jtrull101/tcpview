@@ -788,6 +788,17 @@ Earlier results on the shared rotational HDD follow.
 
 The index stores metadata in blocks of 32,768 frames so growing it leaves completed blocks in place. Memory still grows with frame count. The 4 GiB test covers offline browsing. Live archiving has separate writeback and retention costs.
 
+### Navigation during export
+
+Run `make performance-offline-export` on Linux with the read-only terminal prerequisites and 8 GiB free on the workspace drive. The compiled browser reads three million TCP frames from a private read-only mount and exports to a separate directory on the same drive. Each format runs separately with a 4 GiB memory limit and no swap.
+
+| Source | First response to `e` before | First response to `e` after | Down p95 | Up p95 | Quit message |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PCAP | 44.28 s | 15.99 ms | 17.16 ms | 17.14 ms | 17.01 ms |
+| PCAPNG | 45.73 s | 15.87 ms | 17.17 ms | 17.17 ms | 16.04 ms |
+
+The WDC WD6003FZBX results measure the first complete terminal frame after one export and one quit keypress per format. The earlier browser at `d07bb20` responded only after finishing the write. The new browser shows the pending export immediately. Each direction has 20 navigation samples during the write. The quit message confirms that tcpview is waiting for the export. Total write time depends on the source and disk. After exit the test checks every output timestamp, wire length and payload with an independent PCAPNG reader. It verifies the source digest and watches the input directory for temporary writes.
+
 ## Isolate a failure
 
 | Command | What it checks |

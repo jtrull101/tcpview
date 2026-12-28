@@ -311,6 +311,23 @@
     "notes": "Metadata-only totals for filtered and flow selections."
   },
   {
+    "id": "offline-export-response",
+    "title": "Keep offline navigation responsive while exporting a selection",
+    "status": "blocked",
+    "plan": "plans/offline-export-response/plan.md",
+    "tests": [
+      "make test-offline",
+      "make test-offline-readonly",
+      "make test-flow",
+      "make test-export",
+      "make performance-offline-export",
+      "make mutation-bounded",
+      "make docs",
+      "make check"
+    ],
+    "notes": "Linux terminal export and quit feedback stayed below 18 ms. All six million packets matched after exit. Nine generated mutants and six explicit faults detected. Native CI and the wider mutation gate remain pending."
+  },
+  {
     "id": "offline-flow",
     "title": "Follow filtered TCP and UDP conversations in saved captures",
     "status": "done",
@@ -681,7 +698,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At 40e3003 the opt-in HDD writer passed repeated dedicated and shared full retention, the combined 66-million-frame check and shared 30-million-frame rolling retention. Terminal p95 stayed below 50 ms. Earlier storage stalls exceeded the queue limits. Measure offline export response next."
+    "notes": "At 40e3003 the opt-in HDD writer passed repeated dedicated and shared full retention, the combined 66-million-frame check and shared 30-million-frame rolling retention. Terminal p95 stayed below 50 ms. Check the response to a large rewind export."
   },
   {
     "id": "windows-archive-scan",

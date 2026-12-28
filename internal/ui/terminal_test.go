@@ -19,6 +19,7 @@ const (
 	recentSnapshotMarker = "tcpview - recent snapshot: eth0"
 	liveMarker           = "tcpview - live: eth0"
 	helpMarker           = "tcpview - keybindings"
+	exportExitMarker     = "Finishing export before exit…"
 	frameEnd             = "\x1b[40;H"
 )
 
@@ -27,6 +28,19 @@ var terminalFrameEnd = regexp.MustCompile(`\x1b\[[0-9]+;H$`)
 
 // awaitTerminalFrame requires the requested view and the final cursor command in the same frame.
 func awaitTerminalFrame(r *bufio.Reader, marker string) error {
+	if marker == exportExitMarker {
+		// A one-line replacement returns home instead of moving to a numbered row.
+		// Check both home commands and the erasure of the previous table.
+		const screen = "\x1b[H" + exportExitMarker + "\x1b[K\x1b[J\x1b[H"
+		var got [len(screen)]byte
+		if _, err := io.ReadFull(r, got[:]); err != nil {
+			return err
+		}
+		if string(got[:]) != screen {
+			return fmt.Errorf("unexpected export exit screen %q", got)
+		}
+		return nil
+	}
 	matched, incomplete := false, false
 	for {
 		span, err := r.ReadSlice('H')
@@ -67,6 +81,32 @@ func TestTerminalMarker(t *testing.T) {
 			input := io.MultiReader(strings.NewReader(tc.stream[:1]), strings.NewReader(tc.stream[1:]))
 			if err := awaitTerminalFrame(bufio.NewReader(input), helpMarker); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestTerminalExportExitFrame checks the complete one-line screen emitted after the table.
+func TestTerminalExportExitFrame(t *testing.T) {
+	t.Parallel()
+	const home = "\x1b[H"
+	const clear = "\x1b[K\x1b[J"
+	for _, tc := range []struct {
+		name, stream string
+		complete     bool
+	}{
+		{"whole", home + exportExitMarker + clear + home, true},
+		{"no opening command", exportExitMarker + clear + home, false},
+		{"no content", home + clear + home, false},
+		{"no clearing", home + exportExitMarker + home, false},
+		{"no return home", home + exportExitMarker + clear, false},
+		{"different screen", home + exportExitMarker + clear + frameEnd, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			input := io.MultiReader(strings.NewReader(tc.stream[:1]), strings.NewReader(tc.stream[1:]))
+			if err := awaitTerminalFrame(bufio.NewReader(input), exportExitMarker); (err == nil) != tc.complete {
+				t.Fatalf("expected complete %t: %v", tc.complete, err)
 			}
 		})
 	}

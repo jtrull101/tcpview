@@ -104,7 +104,7 @@ func TestFlowNavigation(t *testing.T) {
 	flowPress(&m, "x")
 	dir := t.TempDir()
 	m.SetExportDir(dir)
-	flowPress(&m, "e")
+	completeOfflineExport(t, &m)
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("export %v: %v", err, m.err)
