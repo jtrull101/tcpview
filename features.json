@@ -465,7 +465,7 @@
   {
     "id": "quality-audit",
     "title": "Audit combined mutation coverage and build the user guide",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/quality-audit/plan.md",
     "tests": [
       "go test -race . -run TestWorkspaceOffline",
@@ -491,10 +491,12 @@
       "make test-summary",
       "go test -race -count=1 . -run '^(TestWorkspaceBoundedMutation|TestWorkspaceMutations)$'",
       "make mutation",
+      "go test -race -count=1 . -run '^TestWorkspaceFreshCI$'",
+      "env GOFLAGS=-count=1 make test-static",
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "Test the 100 serial exports separately on the verified HDD as well as in mutation coverage. Keep the 4 GiB no-swap limit, on-disk Go build scratch, all clock fixtures and the ten-second budget."
+    "notes": "Fresh Linux checks passed with 98.0% coverage, static browsing, 12 fuzz targets and three CI fault controls. Verify full mutation, ten race suites, rotational HDD acceptance and native CI before delivery."
   },
   {
     "id": "quality-roadmap",

@@ -359,3 +359,30 @@ All 12 fuzz targets passed 10,847,700 executions. The [ten uncached race suites]
 The coverage stage of a bounded run at `bf73adc` took 16.20 seconds for `TestExportLoad`. A stand-alone control on the busy drive without tcpview took 17.18 seconds for 100 small files. Syncs accounted for 17.15 seconds with a 271 ms p95. Changing the clock fixtures did not reliably fix the delay. Keep every clock fixture, sync and deadline unchanged.
 
 Use the [combined HDD check](../hdd-check/plan.md#separate-mutation-fixtures-from-hdd-acceptance) to measure the original 100 consecutive exports on the rotational drive, in addition to the existing capture workloads. In bounded mutation, `TMPDIR=/var/tmp` places the compilers and Gremlins workspace on disk. The test launcher clears both `TMPDIR` and `GOTMPDIR` when executing the test binaries. The overlay driver and Gremlins retain the build settings for their child Go commands. All stages keep the two-package budget, memory limit, disabled swap and 100% thresholds. Neither gate substitutes for the other.
+
+## Fresh CI results without repeated archive path checks
+
+In [the Windows run at a1a9633](https://github.com/jtrull101/tcpview/actions/runs/52356189647/job/161936154372), the storage package reported 121.16 seconds of test time. Its result arrived almost twelve minutes after the previous package. The earlier Windows run showed a similar delay. The export failure is a separate, ten-second measurement inside the test.
+
+The Linux control used the unmodified 100,000-write archive query test. With result caching, the test ran for 8.08 seconds but the command took 67.28. With `-count=1`, it ran for 9.21 and 12.06 seconds, with command durations of 9.44 and 12.80. Go 1.27.5 processes the test input log after the test returns and resolves paths outside the module before deciding whether to cache them. Another run with `GOFLAGS=-count=1` executed the same test again in 6.48 seconds, returning in 7.10. These comparisons establish the local cost. They do not measure the effect on a Windows runner.
+
+- [x] Require fresh Go test results throughout CI. Keep compiled dependency caching, the original package and test concurrency, and all race, coverage and timing checks.
+- [x] Exercise the policy and negative controls locally, including uncached CI-equivalent commands.
+- [ ] Check the native jobs and measured Windows time after publication.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Enforce a single CI-wide Go test count flag |
+| Integration | Use the real Go toolchain, coverage, static Linux build and CI workloads |
+| Positive | Repeat the cached command and require execution of the archive query |
+| Negative | Reject absent or overridden settings |
+| Stress | Repeated race suites with 32 workers and every package |
+| Chaos | Inject a bad policy into a private workflow copy and verify the original after recovery |
+| Load | Record command duration and in-test time for 100,000 writes and the end-of-archive read |
+| Mutation | Drop or change the CI count setting and run the bounded production comparison |
+
+This setting is confined to the CI workflow. Local Make targets retain the caller's choice of test count and result caching.
+
+The workflow assertion failed on `2ba2e33`. With the workflow setting in place, the assertion and ten repeated native-job checks passed. Removing the setting, requesting two executions and shadowing it in the Windows job each failed the assertion on a private copy. All original checks passed afterward. Actionlint 1.7.12 passed.
+
+On Linux, the uncached `make check docs` run took 43.75 seconds. It covered 98.0% of statements. The race and coverage runs reported all eight packages with fresh times. Govulncheck reported no affected calls or imported packages and 11 module advisories. The static libpcap build, both compiled summary runs, read-only browser and terminal trials, pipeline, export and shutdown tests passed. The full mutation comparison, consecutive suites, HDD and native runs are still required.

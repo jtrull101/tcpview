@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Recording and resolving millions of temporary archive paths for the Go
+# test result cache costs more than running the tests. Keep the build cache.
+env:
+  GOFLAGS: -count=1
+
 jobs:
   docs:
     name: Check user guide

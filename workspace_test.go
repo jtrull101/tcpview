@@ -12,6 +12,21 @@ import (
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
+const ciWorkflow = ".github/workflows/ci.yml"
+
+// TestWorkspaceFreshCI keeps Go test results fresh across all native jobs without disabling build caching.
+func TestWorkspaceFreshCI(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(ciWorkflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, jobs, ok := strings.Cut(string(data), "\njobs:\n")
+	if !ok || !strings.Contains(header, "\nenv:\n  GOFLAGS: -count=1\n") || strings.Contains(jobs, "GOFLAGS:") {
+		t.Fatal("missing or overridden CI test count")
+	}
+}
+
 // TestWorkspaceFixtures requires capture data on the workspace disk without compiling into the source tree.
 func TestWorkspaceFixtures(t *testing.T) {
 	t.Parallel()
@@ -258,7 +273,11 @@ func TestWorkspaceMutations(t *testing.T) {
 	const dedicatedHDD = "$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-full"
 	const buildGuide = "^TestWorkspaceGuide$"
 	const navigation = "^TestGuideNavigation$"
+	const fresh = "^TestWorkspaceFreshCI$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"cached native results", "  GOFLAGS: -count=1", "", "missing or overridden CI test count", fresh},
+		{"duplicate native execution", "  GOFLAGS: -count=1", "  GOFLAGS: -count=2", "missing or overridden CI test count", fresh},
+		{"shadowed test count", "  test-windows:", "  test-windows:\n    env:\n      GOFLAGS: -p=2", "missing or overridden CI test count", fresh},
 		{"guide without strict mode", "zensical build --strict", "zensical build", "missing guide step", buildGuide},
 		{"unchecked guide links", "awk -f " + guideValidator, "cat", "missing guide step", buildGuide},
 		{"unchecked preview", "docs-serve: docs", "docs-serve:", "missing guide step", buildGuide},
@@ -333,16 +352,21 @@ func TestWorkspaceMutations(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.run == navigation {
-				validator, err := os.ReadFile(guideValidator)
+			if tc.run == navigation || tc.run == fresh {
+				file := guideValidator
+				if tc.run == fresh {
+					file = ciWorkflow
+				}
+				source, err := os.ReadFile(file)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Mkdir(filepath.Join(dir, "scripts"), 0700); err != nil {
+				target := filepath.Join(dir, file)
+				if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 					t.Fatal(err)
 				}
-				changed := strings.Replace(string(validator), tc.before, tc.after, 1)
-				if err := os.WriteFile(filepath.Join(dir, guideValidator), []byte(changed), 0600); err != nil {
+				changed := strings.Replace(string(source), tc.before, tc.after, 1)
+				if err := os.WriteFile(target, []byte(changed), 0600); err != nil {
 					t.Fatal(err)
 				}
 			} else if tc.run != evidence {
@@ -364,7 +388,7 @@ func TestWorkspaceMutations(t *testing.T) {
 // TestWorkspaceFuzz requires every named fuzz target in the same smoke suite locally and on Linux CI.
 func TestWorkspaceFuzz(t *testing.T) {
 	t.Parallel()
-	workflow, err := os.ReadFile(".github/workflows/ci.yml")
+	workflow, err := os.ReadFile(ciWorkflow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +474,7 @@ func TestWorkspaceRetentionPlatforms(t *testing.T) {
 // checkPerformanceJobs scopes each command check to its own CI job.
 func checkPerformanceJobs(t *testing.T, native, windows string) {
 	t.Helper()
-	data, err := os.ReadFile(".github/workflows/ci.yml")
+	data, err := os.ReadFile(ciWorkflow)
 	if err != nil {
 		t.Fatal(err)
 	}
