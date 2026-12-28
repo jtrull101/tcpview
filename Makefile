@@ -121,12 +121,15 @@ help: ## Show this help
 
 GREMLINS_VERSION := v0.9.2
 MUTATION_BASE ?= origin/main
+# Bound concurrent package builds and disk-heavy coverage suites inside each mutation stage.
+MUTATION_PACKAGES := GOFLAGS="$${GOFLAGS} -p=2"
 
 .PHONY: mutation
+# Each source overlay invokes its own Go build, including a compiler and linker.
 mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
-	$(MUTATION_EXEC) go test -race -count=1 -tags=mutation . -run "^Test(Metadata|SyncDeadline)Mutations$$"
-	$(MUTATION_EXEC) go test -race -count=1 . -run "^Test(Installer|Release|Workspace)Mutations$$"
-	$(MUTATION_EXEC) GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
+	$(MUTATION_EXEC) $(MUTATION_PACKAGES) go test -race -count=1 -tags=mutation -parallel=2 . -run "^Test(Metadata|SyncDeadline)Mutations$$"
+	$(MUTATION_EXEC) $(MUTATION_PACKAGES) go test -race -count=1 . -run "^Test(Installer|Release|Workspace)Mutations$$"
+	$(MUTATION_EXEC) $(MUTATION_PACKAGES) GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
 		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
 		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
 

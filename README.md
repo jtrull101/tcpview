@@ -351,6 +351,8 @@ Two things worth knowing before re-recording. Capture runs on a real interface (
 
 Run `make mutation-bounded` with a user systemd session and cgroup v2 memory controls. The command applies a 4 GiB ceiling without swap to each stage and uses `/var/tmp` for temporary files. Verify that directory is disk-backed first. RAM-backed test fixtures can exhaust the limit. The same mutation thresholds and `MUTATION_BASE` apply as for `make mutation`.
 
+Both targets run up to two source overlay tests at once. Each builds a separate executable. Each Go invocation in a mutation stage schedules up to two packages at a time to bound compiler memory and concurrent disk traffic. Gremlins uses two workers. The normal test and race suites keep their usual concurrency.
+
 ### CI / releases
 
 - `.github/workflows/ci.yml` checks pushes and pull requests targeting main or master. It runs the documentation build, Go build, `gofmt` check, `go vet`, `golangci-lint`, race-enabled tests, coverage gates (`scripts/coverage-gate.sh`: 90% aggregate, 85% per `internal/` package, 75% for the root package), `govulncheck`, and a fuzz smoke pass on Linux; race-enabled tests on macOS; tests on Windows (without real capture, since CI runners can't have Npcap); and the release's static-libpcap Linux build, so a break there shows up before a tag does.

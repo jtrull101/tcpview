@@ -251,6 +251,9 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"snapshot mode", "-buffered-archive-queue -shared-recent", "-buffered-archive-queue", "wrong snapshot mode", "^TestWorkspaceSoak$/^performance-soak-recent$"},
 		{"bounded inherited Go scratch", "env -u GOTMPDIR TMPDIR=/var/tmp", "env TMPDIR=/var/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"cached metadata mutation", "-count=1 -tags=mutation", "-tags=mutation", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
+		{"unbounded overlay builds", "-tags=mutation -parallel=2", "-tags=mutation", "overlay build budget", "^TestWorkspaceBoundedMutation$"},
+		{"unbounded mutation packages", " -p=2\"", " -p=16\"", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
+		{"discard inherited mutation options", "$${GOFLAGS} -p=2", "-p=2", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
 		{"cached workspace mutation", "-count=1 . -run \"^Test(Installer", ". -run \"^Test(Installer", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
 		{"bounded temp", "TMPDIR=/var/tmp", "TMPDIR=/tmp", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler in workspace", "go test -exec", "TMPDIR=$(CURDIR)/internal go test -exec", "compiler must use caller", fixture},
@@ -348,6 +351,13 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 	regular, bounded := recipe("mutation"), recipe("mutation-bounded")
 	if strings.Count(regular, "go test -race -count=1 ") != 2 {
 		t.Errorf("expected two uncached mutation stages: %s", regular)
+	}
+	if !strings.Contains(regular, `-tags=mutation -parallel=2 . -run "^Test(Metadata|SyncDeadline)Mutations$"`) {
+		t.Errorf("missing overlay build budget: %s", regular)
+	}
+	const packages = `GOFLAGS="${GOFLAGS} -p=2" `
+	if strings.Count(regular, packages+"go test -race") != 2 || !strings.Contains(regular, packages+"GOTOOLCHAIN=") {
+		t.Errorf("missing mutation package budget: %s", regular)
 	}
 	if strings.Count(bounded, prefix) != 3 || strings.ReplaceAll(bounded, prefix, "") != regular {
 		t.Fatalf("missing mutation limits or changed recipe: %s", bounded)

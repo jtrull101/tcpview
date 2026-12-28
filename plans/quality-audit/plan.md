@@ -267,3 +267,59 @@ On hosts with POSIX `false`, the rapid failure fixture now starts that small pro
 | Chaos | Blocked stream shutdown, TCP half-close, silent replies and private link loss | Passed, 2,048 packets per live session |
 | Load | 5,000 packets under the race detector | Passed |
 | Mutation | Missing command in each retry test and exit after the first attempt | All three caught |
+
+## Bound simultaneous source mutation builds
+
+The first run for the large rewind filter change stopped in the 4 GiB no-swap scope before Gremlins started. Linux recorded 16 distinct Go compilers and 17 Go driver processes in the memory group. Two compilers were killed. This failure differs from the earlier JSONL mutation that failed to advance the encoder.
+
+- [x] Identify the failing stage and process using the resource limit and kernel report.
+- [x] Require a two-way build budget in the regular and bounded source-overlay stage. Preserve all tests, independent child race coverage where configured, worker settings for Gremlins and the same thresholds.
+- [x] Reject a missing build budget in the Makefile tests and rerun the failing stage under the original 4 GiB limit with no swap.
+- [x] Verify normal parallel test concurrency, the complete changed-line mutation gate and cross-compilation.
+
+Compare two and four concurrent overlay tests, as each builds its own executable. The 16 active compilers needed roughly a quarter GiB each before accounting for Go drivers. Keep the separate general test suite at normal concurrency and verify it at twice the usual worker count.
+
+The new recipe assertion failed on the previous unlimited invocation. With four overlay tests in parallel the original failing source mutation stage passed in 61.08 seconds. The systemd journal measured a 1.4 GiB peak for the whole stage. The workspace fault test then rejected removal of that budget. The next race-enabled stage passed in 1.63 seconds with a 680.1 MiB peak. Both ran uncached with the original per-stage ceiling.
+
+### Concurrent file sync pressure during coverage
+
+The next bounded coverage run failed `TestExportLoad` at 10.59 seconds against its ten-second budget. A timing overlay on the full suite measured 7.48 of 7.63 seconds waiting for the 100 file sync calls alone. Four concurrent PCAPNG clock tests each published 82 independent fixtures, repeatedly building new directories. The timing test for the competing writer also performed 400 real barriers.
+
+- [x] Identify the affected checks and measure time inside the actual file sync operations.
+- [x] Compare independent clock exports written to unique paths in the same test directory against the original setup. Preserve all individual exports, their syncs, the combined export and recovery assertions.
+- [x] Keep 100 consecutive exports, the existing deadline, durable file sync and concurrent packages. Verify the fix with simultaneous coverage, a bounded mutation run and race checks.
+
+Two temporary variants kept all 328 clock exports. Reusing the test directory for each set of independent selections took 7.49 and 8.45 seconds in the simultaneous export load. Concurrent publication of those selections took 8.79 and 8.58 seconds. The unchanged tests took 8.20 and 9.12 seconds. Neither experiment isolated the contention reliably. Both were discarded.
+
+The export load in isolation took 2.51 seconds. Under the same 4 GiB coverage workload, the following trials varied the number of concurrent package jobs. The eight packages kept the same tests and the threshold remained ten seconds. Durations include all 100 syncs.
+
+| Go package jobs | Trial 1 | Trial 2 |
+| ---: | ---: | ---: |
+| 16 | 9.34 s | 10.58 s |
+| 4 | 12.77 s | 11.78 s |
+| 2 | 7.04 s | 6.40 s |
+
+Limit mutation invocations to two package jobs, including child builds. Keep the ordinary race suite and `make check` independent of this budget. The controls do not establish a latency guarantee for a drive with arbitrary competing writes.
+
+### Cold build comparison
+
+The initial four-overlay build passed with a warm cache. From an empty Go build cache the same source stage touched the 4 GiB ceiling. With the two-package limit it still hit that ceiling 561 times, with no swap or killed process. Limiting concurrent overlay tests to two yielded a 2,207,907,840-byte peak, no limit events and no swap. The race-enabled suite took 122.61 seconds with the empty cache. Each overlay retains its own executable, test and required assertion. Three recipe mutations remove the overlay budget, increase the package count or discard inherited Go flags.
+
+### Bounded verification
+
+The regular and bounded recipes share the package limit. Tests confirm that the runner inherits other Go flags, preserves the two Gremlins workers, forces both Go stages to run uncached and keeps the bounded scratch directory on disk. The two 100% mutation thresholds are unchanged.
+
+The combined run against `2484c33` included the rewind selection changes. With a 4 GiB ceiling and no swap, peak usage was 1.1 GiB for source overlays, 664.4 MiB for workspace checks and 2.3 GiB for Gremlins. All three recipe faults failed as expected. Gremlins killed all 33 selected production mutations in 100 seconds, with 1,447 mutations outside this diff. The full comparison to `cc189b0` still requires a decision on the PCAPNG option array.
+
+| Coverage | Scenario | Local result |
+| --- | --- | --- |
+| Unit | Expand both Make recipes and compare command arguments | Passed |
+| Integration | Run source builds, workspace tests and Gremlins inside Linux systemd scopes | Passed |
+| Positive | Keep the diff base, thresholds, uncached Go runs and other Go flags | Passed |
+| Negative | Remove the overlay budget, override the job count or lose existing flags | Passed, all three faults detected |
+| Stress | Start without cached build artifacts in the original 4 GiB scope | Passed, 2.06 GiB peak and zero limit events |
+| Chaos | Reproduce compiler kills with unrestricted builds and recheck the failed stage with bounded jobs | Passed, both uncached stages and subsequent coverage completed |
+| Load | Three eight-package coverage runs on disk with 100 serial exports each, ten-second limit | Passed in 5.97, 5.38 and 5.13 seconds for the export test, no swap or memory limit events |
+| Mutation | Run the Makefile fault cases and bounded mutation against `2484c33` | Passed, 33 of 33 plus explicit faults |
+
+The normal suite passed ten consecutive uncached race runs across eight packages with 32 workers. Strict documentation and `make check` passed with 97.8% aggregate coverage. Windows amd64 cross-compilation passed for the binary and both test modes. Darwin amd64 and arm64 storage, filter and export test programs cross-compiled. Native CI, the Material support warning and 11 module advisories without affected calls remain open.
