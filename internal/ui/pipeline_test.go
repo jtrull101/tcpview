@@ -692,7 +692,7 @@ func TestRewindArchiveLoss(t *testing.T) {
 				After: []func(*testing.T){func(t *testing.T) {
 					m, _ = update(t, m, load())
 					for range 2 {
-						m, _ = update(t, m, keyMsg("e"))
+						m = press(t, m, "e")
 						files, err := os.ReadDir(m.exportDir)
 						if err != nil || len(files) != 0 || len(m.displayed) != 1 || !strings.Contains(m.View(), "incomplete history") {
 							t.Fatalf("partial export: %d files, %d displayed, reason %q, %v", len(files), len(m.displayed), m.exportBlockReason(), err)

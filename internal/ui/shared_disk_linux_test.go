@@ -100,23 +100,29 @@ func TestDedicatedHDDTargetRate(t *testing.T) {
 // TestFullHDDTargetRate times the full stream through segment and directory sync.
 func TestFullHDDTargetRate(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, minuteFrames, false)
+	measureFullHDD(t, minuteFrames, false, recentReadyTrial)
+}
+
+// TestFullHDDExport adds regular exports to the full retention and history checks.
+func TestFullHDDExport(t *testing.T) {
+	t.Parallel()
+	measureFullHDD(t, minuteFrames, false, recentExportTrial)
 }
 
 // TestFullHDDSoak requires the five-minute build and verifies every payload after sync.
 func TestFullHDDSoak(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, soakFrames, false)
+	measureFullHDD(t, soakFrames, false, recentReadyTrial)
 }
 
 // TestSharedFullHDDSoak requires full replay while another file is written and synced.
 func TestSharedFullHDDSoak(t *testing.T) {
 	t.Parallel()
-	measureFullHDD(t, soakFrames, true)
+	measureFullHDD(t, soakFrames, true, recentReadyTrial)
 }
 
 // measureFullHDD keeps full replay independent of rolling archive eviction.
-func measureFullHDD(t *testing.T, expected int, shared bool) {
+func measureFullHDD(t *testing.T, expected int, shared bool, trial viewState) {
 	t.Helper()
 	fullLimit := fullArchiveLimit(workloadFrames, expected, *bufferedArchiveQueue)
 	if fullLimit == 0 {
@@ -134,5 +140,5 @@ func measureFullHDD(t *testing.T, expected int, shared bool) {
 	if shared {
 		load.competing = competingFile(t)
 	}
-	entropyUDP.runWithDiskLoad(t, recentReadyTrial, opts, true, load)
+	entropyUDP.runWithDiskLoad(t, trial, opts, true, load)
 }

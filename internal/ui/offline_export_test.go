@@ -39,12 +39,12 @@ func TestOfflineExportStatus(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			job := &offlineExport{path: "saved.pcapng"}
+			job := &exportRequest{path: "saved.pcapng"}
 			m := Model{state: viewDetail, err: os.ErrClosed}
 			if tc.active {
-				m.offline.pending = job
+				m.pendingExport = job
 			}
-			reply := offlineExportMsg{job: &offlineExport{path: job.path}, result: export.Result{Packets: 3, LinkTypes: 2}}
+			reply := exportResultMsg{job: &exportRequest{path: job.path}, result: export.Result{Packets: 3, LinkTypes: 2}}
 			if tc.current {
 				reply.job = job
 			}
@@ -53,10 +53,10 @@ func TestOfflineExportStatus(t *testing.T) {
 				t.Fatal("export response displaced newer detail state")
 			}
 			if tc.current {
-				if next.offline.pending != nil || !next.statusIsExport || !strings.Contains(next.status, "exported 3 packet(s) to saved.pcapng (mixes 2 link types") {
+				if next.pendingExport != nil || !next.statusIsExport || !strings.Contains(next.status, "exported 3 packet(s) to saved.pcapng (mixes 2 link types") {
 					t.Fatalf("unreported mixed export: %s", next.status)
 				}
-			} else if next.offline.pending != m.offline.pending || next.status != "" || next.statusIsExport {
+			} else if next.pendingExport != m.pendingExport || next.status != "" || next.statusIsExport {
 				t.Fatal("unrelated reply changed the export")
 			}
 		})
@@ -221,15 +221,15 @@ func TestOfflineExportDirectExit(t *testing.T) {
 			if tc.exitFirst {
 				m.Shutdown()
 			}
-			reply := write().(offlineExportMsg)
+			reply := write().(exportResultMsg)
 			m.Shutdown()
-			if (reply.err != nil) != tc.missing || (m.ShutdownError() != nil) != tc.missing || m.offline.pending != nil {
-				t.Fatalf("direct exit outcome: command %v, shutdown %v, pending %t", reply.err, m.ShutdownError(), m.offline.pending != nil)
+			if (reply.err != nil) != tc.missing || (m.ShutdownError() != nil) != tc.missing || m.pendingExport != nil {
+				t.Fatalf("direct exit outcome: command %v, shutdown %v, pending %t", reply.err, m.ShutdownError(), m.pendingExport != nil)
 			}
 			if !tc.missing && reply.result.Packets != 10 {
 				t.Fatalf("command did not observe the original result: %v", reply.result)
 			}
-			for _, late := range []offlineExportMsg{reply, {}} {
+			for _, late := range []exportResultMsg{reply, {}} {
 				next, cmd := update(t, m, late)
 				if cmd != nil || next.statusIsExport || next.err != nil || !next.closed {
 					t.Fatal("accepted a result without an active job")
@@ -270,7 +270,7 @@ func TestOfflineExportRecovery(t *testing.T) {
 		<-resume
 	}}
 	job := newOfflineExport(filepath.Join(dir, "first.pcapng"), source, m.offline.matches)
-	m.offline.pending = job
+	m.pendingExport = job
 	result := make(chan tea.Msg, 1)
 	finished := make(chan struct{})
 	setTime := func(at time.Time) {

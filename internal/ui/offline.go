@@ -21,7 +21,6 @@ type offlineBrowser struct {
 	flow      *offlineFlow
 	lastFlow  *offlineFlow
 	file      *capture.Offline
-	pending   *offlineExport
 	matches   []int
 	position  int
 }
@@ -256,12 +255,7 @@ func (m Model) viewOffline() string {
 		b.WriteString(o.flow.summary())
 	}
 	b.WriteString(m.table.View())
-	fmt.Fprintf(&b, "\n%s\n%s", offlineHelp, m.filterBar.view())
-	if job := o.pending; job != nil {
-		fmt.Fprintf(&b, "exporting %d packet(s) to %s", job.count, job.path)
-	} else {
-		b.WriteString(m.status)
-	}
+	fmt.Fprintf(&b, "\n%s\n%s%s", offlineHelp, m.filterBar.view(), m.statusText())
 	if m.err != nil {
 		fmt.Fprintf(&b, "\n%v", m.err)
 	}

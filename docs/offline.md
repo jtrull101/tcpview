@@ -50,6 +50,8 @@ Press `e` to export **all matches at that moment** to a new PCAPNG in the curren
 
 You can keep browsing and change filters or flows during the write. These changes leave the active export unchanged. Further presses of `e` have no effect until the export finishes. Check the table for the filename or an error. Pressing `q` in the table or Ctrl+C during export waits for the write and cleanup before exiting. An export failure during exit gives a nonzero exit status.
 
+tcpview flushes the PCAPNG stream and syncs the temporary file before publishing it under the final name. A failed sync stops publication and triggers cleanup. Existing files keep their names and contents. The application does not sync the directory entry after publication, so a sudden power loss can still affect the final name.
+
 Untimed Simple Packet Blocks stay untimed. An explicit timestamp of `0001-01-01T00:00:00Z` remains a real timestamp in navigation, reports and exports. The exported capture preserves original wire lengths and the count of missing timestamps. Interface names must fit the PCAPNG option limit of 65,535 bytes. Longer names stop export without publishing a file.
 
 PCAPNG export keeps packet times to nanosecond precision. It uses a separate clock for each source interface, so two packets on the same interface can stay together even when their timestamps straddle 1970. If the selected times on one interface span about 272 years or more, the export may need multiple interface descriptions. Following a flow after reopening the file then shows only the packets in the selected description.

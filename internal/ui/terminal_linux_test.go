@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -67,6 +68,12 @@ func startTerminal(t *testing.T, m Model) (*os.File, *bufio.Reader, <-chan termi
 // startTerminalWithin bounds the entire PTY session including scheduled input and shutdown.
 func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File, *bufio.Reader, <-chan terminalResult) {
 	t.Helper()
+	return startTerminalAt(t, m, budget, liveMarker)
+}
+
+// startTerminalAt requires the initial complete screen, including preloaded rewind selections.
+func startTerminalAt(t *testing.T, m Model, budget time.Duration, marker string) (*os.File, *bufio.Reader, <-chan terminalResult) {
+	t.Helper()
 	controller, terminal := terminalPair(t)
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	t.Cleanup(cancel)
@@ -82,7 +89,7 @@ func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File,
 	})
 	// A full width table can span many rows between ANSI commands.
 	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
-	if err := awaitTerminalFrame(reader, liveMarker); err != nil {
+	if err := awaitTerminalFrame(reader, marker); err != nil {
 		t.Fatalf("initial view: %v", err)
 	}
 	return controller, reader, done
@@ -103,7 +110,7 @@ func TestTerminalKeys(t *testing.T) {
 	if _, err := controller.WriteString("q"); err != nil {
 		t.Fatal(err)
 	}
-	result := finishTerminal(controller, done)
+	result := finishCaptureTerminal(controller, done)
 	if result.err != nil || result.model.source != nil {
 		t.Fatalf("quit: %v", result.err)
 	}
@@ -130,7 +137,7 @@ func TestTerminalSourceRecovery(t *testing.T) {
 	if _, err := controller.WriteString("q"); err != nil {
 		t.Fatal(err)
 	}
-	result := finishTerminal(controller, done)
+	result := finishCaptureTerminal(controller, done)
 	if result.err != nil || result.model.sourceErrors != 1 {
 		t.Fatalf("source recovery: %v", result.err)
 	}
@@ -198,11 +205,9 @@ func finishCaptureTerminal(controller *os.File, done <-chan terminalResult) term
 		result = <-done
 		result.err = errors.Join(outputErr, result.err)
 	}
-	// A program deadline can bypass the model's keyboard quit handler.
-	if !result.model.closed {
-		result.model.Shutdown()
-		result.err = errors.Join(result.err, result.model.ShutdownError())
-	}
+	// Match the CLI even when a deadline interrupts quit after capture stops.
+	result.model.Shutdown()
+	result.err = errors.Join(result.err, result.model.ShutdownError())
 	return result
 }
 
@@ -256,6 +261,42 @@ func TestTerminalCaptureExit(t *testing.T) {
 				Inject: func() { interrupted = true }, Remediate: func() { interrupted = false },
 			}}, During: []func(*testing.T){check}, After: []func(*testing.T){check}}.Build()
 			run(t)
+		})
+	}
+}
+
+// TestTerminalExportInterrupted expires the terminal after capture stops but before publication.
+func TestTerminalExportInterrupted(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{{"queued", false}, {"unavailable destination", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			dir := t.TempDir()
+			if tc.fail {
+				dir = filepath.Join(dir, "unavailable")
+			}
+			m.SetExportDir(dir)
+			m.ring.Add(samplePacket(1))
+			m.refreshRows()
+			m, _ = update(t, m, keyMsg("e"))
+			m, _ = update(t, m, keyMsg("q"))
+			if !m.closed || m.pendingExport == nil {
+				t.Fatal("expected closed capture with a pending export")
+			}
+			controller, done := captureExitFixture(t, terminalResult{m, context.DeadlineExceeded}, false)
+			result := finishCaptureTerminal(controller, done)
+			if result.model.pendingExport != nil || !errors.Is(result.err, context.DeadlineExceeded) || errors.Is(result.err, os.ErrNotExist) != tc.fail {
+				t.Fatalf("terminal deadline lost the export outcome: %v", result.err)
+			}
+			if !tc.fail {
+				if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+					t.Fatalf("terminal deadline left no export: %v %v", files, err)
+				}
+			}
 		})
 	}
 }
@@ -424,7 +465,7 @@ func runTerminalProgram(ctx context.Context, terminal *os.File, m Model) <-chan 
 			model = m
 			err = errors.Join(err, fmt.Errorf("invalid terminal result %T", final))
 		}
-		done <- terminalResult{model, errors.Join(err, model.ShutdownError())}
+		done <- terminalResult{model, err}
 	}()
 	select {
 	case <-ready:

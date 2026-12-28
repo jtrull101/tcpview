@@ -660,21 +660,105 @@ func TestExportUntimedMismatch(t *testing.T) {
 	}
 }
 
+// TestExportSync fails the data barrier after the complete stream reaches the private staging file.
+func TestExportSync(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		timestamp time.Time
+	}{{"timed", time.Unix(1, 0)}, {"untimed", time.Time{}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "capture.pcapng")
+			packet := exportPacket(tc.timestamp, "staged frame")
+			fault := errors.New("late write failure")
+			var injected error
+			attempt := func(t *testing.T) error {
+				t.Helper()
+				calls := 0
+				barrier := func(stage *os.File) error {
+					calls++
+					if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("published before data sync: %v", err)
+					}
+					entries, err := os.ReadDir(dir)
+					if err != nil || len(entries) != 1 {
+						t.Fatalf("missing private stage: %v %v", entries, err)
+					}
+					data, err := os.ReadFile(filepath.Join(dir, entries[0].Name()))
+					if err != nil || !bytes.Contains(data, packet.Raw) {
+						t.Fatalf("data sync before final flush: %v", err)
+					}
+					if injected != nil {
+						return injected
+					}
+					return stage.Sync()
+				}
+				_, err := writeFrames(path, barrier, 1, func(int) (store.Packet, bool) { return packet, true }, func(int) (store.Packet, error) { return packet, nil })
+				if calls != 1 {
+					t.Fatalf("expected one data sync, got %d", calls)
+				}
+				return err
+			}
+			run := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{
+					Inject:    func() { injected = fault },
+					Remediate: func() { injected = nil },
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if err := attempt(t); !errors.Is(err, fault) {
+						t.Fatalf("lost data sync failure: %v", err)
+					}
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+						t.Fatalf("files after failed data sync: %v %v", files, err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if err := attempt(t); err != nil {
+						t.Fatal(err)
+					}
+					data, err := os.ReadFile(path)
+					if err != nil || !bytes.Contains(data, packet.Raw) {
+						t.Fatalf("retry lost data: %v", err)
+					}
+				}},
+			}.Build()
+			run(t)
+		})
+	}
+}
+
 // TestExportPublication installs a competing destination during the last frame read.
 func TestExportPublication(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		failure error
+		syncErr error
 		want    error
-	}{{"complete", nil, os.ErrExist}, {"interrupted", os.ErrClosed, os.ErrClosed}} {
+	}{
+		{"complete", nil, nil, os.ErrExist},
+		{"interrupted", os.ErrClosed, nil, os.ErrClosed},
+		{"sync failed", nil, os.ErrPermission, os.ErrPermission},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "capture")
 			p := exportPacket(time.Unix(1, 0), "frame")
 			const other = "competing capture"
-			_, err := writeFrames(path, 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) {
+			barrier := func(f *os.File) error {
+				if tc.failure != nil {
+					t.Fatal("sync after a failed read")
+				}
+				if tc.syncErr != nil {
+					return tc.syncErr
+				}
+				return f.Sync()
+			}
+			_, err := writeFrames(path, barrier, 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) {
 				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("partial export visible: %v", err)
 				}
@@ -804,7 +888,7 @@ func TestExportPanic(t *testing.T) {
 			t.Fatalf("panic left output: %v %v", entries, err)
 		}
 	}()
-	_, err := writeFrames(filepath.Join(dir, "capture"), 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) { panic(os.ErrClosed) })
+	_, err := writeFrames(filepath.Join(dir, "capture"), (*os.File).Sync, 1, func(int) (store.Packet, bool) { return p, true }, func(int) (store.Packet, error) { panic(os.ErrClosed) })
 	t.Fatalf("missing panic: %v", err)
 }
 

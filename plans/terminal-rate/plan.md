@@ -3225,3 +3225,35 @@ The [combined command](../hdd-check/plan.md) then verified all 66 million frames
 - [x] Check the separate 1 GiB rolling archive with 30 million frames, 400 competing syncs and live eviction.
 
 The [rolling archive](../../docs/performance.md#integrated-hdd-tests) passed at 104,956/s with 40,034 peak pending and zero loss. The test completed 399 syncs before input verification and the last by 285.79 seconds. The initial sample expired and the eight retained segments covered sequences 29,064,265 through 29,999,999 in 1,071,312,685 bytes.
+
+### Writeback before HDD segment rotation
+
+The [concurrent export trial](../live-export-response/plan.md#exports-during-full-retention) passed by only 26 ms. Measure the data still awaiting writeback when capture stops. Keep the same 8 MiB requests, one request per batch, pending capacity and deadlines. The writer must still check pressure after flushing the batch.
+
+- [x] Record the existing writeback behavior with 20 exports, then compare the same workload with the catch-up threshold in the final 16 MiB.
+- [ ] Cover both space and queue boundaries, including small segment caps. Reproduce the last eligible range being deferred.
+- [ ] Adopt the earlier threshold only for HDD segments larger than 32 MiB. Preserve JSONL, standard binary, small segment behavior and delayed error reporting.
+- [ ] Verify export, full retention and shared rolling retention on the same rotational disk. Keep every history query and all durability checks.
+- [ ] Run race, mutation, documentation and repository checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Request offsets, size and the exact pressure and remaining space boundaries |
+| Integration | Observe the flushed length of a real segment before sampling pressure |
+| Positive | Request one eligible 8 MiB range at 11,999 pending frames near rotation |
+| Negative | Defer at 12,000 and keep the regular limit for smaller segments and at exactly 16 MiB free |
+| Stress | A full queue, disk pressure and rollover without additional retained descriptors |
+| Chaos | Fail the first eligible request and recover with the offset and prior error intact |
+| Load | Six million frames with exports, 66 million with full retention, 30 million with live eviction |
+| Mutation | Exercise threshold, arithmetic and branch faults with bounded changed-line testing |
+
+The first diagnostic captured 258 MiB dirty or under writeback at the last segment. A temporary change used the existing 12,000-frame threshold in the last two 8 MiB ranges of a 129 MiB segment. It left 138 MiB outstanding and sustained 102,061 frames/s. Two alternating pairs repeated the comparison on the WDC WD6003FZBX. The amounts below come from the 4 GiB test scope. All four runs retained six million original frames, matched 20 exports and kept snapshot, export and live p95 under 33 ms.
+
+| Pair | Policy | Frames/s | Outstanding at last segment | Final sync | Peak pending |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Existing | 100,499 | 250 MiB | 2.38 s | 37,643 |
+| 1 | Earlier | 101,731 | 122 MiB | 1.68 s | 39,910 |
+| 2 | Existing | 100,863 | 210 MiB | 2.26 s | 41,155 |
+| 2 | Earlier | 101,510 | 154 MiB | 1.83 s | 42,114 |
+
+Both comparisons improved throughput with a slightly higher peak frame backlog. The test drive, competing traffic and extent placement can affect these results. Keep the existing pressure ceiling and require the longer trials before accepting the change.

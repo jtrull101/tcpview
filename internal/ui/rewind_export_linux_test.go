@@ -1,0 +1,107 @@
+//go:build integration && performance
+
+package ui
+
+import (
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+const rewindExportCount = int(2*rewindWindow/time.Second) * targetRate
+
+// TestRewindExportResponse measures the key after a full ten-second snapshot is ready.
+func TestRewindExportResponse(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1700000000, 0)
+	raw, err := tcpFrames(t, false)(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := newFakeSource()
+	m := NewModelWithSource("eth0", source)
+	dir := t.TempDir()
+	m.SetExportDir(dir)
+	loadRewindExport(t, &m, base, raw)
+	initial := fmt.Sprintf("tcpview - rewound: eth0  (%d packets shown)", rewindExportCount)
+	controller, reader, done := startTerminalAt(t, m, offlineExportBudget, initial)
+	key := exportKeyTimer(t, controller, reader)
+	feedback := key("e", fmt.Sprintf("exporting %d packet(s) to ", rewindExportCount))
+	// Returning to live can release the displayed snapshot before the write finishes.
+	source.packets <- samplePacket(1)
+	back := key("L", liveMarker)
+	t.Logf("export feedback %v return to live %v", feedback, back)
+	if feedback >= renderInterval || back >= renderInterval {
+		t.Error("rewind export blocked the event loop")
+	}
+	const trials = 20
+	var help, live [trials]time.Duration
+	for i := range trials {
+		help[i] = key("?", helpMarker)
+		live[i] = key("q", liveMarker)
+	}
+	open95, back95 := historyP95(help[:]), historyP95(live[:])
+	t.Logf("help p95 %v live p95 %v", open95, back95)
+	if open95 >= renderInterval || back95 >= renderInterval {
+		t.Error("rewind export blocked navigation")
+	}
+	closing := key("q", exportExitMarker)
+	t.Logf("quit feedback %v", closing)
+	if closing >= renderInterval {
+		t.Error("rewind export blocked quit feedback")
+	}
+	if err := controller.SetReadDeadline(time.Now().Add(offlineExportBudget)); err != nil {
+		t.Fatal(err)
+	}
+	result := finishCaptureTerminal(controller, done)
+	if n := m.archive.Acknowledged(); result.err != nil || !source.closed || n != uint64(rewindExportCount)+1 {
+		t.Fatalf("lost live input during export: %d acknowledged, closed %t: %v", n, source.closed, result.err)
+	}
+	checkTerminalExport(t, dir, base, raw, rewindExportCount)
+}
+
+// loadRewindExport writes and reloads the complete indexed selection before timing keyboard input.
+func loadRewindExport(t *testing.T, m *Model, base time.Time, raw []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	device, err := archiveDevice(dir, *requireRotational)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("archive device %s rotational=%t", filepath.Base(device.dir), device.rotational)
+	session := store.NewArchiveSession()
+	const capBytes = 2 << 30
+	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session, Binary: true, HDD: true, MaxTotalBytes: capBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	m.EnableArchive(writer, session.Reader(dir))
+	m.EnableArchiveBuffering()
+	m.startPipeline()
+	packet := samplePacket(234)
+	packet.Raw, packet.Length = raw, len(raw)
+	var batch [batchFrames]store.Packet
+	for first := 0; first < rewindExportCount; first += len(batch) {
+		part := batch[:min(len(batch), rewindExportCount-first)]
+		for i := range part {
+			packet.Time = base.Add(time.Duration(first+i) * (time.Second / targetRate))
+			part[i] = packet
+		}
+		if failed, err := writer.WriteBatch(part); err != nil || failed != 0 {
+			t.Fatalf("seed history: %d failures: %v", failed, err)
+		}
+	}
+	m.timeline = timelineState{active: true, at: base.Add(rewindWindow)}
+	*m = loadRewindWindow(t, *m)
+	if !m.snapshot || len(m.displayed) != rewindExportCount || m.exportBlockReason() != "" {
+		t.Fatalf("expected complete history, got %d frames with %q", len(m.displayed), m.exportBlockReason())
+	}
+}

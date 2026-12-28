@@ -101,6 +101,7 @@ type Model struct {
 	status         string // transient informational message (e.g. "exported N packets to ..."), distinct from err
 	statusIsExport bool   // A retry supersedes only the last export confirmation.
 	exportDir      string // directory export writes land in; "" means the process's cwd
+	pendingExport  *exportRequest
 
 	// archive/archiveReader are nil unless EnableArchive was called -
 	// archiving to disk is opt-in (main.go wires it from a flag), not a
@@ -281,7 +282,7 @@ func (m Model) exportBlockReason() string {
 
 // exportCurrentView starts one export of the selection visible at the keypress.
 func (m *Model) exportCurrentView() tea.Cmd {
-	if m.offline.pending != nil {
+	if m.pendingExport != nil {
 		return nil
 	}
 	if m.statusIsExport {
@@ -294,12 +295,11 @@ func (m *Model) exportCurrentView() tea.Cmd {
 	path := filepath.Join(m.exportDir, name)
 	m.err = nil
 	if m.offline.file != nil {
-		m.offline.pending = newOfflineExport(path, m.offline.file, m.offline.matches)
-		return m.offline.pending.run
+		m.pendingExport = newOfflineExport(path, m.offline.file, m.offline.matches)
+	} else {
+		m.pendingExport = newLiveExport(path, m.displayed)
 	}
-	res, err := export.WritePcapNG(path, m.displayed)
-	m.reportExport(path, res, err)
-	return nil
+	return m.pendingExport.run
 }
 
 // reportExport preserves any new read error that arose while a successful export was in flight.
@@ -643,9 +643,12 @@ func (m Model) ShutdownError() error {
 	return m.shutdownErr
 }
 
-// quit keeps the terminal responsive until any pending offline export delivers its result.
+// quit stops live intake before waiting for the last export to publish or fail.
 func (m Model) quit() (tea.Model, tea.Cmd) {
-	if m.offline.pending != nil {
+	if m.pendingExport != nil {
+		if m.offline.file == nil {
+			m.stopCapture()
+		}
 		m.state = viewFinishingExport
 		return m, nil
 	}
@@ -655,16 +658,21 @@ func (m Model) quit() (tea.Model, tea.Cmd) {
 
 // Shutdown drains the final model once, including exits handled directly by Bubble Tea.
 func (m *Model) Shutdown() {
+	m.stopCapture()
+	if job := m.pendingExport; job != nil {
+		// A direct terminal exit can race with command dispatch or result delivery.
+		_, err := job.write()
+		m.shutdownErr = errors.Join(m.shutdownErr, err)
+		m.pendingExport = nil
+	}
+}
+
+// stopCapture retires sources and drains the archive once, even if export completion arrives later.
+func (m *Model) stopCapture() {
 	if m.closed {
 		return
 	}
 	m.closed = true
-	if job := m.offline.pending; job != nil {
-		// A direct terminal exit can race with command dispatch or result delivery.
-		_, err := job.write()
-		m.shutdownErr = errors.Join(m.shutdownErr, err)
-		m.offline.pending = nil
-	}
 	m.shutdownErr = errors.Join(m.shutdownErr, m.opens.stop())
 	m.err = m.drain()
 	m.shutdownErr = errors.Join(m.shutdownErr, m.err)
@@ -675,6 +683,12 @@ func (m *Model) Shutdown() {
 
 // Update processes one UI event and schedules any resulting commands.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if result, ok := msg.(exportResultMsg); ok {
+		return m.finishExport(result)
+	}
+	if m.state == viewFinishingExport {
+		return m, nil
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -694,13 +708,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		if m.state == viewFinishingExport {
-			return m, nil
-		}
 		return m.handleKey(msg)
-
-	case offlineExportMsg:
-		return m.finishOfflineExport(msg)
 
 	case fromSourceMsg:
 		// Source implementations can contain functions or slices. Their channels identify the stream.
@@ -1380,8 +1388,8 @@ func (m Model) viewLiveTail() string {
 	}
 	b.WriteString(m.timeline.view())
 	b.WriteString(m.filterBar.view())
-	if m.status != "" {
-		fmt.Fprintf(&b, "%s\n", m.status)
+	if status := m.statusText(); status != "" {
+		fmt.Fprintf(&b, "%s\n", status)
 	}
 	if m.err != nil {
 		fmt.Fprintf(&b, "error: %v\n", m.err)

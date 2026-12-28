@@ -794,10 +794,31 @@ Run `make performance-offline-export` on Linux with the read-only terminal prere
 
 | Source | First response to `e` before | First response to `e` after | Down p95 | Up p95 | Quit message |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| PCAP | 44.28 s | 15.99 ms | 17.16 ms | 17.14 ms | 17.01 ms |
-| PCAPNG | 45.73 s | 15.87 ms | 17.17 ms | 17.17 ms | 16.04 ms |
+| PCAP | 44.28 s | 16.18 ms | 17.20 ms | 16.20 ms | 14.94 ms |
+| PCAPNG | 45.73 s | 12.32 ms | 17.69 ms | 17.31 ms | 16.97 ms |
 
 The WDC WD6003FZBX results measure the first complete terminal frame after one export and one quit keypress per format. The earlier browser at `d07bb20` responded only after finishing the write. The new browser shows the pending export immediately. Each direction has 20 navigation samples during the write. The quit message confirms that tcpview is waiting for the export. Total write time depends on the source and disk. After exit the test checks every output timestamp, wire length and payload with an independent PCAPNG reader. It verifies the source digest and watches the input directory for temporary writes.
+
+### Export from rewind
+
+Run `make performance-rewind-export REQUIRE_ROTATIONAL=true` on Linux with a user systemd session, a pseudo-terminal and 3 GiB free on the workspace drive. The test writes an indexed HDD archive containing ten seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. It loads the entire window before timing the export key. A single new packet arrives during export. This checks live intake during a write. The [HDD workload](#integrated-hdd-tests) measures sustained capture separately.
+
+| WDC WD6003FZBX, 4 GiB limit, no swap | Time |
+| --- | ---: |
+| First response to `e` at `0b28c7e` | 6.08 s |
+| First response to `e` with background export | 16.28 ms |
+| Return to live capture with `L` | 16.38 ms |
+| Open help, p95 over 20 requests | 17.29 ms |
+| Return to live capture from help, p95 over 20 requests | 17.46 ms |
+| First response to `q` while writing | 17.22 ms |
+
+Times end at the complete terminal frame. The first response confirms the request. The test quits, verifies that the new packet reached the archive and checks all one million exported packets against their original timestamps, lengths and bytes.
+
+### Export during sustained capture
+
+Run `make performance-hdd-export REQUIRE_ROTATIONAL=true` with the [full HDD prerequisites](#full-archive-on-a-linux-hdd) and 10 GiB free. The six-million-frame test adds 20 exports of complete 250 ms snapshots to the scheduled keyboard input. Each extra key leaves the next return to live view on its original schedule. The timer includes syncing the archive, the exports and both directories. After reopening the archive, the test checks the live digest and compares each PCAPNG file with the row count on screen and the archived timestamps, lengths and bytes.
+
+On the same WDC drive, the first two trials with background export missed the 60-second limit at 99,407 and 98,567 frames/s. Both verified every frame. Syncing each private export before publication moved some disk work earlier. The integrated trial then verified 522,891 exported packets and all six million archive records at 100,043 frames/s. Snapshot, live and export feedback p95 were 32.30, 15.69 and 16.70 ms. The trial finished only 26 ms inside the deadline. Other disk traffic can consume that margin.
 
 ## Isolate a failure
 

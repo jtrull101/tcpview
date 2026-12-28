@@ -17,13 +17,13 @@ import (
 
 const offlineExportBudget = 3 * time.Minute
 
-// timeTerminalExport requires immediate feedback and measures navigation through full PTY frames.
-func timeTerminalExport(t *testing.T, controller *os.File, reader *bufio.Reader, dir string) {
+// exportKeyTimer measures from key submission through the cursor command of the requested screen.
+func exportKeyTimer(t *testing.T, controller *os.File, reader *bufio.Reader) func(string, string) time.Duration {
 	t.Helper()
 	if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
 		t.Fatal(err)
 	}
-	key := func(key, marker string) time.Duration {
+	return func(key, marker string) time.Duration {
 		t.Helper()
 		begin := time.Now()
 		if _, err := controller.WriteString(key); err != nil {
@@ -34,6 +34,12 @@ func timeTerminalExport(t *testing.T, controller *os.File, reader *bufio.Reader,
 		}
 		return time.Since(begin)
 	}
+}
+
+// timeTerminalExport requires immediate feedback and measures navigation through full PTY frames.
+func timeTerminalExport(t *testing.T, controller *os.File, reader *bufio.Reader, dir string) {
+	t.Helper()
+	key := exportKeyTimer(t, controller, reader)
 	feedback := key("e", fmt.Sprintf("%d packet(s) to tcpview-export-", offlineHistoryCount))
 	t.Logf("export feedback %v", feedback)
 	if feedback >= renderInterval {
@@ -68,7 +74,7 @@ func timeTerminalExport(t *testing.T, controller *os.File, reader *bufio.Reader,
 }
 
 // checkTerminalExport independently verifies every published packet after the browser exits.
-func checkTerminalExport(t *testing.T, dir string, base time.Time, frame []byte) {
+func checkTerminalExport(t *testing.T, dir string, base time.Time, frame []byte, count int) {
 	t.Helper()
 	files, err := os.ReadDir(dir)
 	if err != nil || len(files) != 1 || filepath.Ext(files[0].Name()) != ".pcapng" {
@@ -87,7 +93,7 @@ func checkTerminalExport(t *testing.T, dir string, base time.Time, frame []byte)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range offlineHistoryCount {
+	for i := range count {
 		raw, info, err := reader.ZeroCopyReadPacketData()
 		want := base.Add(time.Duration(i) * (time.Second / targetRate))
 		if err != nil || !info.Timestamp.Equal(want) || info.Length != len(frame) || !bytes.Equal(raw, frame) {
@@ -95,7 +101,7 @@ func checkTerminalExport(t *testing.T, dir string, base time.Time, frame []byte)
 		}
 	}
 	if _, _, err := reader.ZeroCopyReadPacketData(); err != io.EOF {
-		t.Fatalf("expected end after %d packets: %v", offlineHistoryCount, err)
+		t.Fatalf("expected end after %d packets: %v", count, err)
 	}
-	t.Logf("verified all %d packets exported before exit", offlineHistoryCount)
+	t.Logf("verified all %d packets exported before exit", count)
 }

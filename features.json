@@ -184,6 +184,25 @@
     "notes": "Seven synthetic release cases and four mutations passed ten race-enabled repetitions using shell functions. Releases without SHA256SUMS are rejected."
   },
   {
+    "id": "live-export-response",
+    "title": "Keep live and rewound capture responsive while writing PCAPNG exports",
+    "status": "blocked",
+    "plan": "plans/live-export-response/plan.md",
+    "tests": [
+      "make performance-rewind-export REQUIRE_ROTATIONAL=true",
+      "make performance-hdd-export REQUIRE_ROTATIONAL=true",
+      "make performance-offline-export",
+      "make test-shutdown",
+      "make test-pipeline",
+      "make test-export",
+      "make performance-hdd-check",
+      "make mutation-bounded",
+      "make docs",
+      "make check"
+    ],
+    "notes": "Linux verified seven million exported packets and 20 snapshots during six million live frames at 100,043/s. Native execution and the full mutation gate remain pending."
+  },
+  {
     "id": "live-history",
     "title": "Read committed history during active capture and eviction",
     "status": "done",
@@ -582,6 +601,9 @@
       "make performance-soak-hdd-full",
       "make performance-soak-hdd-shared-full",
       "go test -race ./internal/store -run TestHDDRequests",
+      "make performance-hdd-export REQUIRE_ROTATIONAL=true",
+      "make performance-hdd-check",
+      "make mutation-bounded",
       "go test -race ./internal/ui -run TestFullArchive",
       "go test -race ./internal/ui -run TestFullArchiveIdentity",
       "make performance-soak-writeback",
@@ -698,7 +720,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At 40e3003 the opt-in HDD writer passed repeated dedicated and shared full retention, the combined 66-million-frame check and shared 30-million-frame rolling retention. Terminal p95 stayed below 50 ms. Check the response to a large rewind export."
+    "notes": "Two paired trials with 20 exports showed less pending disk work at shutdown when requesting writeback earlier near rotation. Verify pressure boundaries and all sustained HDD trials."
   },
   {
     "id": "windows-archive-scan",

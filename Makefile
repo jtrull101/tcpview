@@ -251,6 +251,11 @@ performance-rewind: ## Measure scheduled rewind and live keys through complete P
 	@test "$$(go env GOOS)" = linux || { echo "performance-rewind requires Linux and /dev/ptmx" >&2; exit 1; }
 	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestRewindTargetRate$$'
 
+.PHONY: performance-rewind-export
+performance-rewind-export: ## Measure export and return to live from one million archived frames on Linux with 3 GiB free
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	sh scripts/require-pass.sh TestRewindExportResponse go test -v -count=1 -tags=performance,integration -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestRewindExportResponse$$' -args $(HDD_MEDIA_FLAG)
+
 .PHONY: performance-terminal
 performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary capture on Linux
 	@test "$$(go env GOOS)" = linux || { echo "performance-terminal requires Linux and /dev/ptmx" >&2; exit 1; }
@@ -334,7 +339,7 @@ performance-soak-recent: ## Measure completed snapshots across 30 million frames
 performance-soak-recent-compact: ## Measure completed snapshots with 256 MiB retention in a 4 GiB scope
 
 .PHONY: performance-soak-compact
-performance-soak-dedicated performance-soak-recent-compact performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
+performance-rewind-export performance-soak-dedicated performance-soak-recent-compact performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
 performance-soak-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention
 performance-soak-recent-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention -shared-recent
 performance-soak-compact: ## Measure 256 MiB rewind on a shared HDD in a 4 GiB Linux scope
@@ -370,7 +375,7 @@ performance-history: ## Verify live loopback throughput and PTY latency during h
 
 .PHONY: test-export
 test-export: ## Check PCAPNG output and read-only round trips with the race detector
-	go test -race -count=1 ./internal/export ./internal/capture -run 'Export|Write|OfflineSections'
+	go test -race -count=1 ./internal/export ./internal/capture ./internal/ui -run 'Export|Write|OfflineSections'
 
 .PHONY: test-flow
 test-flow: ## Exercise offline conversations and interface boundaries under the race detector
@@ -500,6 +505,11 @@ performance-hdd-check: ## Verify all three full-retention workloads on a Linux H
 performance-hdd-full: ## Verify six million HDD records through final sync and full reopen under 4 GiB
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	sh scripts/require-pass.sh TestFullHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDTargetRate$$' -args -buffered-archive-queue $(HDD_MEDIA_FLAG)
+
+.PHONY: performance-hdd-export
+performance-hdd-export: ## Export 20 snapshots during six million HDD records with 10 GiB free on Linux
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	sh scripts/require-pass.sh TestFullHDDExport go test -v -count=1 -tags=loopback,performance,sustained -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestFullHDDExport$$' -args -buffered-archive-queue $(HDD_MEDIA_FLAG)
 
 .PHONY: performance-soak-hdd-full
 performance-soak-hdd-full: ## Sync and reopen 30 million HDD records under 4 GiB, allowing 41 GiB free on disk

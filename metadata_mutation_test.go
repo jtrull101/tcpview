@@ -17,13 +17,18 @@ func TestMetadataMutations(t *testing.T) {
 	const cliTest = "TestArchiveRetentionModes"
 	const remote = "internal/remote/ssh.go"
 	const model = "internal/ui/model.go"
-	const offlineExport = "internal/ui/offline_export.go"
+	const exportUI = "internal/ui/export.go"
 	for _, tc := range []sourceMutation{
-		{"blocking offline export", model, "return m.offline.pending.run", "m.offline.pending.run(); return nil", "TestOfflineExportCommand", "export key blocked"},
+		{"blocking offline export", model, "return m.pendingExport.run", "m.pendingExport.run(); return nil", "TestOfflineExportCommand", "export key blocked"},
 		{"lost export offsets", model, "newOfflineExport(path, m.offline.file, m.offline.matches)", "newOfflineExport(path, m.offline.file, nil)", "TestOfflineExportSelection", "no pending flow export"},
-		{"accepted stale export", offlineExport, "job == nil || job != msg.job", "job == nil", "TestOfflineExportSelection", "stale export result changed retry"},
-		{"lost export exit error", offlineExport, "errors.Join(m.shutdownErr, msg.err)", "errors.Join(m.shutdownErr, nil)", "TestOfflineExportQuit", "wrong export exit"},
+		{"accepted stale export", exportUI, "job == nil || job != msg.job", "job == nil", "TestOfflineExportSelection", "stale export result changed retry"},
+		{"lost export exit error", exportUI, "errors.Join(m.shutdownErr, msg.err)", "errors.Join(m.shutdownErr, nil)", "TestOfflineExportQuit", "wrong export exit"},
 		{"lost terminal export", model, "_, err := job.write()", "var err error", "TestOfflineExportDirectExit", "direct exit outcome"},
+		{"lost live selection", model, "newLiveExport(path, m.displayed)", "newLiveExport(path, nil)", "TestLiveExportSelection", "live export did not defer"},
+		{"blocking live export", model, "m.pendingExport = newLiveExport(path, m.displayed)", "m.pendingExport = newLiveExport(path, m.displayed); m.pendingExport.run()", "TestLiveExportSelection", "live export did not defer"},
+		{"capture left open", model, "\t\t\tm.stopCapture()\n", "", "TestLiveExportQuit", "capture was not retired"},
+		{"delayed capture drain", model, "\tm.stopCapture()\n\tif job := m.pendingExport", "\tdefer m.stopCapture()\n\tif job := m.pendingExport", "TestLiveExportDirectExit", "terminal exit waited on export before draining capture"},
+		{"lost prior shutdown error", exportUI, "errors.Join(m.shutdownErr, msg.err)", "errors.Join(msg.err)", "TestLiveExportStall", "missing shutdown error"},
 		{"missed export exit screen", "internal/ui/terminal_test.go", "if marker == exportExitMarker {", "if marker == \"\" {", "TestTerminalExportExitFrame", "expected complete true"},
 		{"missing reconnect process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_Stress_RapidReconnectDoesNotHang", "expected empty command output"},
 		{"missing retry process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_CommandFailureReportsErrorAndRetries", "expected empty command output"},
@@ -75,12 +80,16 @@ func TestMetadataMutations(t *testing.T) {
 		{"stale section interfaces", offline, "b.interfaces = b.interfaces[:0]", "", "TestOfflineSections", "interface offset"},
 		{"wrong interface description", offline, "blocks.interfaces[ci.InterfaceIndex]", "blocks.interfaces[0]", "TestOfflineSections", "interface offset"},
 		{"publish unflushed capture", "internal/export/pcapng.go", "flushed := false", "flushed := true", "TestExportPanic", "panic left output"},
+		{"omit data barrier", "internal/export/pcapng.go", "syncStage(f)", "error(nil)", "TestExportSync", "expected one data sync"},
+		{"sync before buffer flush", "internal/export/pcapng.go", "stream.writer.Flush()", "syncStage(f)", "TestExportSync", "data sync before final flush"},
+		{"discard data sync error", "internal/export/pcapng.go", "if err := syncStage(f); err != nil", "if err := syncStage(f); err == nil", "TestExportSync", "lost data sync failure"},
 		{"lose unsupported link failure", "internal/export/pcapng.go", "err = link(stage, target)", "err = nil", "TestExportUnavailablePublication", "unsupported publication"},
 		{"remove competing capture", "internal/export/pcapng.go", "errors.Join(err, dir.Remove(stage))\n}", "errors.Join(err, dir.Remove(target))\n}", "TestExportPublication", "competing capture changed"},
 		{"merged export interfaces", "internal/export/pcapng.go", "interfaceOffset: p.InterfaceOffset,", "", "TestExportInterfaceIdentity", "merged distinct interface descriptions"},
 		{"merged flow interfaces", "internal/ui/flow.go", "interfaceOffset: p.InterfaceOffset(),", "", "TestFlowInterfaceIdentity", "reopened=false selected"},
 		{"missed gap", "internal/ui/terminal_test.go", "incomplete = true", "incomplete = false", "TestIncompleteSnapshotFrame", "want recent history incomplete"},
-		{"partial gap", "internal/ui/terminal_test.go", "incomplete = true", "return errIncompleteSnapshot", "TestIncompleteSnapshotFrame", "want EOF"},
+		{"partial gap", "internal/ui/terminal_test.go", "incomplete = true", "return 0, errIncompleteSnapshot", "TestIncompleteSnapshotFrame", "want EOF"},
+		{"wrong snapshot count", "internal/ui/terminal_test.go", "return rows, nil", "return rows + 1, nil", "TestSnapshotMarker", "incorrect snapshot count"},
 		{"gap outside snapshot", "internal/ui/terminal_test.go", "marker == recentSnapshotMarker && bytes.Contains", "bytes.Contains", "TestIncompleteSnapshotFrame", "want <nil>"},
 		{"partial terminal output", "internal/ui/terminal_test.go", "if terminalFrameEnd.Match(span) {", "if matched {", "TestTerminalMarker", "want EOF"},
 		{"unrelated terminal output", "internal/ui/terminal_test.go", "if matched {", "if true {", "TestTerminalMarker", "want EOF"},

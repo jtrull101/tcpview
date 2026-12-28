@@ -312,8 +312,7 @@ func TestModel_EKeyExportsDisplayedPacketsToPcap(t *testing.T) {
 	mUpdated, _ = m.Update(tickMsg(time.Now()))
 	m = mUpdated.(Model)
 
-	mUpdated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
-	m = mUpdated.(Model)
+	m = press(t, m, "e")
 
 	if m.status == "" {
 		t.Fatal("status is empty after export")
@@ -337,8 +336,7 @@ func TestModel_ExportWithNoDisplayedPacketsWritesZero(t *testing.T) {
 	m := NewModelWithSource("eth0", fs)
 	m.SetExportDir(t.TempDir())
 
-	mUpdated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
-	m = mUpdated.(Model)
+	m = press(t, m, "e")
 	if !strings.Contains(m.status, "exported 0 packet") {
 		t.Fatalf("status = %q, want it to mention exporting 0 packets", m.status)
 	}
@@ -350,8 +348,7 @@ func TestModel_ExportErrorIsSurfacedOnErrField(t *testing.T) {
 	m := NewModelWithSource("eth0", fs)
 	m.SetExportDir(filepath.Join(t.TempDir(), "does-not-exist"))
 
-	mUpdated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
-	m = mUpdated.(Model)
+	m = press(t, m, "e")
 	if m.err == nil {
 		t.Fatal("err is nil after exporting to a nonexistent directory")
 	}
@@ -713,7 +710,7 @@ func TestModel_ExportWarnsWhenMixingLinkTypes(t *testing.T) {
 		m, _ = update(t, m, packetMsg(p))
 	}
 	m, _ = update(t, m, tickMsg(time.Now()))
-	m, _ = update(t, m, keyMsg("e"))
+	m = press(t, m, "e")
 	if !strings.Contains(m.status, "exported 2 packet") || !strings.Contains(m.status, "mixes 2 link types") {
 		t.Fatalf("status = %q, want the export count and a mixed-link-type warning", m.status)
 	}
@@ -743,7 +740,7 @@ func TestRewindExportAvailability(t *testing.T) {
 			if tc.failure != nil {
 				m, _ = update(t, m, archiveWindowMsg{request: m.pendingRewind, err: tc.failure})
 			}
-			m, _ = update(t, m, keyMsg("e"))
+			m = press(t, m, "e")
 			files, err := os.ReadDir(m.exportDir)
 			if err != nil || len(files) != 0 {
 				t.Errorf("unsafe export %v, err %v", files, err)
@@ -755,7 +752,7 @@ func TestRewindExportAvailability(t *testing.T) {
 				m, load = update(t, m, keyMsg("left"))
 			}
 			m, _ = update(t, m, load())
-			m, _ = update(t, m, keyMsg("e"))
+			m = press(t, m, "e")
 			if !strings.Contains(m.status, "exported 0 packet") || strings.Contains(m.View(), tc.notice) {
 				t.Fatalf("export did not recover: %s", m.View())
 			}
@@ -792,7 +789,7 @@ func TestRewindExportBurst(t *testing.T) {
 	t.Parallel()
 	m, _ := newArchivedModel(t)
 	m.SetExportDir(t.TempDir())
-	m, _ = update(t, m, keyMsg("e"))
+	m = press(t, m, "e")
 	if !strings.Contains(m.View(), "exported 0 packet") {
 		t.Fatal("initial export missing")
 	}
@@ -807,13 +804,13 @@ func TestRewindExportBurst(t *testing.T) {
 	}
 	m, _ = update(t, m, stale())
 	for range ringCapacity {
-		m, _ = update(t, m, keyMsg("e"))
+		m = press(t, m, "e")
 	}
 	if strings.Contains(m.View(), "exported ") || !strings.Contains(m.View(), "loading history") {
 		t.Fatal("blocked retry retained stale confirmation or lost loading notice")
 	}
 	m, _ = update(t, m, load())
-	m, _ = update(t, m, keyMsg("e"))
+	m = press(t, m, "e")
 	files, err := os.ReadDir(m.exportDir)
 	if err != nil || len(files) != 1 || !strings.Contains(m.status, "exported 1 packet") {
 		t.Fatalf("files %d, err %v, status %q", len(files), err, m.status)
@@ -943,13 +940,13 @@ func TestMetadataOnlyExport(t *testing.T) {
 	live := samplePacket(1)
 	live.Raw = []byte("frame")
 	m.displayed = []store.Packet{live, {MetadataOnly: true}}
-	m.exportCurrentView()
+	m = press(t, m, "e")
 	entries, err := os.ReadDir(m.exportDir)
 	if err != nil || len(entries) != 0 || !strings.Contains(m.View(), "metadata-only") {
 		t.Fatalf("mixed history export created %d files, err %v, reason %q", len(entries), err, m.exportBlockReason())
 	}
 	m.displayed = []store.Packet{live}
-	m.exportCurrentView()
+	m = press(t, m, "e")
 	if !strings.Contains(m.status, "exported 1 packet") {
 		t.Fatalf("export after filtering: %s, %v", m.status, m.err)
 	}
@@ -1057,7 +1054,7 @@ func TestBinaryRewindRecovery(t *testing.T) {
 		view, _ := update(t, m, latest)
 		view, _ = update(t, view, prior)
 		prior = latest
-		view, _ = update(t, view, keyMsg("e"))
+		view = press(t, view, "e")
 		return view
 	}
 	run := chaos.Builder{
@@ -1303,7 +1300,7 @@ func TestExportRetry(t *testing.T) {
 			m := NewModelWithSource("eth0", newFakeSource())
 			m.SetExportDir(dir)
 			const notice = "archive unavailable"
-			m, _ = update(t, m, keyMsg("e"))
+			m = press(t, m, "e")
 			if !strings.Contains(m.View(), "exported 0 packet") {
 				t.Fatal("missing first confirmation")
 			}
@@ -1315,13 +1312,13 @@ func TestExportRetry(t *testing.T) {
 				Remediate: func() { m.SetExportDir(t.TempDir()) },
 			}},
 				During: []func(*testing.T){func(t *testing.T) {
-					m, _ = update(t, m, keyMsg("e"))
+					m = press(t, m, "e")
 					if m.err == nil || strings.Contains(m.View(), "exported ") || strings.Contains(m.View(), notice) == tc.prior {
 						t.Errorf("failed retry: %s", m.View())
 					}
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
-					m, _ = update(t, m, keyMsg("e"))
+					m = press(t, m, "e")
 					if m.err != nil || !strings.Contains(m.View(), "exported 0 packet") || !strings.Contains(m.View(), m.exportDir) {
 						t.Errorf("recovery: %s", m.View())
 					}
@@ -1464,7 +1461,7 @@ func TestSnapshotSelection(t *testing.T) {
 	}
 	dir := t.TempDir()
 	m.SetExportDir(dir)
-	m.exportCurrentView()
+	m = press(t, m, "e")
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("export: %v %v", err, m.err)

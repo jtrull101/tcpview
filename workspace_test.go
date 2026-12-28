@@ -17,7 +17,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{
 		"performance", "profile-performance", "performance-rate", "performance-binary",
-		"performance-rewind", "performance-hdd-full", "performance-offline-hdd",
+		"performance-rewind", "performance-rewind-export", "performance-hdd-full", "performance-hdd-export", "performance-offline-hdd",
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
@@ -105,7 +105,8 @@ func TestWorkspaceDedicated(t *testing.T) {
 // TestWorkspaceHDDRequirement checks both comparison and rotational evidence modes for every fully retained trial.
 func TestWorkspaceHDDRequirement(t *testing.T) {
 	t.Parallel()
-	for _, target := range []string{"performance-hdd-full", "performance-soak-hdd-full", "performance-soak-hdd-shared-full"} {
+	const rewind = "performance-rewind-export"
+	for _, target := range []string{"performance-hdd-full", "performance-hdd-export", "performance-soak-hdd-full", "performance-soak-hdd-shared-full", rewind} {
 		for _, required := range []string{"true", "false", "", "typo", "true -require-rotational=false"} {
 			t.Run(target+"/rotational="+required, func(t *testing.T) {
 				t.Parallel()
@@ -120,7 +121,13 @@ func TestWorkspaceHDDRequirement(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%v: %s", err, out)
 				}
+				if !strings.Contains(string(out), "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0") {
+					t.Fatalf("missing 4 GiB scope in %s", out)
+				}
 				want := "-args -buffered-archive-queue -require-rotational=" + required
+				if target == rewind {
+					want = "-args -require-rotational=" + required
+				}
 				if !strings.Contains(string(out), want+"\n") || strings.Count(string(out), "-require-rotational=") != 1 {
 					t.Fatalf("expected full archive arguments %q in %s", want, out)
 				}
@@ -216,6 +223,7 @@ func TestWorkspaceMutations(t *testing.T) {
 	const dedicated = "sh scripts/require-pass.sh TestDedicatedBinaryTargetRate go test -v -count=1 -tags=loopback,performance,sustained"
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
+	const rewind = "^TestWorkspaceHDDRequirement$/^performance-rewind-export$/^rotational=true$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	const hdd = "^TestWorkspaceHDDRequirement$/^performance-hdd-full$/"
 	const qualification = "^TestWorkspaceHDDCheck$/^TestFullHDDSoak$"
@@ -251,6 +259,8 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"short duration", "performance-soak-defaults-buffered: duration_tags := ,soak", "performance-soak-defaults-buffered: duration_tags :=", "missing", soak},
 		{"memory cap", "MemoryMax=4G", "MemoryMax=8G", "wrong compact settings", compact},
 		{"swap", "MemorySwapMax=0", "MemorySwapMax=1G", "wrong compact settings", compact},
+		{"unbounded rewind", "performance-rewind-export performance-soak-dedicated", "performance-soak-dedicated", "missing 4 GiB scope", rewind},
+		{"wrong rewind medium", "TestRewindExportResponse$$' -args $(HDD_MEDIA_FLAG)", "TestRewindExportResponse$$' -args -require-rotational=false", "expected full archive arguments", rewind},
 		{"retention", "-quarter-gib-retention", "-other-retention", "wrong compact settings", compact},
 		{"wrong queue", "performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue", "performance-soak-defaults-buffered: shared_args :=", "wrong queue", soak},
 		{"one format", "for trial in SharedJSONL SharedBinary;", "for trial in SharedJSONL;", "missing", soak},
@@ -554,6 +564,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-offline-clock", []string{"TestOfflineClockJumpResponse/pcap", "TestOfflineClockJumpResponse/pcapng", "TestOfflineClockJumpResponse/partial", "TestOfflineClockJumpResponse/gap"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
 		{"performance-offline-export", []string{response + "export-pcap", response + "export-pcapng"}},
+		{"performance-rewind-export", []string{"TestRewindExportResponse"}},
 		{"performance-offline-terminal-clock", []string{response + "jump-pcap", response + "gap-pcapng"}},
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
 		{"test-loopback", []string{"TestIsolatedLoopback"}},
@@ -580,6 +591,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-hdd-writeback", []string{"TestHDDTargetRate"}},
 		{"performance-hdd-check", []string{"TestFullHDDTargetRate", "TestFullHDDSoak", "TestSharedFullHDDSoak"}},
 		{"performance-hdd-full", []string{"TestFullHDDTargetRate"}},
+		{"performance-hdd-export", []string{"TestFullHDDExport"}},
 		{"performance-soak-hdd-full", []string{"TestFullHDDSoak"}},
 		{"performance-soak-hdd-shared-full", []string{"TestSharedFullHDDSoak"}},
 		{"performance-soak-writeback", []string{"TestHDDTargetRate"}},

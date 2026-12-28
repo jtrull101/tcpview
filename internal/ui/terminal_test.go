@@ -41,22 +41,31 @@ func awaitTerminalFrame(r *bufio.Reader, marker string) error {
 		}
 		return nil
 	}
+	_, err := awaitTableFrame(r, marker)
+	return err
+}
+
+// awaitTableFrame also reports the displayed row count for a complete recent snapshot.
+func awaitTableFrame(r *bufio.Reader, marker string) (int, error) {
 	matched, incomplete := false, false
+	var rows int
 	for {
 		span, err := r.ReadSlice('H')
 		if err != nil {
-			return err
+			return 0, err
 		}
-		matched = matched || matchesTerminalView(span, marker)
+		if !matched {
+			rows, matched = matchesTerminalView(span, marker)
+		}
 		if marker == recentSnapshotMarker && bytes.Contains(span, []byte("incomplete history, export unavailable")) {
 			incomplete = true
 		}
 		if terminalFrameEnd.Match(span) {
 			if incomplete {
-				return errIncompleteSnapshot
+				return 0, errIncompleteSnapshot
 			}
 			if matched {
-				return nil
+				return rows, nil
 			}
 		}
 	}
@@ -136,17 +145,17 @@ func TestRewindMarker(t *testing.T) {
 }
 
 // matchesTerminalView requires archived rows beyond the live ring in snapshot trials.
-func matchesTerminalView(span []byte, marker string) bool {
+func matchesTerminalView(span []byte, marker string) (int, bool) {
 	if marker != recentSnapshotMarker {
-		return bytes.Contains(span, []byte(marker))
+		return 0, bytes.Contains(span, []byte(marker))
 	}
 	_, rest, found := bytes.Cut(span, []byte(recentSnapshotMarker+"  ("))
 	if !found {
-		return false
+		return 0, false
 	}
 	count, _, complete := bytes.Cut(rest, []byte(" packets shown)"))
 	rows, err := strconv.Atoi(string(count))
-	return complete && err == nil && rows > ringCapacity
+	return rows, complete && err == nil && rows > ringCapacity
 }
 
 // TestSnapshotMarker rejects partial frames and windows satisfied by the live ring.
@@ -164,8 +173,12 @@ func TestSnapshotMarker(t *testing.T) {
 		t.Run(tc.label, func(t *testing.T) {
 			t.Parallel()
 			stream := strings.NewReader(recentSnapshotMarker + "  (" + tc.label + frameEnd)
-			if err := awaitTerminalFrame(bufio.NewReader(stream), recentSnapshotMarker); !errors.Is(err, tc.want) {
+			rows, err := awaitTableFrame(bufio.NewReader(stream), recentSnapshotMarker)
+			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if err == nil && rows != ringCapacity+1 || err != nil && rows != 0 {
+				t.Fatalf("incorrect snapshot count %d", rows)
 			}
 		})
 	}

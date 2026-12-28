@@ -70,6 +70,7 @@ func TestRecentBinaryReady(t *testing.T) {
 	measureTCP(t, recentReadyTrial)
 }
 
+const recentExportTrial viewState = -4
 const recentReadyTrial viewState = -3
 const recentTrial viewState = -2
 const rewindTrial viewState = -1
@@ -152,6 +153,12 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	})
 	m := NewModelWithSource("eth0", source)
 	m.EnableArchive(writer, session.Reader(dir))
+	var exports *snapshotExports
+	if overlay == recentExportTrial {
+		exports = &snapshotExports{dir: t.TempDir()}
+		m.SetExportDir(exports.dir)
+		overlay = recentReadyTrial
+	}
 	switch {
 	case *bufferedArchiveQueue && *largeArchiveQueue:
 		t.Fatal("choose only one archive queue profile")
@@ -220,7 +227,8 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 			if _, err := controller.WriteString(keys[direction]); err != nil {
 				t.Fatal(terminalFailure(err, m.pipeline))
 			}
-			if err := awaitTerminalFrame(reader, response); errors.Is(err, errIncompleteSnapshot) {
+			rows, err := awaitTableFrame(reader, response)
+			if errors.Is(err, errIncompleteSnapshot) {
 				// Drive the remaining workload and quit normally, but never time a preview as a snapshot.
 				if firstGap == nil {
 					firstGap = fmt.Errorf("response %d: %w", i, terminalFailure(err, m.pipeline))
@@ -233,6 +241,11 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 			elapsed := time.Since(arrival)
 			if direction == 0 {
 				opened[i] = elapsed
+				if exports != nil && exportDue(i) {
+					if err := exports.request(controller, reader, rows); err != nil {
+						t.Fatalf("export after snapshot %d: %v", i, terminalFailure(err, m.pipeline))
+					}
+				}
 			} else {
 				live[i] = elapsed
 			}
@@ -259,6 +272,9 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	if full {
 		var err error
 		beforeSync := elapsed
+		if exports != nil {
+			verificationErr = errors.Join(verificationErr, syncArchive(exports.dir, syncArchivePath))
+		}
 		elapsed, err = timedArchiveEnd(start, dir, syncArchivePath, time.Now)
 		t.Logf("final file and directory sync %s", elapsed-beforeSync)
 		verificationErr = errors.Join(verificationErr, err)
@@ -275,7 +291,11 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	// Run independent disk checks after shutdown, even if a live gate fails.
 	defer checkTerminalArchive(t, writer, opts, full)
 	if verify.reopen != nil {
-		defer verify.reopen(t, store.NewArchiveReader(dir), start, elapsed)
+		reader := store.NewArchiveReader(dir)
+		if exports != nil {
+			defer exports.verify(t, reader)
+		}
+		defer verify.reopen(t, reader, start, elapsed)
 	}
 	failure := errors.Join(verificationErr, result.err)
 	if result.model.pipeline == nil {

@@ -55,7 +55,7 @@ type Result struct {
 	LinkTypes int // distinct link types among them
 }
 
-// WritePcapNG refuses to overwrite existing captures and requests owner-only access.
+// WritePcapNG syncs the completed file before exclusive publication and requests owner-only access.
 // It writes pkts to a new pcapng file at path, in order, skipping
 // any packet with no raw frame bytes (store.Packet.Raw) since those can't
 // be reconstructed into a valid frame.
@@ -70,7 +70,10 @@ type Result struct {
 // Wireshark reads, but libpcap-based tools such as tcpdump refuse it;
 // Result.LinkTypes lets the caller say so.
 func WritePcapNG(path string, pkts []store.Packet) (res Result, err error) {
-	return writeFrames(path, len(pkts), func(i int) (store.Packet, bool) { return pkts[i], len(pkts[i].Raw) != 0 }, func(i int) (store.Packet, error) { return pkts[i], nil })
+	return writeFrames(path, (*os.File).Sync, len(pkts),
+		func(i int) (store.Packet, bool) { return pkts[i], len(pkts[i].Raw) != 0 },
+		func(i int) (store.Packet, error) { return pkts[i], nil },
+	)
 }
 
 // IndexedFrames provides cheap metadata and lazy reads for complete capture files.
@@ -81,11 +84,16 @@ type IndexedFrames interface {
 
 // WriteSelection streams matched frames in file order without holding the payloads in memory.
 func WriteSelection(path string, file IndexedFrames, matches []int) (Result, error) {
-	return writeFrames(path, len(matches), func(i int) (store.Packet, bool) { return file.Metadata(matches[i]), true }, func(i int) (store.Packet, error) { return file.Packet(matches[i]) })
+	return writeFrames(path, (*os.File).Sync, len(matches),
+		func(i int) (store.Packet, bool) { return file.Metadata(matches[i]), true },
+		func(i int) (store.Packet, error) { return file.Packet(matches[i]) },
+	)
 }
 
-// writeFrames collects interface descriptions before streaming one packet at a time.
-func writeFrames(path string, count int, metadata func(int) (store.Packet, bool), load func(int) (store.Packet, error)) (res Result, err error) {
+// writeFrames collects interface descriptions, streams the selection and syncs it before publication.
+func writeFrames(path string, syncStage func(*os.File) error, count int,
+	metadata func(int) (store.Packet, bool), load func(int) (store.Packet, error),
+) (res Result, err error) {
 	// Simple Packet Blocks always refer to interface zero. Reserve it even
 	// when a timed packet from another interface is selected first.
 	plans := map[int64]sectionPlan{}
@@ -165,6 +173,10 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 	res.LinkTypes = len(linkTypes)
 	if err := stream.writer.Flush(); err != nil {
 		return res, fmt.Errorf("export: flush %s: %w", path, err)
+	}
+	// Delayed write errors must leave only the private stage for cleanup.
+	if err := syncStage(f); err != nil {
+		return res, fmt.Errorf("export: sync %s: %w", path, err)
 	}
 	flushed = true
 	return res, nil

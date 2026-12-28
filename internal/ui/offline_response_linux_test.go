@@ -74,7 +74,7 @@ func TestOfflineTerminalResponse(t *testing.T) {
 				t.Error("input changed during browsing")
 			}
 			if tc.export {
-				checkTerminalExport(t, cwd, base, raw)
+				checkTerminalExport(t, cwd, base, raw, offlineHistoryCount)
 			}
 		})
 	}

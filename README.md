@@ -233,10 +233,12 @@ The capture never includes its own SSH connection: tcpview asks the remote `tcpd
 | `r` | show the latest 250 ms of retained traffic, then step by 250 ms with the arrows until `L` returns to live |
 | `←` / `→` | rewind backward / forward in time |
 | `L` | jump back to live |
-| `e` | export filtered packets to a new pcapng file once history loads successfully |
+| `e` | export the current filtered packets to a new PCAPNG file in the background once history loads successfully |
 | `?` | toggle the full keybinding help screen |
 | `q` | quit (editing a filter? just types a literal `q` instead; viewing detail/help? goes back) |
 | `ctrl+c` | quit from anywhere after saving buffered packets when archiving is enabled |
+
+An export keeps the selection you had when you pressed `e`. You can keep browsing or switch interfaces. Wait for it to finish before starting another export. Quitting stops capture, drains the archive and waits for the pending export.
 
 ### Capture health
 
