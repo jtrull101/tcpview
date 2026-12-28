@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // TestWorkspaceFixtures requires capture data on the workspace disk without compiling into the source tree.
@@ -127,6 +129,73 @@ func TestWorkspaceHDDRequirement(t *testing.T) {
 	}
 }
 
+// TestWorkspaceHDDMediaOverride prevents a caller from replacing a validated medium flag.
+func TestWorkspaceHDDMediaOverride(t *testing.T) {
+	t.Parallel()
+	for _, required := range []string{"true", "false", "typo"} {
+		t.Run(required, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.CommandContext(t.Context(), "make", "-n", "performance-hdd-full",
+				"REQUIRE_ROTATIONAL="+required, "HDD_MEDIA_FLAG=-require-rotational=invalid")
+			out, err := cmd.CombinedOutput()
+			if required == "typo" {
+				if err == nil || !strings.Contains(string(out), "REQUIRE_ROTATIONAL must be true or false") {
+					t.Fatalf("bypassed validation: %v %s", err, out)
+				}
+			} else if err != nil || !strings.Contains(string(out), "-require-rotational="+required+"\n") {
+				t.Fatalf("replaced medium flag: %v %s", err, out)
+			}
+		})
+	}
+}
+
+// TestWorkspaceHDDCheck fails each child after its pass line and checks ordered recovery with parallel Make.
+func TestWorkspaceHDDCheck(t *testing.T) {
+	t.Parallel()
+	const driver = `#!/bin/sh
+set -eu
+if [ "$1" = env ]; then echo linux; exit 0; fi
+while [ "$1" != -run ]; do shift; done
+test "$#" = 5
+test "$3 $4 $5" = "-args -buffered-archive-queue -require-rotational=true"
+trial=$(printf '%s' "$2" | tr -d '^$')
+printf '%s\n' "$trial" >> "$TRACE"
+echo "--- PASS: $trial (0.01s)"
+test "$trial" != "$FAULT"
+`
+	trials := []string{"TestFullHDDTargetRate", "TestFullHDDSoak", "TestSharedFullHDDSoak"}
+	for i, name := range trials {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(driver), 0700); err != nil {
+				t.Fatal(err)
+			}
+			var fault string
+			check := func(t *testing.T) {
+				t.Helper()
+				trace := filepath.Join(t.TempDir(), "trace")
+				cmd := exec.CommandContext(t.Context(), "make", "-j8", "performance-hdd-check",
+					"REQUIRE_ROTATIONAL=false", "HDD_MEDIA_FLAG=-require-rotational=false")
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FAULT="+fault, "TRACE="+trace)
+				out, err := cmd.CombinedOutput()
+				want := trials
+				if fault != "" {
+					want = trials[:i+1]
+				}
+				calls, readErr := os.ReadFile(trace)
+				if (err != nil) != (fault != "") || readErr != nil || string(calls) != strings.Join(want, "\n")+"\n" {
+					t.Fatalf("wrong HDD sequence for fault %q: got %q, want %v: %v %v %s", fault, calls, want, readErr, err, out)
+				}
+			}
+			run := chaos.Builder{Name: name, Faults: []chaos.Fault{{
+				Inject: func() { fault = name }, Remediate: func() { fault = "" },
+			}}, During: []func(*testing.T){check}, After: []func(*testing.T){check}}.Build()
+			run(t)
+		})
+	}
+}
+
 // TestWorkspaceMutations checks fixture placement and the sustained workload.
 func TestWorkspaceMutations(t *testing.T) {
 	t.Parallel()
@@ -149,7 +218,14 @@ func TestWorkspaceMutations(t *testing.T) {
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	const hdd = "^TestWorkspaceHDDRequirement$/^performance-hdd-full$/"
+	const qualification = "^TestWorkspaceHDDCheck$/^TestFullHDDSoak$"
+	const dedicatedHDD = "$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-full"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"override accepted device", "override HDD_MEDIA_FLAG := -require-rotational=true", "HDD_MEDIA_FLAG := -require-rotational=true", "replaced medium flag", "^TestWorkspaceHDDMediaOverride$/^true$"},
+		{"check accepts SSD", dedicatedHDD, "$(MAKE) REQUIRE_ROTATIONAL=false performance-soak-hdd-full", "wrong HDD sequence", qualification},
+		{"check omits shared load", "$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full", "", "wrong HDD sequence", qualification},
+		{"check repeats trial", dedicatedHDD, dedicatedHDD + " performance-hdd-full", "wrong HDD sequence", qualification},
+		{"check misses failed child", dedicatedHDD, dedicatedHDD + " FAULT=", "wrong HDD sequence", qualification},
 		{"wrong HDD medium", "-require-rotational=true", "-require-rotational=false", "expected full archive arguments", hdd + "^rotational=true$"},
 		{"malformed media flag", "-require-rotational=false", "-require-rotational=falsex", "expected full archive arguments", hdd + "^rotational=false$"},
 		{"unknown media fallback", "$(error REQUIRE_ROTATIONAL must be true or false)", "-require-rotational=false", "invalid rotational setting", hdd + "^rotational=typo$"},
@@ -184,7 +260,7 @@ func TestWorkspaceMutations(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			mutant := string(source)
-			if tc.run == evidence || tc.run == fuzz {
+			if tc.run == evidence || tc.run == fuzz || tc.run == qualification {
 				if err := os.Mkdir(filepath.Join(dir, "scripts"), 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -501,6 +577,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-soak-defaults", shared},
 		{"performance-soak-defaults-buffered", shared},
 		{"performance-hdd-writeback", []string{"TestHDDTargetRate"}},
+		{"performance-hdd-check", []string{"TestFullHDDTargetRate", "TestFullHDDSoak", "TestSharedFullHDDSoak"}},
 		{"performance-hdd-full", []string{"TestFullHDDTargetRate"}},
 		{"performance-soak-hdd-full", []string{"TestFullHDDSoak"}},
 		{"performance-soak-hdd-shared-full", []string{"TestSharedFullHDDSoak"}},

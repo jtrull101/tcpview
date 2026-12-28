@@ -195,6 +195,15 @@ Both runs failed the 60-second gate. Whole-device writes averaged 89.41 and 109.
 
 The five-minute trial with the same writer reached 100,541 acknowledged records/s through sync. A single gap of 116,394 frames began at sequence 20,693,404. Seven snapshots were incomplete and eight live disk reads failed. The test rejected the run even though throughput exceeded 100,000/s.
 
+Two later individual trials of `40e3003` on a WDC WD6003FZBX rotational drive with ext4 passed every check. Both used the buffered queue, a 4 GiB limit without swap and private loopback at 105,000 high-entropy UDP frames/s. Each trial verified all 30 million records after sync, passed 798 live archive reads and measured 1,428 transitions in each direction.
+
+| Workload | Frames/s through sync | Snapshot p95 | Live p95 | Peak pending | Final sync |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dedicated | 104,228 | 49.02 ms | 15.92 ms | 58,797 | 1.98 s |
+| Shared, 400 of 400 competing syncs | 103,167 | 48.93 ms | 15.76 ms | 90,890 | 0.43 s |
+
+Throughput varies with other disk activity. A separate six-million-frame trial at `5bd2a3d` replayed every frame at 100,325/s but failed one live read. Use the [full HDD check](#full-archive-on-a-linux-hdd) on the intended drive.
+
 ### Integrated HDD tests
 
 On Linux with the loopback prerequisites and a user systemd session, run `make performance-hdd-writeback` for six million frames or `make performance-soak-writeback` for 30 million. Allow 8 GiB free for the longer run. Both use the 4 GiB no-swap scope, 1 GiB rolling cap, buffered queue, binary format and competing synced writes. The integrated writer rotates before a record crosses the segment threshold.
@@ -207,17 +216,33 @@ On Linux with the loopback prerequisites and a user systemd session, run `make p
 
 The short trial passed with snapshot p95 of 49.29 ms. Both longer trials failed. Whole-device counters in the repeat recorded 37.00 GB written and 298.45 seconds busy. Writing all records plus the competing file would total about 43.51 GB before filesystem overhead. Rolling eviction can remove dirty data before physical writeback, so the device count alone cannot measure archive loss.
 
+The `40e3003` writer with compact summaries subsequently passed `make performance-soak-writeback` on the same rotational workspace. It acknowledged all 30 million records at 104,956/s through shutdown, completed 400/400 competing syncs and passed 798 live disk reads. Snapshot and live p95 were 33.80 and 17.18 ms. The first sample expired as required. Reopening the eight retained segments verified the last 935,735 frames in order under the 1 GiB cap. To verify every original frame after a final sync, use the full archive check below.
+
 A separate temporary full-archive test retained all six million payloads and passed at 100,104 frames/s including 2.67 seconds of explicit final sync. Snapshot p95 was 49.21 ms. This single run does not establish sustained performance on a shared drive.
 
 ### Full archive on a Linux HDD
 
-Use `REQUIRE_ROTATIONAL=true` to collect HDD evidence. The runner checks the archive directory before it opens the capture source or starts the competing writer. If Linux reports nonrotational storage or the device cannot be identified, the trial fails. Omit the flag for comparisons on other storage. Only `true` and `false` are accepted.
+Run **`make performance-hdd-check`** with 48 GiB free in the checkout. It requires the private loopback setup and a user systemd session. It runs the three trials below in order, even with parallel Make jobs. Each has its own 4 GiB memory limit with swap disabled. Allow time for replay after each capture. The command stops at the first failure, including a skipped or missing test.
+
+The combined check always requires rotational storage. The runner checks the archive directory before opening the capture source or starting the competing writer. If Linux reports nonrotational storage or the device cannot be identified, the trial fails. To investigate a failure, run the corresponding command below. Omit `REQUIRE_ROTATIONAL=true` on an individual command for comparisons on other storage. Only `true` and `false` are accepted.
 
 | Command | Frames | Free workspace space |
 | --- | ---: | ---: |
 | `make performance-hdd-full REQUIRE_ROTATIONAL=true` | 6 million | 9 GiB |
 | `make performance-soak-hdd-full REQUIRE_ROTATIONAL=true` | 30 million | 41 GiB |
 | `make performance-soak-hdd-shared-full REQUIRE_ROTATIONAL=true` | 30 million plus 400 competing syncs | 48 GiB |
+
+For acceptance, all three trials must sustain at least 100,000 frames/s through shutdown and final sync, lose no frames and keep p95 response under 100 ms for both opening the recent snapshot and returning to live view. Every sampled history read must find the requested record, every frame must match on replay and the shared trial must finish every competing sync on time. Preserve the full output from one invocation.
+
+A single `make -j8 performance-hdd-check` run with the `40e3003` writer on a WDC WD6003FZBX and ext4 passed all three trials. Each used 1 KiB high-entropy UDP payloads, private Linux loopback, a 140 × 40 terminal, buffered binary HDD mode and a 4 GiB memory limit without swap.
+
+| Workload | Frames/s through sync | Snapshot p95 | Live p95 | Live disk reads | Final sync |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 6 million dedicated | 103,436 | 32.42 ms | 15.86 ms | 158/158 | 0.72 s |
+| 30 million dedicated | 104,366 | 48.85 ms | 15.76 ms | 798/798 | 1.58 s |
+| 30 million shared | 101,851 | 48.96 ms | 15.81 ms | 798/798 | 0.61 s |
+
+All 66 million frames matched on replay with zero reported kernel, device or archive drops. The shared workload completed all 400 competing 16 MiB syncs by 293.89 seconds. These results apply to this drive and workload. Separate trials [missed deadlines or lost records](#exact-summaries-in-hdd-mode) under heavier I/O stalls.
 
 The log names the Linux block device, reports the kernel's rotational flag and shows average read and write rates in decimal MB/s. The runner samples [completed 512-byte sectors](https://docs.kernel.org/block/stat.html) before input and after final sync, excluding replay. For a partition it samples the parent disk. The figures include other users of that disk. They cannot establish the bandwidth available to tcpview alone. Check the physical backing separately for virtual or layered storage.
 

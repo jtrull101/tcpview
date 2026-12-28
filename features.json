@@ -112,6 +112,21 @@
     "notes": "Interface name byte limits, per-interface clock export and rewind request isolation passed Linux checks. Windows handle-relative publication and mutation tests await native CI approval."
   },
   {
+    "id": "hdd-check",
+    "title": "Run the full Linux HDD acceptance workloads in order",
+    "status": "blocked",
+    "plan": "plans/hdd-check/plan.md",
+    "tests": [
+      "go test -race . -run '^TestWorkspaceHDD'",
+      "go test -race . -run '^TestWorkspaceTrialEvidence$/^performance-hdd-check$'",
+      "make performance-hdd-check",
+      "make mutation-bounded",
+      "make docs",
+      "make check"
+    ],
+    "notes": "All 66 million frames matched, 1,754 live reads and 400 competing syncs passed. Five Makefile mutations caught. The repository-wide gate is blocked by an equivalent PCAPNG option tracker mutation."
+  },
+  {
     "id": "headless-summary",
     "title": "Produce filtered offline capture summaries without a terminal",
     "status": "blocked",
@@ -666,7 +681,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux read-only opens passed 64 model and 20 terminal measurements. An injected terminal deadline now preserves both errors and replays all six million records. The normal HDD run passed replay and speed at 100,325/s but missed one of 158 live disk reads."
+    "notes": "At 40e3003 the opt-in HDD writer passed repeated dedicated and shared full retention, the combined 66-million-frame check and shared 30-million-frame rolling retention. Terminal p95 stayed below 50 ms. Earlier storage stalls exceeded the queue limits. Measure offline export response next."
   },
   {
     "id": "windows-archive-scan",

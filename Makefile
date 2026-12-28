@@ -477,15 +477,22 @@ performance-hdd-writeback: ## Verify queue-aware HDD capture under a 4 GiB no-sw
 performance-soak-writeback-dedicated: ## Measure 30 million frames with Linux HDD writeback without competing test writes
 	sh scripts/require-pass.sh TestDedicatedHDDTargetRate go test -v -count=1 -tags=loopback,performance,sustained,soak -exec 'systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestDedicatedHDDTargetRate$$' -args -buffered-archive-queue
 
-# Require a Linux rotational device for full-retention evidence. Comparisons also run on SSDs.
+# Only the public setting may select comparison mode on an SSD.
 REQUIRE_ROTATIONAL ?= false
 ifeq ($(REQUIRE_ROTATIONAL),true)
-HDD_MEDIA_FLAG := -require-rotational=true
+override HDD_MEDIA_FLAG := -require-rotational=true
 else ifeq ($(REQUIRE_ROTATIONAL),false)
-HDD_MEDIA_FLAG := -require-rotational=false
+override HDD_MEDIA_FLAG := -require-rotational=false
 else
-HDD_MEDIA_FLAG = $(error REQUIRE_ROTATIONAL must be true or false)
+override HDD_MEDIA_FLAG = $(error REQUIRE_ROTATIONAL must be true or false)
 endif
+
+# Separate invocations keep the timed disk workloads apart even under make -j.
+.PHONY: performance-hdd-check
+performance-hdd-check: ## Verify all three full-retention workloads on a Linux HDD with 48 GiB free
+	$(MAKE) REQUIRE_ROTATIONAL=true performance-hdd-full
+	$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-full
+	$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full
 
 .PHONY: performance-hdd-full
 performance-hdd-full: ## Verify six million HDD records through final sync and full reopen under 4 GiB

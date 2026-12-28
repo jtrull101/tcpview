@@ -34,6 +34,14 @@ Use `-archive-buffered` or set `"archive_buffered": true` in the JSON config for
 
 For live capture on Linux, `tcpview -archive-binary -archive-buffered -archive-hdd` schedules disk writes while the queue is short. This mode uses 129 MiB segments, limited by the configured cap. As with ordinary segments, a single oversized record can exceed a tiny cap.
 
+To use the [30-million-frame HDD test](performance.md#full-archive-on-a-linux-hdd) settings, choose an empty private directory on the intended drive with at least 40 GiB free. Replace the path below with that directory. This example assumes the default configuration and stores raw frames, including those hidden by display filters.
+
+```fish
+tcpview -archive-dir /path/to/archive -archive-cap-gib 40 -archive-binary -archive-buffered -archive-hdd
+```
+
+The test used about 32 GiB for 30 million 1 KiB UDP payloads. Larger packets and longer interface names can require more space. The cap applies across sessions. Once it fills, older segments expire.
+
 HDD mode [reconstructs exact summaries](adr/0003-hdd-summaries.md) from fields already stored in the binary record. It preserves raw frames and custom text. Metadata-only history stays redacted. Earlier draft binary readers display empty text for the reconstructed summaries. Omit `-archive-hdd` if you need to read new records with those versions.
 
 After flushing a batch, the writer checks the pending frame count before requesting one complete 8 MiB range. With less than 32 MiB of unsubmitted data it defers the request at 3,072 pending frames. With 32 MiB or more it defers at 12,000 pending frames. The count includes the current batch.

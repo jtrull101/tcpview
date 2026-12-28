@@ -2806,7 +2806,7 @@ The table allocated a slice sized for the whole selection at every move. A 2,048
 - [x] Measure disk service during the longest flush at `0da1c01`. The disk delivered 17.25 MB/s over 371 ms. Pending data reached 520 MB at close and the run missed the deadline by 2.01 seconds.
 - [x] Reject 16 MiB and 4 MiB requests at a fixed 32 MiB catch-up threshold. Both lost records. The 8 MiB control preserved all six million but took 67.44 seconds.
 - [x] Test binary timestamps with exact summary reconstruction. Both rotating runs verified six million records at 1,125 bytes each, but only one met the deadline. A single segment lost 797,940 frames. Keep the existing format.
-- [ ] Verify lossless capture, both history reads per sample and the final barrier before adopting a writer change. A larger queue alone cannot meet the 75,000-frame history cadence.
+- [x] Verify lossless capture, both history reads per sample and the final barrier with the [committed writer](#committed-hdd-writer-at-40e3003). A larger queue alone cannot meet the 75,000-frame history cadence.
 
 ### Offline detail index boundaries
 
@@ -2891,7 +2891,7 @@ Across three runs of the same 25,000-frame benchmark, parallel allocation fell f
 
 - [x] Reproduce the Go 1.27 test process preferring inherited `GOTMPDIR=/tmp` over workspace `TMPDIR`. The killed trial had 4,152,745,984 bytes of shared memory, zero dirty file bytes and 131,158,016 anonymous bytes in the 4 GiB scope. Its synthetic files were removed.
 - [x] Clear the override only in the workspace launcher. Verify real child process placement and repeat the disk trials. Prior trials with `GOTMPDIR=/tmp` are RAM results and cannot establish HDD acceptance.
-- [ ] Resolve the remaining rewind deadline miss and queue overflow on full retention. Preserve the original loss, history and latency assertions.
+- [x] Resolve the remaining rewind deadline miss and queue overflow on full retention. Preserve the original loss, history and latency assertions.
 
 | Coverage | Scenario | Result |
 | --- | --- | --- |
@@ -3053,7 +3053,7 @@ The user approved reserving bit two for exact summaries in Linux HDD archives. O
 
 - [x] Prove the existing writer stores redundant text. Check old and new bytes independently, including redacted and custom summaries.
 - [x] Keep the v1 renderer stable, preserve the stored timestamp spelling, bound reconstruction and reject contradictory flags before selecting records.
-- [ ] Document the extension and recovery behavior, run the full gates and repeat dedicated and competing HDD trials.
+- [x] Document the extension and recovery behavior, run the full HDD gates and repeat dedicated and competing HDD trials.
 - [x] Measure concurrent directory inspection on large archives with the same metadata freshness and ordering.
 
 | Coverage | Scenario | Result |
@@ -3064,7 +3064,7 @@ The user approved reserving bit two for exact summaries in Linux HDD archives. O
 | Negative | Redaction, empty and custom text, stale metadata, contradictory flags, literal field and damaged CRC | Passed. Malformed records outside the selected window also raised corruption warnings |
 | Stress | 128-byte input boundary, long zones and six real-file trials across two segment limits and three offsets | Passed. All 72,000 records matched. The differential fuzzer passed 1,452,825 executions |
 | Chaos | Corrupt the third record of a rotated segment and restore it | Passed for full and redacted history. Both readers kept the surrounding packets and then recovered every record |
-| Load | Six million and 30 million live 1 KiB UDP frames on the rotational workspace | Failed. Details below and in [the guide](../../docs/performance.md#exact-summaries-in-hdd-mode) |
+| Load | Six million and 30 million live 1 KiB UDP frames on the rotational workspace | Failed initially. Passed all three [full archive workloads](../../docs/performance.md#full-archive-on-a-linux-hdd) together with the `40e3003` writer |
 | Mutation | Bounded Gremlins against e6a1466 and eight targeted code mutations | Passed. Sixteen killed, 1,412 outside the diff. All eight manual regressions and the missing fuzz target were caught |
 
 In three samples of a 1,066-byte frame the median write took 242.5 ns with literal text and 352.3 ns with an exact match. The custom-text path took 304.4 ns. All three reused the writer buffer with zero allocations per operation. The CLI help check now includes the additional behavior of the HDD switch.
@@ -3183,3 +3183,45 @@ Unit, integration, positive, negative, stress, chaos and mutation checks passed.
 The normal six-million-frame rotational run closed by keyboard, flushed and replayed all records at 100,325 frames/s. Snapshot and live p95 were 47.99 and 15.20 ms. The load gate failed one of 158 live disk reads. The first pass on sequence 4,950,000 saw only 4,943,987 acknowledgments at the snapshot even though 4,962,419 were visible after the read. There were no capture or archive drops. Keep the original snapshot boundary.
 
 Strict documentation and `make check` passed with 97.7% aggregate coverage. All ten uncached suites passed all eight packages at 32 workers.
+
+### Resuming deferred HDD ranges
+
+The temporary Linux writer remembers the path, identity, length, modification time and next unsubmitted offset for at most four sealed files. It retains no descriptor between batches. After a flush, it may reopen and verify the oldest eligible file and request one complete 8 MiB range. Missing or changed files are dropped from consideration. This scheduling does not remove archive files or change the final sync and full replay requirements.
+
+- [x] Verify six million records after fixing the terminal shutdown order.
+- [x] Repeat on 30 million frames with and without a competing writer under the same 4 GiB limit.
+- [x] Compare larger transfers while holding the queue at 125,000 waiting frames, 125,128 total slots and 128 MiB of backing payloads. Preserve the independent read boundary and measure each pressure phase.
+- [x] Compare the existing HDD writer and isolate the smallest change that repeatedly passes the dedicated and shared trials.
+
+| Temporary build | Through sync | Snapshot and live p95 | Peak pending | Result |
+| --- | ---: | --- | ---: | --- |
+| Six million at `5bd2a3d` | 101,751/s | 33.73 and 17.08 ms | 64,892 | Passed 158 live reads and replay |
+| Thirty million at `40e3003` | 103,297/s | 49.59 and 16.86 ms | 82,769 | Passed 798 live reads and replay |
+| Thirty million shared at `40e3003` | 100,251/s | 48.68 and 15.62 ms | 106,789 | Failed two live disk reads. Passed 400 competing syncs and replay |
+
+All three traces verified every payload with zero reported kernel, interface and archive losses. The shared workload recorded 341 syncs at the end of input verification and 400 by 298.58 seconds. Final file and directory sync took 630 ms. At sequence 26,475,000 the archive snapshot covered only 26,442,810 frames. Two nearby flushes took 408 and 445 ms. During the second, a competing 16 MiB write took 454 ms.
+
+The average time spent on retention per batch rose from 60 µs in the first 50 files to 416 µs in files 201–250. Its share of writer time rose from 7% to 35%. The larger-transfer experiment keeps all file checks at every flush. A temporary test prefilled the queue, blocked the writer, crossed the slot limit by one and checked ordering and the independent disk boundary. The existing implementation needed 978 batches at 128 frames. The 192, 224, 256 and 512 frame experiments passed the boundary tests under the race detector. The 512 frame experiment also passed `make performance-stall`.
+
+| Category | Larger transfer checks |
+| --- | --- |
+| Unit | Verify the active batch, independent reader boundary and rounded number of writes |
+| Integration | Use the live archive, libpcap and real PTY with a verified rotational drive |
+| Positive | Drain and reopen every accepted frame in order |
+| Negative | Reject exactly one frame beyond the existing slot limit |
+| Stress | Test the frame and backing memory limits with an in-flight transfer |
+| Chaos | Hold the active write through queue saturation and check recovery |
+| Load | Compare six-million and thirty-million dedicated and shared runs |
+| Mutation | Restore the old boundary, remove the total slot check and run bounded mutation before shipping a change |
+
+The 512-frame experiment on top of the deferred writer used a 1 MiB output buffer. All five deliberate changes to transfer size and the slot and overlap checks failed as intended. It verified six million frames at 103,459/s with 32.29 and 15.78 ms snapshot and live p95 and a peak of 73,117 pending. The workload needed only 226,492,416 bytes of requests from earlier segments. It spent 23.16 seconds on retention across 308,328 batches. The drive experienced less writeback pressure than in the earlier trace.
+
+### Committed HDD writer at `40e3003`
+
+With no overlays, the [two thirty-million-frame trials](../../docs/performance.md#exact-summaries-in-hdd-mode) passed on a rotational WDC WD6003FZBX with ext4. The shared test completed 391 competing syncs by input verification and all 400 by 290.31 seconds. Both trials reopened and verified every frame across 254 files. No new scheduling or batch-size changes have been selected.
+
+The [combined command](../hdd-check/plan.md) then verified all 66 million frames with zero loss. The existing writer passed both thirty-million-frame workloads twice. Keep the 128-frame transfers and the current queue limits. The larger batch and deferred writeback experiments have no demonstrated advantage on this drive. Multi-second stalls beyond the queue capacity remain a risk.
+
+- [x] Check the separate 1 GiB rolling archive with 30 million frames, 400 competing syncs and live eviction.
+
+The [rolling archive](../../docs/performance.md#integrated-hdd-tests) passed at 104,956/s with 40,034 peak pending and zero loss. The test completed 399 syncs before input verification and the last by 285.79 seconds. The initial sample expired and the eight retained segments covered sequences 29,064,265 through 29,999,999 in 1,071,312,685 bytes.
