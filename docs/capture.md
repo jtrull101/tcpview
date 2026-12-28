@@ -56,7 +56,7 @@ Metadata can still reveal addresses and ports. Explicit exports can include raw 
 
 Press Left to rewind, Right to move forward and `L` to return to live traffic. Rewind covers interfaces visited in this run. While history loads, you can browse and filter a preview of frames in memory, including frames waiting for storage. Export stays disabled until the complete window loads successfully.
 
-Each terminal loads one archive window at a time. Moving to a different window, returning to live capture, switching interfaces or quitting cancels the previous request. A file read already in progress can finish before the next window starts. A pending export keeps its original selection.
+Each terminal loads one archive window at a time. Moving to a different window, returning to live capture, switching interfaces or quitting cancels the previous request. A file read already in progress can finish before the next window starts. Moving back to an earlier window reloads it from the remaining history. A pending export keeps its original selection even if those frames expire from the archive.
 
 Press `e` to export the filtered live or rewound selection to a new PCAPNG file in the working directory. Export requires raw frames for every match. The status line shows the packet count and path. You can change filters, switch interfaces or return to live capture while the file is written. A filtered export can keep the full rewind window in memory until the write finishes, even when only a few packets match. Large exports can compete with archive writes on the same disk.
 

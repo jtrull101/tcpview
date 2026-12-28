@@ -2,6 +2,8 @@
 
 The target is at least 100,000 frames/s with 1 KiB payloads, zero loss and p95 key response below 100 ms. Throughput includes shutdown. The short check allows ten seconds for one million frames. The sustained check allows sixty seconds for six million frames per workload. Run benchmarks separately on an idle host with enough free space for the temporary archive.
 
+For the Linux acceptance run, start with [the full HDD archive check](#full-archive-on-a-linux-hdd). It needs 48 GiB free and reopens all 66 million frames across three captures. To time interactions with data already on disk, use the [read-only file tests](#offline-response) or the [million-frame rewind test](#filter-a-million-archived-frames). The [full queue test](#rewind-with-a-full-archive-queue) measures feedback and the time to load a complete history window separately.
+
 A rotational HDD is required for acceptance. SSD results are supplementary. Verify the checkout and temporary archive are on the HDD. Record the drive, queue settings and competing writes with each result. At the target rate, payloads alone require 102.4 MB/s before headers and encoding. See the [HDD storage budget and timing results](#exact-summaries-in-hdd-mode). A queue absorbs short stalls only. If the writer consistently falls behind, any finite queue will fill.
 
 Workspace trials clear `GOTMPDIR` for the test process and point `TMPDIR` at the checkout's `internal` directory. Go 1.27 uses `GOTMPDIR` for `t.TempDir()` when set, so a compiler scratch directory on tmpfs can silently move the archive into RAM. Keep both settings when overriding `WORKSPACE_EXEC`. Run `go test -count=1 . -run '^TestWorkspaceTempDir$'` to check the launcher with a conflicting scratch directory.
@@ -809,16 +811,16 @@ The WDC WD6003FZBX results measure the first complete terminal frame after one e
 
 Run `make performance-rewind-filter REQUIRE_ROTATIONAL=true` on Linux with a user systemd session, a pseudo-terminal and 2 GiB free on the workspace drive. The test loads ten seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. One frame in a hundred comes from a second interface. It times editor entry and each submitted expression through the final cursor command of a frame showing the new count. Each action must meet the 100 ms p95 budget across 20 trials in a 4 GiB scope without swap.
 
-The test measures editing after the history window loads. The [integrated HDD tests](#integrated-hdd-tests) separately measure capture, replay and contention. On a WDC WD6003FZBX, editor entry stayed at or below 17.38 ms p95. The table compares one baseline run with the slowest p95 from three consecutive runs after the change.
+The test measures editing after the history window loads. The [integrated HDD tests](#integrated-hdd-tests) separately measure capture, replay and contention. On a WDC WD6003FZBX, editor entry stayed at or below 17.41 ms p95. The table compares one baseline run with the slowest p95 from three consecutive runs with decoded TCP summaries.
 
 | Filter | Matches | Before at `2484c33` | Indexed matches, worst of three |
 | --- | ---: | ---: | ---: |
-| Second interface | 10,000 | 67.21 ms | 17.51 ms |
-| All TCP | 1,000,000 | 183.22 ms | 33.61 ms |
+| Second interface | 10,000 | 67.21 ms | 17.50 ms |
+| All TCP | 1,000,000 | 183.22 ms | 33.99 ms |
 | Primary interface | 990,000 | 83.90 ms | 33.65 ms |
-| Both addresses, both ports and protocol | 1,000,000 | 182.37 ms | 33.85 ms |
-| Unused destination port | 0 | 66.97 ms | 17.40 ms |
-| Clear | 1,000,000 | 17.46 ms | 17.45 ms |
+| Both addresses, both ports and protocol | 1,000,000 | 182.37 ms | 34.23 ms |
+| Unused destination port | 0 | 66.97 ms | 17.54 ms |
+| Clear | 1,000,000 | 17.46 ms | 17.44 ms |
 
 The table, packet details and export use the same selection. A new filter replaces the selection and checks the matching packets for metadata-only records. A pending export keeps its original window and positions.
 
@@ -831,13 +833,21 @@ Before loading the final selection, the test moves left and right 100 times and 
 | WDC WD6003FZBX, 4 GiB limit, no swap | Time |
 | --- | ---: |
 | First response to `e` at `0b28c7e` | 6.08 s |
-| First response to `e` with background export | 16.28 ms |
-| Return to live capture with `L` | 16.38 ms |
-| Open help, p95 over 20 requests | 17.29 ms |
-| Return to live capture from help, p95 over 20 requests | 17.46 ms |
-| First response to `q` while writing | 17.22 ms |
+| First response to `e` with background export | 16.35 ms |
+| Return to live capture with `L` | 16.85 ms |
+| Open help, p95 over 20 requests | 17.33 ms |
+| Return to live capture from help, p95 over 20 requests | 17.40 ms |
+| First response to `q` while writing | 16.26 ms |
 
 Times end at the complete terminal frame. The first response confirms the request. The test quits, verifies that the new packet reached the archive and checks all one million exported packets against their original timestamps, lengths and bytes.
+
+### Rewind with a full archive queue
+
+Run `make performance-rewind-memory REQUIRE_ROTATIONAL=true` on a Linux HDD with 6 GiB free and a systemd user session. The test loads three consecutive ten-second windows of TCP traffic at 100,000 frames/s with 1 KiB payloads. It holds an export of the newest window, blocks the archive writer and fills the 128 MiB queue with separate frame buffers. The test moves back twice and forward twice. Each move waits for and checks one million complete records. It then releases the writer, checks the drain and verifies every exported byte and timestamp with a separate PCAPNG reader.
+
+The test runs under a 4 GiB limit without swap. On a WDC WD6003FZBX, the longest key-to-model feedback time across three runs of four moves each was 0.65 ms. Loading the full window took 3.39 to 9.13 seconds per move. All 124,507 new frames per run reached the archive, including 124,506 in the queue. This is a memory and recovery test. The [integrated tests](#integrated-hdd-tests) separately measure sustained capture and completed recent snapshots through the terminal.
+
+When a window has at least 524,288 records, the next background read requests a Go garbage collection before decoding. This helps the runtime reclaim discarded frames while a pending export can still own a different window. Collection affects the process as a whole. Frame size, available memory and concurrent work can change the results.
 
 ### Export during sustained capture
 

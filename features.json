@@ -561,7 +561,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "All 360 submissions passed on one million HDD frames, worst p95 33.85 ms. Verified a full one-million-frame export, 33 mutants and ten full race runs. Holding an export across three complete windows exceeded 4 GiB. Full mutation and native CI remain pending."
+    "notes": "360 submissions with decoded summaries passed at 34.23 ms worst p95 and all three held-export trials passed under 4 GiB. See rewind-memory for the outstanding load and branch gates."
   },
   {
     "id": "rewind-index",
@@ -575,6 +575,24 @@
       "make performance-binary"
     ],
     "notes": "Current-session rewind verified for both encodings. Indexed binary capture passed three rate trials."
+  },
+  {
+    "id": "rewind-memory",
+    "title": "Release obsolete rewind windows during large exports",
+    "status": "blocked",
+    "plan": "plans/rewind-memory/plan.md",
+    "tests": [
+      "go test -race ./internal/store -run TestJoinedWindow",
+      "internal/ui/rewind_memory_linux_test.go",
+      "internal/ui/rewind_cancel_test.go",
+      "make performance-rewind-memory REQUIRE_ROTATIONAL=true",
+      "make performance-rewind-export REQUIRE_ROTATIONAL=true",
+      "make performance-rewind-filter REQUIRE_ROTATIONAL=true",
+      "make performance-hdd-check",
+      "make mutation-bounded",
+      "make check"
+    ],
+    "notes": "Three 4 GiB HDD trials passed with an export and 124,506 queued frames. Six selected and seven explicit mutations caught. Cold detail and concurrent index timings missed their deadlines. Full qualification remains open."
   },
   {
     "id": "session-isolation",

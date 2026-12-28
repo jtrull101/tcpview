@@ -60,6 +60,119 @@ func TestRewindLocalWindows(t *testing.T) {
 	}
 }
 
+// TestRewindRetire checks that a pending read cannot pin an obsolete window or publish its preview.
+func TestRewindRetire(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		binary, pipeline bool
+	}{
+		{"jsonl", false, false},
+		{"binary", true, false},
+		{"buffered jsonl", false, true},
+		{"buffered binary", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := archivedModelWithFormat(t, tc.binary)
+			if tc.pipeline {
+				m.startPipeline()
+			}
+			defer func() { m.Shutdown() }()
+			at := time.Unix(1700000000, 0)
+			for i := range 3 {
+				p := samplePacket(i)
+				p.Time = at.Add(-time.Duration(i) * rewindStep)
+				p.Raw = []byte{byte(i)}
+				if err := m.archive.Write(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m.timeline = timelineState{active: true, at: at}
+			m = loadRewindWindow(t, m)
+			steps := []struct {
+				key  tea.KeyType
+				want byte
+			}{{tea.KeyLeft, 1}, {tea.KeyLeft, 2}, {tea.KeyRight, 1}, {tea.KeyRight, 0}}
+			for _, step := range steps {
+				if len(m.rewindArchive) != 1 || m.displayed.count() != 1 || m.exportBlockReason() != "" || m.rewindMoved() != nil {
+					t.Fatal("redrawing the loaded selection lost its cache")
+				}
+				var read tea.Cmd
+				m, read = update(t, m, tea.KeyMsg{Type: step.key})
+				if m.rewindArchive != nil || !m.rewindArchiveAt.IsZero() {
+					t.Fatalf("retained obsolete window with %d packets", len(m.rewindArchive))
+				}
+				if read == nil || m.displayed.count() != 0 || m.exportBlockReason() == "" || m.exportCurrentView() != nil {
+					t.Fatal("missing read or exportable preview")
+				}
+				m, _ = update(t, m, read())
+				if m.err != nil || m.displayed.count() != 1 || !bytes.Equal(m.displayed.at(0).Raw, []byte{step.want}) {
+					t.Fatalf("wrong window for %d: %v", step.want, m.err)
+				}
+			}
+		})
+	}
+}
+
+// TestRewindReclamation checks the threshold and each way to leave a heavy selection without allocating packet bodies.
+func TestRewindReclamation(t *testing.T) {
+	t.Parallel()
+	const threshold = 1 << 19
+	frames := make([]store.Packet, threshold+1)
+	for _, tc := range []struct {
+		name, key string
+		count     int
+		want      bool
+	}{
+		{"below", "left", threshold - 1, false},
+		{"at threshold", "left", threshold, true},
+		{"recent", "r", threshold + 1, true},
+		{"live", "L", threshold, true},
+		{"small recent", "r", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := newArchivedModel(t)
+			defer func() { m.Shutdown() }()
+			at := time.Unix(1700000000, 0)
+			m.timeline = timelineState{active: true, at: at}
+			m.rewindArchive, m.rewindArchiveAt = frames[:tc.count:tc.count], at
+			m, _ = update(t, m, keyMsg(tc.key))
+			if m.rewindArchive != nil || (m.beforeRewind != nil) != tc.want {
+				t.Fatalf("retiring %d packets on %q scheduled reclamation %t", tc.count, tc.key, m.beforeRewind != nil)
+			}
+		})
+	}
+}
+
+// TestRewindReclamationDispatch keeps cleanup off the key path and carries it across canceled commands.
+func TestRewindReclamationDispatch(t *testing.T) {
+	t.Parallel()
+	m, _ := newArchivedModel(t)
+	defer func() { m.Shutdown() }()
+	m.timeline = timelineState{active: true, at: time.Unix(1700000000, 0)}
+	calls := 0
+	m.beforeRewind = func() { calls++ }
+	first := m.rewindMoved()
+	m, second := update(t, m, keyMsg("left"))
+	if first == nil || second == nil || first() != nil || calls != 0 {
+		t.Fatal("abandoned command or key handler ran cleanup")
+	}
+	msg := second()
+	if calls != 1 || msg == nil {
+		t.Fatal("active read missed cleanup")
+	}
+	m, _ = update(t, m, msg)
+	if m.beforeRewind != nil || m.err != nil {
+		t.Fatalf("completed read left cleanup armed: %v", m.err)
+	}
+	m, third := update(t, m, keyMsg("right"))
+	if third == nil || third() == nil || calls != 1 {
+		t.Fatal("small window repeated cleanup")
+	}
+}
+
 // TestRewindAbandon dispatches a queued command after leaving its selection.
 func TestRewindAbandon(t *testing.T) {
 	t.Parallel()

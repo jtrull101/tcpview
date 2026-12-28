@@ -124,6 +124,7 @@ type Model struct {
 	pendingRewind    *time.Time // Each visit owns a distinct timestamp pointer, even on a return trip.
 	cancelRewind     context.CancelFunc
 	rewindSlot       chan struct{}
+	beforeRewind     func() // Reclaim a retired large window in the next active reader.
 	rewindReadFailed bool
 
 	shutdownErr   error
@@ -710,6 +711,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // scrubbed elsewhere (or back to live) since this load started
 		}
 		m.clearRewindRequest()
+		m.beforeRewind = nil
 		m.rewindPreview = nil
 		m.snapshot = msg.snapshot
 		m.rewindReadFailed = msg.err != nil
@@ -901,7 +903,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "r":
 		m.timeline = timelineState{active: true, recent: true, at: time.Now()}
-		m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}
+		m.retireRewind()
 		return m, m.rewindMoved()
 	case "left":
 		m.timeline.stepBack(time.Now())

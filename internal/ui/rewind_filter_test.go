@@ -183,6 +183,17 @@ func TestRewindFilterExport(t *testing.T) {
 					if detail.selected.SrcPort != frames[count-2].SrcPort {
 						t.Fatal("wrong detail during export")
 					}
+					for _, key := range []tea.KeyType{tea.KeyLeft, tea.KeyRight} {
+						var read tea.Cmd
+						m, read = update(t, m, tea.KeyMsg{Type: key})
+						if read == nil || m.rewindArchive != nil || m.exportBlockReason() == "" || m.pendingExport != stalled {
+							t.Fatal("held export pinned the old display cache")
+						}
+						m, _ = update(t, m, read())
+					}
+					if m.displayed.count() != count/2 || m.displayed.at(0).Iface != "eth0" || m.pendingExport != stalled {
+						t.Fatal("scrubbing changed the export or active filter")
+					}
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
 					if m.pendingExport != nil || (m.err != nil) != tc.unavailable || m.displayed.at(0).Iface != "eth0" {

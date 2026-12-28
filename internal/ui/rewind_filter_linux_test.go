@@ -20,7 +20,7 @@ func TestRewindFilterResponse(t *testing.T) {
 	m := NewModelWithSource("eth0", source)
 	const alternateEvery = 100
 	const sparse = rewindExportCount / alternateEvery
-	loadRewindHistory(t, &m, base, raw, alternateEvery)
+	loadRewindHistory(t, &m, base, raw, rewindFixture{alternateEvery: alternateEvery})
 	header := func(count int) string {
 		return fmt.Sprintf("tcpview - rewound: eth0  (%d packets shown)", count)
 	}

@@ -74,3 +74,11 @@ In an 8 GiB scope with forced garbage collection, three adjacent indexed windows
 | Mutation | Passed 33 of 33 selected changes plus five selection faults and two Make recipe faults. Separate full diff still blocked by a PCAPNG option array |
 
 Strict documentation and `make check` passed at 97.8% aggregate coverage. All ten full uncached race runs passed with 32 workers. Windows amd64 cross-builds and scoped macOS amd64 and arm64 test builds passed. Native execution remains pending. The Material support warning and 11 indirect advisories with no affected calls remain open.
+
+## Follow-up with decoded TCP summaries
+
+The [rewind memory fix](../rewind-memory/plan.md) passed three consecutive trials with a held export, a full archive queue and four complete moves between three windows. It replaces the previous window as soon as the selection changes. The exporter retains the original immutable packets.
+
+The terminal tests now include full summaries from the TCP decoder. All 360 submissions passed, with a worst p95 of 34.23 ms across the 18 groups. Editor entry stayed below 17.41 ms p95. Navigation stayed below 39.07 ms p95 across 32 simultaneous sessions. A delayed export preserved the original million records and passed independent verification after exit.
+
+The three pairs of recent-snapshot trials achieved at least 104,805 frames/s including shutdown. The slowest complete snapshot p95 reached 83.13 ms in JSONL and 33.68 ms in binary. The separate 50,000-row rewind reached 33.76 ms. All timings are rounded up to hundredths of a millisecond.

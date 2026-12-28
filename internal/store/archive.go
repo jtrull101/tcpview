@@ -709,7 +709,7 @@ func (r *ArchiveReader) SnapshotWithCount() (func(time.Time, time.Time) ([]Packe
 
 // readWindow decodes only the byte ranges committed at the snapshot boundary.
 func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) ([]Packet, error) {
-	var out []Packet
+	var parts [][]Packet
 	corrupt := 0
 	for i, f := range files {
 		if err := r.ctx.Err(); err != nil {
@@ -733,14 +733,20 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 			return nil, err
 		}
 		corrupt += skipped
-		if out == nil {
-			out = pkts
-		} else {
-			out = append(out, pkts...)
+		if len(pkts) != 0 {
+			parts = append(parts, pkts)
 		}
 	}
 	if err := r.ctx.Err(); err != nil {
 		return nil, err
+	}
+	// Most lookups fit one segment. For longer windows copy each packet
+	// once, after the final count is known, to avoid repeated slice growth.
+	var out []Packet
+	if len(parts) == 1 {
+		out = parts[0]
+	} else {
+		out = slices.Concat(parts...)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	if corrupt > 0 {

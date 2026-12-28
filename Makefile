@@ -268,6 +268,11 @@ performance-rewind-filter: ## Measure PTY filtering of one million archived fram
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
 	sh scripts/require-pass.sh TestRewindFilterResponse go test -v -count=1 -tags=performance,integration -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestRewindFilterResponse$$' -args $(HDD_MEDIA_FLAG)
 
+.PHONY: performance-rewind-memory
+performance-rewind-memory: ## Verify adjacent windows with a full live queue and a pending export on Linux with 6 GiB free
+	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
+	sh scripts/require-pass.sh TestRewindMemory go test -v -count=1 -tags=performance,integration -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestRewindMemory$$' -args $(HDD_MEDIA_FLAG)
+
 .PHONY: performance-terminal
 performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary capture on Linux
 	@test "$$(go env GOOS)" = linux || { echo "performance-terminal requires Linux and /dev/ptmx" >&2; exit 1; }
@@ -351,7 +356,7 @@ performance-soak-recent: ## Measure completed snapshots across 30 million frames
 performance-soak-recent-compact: ## Measure completed snapshots with 256 MiB retention in a 4 GiB scope
 
 .PHONY: performance-soak-compact
-performance-rewind-filter performance-rewind-export performance-soak-dedicated performance-soak-recent-compact performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
+performance-rewind-memory performance-rewind-filter performance-rewind-export performance-soak-dedicated performance-soak-recent-compact performance-soak-compact: WORKSPACE_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 $(WORKSPACE_EXEC)
 performance-soak-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention
 performance-soak-recent-compact: shared_args := -args -buffered-archive-queue -quarter-gib-retention -shared-recent
 performance-soak-compact: ## Measure 256 MiB rewind on a shared HDD in a 4 GiB Linux scope

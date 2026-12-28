@@ -22,6 +22,11 @@ func TestMetadataMutations(t *testing.T) {
 	const rewind = "internal/ui/rewind.go"
 	const selection = "internal/ui/selection.go"
 	for _, tc := range []sourceMutation{
+		{"retain previous archive", rewind, "!m.timeline.active || !m.rewindArchiveAt.Equal(m.timeline.at)", "!m.timeline.active", "TestRewindRetire", "retained obsolete window"},
+		{"erase pending export packet", rewind, "m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}", "if len(m.rewindArchive)>1 { m.rewindArchive[1].Raw=nil }; m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}", "TestRewindFilterExport", "exported 256 frames"},
+		{"miss deferred cleanup", rewind, "reclaim()", "_ = reclaim", "TestRewindReclamationDispatch", "active read missed cleanup"},
+		{"repeat deferred cleanup", model, "m.beforeRewind = nil", "", "TestRewindReclamationDispatch", "completed read left cleanup armed"},
+		{"grow every segment", archive, "out = slices.Concat(parts...)", "for _, part := range parts {out=append(out,part...)}", "TestJoinedWindow", "window retained"},
 		{"reuse first match", selection, "i = s.offsets[i]", "i = s.offsets[0]", "TestRewindFilterOrder", "match 1 reordered"},
 		{"include unselected capacity", selection, "pkts[first:end:end]", "pkts[first:end]", "TestRewindFilterStorage", "selection size"},
 		{"filter only first packet", selection, "pkts[i].View()", "pkts[start].View()", "TestRewindFilterStorage", "selection size"},

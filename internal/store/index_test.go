@@ -6,11 +6,58 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
+
+// TestJoinedWindow limits the final backing array to a single reservation across many small segments.
+func TestJoinedWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			writer, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: tc.binary, MaxFileBytes: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			const segments = 17
+			stamp := time.Unix(1700000000, 0).UTC()
+			for i := range segments {
+				p := archivePacket(stamp, "tie")
+				p.Raw = []byte{byte(i)}
+				if err := writer.Write(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reader := session.Reader(dir)
+			files, err := reader.listCommitted()
+			if err != nil || len(files) != segments {
+				t.Fatalf("expected %d segments, got %d: %v", segments, len(files), err)
+			}
+			rows, err := reader.Range(stamp, stamp)
+			if err != nil || len(rows) != segments {
+				t.Fatalf("got %d packets: %v", len(rows), err)
+			}
+			for i, p := range rows {
+				if !bytes.Equal(p.Raw, []byte{byte(i)}) {
+					t.Fatalf("capture order lost at %d", i)
+				}
+			}
+			if limit := cap(slices.Grow([]Packet(nil), len(rows))); cap(rows) > limit {
+				t.Fatalf("window retained %d slots, one reservation needs %d", cap(rows), limit)
+			}
+		})
+	}
+}
 
 // TestSessionClockJumps verifies inclusive windows across nonmonotonic segment rotations.
 func TestSessionClockJumps(t *testing.T) {

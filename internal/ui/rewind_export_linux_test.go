@@ -9,11 +9,21 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
 
+	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
 const rewindExportCount = int(2*rewindWindow/time.Second) * targetRate
+const rewindFrameStep = time.Second / targetRate
+
+// rewindFixture selects complete older windows and optional interleaved interface records.
+type rewindFixture struct {
+	olderWindows   int
+	alternateEvery int
+}
 
 // TestRewindExportResponse measures the key after a full ten-second snapshot is ready.
 func TestRewindExportResponse(t *testing.T) {
@@ -27,7 +37,7 @@ func TestRewindExportResponse(t *testing.T) {
 	m := NewModelWithSource("eth0", source)
 	dir := t.TempDir()
 	m.SetExportDir(dir)
-	loadRewindHistory(t, &m, base, raw, 0)
+	loadRewindHistory(t, &m, base, raw, rewindFixture{})
 	initial := fmt.Sprintf("tcpview - rewound: eth0  (%d packets shown)", rewindExportCount)
 	controller, reader, done := startTerminalAt(t, m, offlineExportBudget, initial)
 	key := exportKeyTimer(t, controller, reader)
@@ -72,8 +82,8 @@ func TestRewindExportResponse(t *testing.T) {
 	checkTerminalExport(t, dir, base, raw, rewindExportCount)
 }
 
-// loadRewindHistory seeds a complete indexed window, optionally interleaving a second interface.
-func loadRewindHistory(t *testing.T, m *Model, base time.Time, raw []byte, alternateEvery int) {
+// loadRewindHistory loads the newest ten seconds of an indexed capture that starts its last window at base.
+func loadRewindHistory(t *testing.T, m *Model, base time.Time, raw []byte, fixture rewindFixture) {
 	t.Helper()
 	dir := t.TempDir()
 	device, err := archiveDevice(dir, *requireRotational)
@@ -82,7 +92,8 @@ func loadRewindHistory(t *testing.T, m *Model, base time.Time, raw []byte, alter
 	}
 	t.Logf("archive device %s rotational=%t", filepath.Base(device.dir), device.rotational)
 	session := store.NewArchiveSession()
-	const capBytes = 2 << 30
+	// One GiB per window plus a GiB for headers, link bytes and the concurrent queue.
+	capBytes := int64(2+fixture.olderWindows) << 30
 	writer, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Session: session, Binary: true, HDD: true, MaxTotalBytes: capBytes})
 	if err != nil {
 		t.Fatal(err)
@@ -95,23 +106,32 @@ func loadRewindHistory(t *testing.T, m *Model, base time.Time, raw []byte, alter
 	m.EnableArchive(writer, session.Reader(dir))
 	m.EnableArchiveBuffering()
 	m.startPipeline()
-	packet := samplePacket(234)
-	packet.Raw, packet.Length = raw, len(raw)
+	frame := gopacket.NewPacket(raw, layers.LayerTypeEthernet, gopacket.Default)
+	packet, err := capture.Decode(frame, "eth0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet.LinkType, packet.HasLinkType = uint16(layers.LinkTypeEthernet), true
 	var batch [batchFrames]store.Packet
-	for first := 0; first < rewindExportCount; first += len(batch) {
+	for first := -fixture.olderWindows * rewindExportCount; first < rewindExportCount; first += len(batch) {
 		part := batch[:min(len(batch), rewindExportCount-first)]
 		for i := range part {
-			packet.Time = base.Add(time.Duration(first+i) * (time.Second / targetRate))
+			packet.Time = base.Add(time.Duration(first+i) * rewindFrameStep)
 			part[i] = packet
-			if alternateEvery != 0 && (first+i)%alternateEvery == 0 {
+			if fixture.alternateEvery != 0 && (first+i)%fixture.alternateEvery == 0 {
 				part[i].Iface = "eth1"
 			}
+			part[i].Summary = part[i].String()
 		}
 		if failed, err := writer.WriteBatch(part); err != nil || failed != 0 {
 			t.Fatalf("seed history: %d failures: %v", failed, err)
 		}
 	}
 	m.timeline = timelineState{active: true, at: base.Add(rewindWindow)}
+	if fixture.olderWindows != 0 {
+		// Put the inclusive window boundaries between two consecutive frames.
+		m.timeline.at = m.timeline.at.Add(-rewindFrameStep / 2)
+	}
 	loadAfterRewindBurst(t, m)
 	if !m.snapshot || m.displayed.count() != rewindExportCount || m.exportBlockReason() != "" {
 		t.Fatalf("expected complete history, got %d frames with %q", m.displayed.count(), m.exportBlockReason())
