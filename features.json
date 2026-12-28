@@ -449,6 +449,18 @@
     "notes": "Only discovery has a deadline."
   },
   {
+    "id": "renovate-updates",
+    "title": "Restore the public Renovate policy and indirect x/net updates",
+    "status": "blocked",
+    "plan": "plans/renovate-updates/plan.md",
+    "tests": [
+      "go test -race . -run TestRenovateUpdates",
+      "make check",
+      "make mutation-bounded"
+    ],
+    "notes": "Local policy resolution and x/net selection passed. Verify the hosted app and issue 26 after merge to main."
+  },
+  {
     "id": "rewind-index",
     "title": "Index capture session rewind windows across timestamp jumps",
     "status": "done",

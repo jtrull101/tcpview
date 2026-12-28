@@ -1,6 +1,14 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "local>jtrull101/agentic-config:renovate-policy"
+    "github>jtrull101/renovate-config:renovate-policy"
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "matchPackageNames": ["golang.org/x/net"],
+      "enabled": true
+    }
   ]
 }

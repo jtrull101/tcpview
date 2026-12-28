@@ -351,7 +351,7 @@ Run `make mutation-bounded` with a user systemd session and cgroup v2 memory con
 
 - `.github/workflows/ci.yml` checks pushes and pull requests targeting main or master. It runs the documentation build, Go build, `gofmt` check, `go vet`, `golangci-lint`, race-enabled tests, coverage gates (`scripts/coverage-gate.sh`: 90% aggregate, 85% per `internal/` package, 75% for the root package), `govulncheck`, and a fuzz smoke pass on Linux; race-enabled tests on macOS; tests on Windows (without real capture, since CI runners can't have Npcap); and the release's static-libpcap Linux build, so a break there shows up before a tag does.
 - `.github/workflows/release.yml` runs on any `vX.Y.Z` tag push: builds native binaries for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, and windows/amd64, and publishes them as a GitHub Release with a `SHA256SUMS` file.
-- Renovate (`renovate.json`, extending the shared policy) opens update PRs for Go modules and the Actions the workflows use, a week after a release, and merges minor and patch ones once CI passes.
+- Renovate uses the [public shared policy](https://github.com/jtrull101/renovate-config/blob/main/renovate-policy.json) for Go modules and GitHub Actions. Routine updates wait seven days. Minor and patch updates merge after checks pass. Major updates require dashboard approval. This repository also enables updates for the indirect Go module `golang.org/x/net`.
 
 ## License
 
