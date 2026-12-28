@@ -101,6 +101,7 @@ type Model struct {
 
 	status         string // transient informational message (e.g. "exported N packets to ..."), distinct from err
 	statusIsExport bool   // A retry supersedes only the last export confirmation.
+	exportFailure  error  // The file operation is independent of the selected interface.
 	exportDir      string // directory export writes land in; "" means the process's cwd
 	pendingExport  *exportRequest
 	exportDeclined bool
@@ -300,7 +301,7 @@ func (m *Model) exportCurrentView() tea.Cmd {
 	}
 	name := fmt.Sprintf("tcpview-export-%d.pcapng", time.Now().UnixNano())
 	path := filepath.Join(m.exportDir, name)
-	m.err = nil
+	m.err, m.exportFailure = nil, nil
 	if m.offline.file != nil {
 		m.pendingExport = newOfflineExport(path, m.offline.file, m.offline.matches)
 	} else {
@@ -311,10 +312,11 @@ func (m *Model) exportCurrentView() tea.Cmd {
 	return m.pendingExport.run
 }
 
-// reportExport preserves any new read error that arose while a successful export was in flight.
+// reportExport keeps the write result alongside any read or interface error that arrived in flight.
 func (m *Model) reportExport(path string, res export.Result, err error) {
 	if err != nil {
-		m.err = err
+		m.exportFailure = err
+		m.err = errors.Join(m.err, err)
 		return
 	}
 	m.statusIsExport = true
@@ -480,8 +482,16 @@ func (m *Model) openPicker() {
 	}
 	m.pickerReturn = true
 	m.pickerSaved = m.cursor
-	m.err = nil
+	m.err = m.exportFailure
 	m.state = viewPickInterface
+}
+
+// setInterfaceResult retires the previous source's feedback without clearing an export reply.
+func (m *Model) setInterfaceResult(err error) {
+	if !m.statusIsExport {
+		m.SetStatus("")
+	}
+	m.err = errors.Join(err, m.exportFailure)
 }
 
 // switchInterface moves capture delta positions through the interface
@@ -506,8 +516,7 @@ func (m *Model) switchToIndex(i int) tea.Cmd {
 	m.cursor = i
 	name := m.ifaces[m.cursor].Name
 	m.label = m.ifaceLabel(m.ifaces[m.cursor].DisplayName())
-	m.err = nil
-	m.SetStatus(fmt.Sprintf("opening %s...", m.label))
+	m.setInterfaceResult(nil)
 
 	old := *m
 	m.finishSwitch = sync.OnceValue(func() error { return old.drain() })
@@ -694,10 +703,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshProgress()
 		m.firstFrame = sync.OnceValue(waitForPacket(msg.source))
 		m.state = viewLiveTail
-		m.SetStatus("")
-		// A successful open supersedes whatever the last failed one left
-		// behind, which would otherwise sit in the live view forever.
-		m.err = nil
+		m.setInterfaceResult(nil)
 		cmds := []tea.Cmd{m.firstFrame, waitForSourceErr(m.source)}
 		if !m.ticking {
 			m.ticking = true
@@ -711,8 +717,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.shutdownErr = errors.Join(m.shutdownErr, msg.prior)
 		m.finishSwitch = nil
-		m.err = msg.err
-		m.SetStatus("")
+		m.setInterfaceResult(msg.err)
 		return m, nil
 
 	case archiveWindowMsg:
@@ -768,7 +773,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case sourceErrMsg:
 		m.sourceErrors++
-		m.err = msg.err
+		m.err = errors.Join(msg.err, m.exportFailure)
 		if m.source == nil {
 			return m, nil
 		}
@@ -1288,9 +1293,7 @@ func (m Model) viewPicker() string {
 	} else {
 		b.WriteString("\n↑/↓ move  enter select  q quit\n")
 	}
-	if m.err != nil {
-		fmt.Fprintf(&b, "\nerror: %v\n", m.err)
-	}
+	m.writeLiveFeedback(&b)
 	return b.String()
 }
 
@@ -1333,11 +1336,19 @@ func (m Model) viewLiveTail() string {
 	}
 	b.WriteString(m.timeline.view())
 	b.WriteString(m.filterBar.view())
+	m.writeLiveFeedback(&b)
+	return b.String()
+}
+
+// writeLiveFeedback shows both operations even if the picker is still open.
+func (m Model) writeLiveFeedback(b *strings.Builder) {
+	if m.finishSwitch != nil {
+		fmt.Fprintf(b, "opening %s...\n", m.label)
+	}
 	if status := m.statusText(); status != "" {
-		fmt.Fprintf(&b, "%s\n", status)
+		fmt.Fprintln(b, status)
 	}
 	if m.err != nil {
-		fmt.Fprintf(&b, "error: %v\n", m.err)
+		fmt.Fprintf(b, "error: %v\n", m.err)
 	}
-	return b.String()
 }

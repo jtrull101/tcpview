@@ -395,3 +395,106 @@ func TestLiveExportStall(t *testing.T) {
 		})
 	}
 }
+
+// TestExportWhileSwitching requires both replies through the picker, a switch and recovery.
+func TestExportWhileSwitching(t *testing.T) {
+	t.Parallel()
+	const (
+		beforePicker = "before picker"
+		inPicker     = "in picker"
+		opening      = "while opening"
+		afterOpen    = "after open"
+		denied       = "open eth1: permission denied"
+		progress     = "opening eth1..."
+	)
+	for _, tc := range []struct {
+		name                 string
+		failExport, failOpen bool
+	}{
+		{"both succeed", false, false},
+		{"missing destination", true, false},
+		{"open denied", false, true},
+		{"both fail", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, order := range []string{beforePicker, inPicker, opening, afterOpen} {
+				t.Run(order, func(t *testing.T) {
+					t.Parallel()
+					opener := &recordingOpener{failFor: map[string]bool{"eth1": tc.failOpen}}
+					m := press(t, NewModel(ifaceList(2), opener.open), "enter")
+					t.Cleanup(func() { m.Shutdown() })
+					dir := t.TempDir()
+					if tc.failExport {
+						dir = filepath.Join(dir, "missing")
+					}
+					m.SetExportDir(dir)
+					packet := samplePacket(1)
+					packet.Raw = []byte("visible")
+					m.ring.Add(packet)
+					m.refreshRows()
+					m, write := update(t, m, keyMsg("e"))
+					if write == nil {
+						t.Fatal("missing export command")
+					}
+					result := write().(exportResultMsg)
+					if (result.err != nil) != tc.failExport {
+						t.Fatalf("unexpected export result: %v", result.err)
+					}
+					want := "exported 1 packet(s) to " + result.job.path
+					if tc.failExport {
+						want = result.err.Error()
+					}
+					// Deliver the real reply at exactly one boundary, then check each redraw.
+					check := func(point string) {
+						t.Helper()
+						if point == order {
+							m, _ = update(t, m, result)
+						}
+						view := m.View()
+						if m.pendingExport != nil {
+							if !strings.Contains(view, "exporting 1 packet(s) to "+result.job.path) {
+								t.Errorf("missing pending export at %s: %s", point, view)
+							}
+						} else if strings.Count(view, want) != 1 {
+							t.Errorf("missing or repeated export result at %s: %s", point, view)
+						}
+						if strings.Contains(view, progress) != (point == opening) {
+							t.Errorf("wrong opening status at %s: %s", point, view)
+						}
+					}
+					check(beforePicker)
+					m = press(t, press(t, m, "i"), "down")
+					check(inPicker)
+					m, open := update(t, m, keyMsg("enter"))
+					if open == nil {
+						t.Fatal("missing open command")
+					}
+					check(opening)
+					m, _ = update(t, m, open())
+					check(afterOpen)
+					if m.pendingExport != nil || m.label != "eth1" || (m.source == nil) != tc.failOpen || strings.Contains(m.View(), denied) != tc.failOpen {
+						t.Fatalf("wrong interface outcome: %s", m.View())
+					}
+					if tc.failOpen {
+						m = press(t, press(t, m, "up"), "enter")
+						if m.source == nil || m.label != "eth0" || strings.Contains(m.View(), denied) {
+							t.Fatalf("failed to recover: %s", m.View())
+						}
+						check("recovered")
+					}
+					m, _ = update(t, m, sourceErrMsg{err: io.ErrUnexpectedEOF})
+					check("new source error")
+					if !errors.Is(m.err, io.ErrUnexpectedEOF) || !strings.Contains(m.View(), io.ErrUnexpectedEOF.Error()) {
+						t.Fatalf("missing source error: %s", m.View())
+					}
+					m.SetExportDir(t.TempDir())
+					m = press(t, m, "e")
+					if view := m.View(); strings.Contains(view, want) || !strings.Contains(view, "exported 0 packet(s) to "+m.exportDir) {
+						t.Errorf("wrong export retry result: %s", view)
+					}
+				})
+			}
+		})
+	}
+}

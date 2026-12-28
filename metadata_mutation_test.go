@@ -20,6 +20,7 @@ func TestMetadataMutations(t *testing.T) {
 	const model = "internal/ui/model.go"
 	const exportUI = "internal/ui/export.go"
 	const feedback = "TestRejectedExportFeedback"
+	const switching = "TestExportWhileSwitching"
 	const packetTable = "internal/ui/packet_table.go"
 	const filterBar = "internal/ui/filterbar.go"
 	const copies = "TestModelTableCopies"
@@ -27,6 +28,10 @@ func TestMetadataMutations(t *testing.T) {
 	const rewind = "internal/ui/rewind.go"
 	const selection = "internal/ui/selection.go"
 	for _, tc := range []sourceMutation{
+		{"lost switch confirmation", model, "if !m.statusIsExport {", "if m.statusIsExport {", switching, "missing or repeated export result at while opening"},
+		{"lost switch export error", model, "m.exportFailure = err", "m.exportFailure = nil", switching, "missing or repeated export result at in picker"},
+		{"lost switch open error", model, "m.err = errors.Join(m.err, err)", "m.err = err", switching, "wrong interface outcome"},
+		{"lost switch progress", model, "if m.finishSwitch != nil {\n\t\tfmt.Fprintf(b,", "if m.finishSwitch == nil {\n\t\tfmt.Fprintf(b,", switching, "wrong opening status"},
 		{"silent duplicate key", model, "m.exportDeclined = true", "m.exportDeclined = false", feedback, "no refusal alongside the active file"},
 		{"sticky export refusal", model, "m.exportDeclined = false", "", feedback, "next key must clear only the refusal"},
 		{"lost refusal on completion", exportUI, "m.pendingExport = nil", "m.pendingExport = nil; m.exportDeclined = false", feedback, "completion lost the refusal"},

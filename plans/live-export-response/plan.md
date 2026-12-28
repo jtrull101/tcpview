@@ -158,3 +158,25 @@ At 140 columns the absolute workspace path clipped the filename, causing the rea
 Twenty race-enabled repetitions passed with the real workspace path. Twenty more passed the focused live, offline, terminal, marker and stalled-publication cases. All 17 targeted mutation checks passed in the 4 GiB scope, including stale replies, incomplete or unbounded frames and mismatched filenames. The bounded mutation run against `4a67329` killed the single generated mutant. Repository-wide mutation, live HDD acceptance and native CI remain open.
 
 The corrected terminal trial verified every one of 6,000,000 frames and all 20 named exports containing 524,810 packets. Archive and libpcap loss counts were zero. Peak pending was 84,406. The 285 snapshot and live pairs measured 34.01 and 17.12 ms p95. Export feedback p95 was 17.04 ms. The complete run failed at 99,065 frames/s. Input and interaction took 57.23 s and final file and directory sync took 3.30 s, leaving total time at 60.57 s. Device writes through sync averaged 123.63 MB/s across all workloads. The guide, export, pipeline and shutdown checks passed. The concurrent [index deadline](../indexed-load/plan.md#index-pressure-during-export-qualification) and HDD throughput remain open.
+
+## Preserve export feedback during interface changes
+
+An export belongs to the selection at the keypress. Changing capture sources must leave that job, its destination and its outcome visible until the next request.
+
+- [x] Reproduce a lost export reply and a lost interface error on `a1a9633`.
+- [x] Keep interface progress independent of pending writes, confirmations and failures. Show both outcomes in the picker and in the live view.
+- [x] Check either reply order, recovery and retry.
+- [ ] Verify stress, load, mutation and native CI.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Deliver a result at four points around a source change and check each redrawn view |
+| Integration | Write a real PCAPNG file with a one-packet selection and retry on an empty source |
+| Positive | Keep the exact destination visible while opening a new interface and afterwards |
+| Negative | Deny the new interface, remove the destination or fail both operations together |
+| Stress | Cycle interfaces and replace the ring while exporting |
+| Chaos | Delay publication through ingestion and shutdown, then verify late errors and recovery |
+| Load | Repeatedly open the picker and export live selections under the existing time limits |
+| Mutation | Lose interface progress, the destination or a concurrent failure and require a test failure |
+
+All 16 combinations failed on the original UI. The four reply points cover the previous interface, the picker, opening and the completed switch. Each also checks a later source error and a new export. Twenty focused race runs and four injected faults passed, along with the interface load and stress tests, stalled publication, shutdown, pipeline, model size and export checks. Both bounded source mutation stages passed. Gremlins could not collect baseline coverage because 100 consecutive durable exports took 16.19 seconds on the busy HDD against the ten-second limit. The gate remains open.

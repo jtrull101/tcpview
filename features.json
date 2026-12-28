@@ -233,6 +233,7 @@
     "status": "blocked",
     "plan": "plans/live-export-response/plan.md",
     "tests": [
+      "go test -count=1 -race ./internal/ui -run '^Test(ExportWhileSwitching|LiveExportSelection|LiveExportStall|RejectedExportFeedback|IfacePicker_.*|IfaceSwitch_.*|OfflineExportSelection|ExportRetry)$'",
       "go test -count=1 -race ./internal/ui -run '^Test(RejectedExportFeedback|OfflineExportSelection|LiveExportStall|SnapshotExportBusy|SnapshotExportRedraw|SnapshotExportTrial|TerminalExportBusy|TerminalMarker|IncompleteSnapshotFrame)$'",
       "make performance-rewind-export REQUIRE_ROTATIONAL=true",
       "make performance-hdd-export REQUIRE_ROTATIONAL=true",
@@ -245,7 +246,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "The corrected terminal test verified all six million frames and 20 exports with no drops but missed throughput at 99,065/s. Focused race and mutation checks passed. HDD throughput, full mutation and native CI remain open."
+    "notes": "All 16 picker and switch reply sequences passed, including retry after both operations failed. Twenty race repetitions and the four fault controls passed. HDD export throughput, full mutation and native jobs remain open."
   },
   {
     "id": "live-history",
