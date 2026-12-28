@@ -72,8 +72,8 @@ func (a *Archive) evictSegment(path string) (err error) {
 	}
 	r := &a.retired
 	// Wait before unlink so the directory still accounts for a blocked eviction.
-	for range r.count {
-		if r.count < maxClosingFiles && size <= maxClosingBytes-r.bytes {
+	for range len(r.pending) {
+		if len(r.pending) < maxClosingFiles && size <= maxClosingBytes-r.reservedBytes() {
 			break
 		}
 		r.collect(1)
@@ -86,11 +86,10 @@ func (a *Archive) evictSegment(path string) (err error) {
 	if err := os.Remove(path); err != nil || size > maxClosingBytes {
 		return err
 	}
-	r.count++
-	r.bytes += size
+	r.pending[file] = size
 	detached := file
 	file = nil
-	go func() { r.done <- closeResult{size: size, err: a.closeEvicted(detached)} }()
+	go func() { r.done <- closeResult{file: detached, err: a.closeEvicted(detached)} }()
 	return nil
 }
 

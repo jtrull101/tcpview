@@ -691,6 +691,7 @@
     "status": "blocked",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race -count=10 ./internal/store -run '^Test(Retirement.*|RotationRestart|SessionRetention|Archive_Stress_(SmallCapNeverOvershootsBeyondOneFile|TotalSizeCapNeverExceeded)|Archive_Chaos_ConcurrentWriters)$'",
       "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",
       "go test -race ./internal/ui -run 'TestSnapshot|TestRewindBlockedWriter|TestRewindRefresh'",
       "make performance-rewind-navigation",
@@ -830,7 +831,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "All 102 million frames acknowledged on a rotational HDD, including 72 million verified in full. Slowest snapshot p95 48.96 ms. Cached rewind pages passed 32 simultaneous views and ten full race runs. Full mutation and native CI remain open."
+    "notes": "The counter reversal on a1a9633 blocked seven tests. Per-handle reservations passed ten race runs, three fault checks, make check and both Windows builds. Full mutation, HDD throughput and native tests remain open."
   },
   {
     "id": "windows-archive-scan",

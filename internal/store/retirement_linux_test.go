@@ -61,8 +61,8 @@ func TestRetirementLimits(t *testing.T) {
 						t.Fatal("writer waited within budget")
 					}
 					reserved += size
-					if a.retired.bytes != reserved {
-						t.Errorf("reserved %d bytes, want %d", a.retired.bytes, reserved)
+					if a.retired.reservedBytes() != reserved {
+						t.Errorf("reserved %d bytes, want %d", a.retired.reservedBytes(), reserved)
 					}
 					if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 						t.Fatalf("still linked: %v", err)
@@ -106,13 +106,83 @@ func TestRetirementLimits(t *testing.T) {
 					if want > limit {
 						want = 0
 					}
-					if a.retired.bytes != want {
-						t.Errorf("reserved %d after resize to %d, want %d", a.retired.bytes, tc.resized, want)
+					if a.retired.reservedBytes() != want {
+						t.Errorf("reserved %d after resize to %d, want %d", a.retired.reservedBytes(), tc.resized, want)
 					}
 				}
 				if err := a.Close(); err != nil {
 					t.Fatal(err)
 				}
+			})
+		})
+	}
+}
+
+// TestRetirementDrain checks that shutdown waits only for the file still closing.
+func TestRetirementDrain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		first int64
+	}{
+		{"empty file", 0},
+		{"nonempty file", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			segment := func(size int64) string {
+				f, err := os.CreateTemp(dir, "segment")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(f.Truncate(size), f.Close()); err != nil {
+					t.Fatal(err)
+				}
+				return f.Name()
+			}
+			first, second := segment(tc.first), segment(7)
+			synctest.Test(t, func(t *testing.T) {
+				a := &Archive{retired: newRetirement()}
+				release := make(chan struct{})
+				run := chaos.Builder{
+					Name: "second file finishes with an error while the first is blocked",
+					Faults: []chaos.Fault{{
+						Inject: func() {
+							a.closeEvicted = func(f *os.File) error {
+								if f.Name() == first {
+									<-release
+									return f.Close()
+								}
+								return errors.Join(f.Close(), os.ErrPermission)
+							}
+						},
+						Remediate: func() { close(release) },
+					}},
+					During: []func(*testing.T){func(t *testing.T) {
+						for _, path := range []string{first, second} {
+							if err := a.evictSegment(path); err != nil {
+								t.Fatal(err)
+							}
+						}
+						synctest.Wait()
+						if err := a.retired.report(); !errors.Is(err, os.ErrPermission) {
+							t.Fatalf("missing late error: %v", err)
+						}
+						if len(a.retired.pending) != 1 || a.retired.reservedBytes() != tc.first {
+							t.Fatalf("wrong remaining reservation: %+v", a.retired)
+						}
+					}},
+					After: []func(*testing.T){func(t *testing.T) {
+						if err := a.Close(); err != nil {
+							t.Fatalf("reported the same error twice: %v", err)
+						}
+						if len(a.retired.pending) != 0 || a.retired.reservedBytes() != 0 {
+							t.Fatalf("reservation survived shutdown: %+v", a.retired)
+						}
+					}},
+				}.Build()
+				run(t)
 			})
 		})
 	}
@@ -174,7 +244,7 @@ func TestRetirementFailures(t *testing.T) {
 					if err := errors.Join(a.Write(Packet{}), a.Close()); err != nil {
 						t.Fatal(err)
 					}
-					if a.Acknowledged() != 1 || a.retired.count != 0 || a.retired.bytes != 0 {
+					if a.Acknowledged() != 1 || len(a.retired.pending) != 0 || a.retired.reservedBytes() != 0 {
 						t.Fatalf("unexpected recovery: %d %+v", a.Acknowledged(), a.retired)
 					}
 				}}}.Build()
@@ -191,13 +261,14 @@ func TestRetirementAccounting(t *testing.T) {
 	if cap(r.done) != 2 {
 		t.Fatalf("completion capacity %d", cap(r.done))
 	}
-	r.count, r.bytes = 2, 9
-	r.done <- closeResult{size: 7, err: os.ErrPermission}
-	if err := r.report(); !errors.Is(err, os.ErrPermission) || r.count != 1 || r.bytes != 2 {
+	var first, second os.File
+	r.pending[&first], r.pending[&second] = 2, 7
+	r.done <- closeResult{file: &second, err: os.ErrPermission}
+	if err := r.report(); !errors.Is(err, os.ErrPermission) || len(r.pending) != 1 || r.pending[&first] != 2 || r.reservedBytes() != 2 {
 		t.Fatalf("first completion %+v: %v", r, err)
 	}
-	r.done <- closeResult{size: 2}
-	if err := r.report(); err != nil || r.count != 0 || r.bytes != 0 {
+	r.done <- closeResult{file: &first}
+	if err := r.report(); err != nil || len(r.pending) != 0 || r.reservedBytes() != 0 {
 		t.Fatalf("second completion %+v: %v", r, err)
 	}
 }
@@ -257,11 +328,11 @@ func TestRetirementDefaultPair(t *testing.T) {
 						t.Fatalf("eviction %d blocked with files of %d and %d bytes", i+1, files[0].size, files[1].size)
 					}
 				}
-				if a.retired.count != 2 || a.retired.bytes > 2*segment {
-					t.Errorf("reserved %d files, %d bytes", a.retired.count, a.retired.bytes)
+				if len(a.retired.pending) != 2 || a.retired.reservedBytes() > 2*segment {
+					t.Errorf("reserved %d files, %d bytes", len(a.retired.pending), a.retired.reservedBytes())
 				}
 				close(release)
-				a.retired.collect(a.retired.count)
+				a.retired.collect(len(a.retired.pending))
 				if err := a.retired.report(); err != nil {
 					t.Fatal(err)
 				}

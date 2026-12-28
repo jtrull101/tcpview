@@ -4,7 +4,7 @@ package main
 
 import "testing"
 
-// TestSyncDeadlineMutations checks the benchmark worker because Gremlins only edits production files.
+// TestSyncDeadlineMutations checks Linux close accounting, input confinement and benchmark controls.
 func TestSyncDeadlineMutations(t *testing.T) {
 	t.Parallel()
 	const full = "internal/ui/full_archive_linux_test.go"
@@ -17,6 +17,9 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"stale close reservation", "internal/store/retirement.go", "delete(r.pending, result.file)", "", "TestRetirementAccounting", "first completion"},
+		{"wrong close reservation", "internal/store/segment_unix.go", "closeResult{file: detached, err:", "closeResult{file: nil, err:", "TestRetirementDrain", "wrong remaining reservation"},
+		{"missing close reservation", "internal/store/segment_unix.go", "r.pending[file] = size", "", "TestRetirementDrain", "wrong remaining reservation"},
 		{"unconfined inspection", "internal/capture/offline.go", "root.Stat(name)", "os.Stat(root.Name() + name)", "TestOfflineInspection", "inspection followed an escaped target"},
 		{"missed export refusal", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if false {", busy, "invalid feedback accepted or lost"},
 		{"credit previous export", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if !bytes.Contains(frame, marker) && bytes.Contains(frame, []byte(exportBusyNotice)) {", busy, "invalid feedback accepted or lost"},

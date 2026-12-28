@@ -3336,3 +3336,25 @@ The HDD trial reopened all six million frames and independently verified 525,318
 | Mutation | Passed for this change. Eight generated and four explicit rendering faults detected. Full branch mutation remains blocked on the PCAPNG tracker |
 
 All ten consecutive uncached `make test-race` runs passed at 32 workers across eight packages. The strict docs build and `make check` passed at 97.8% aggregate and 99.3% UI coverage. The Windows CLI, Windows test profiles and scoped Darwin builds passed. Native Windows and macOS verification remains open.
+
+## Close accounting by file handle
+
+[Linux CI on a1a9633](https://github.com/jtrull101/tcpview/actions/runs/52356189647/job/161936154540) timed out on a single changed line. A fault changed the decrement in `retirement.collect` to an increment. Locally the accounting test failed immediately, but seven concurrent tests waited a minute for nonexistent completions. The ordinary writer did not reproduce the timeout.
+
+- [x] Reproduce the timeout in a 4 GiB no-swap scope. Detect the wrong reservation after the second close finishes first, including when the first file has length zero.
+- [x] Store each detached handle with its size. Remove only the completing handle. Compute the file count and byte total from that set to avoid inconsistent counters.
+- [x] Verify delayed failure delivery and shutdown, file and byte limits and retention.
+- [ ] Verify the full mutation gate, native jobs and HDD throughput.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Account for empty, nonempty and out-of-order completions |
+| Integration | Unlink locked real segments, including two default-size files |
+| Positive | Release the last handle and drain to zero at shutdown |
+| Negative | Report the later file's close failure exactly once |
+| Stress | Overlapping writers, rotation, replacement and a segment above the 64 MiB cap |
+| Chaos | Stall the first file, fail the second, then restore and drain |
+| Load | Verify retained packets, pending queue, terminal response and final sync on the rotational disk |
+| Mutation | Retain a completed reservation, remove the wrong one or lose admission. Run the bounded gate with both thresholds at 100% |
+
+The new empty and nonempty cases both reported three outstanding files under the original counter fault. The pending set passed ten race-enabled runs across drain, delayed errors, rotation, retention and concurrent writers. Independent overlays for a stale entry, a missing entry and a completion with the wrong identity each triggered the intended assertion. `make check` passed at 97.9% aggregate coverage. The strict guide, Windows CLI, vet and both eight-package Windows test builds passed.

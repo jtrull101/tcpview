@@ -582,7 +582,7 @@ func (a *Archive) Close() (err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer func() {
-		a.retired.collect(a.retired.count)
+		a.retired.collect(len(a.retired.pending))
 		err = errors.Join(err, a.retired.report(), a.listing.close())
 	}()
 	if a.cur == nil {
