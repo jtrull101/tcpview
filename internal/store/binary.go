@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -216,20 +215,17 @@ func readBinary(input io.Reader) ([]Packet, int, error) {
 // decodeBinarySection tracks complete frame boundaries during historical scans.
 func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window *packetWindow) ([]Packet, int, error) {
 	var start int64
-	r := bufio.NewReaderSize(input, 128<<10)
+	r := recordReader{input: input}
 	var frames []Packet
 	if window != nil {
 		frames = slices.Grow(window.buffer, window.reserved)
 	}
-	// Pack consecutive matches together. A retained frame pins at most one
-	// extra block, even when only a small part of the segment matches.
 	var clock binaryClock
-	var body []byte
-	var header [binaryHeaderSize]byte
 	skipped := 0
 	corrupt := func() ([]Packet, int, error) { return frames, skipped + 1, &CorruptLinesError{Lines: skipped + 1} }
 	for {
-		if _, err := io.ReadFull(r, header[:]); err == io.EOF {
+		header, err := r.take(binaryHeaderSize)
+		if err == io.EOF {
 			if skipped != 0 {
 				return frames, skipped, &CorruptLinesError{Lines: skipped}
 			}
@@ -242,21 +238,23 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 		if string(header[versionOffset:]) != binarySignature {
 			return corrupt()
 		}
-		size := binary.LittleEndian.Uint32(header[:])
+		size := binary.LittleEndian.Uint32(header)
 		if size > maxBinarySize {
 			return corrupt()
 		}
-		body = recordBuffer(body, int(size))
-		if _, err := io.ReadFull(r, body); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		// A body crossing a block boundary can reuse the header's storage.
+		expected := binary.LittleEndian.Uint32(header[checksumOffset:])
+		body, err := r.take(int(size))
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return corrupt()
 		} else if err != nil {
 			return nil, 0, err
 		}
-		if crc32.Checksum(body, checksumTable) != binary.LittleEndian.Uint32(header[checksumOffset:]) {
+		if crc32.Checksum(body, checksumTable) != expected {
 			skipped++
 			continue
 		}
-		frame, match, err := clock.decodeBinary(body[:size:size], window)
+		frame, match, err := clock.decodeBinary(body, window)
 		if err != nil {
 			skipped++
 			continue
@@ -266,16 +264,66 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 		start = end
 		if match {
 			frames = append(frames, frame)
-			// Raw aliases this buffer. Reuse only bodies that never escape the decoder.
-			body = body[size:]
+			// Raw aliases the block. Never refill over a retained frame.
+			r.free = r.unread[:0]
 		}
 	}
 }
 
-// recordBuffer reuses the unclaimed tail, allocating a fresh block only when necessary.
+// recordReader keeps complete bodies in the block read from disk. Only split
+// records need a copy of their unconsumed prefix.
+type recordReader struct {
+	input        io.Reader
+	free, unread []byte
+	err          error
+}
+
+// take returns a capacity-limited slice and defers read errors until buffered bytes run out.
+func (r *recordReader) take(size int) ([]byte, error) {
+	if len(r.unread) < size && r.err == nil {
+		r.fill(size)
+	}
+	if len(r.unread) < size {
+		if r.err == io.EOF && len(r.unread) > 0 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return nil, r.err
+	}
+	data := r.unread[:size:size]
+	r.unread = r.unread[size:]
+	return data, nil
+}
+
+// fill reuses unclaimed space and bounds consecutive empty reads as bufio.Reader does.
+func (r *recordReader) fill(size int) {
+	const maxEmptyReads = 100
+	r.free = recordBuffer(r.free, size)
+	copied := copy(r.free, r.unread)
+	r.unread = r.free[:copied]
+	empty := 0
+	for len(r.unread) < size {
+		n, err := r.input.Read(r.unread[len(r.unread):cap(r.unread)])
+		r.unread = r.unread[:len(r.unread)+n]
+		if err != nil {
+			r.err = err
+			return
+		}
+		if n > 0 {
+			empty = 0
+			continue
+		}
+		empty++
+		if empty == maxEmptyReads {
+			r.err = io.ErrNoProgress
+			return
+		}
+	}
+}
+
+// recordBuffer keeps a rejected oversized body from backing a later small match.
 func recordBuffer(tail []byte, size int) []byte {
 	const blockSize = 64 << 10
-	if cap(tail) < size {
+	if cap(tail) < size || cap(tail) > blockSize {
 		tail = make([]byte, max(blockSize, size))
 	}
 	return tail[:size]

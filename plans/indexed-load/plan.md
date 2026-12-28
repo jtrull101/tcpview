@@ -171,5 +171,31 @@ All indexed load checks passed, including 16,000 snapshots per run. The earlier 
 With the first export feedback changes on top of `4a67329`, a full `make check` measured 10.00348833 seconds for 65,536 indexed writes and reads. Preserve the ten-second limit, 64 overlapping batches, full storage workload and concurrent race suite.
 
 - [x] Compare isolated and concurrent race profiles. The isolated runs took 1.164, 0.957 and 0.980 seconds. The 32-worker storage suite took 4.401 seconds for the index. The isolated race profile spent 38.51% of CPU samples in range tracking. The concurrent allocation profile attributed 73.40 MiB of 138.15 MiB on the reader path to binary record storage.
-- [ ] Measure how many byte copies can be removed while preserving independent retained data, checksums and partial-read behavior.
+- [x] Measure how many byte copies can be removed while preserving independent retained data, checksums and partial-read behavior.
 - [ ] Verify corruption, interrupted reads and recovery, rotation, capacity, ownership, full load and mutation against the same criteria.
+
+### Reading binary records in blocks
+
+Six isolated race runs per build in forward and reverse order measured median index times of 1.199 s for the existing decoder, 0.986 s with direct block reads, 1.087 s with direct encoding in spare writer space and 0.966 s with both. Keep the writer unchanged. The extra gain came to 20 ms in isolation and a borrowed write buffer would have to survive rotation.
+
+| Full 32-worker run | Reader | Other cores | Indexed, s | Result |
+| ---: | --- | ---: | ---: | --- |
+| 1 | Existing | 5.51 | 7.923 | Passed |
+| 2 | Block | 4.61 | 8.046 | Passed |
+| 3 | Block | 4.17 | 8.661 | Passed |
+| 4 | Existing | 5.10 | 10.391 | Failed |
+
+The full suites varied with contention. Keep the original ten-second limit. Exercise the read change with the existing 64 KiB record block, retaining bytes that match a window and reusing only unclaimed space. Carry the underlying error until any data returned alongside it is consumed.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Exact header and body fits, split records, buffer ownership |
+| Integration | Reopen live indexed and historical windows across rotation |
+| Positive | Exact timestamps, summaries and frame bytes through short reads |
+| Negative | Checksum faults, short frames, stalled streams and errors with buffered data |
+| Stress | Sixteen MiB limit, single-byte reads, 16,000 concurrent snapshots |
+| Chaos | Inject read faults, prove bounded failure and recover the full selection |
+| Load | 65,536 indexed writes and reads with 32 workers, full HDD replay and PTY feedback |
+| Mutation | Alter block reuse, error propagation and range checks, then run bounded mutation |
+
+At `174a7c4` all four split and exact body fixtures failed with a short buffer. A discarded 65,537-byte body also backed the next small record. The revised reader passed ten focused race runs including live indexing, boundary cases, chaos recovery, HDD checks and oversized records. The first bounded mutation run killed 25 of 26. An extra read after an exact delivery survived. A regression test then caught that exact mutation on both header and body input and passed on the corrected reader. Repeat the full mutation gate, ten concurrent suites and HDD acceptance after integrating the new dependency versions from main.
