@@ -592,6 +592,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-hdd-check", []string{"TestFullHDDTargetRate", "TestFullHDDSoak", "TestSharedFullHDDSoak"}},
 		{"performance-hdd-full", []string{"TestFullHDDTargetRate"}},
 		{"performance-hdd-export", []string{"TestFullHDDExport"}},
+		{"performance-rewind-navigation", []string{"TestRewindNavigationStress"}},
 		{"performance-soak-hdd-full", []string{"TestFullHDDSoak"}},
 		{"performance-soak-hdd-shared-full", []string{"TestSharedFullHDDSoak"}},
 		{"performance-soak-writeback", []string{"TestHDDTargetRate"}},

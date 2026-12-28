@@ -3293,9 +3293,9 @@ Strict documentation and `make check` passed at 97.7% aggregate coverage. The fo
 The first three full race runs at 32 workers passed. The fourth failed `TestRewindRefreshLoad` at 101.38 ms p95. It measures a capture tick, a down key and a complete View while receiving packets during rewind through a 50,000-frame window. The original 100 ms limit and all 100 steps stay in place.
 
 - [x] Reproduce under the full parallel load and isolate the cost in a CPU profile.
-- [ ] Reduce repeated styling of cached rows while preserving terminal widths, selection, key bindings and visible output.
-- [ ] Verify row layout, navigation boundaries, filtering, exports and live return. Repeat the 32-terminal comparison.
-- [ ] Verify all interactions and ingestion on rotational storage. Run bounded mutation and ten consecutive uncached race suites.
+- [x] Reduce repeated styling of cached rows while preserving terminal widths, selection, key bindings and visible output.
+- [x] Verify row layout, navigation boundaries, filtering, exports and live return. Repeat the 32-terminal comparison.
+- [x] Verify all interactions and ingestion on rotational storage. Run bounded mutation and ten consecutive uncached race suites.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -3309,3 +3309,30 @@ The first three full race runs at 32 workers passed. The fourth failed `TestRewi
 | Mutation | Bounded changed-line testing plus targeted faults for visible text and cursor alignment |
 
 On the same machine, five isolated repetitions measured 1.27 to 2.42 ms p95. The table viewport refresh contributed 280 ms of the 340 ms of CPU samples attributed to the test. Rendering rows took 270 ms, including 230 ms in Lip Gloss style rendering. The slowest p95 across 32 concurrent instances alone was 43.55 ms. The full race suite with these additional instances failed the original test at 112.37 ms. A successful disk benchmark alone cannot settle this failure.
+
+The 32-terminal check at 140 × 40 failed on the original renderer with three p95 values above 100 ms and a maximum of 104.27 ms. A temporary change cached only the padding. Its slowest p95 was 93.26 ms. Separating navigation and rendering reduced that to 33.83 ms, and the integrated page cache passed all 32 cases with 33.49 ms as the slowest p95.
+
+Keep Bubbles table navigation for key bindings and cursor bounds. Let its viewport component clip and pad the selected page directly. Only the selected row needs selection styling and the terminal can reuse the result on every capture tick. The table already uses this viewport internally. Both packages ship in the pinned Bubbles v1.0.0. This requires one direct import in the UI layer, with no new module or dependency on the terminal in capture or storage. The initial lint run rejected that import. Verify the allowed UI edge and reject unrelated components through the isolated architecture fixtures.
+
+The new recovery assertion initially found frame 5 in the live ring when it expected frame 6. The progress record confirmed only four of the five incoming frames had reached the pipeline. The fixture now waits for the input to drain under `synctest` and checks the count while keeping the writer blocked. Ten race repetitions passed for JSONL and binary, including the recent window, resizing to one visible line, scrubbing, filtering, recovery and live return.
+
+The original failure workload with 32 extra rewind instances passed. The slowest p95 across all 33 views was 13.91 ms. The independent 32-terminal stress test passed at 33.49 ms. Every changed-line mutant was killed (8/8), including cursor arithmetic. Four additional mutations verified selection styling, release of the old page, separation of navigation from styling and scroll alignment. The linter accepted direct UI use of the viewport. An unrelated Bubbles component and all seven forbidden layer edges were rejected.
+
+| Trial | Rate through shutdown | UI p95 |
+| --- | ---: | --- |
+| 50,000 archived rows with one million incoming frames | 104,826/s | 33.36 ms rewind, 16.82 ms live |
+| Recent JSONL history with one million incoming frames | 104,865/s | 83.03 ms ready, 16.17 ms live |
+| Recent binary history with one million incoming frames | 104,812/s | 33.66 ms ready, 17.02 ms live |
+| Six million HDD records with 20 concurrent exports, including final sync | 101,785/s | 33.71 ms ready, 16.91 ms live, 16.97 ms export |
+
+The HDD trial reopened all six million frames and independently verified 525,318 exported packets. No losses or write failures were reported. Exporting a separate one-million-frame rewind verified all original packets, with export, live and quit feedback under 18 ms. Blocked-writer preview p95 was 1.03 ms for 50,001 queued frames, 3.76 ms for 125,001 and 25.40 ms for 1,000,001.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive, negative | Passed. Cached rows, cursor styling, clipping, resizes, detail and export selections |
+| Integration | Passed on Linux. Compiled terminal checks, read-only PCAP and both PCAPNG byte orders, real files and terminal output |
+| Stress, chaos | Passed all 32 views, the million-frame backlog and stalled-writer recovery |
+| Load | Passed the original navigation threshold and the four terminal trials above |
+| Mutation | Passed for this change. Eight generated and four explicit rendering faults detected. Full branch mutation remains blocked on the PCAPNG tracker |
+
+All ten consecutive uncached `make test-race` runs passed at 32 workers across eight packages. The strict docs build and `make check` passed at 97.8% aggregate and 99.3% UI coverage. The Windows CLI, Windows test profiles and scoped Darwin builds passed. Native Windows and macOS verification remains open.

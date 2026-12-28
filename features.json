@@ -584,6 +584,8 @@
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",
+      "go test -race ./internal/ui -run 'TestSnapshot|TestRewindBlockedWriter|TestRewindRefresh'",
+      "make performance-rewind-navigation",
       "go test -race ./internal/store -run TestHDDSummary",
       "go test -race ./internal/capture ./internal/store -run 'TestOfflineAccessTimes|TestArchiveReadAccessTime'",
       "go test -race ./internal/capture ./internal/store -run 'TestOfflineBeforeIndex|TestCapturePipe|TestCaptureOpenFlags'",
@@ -720,7 +722,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "All 102 million frames acknowledged on a rotational HDD, including 72 million verified in full. Slowest snapshot p95 48.96 ms. Full race repetition four failed rewind navigation at 101.38 ms. Investigate rendering with 32 workers."
+    "notes": "All 102 million frames acknowledged on a rotational HDD, including 72 million verified in full. Slowest snapshot p95 48.96 ms. Cached rewind pages passed 32 simultaneous views and ten full race runs. Full mutation and native CI remain open."
   },
   {
     "id": "windows-archive-scan",

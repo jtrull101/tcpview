@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 
@@ -33,6 +34,19 @@ const (
 	segmentBudget = 4 << 20
 	heapBudget    = 128 << 20
 )
+
+// TestRewindNavigationStress keeps the original per-terminal budget under CPU and allocation pressure.
+func TestRewindNavigationStress(t *testing.T) {
+	t.Parallel()
+	const terminals = 32
+	for i := range terminals {
+		t.Run(fmt.Sprintf("terminal-%02d", i), func(t *testing.T) {
+			t.Parallel()
+			m, _ := update(t, NewModelWithSource("eth0", nil), tea.WindowSizeMsg{Width: 140, Height: 40})
+			measureRewindRefresh(t, m)
+		})
+	}
+}
 
 // TestArchivePerformance contrasts writer-paced input with unrestricted bursts on the same filesystem.
 func TestArchivePerformance(t *testing.T) {

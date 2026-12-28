@@ -65,7 +65,7 @@ type Model struct {
 	stopped                bool
 	finishSwitch           func() error
 	snapshot               bool
-	table                  table.Model
+	table                  packetTable
 	dirty                  bool // true when the ring or the active filter changed since the last table rebuild
 
 	// openGen counts interface opens requested via the picker or tab
@@ -157,8 +157,9 @@ func addrWidthFor(termWidth int) int {
 	return min(max((termWidth-fixedColsWidth)/2, minAddrWidth), maxAddrWidth)
 }
 
-func newTable() table.Model {
-	return table.New(table.WithColumns(tableColumns(minAddrWidth)), table.WithFocused(true), table.WithHeight(20))
+// newTable sets up keyboard navigation before the terminal reports its size.
+func newTable() packetTable {
+	return packetTable{Model: table.New(table.WithColumns(tableColumns(minAddrWidth)), table.WithFocused(true), table.WithHeight(20))}
 }
 
 // NewModel starts in the interface-picker view; capture begins once the
@@ -827,7 +828,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	var cmd tea.Cmd
-	m.table, cmd = m.table.Update(msg)
+	m.table.Model, cmd = m.table.Update(msg)
 	return m, cmd
 }
 
@@ -977,18 +978,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if m.showingSnapshot() {
 		m.shiftSnapshot(msg)
-		switch {
-		case slices.Contains(m.table.KeyMap.LineDown.Keys(), msg.String()):
-			m.prepareSnapshot(m.table.Cursor() + 1)
-		case slices.Contains(m.table.KeyMap.LineUp.Keys(), msg.String()):
-			m.prepareSnapshot(m.table.Cursor() - 1)
-		default:
-			m.table, cmd = m.table.Update(msg)
-			m.formatSnapshot()
-			return m, cmd
-		}
 	}
-	m.table, cmd = m.table.Update(msg)
+	m.table.Model, cmd = m.table.Update(msg)
+	m.formatSnapshot()
 	return m, cmd
 }
 
@@ -1067,7 +1059,7 @@ func (m *Model) snapshotSize() int {
 func (m *Model) placeSnapshot(position int) {
 	size := m.snapshotSize()
 	m.snapshotStart = min(max(0, position-size/2), len(m.displayed)-size)
-	m.table.SetRows(make([]table.Row, size))
+	m.table.beginSnapshot(size)
 	m.resizeSnapshot()
 	m.table.SetCursor(position - m.snapshotStart)
 }
@@ -1107,11 +1099,11 @@ func styledSnapshotLine(cols []table.Column, cells table.Row) string {
 	plain := table.Styles{Cell: table.DefaultStyles().Cell}
 	line := table.New(table.WithColumns(cols), table.WithStyles(plain), table.WithWidth(width), table.WithHeight(headerAndRow), table.WithRows([]table.Row{cells}))
 	_, text, _ := strings.Cut(line.View(), "\n")
-	// The snapshot table supplies the outer padding and selection style.
+	// The page renderer supplies the outer padding and selection style.
 	return strings.TrimSuffix(strings.TrimPrefix(text, " "), " ")
 }
 
-// resizeSnapshot rebuilds only prepared lines so Bubbles renders one cell per row on each move.
+// resizeSnapshot reflows only the rows already prepared at the previous width.
 func (m *Model) resizeSnapshot() {
 	cols := tableColumns(addrWidthFor(m.width))
 	titles := make(table.Row, len(cols))
@@ -1148,21 +1140,14 @@ func (m *Model) shiftSnapshot(msg tea.KeyMsg) {
 	}
 }
 
-// formatSnapshot fills the cursor neighborhood rendered by Bubbles UpdateViewport.
-// Keep all packet positions for navigation, filtering and selection.
+// formatSnapshot prepares a screen on either side of the cursor and caches the visible page.
 func (m *Model) formatSnapshot() {
 	if !m.showingSnapshot() {
 		return
 	}
-	m.prepareSnapshot(m.table.Cursor())
-	m.table.UpdateViewport()
-}
-
-// prepareSnapshot fills the next viewport before a line move renders it.
-func (m *Model) prepareSnapshot(cursor int) {
+	cursor := m.table.Cursor()
 	rows := m.table.Rows()
 	height := m.table.Height()
-	cursor = max(0, cursor)
 	start := max(0, cursor-height)
 	end := min(len(rows), cursor+height)
 	for i := start; i < end; i++ {
@@ -1170,6 +1155,7 @@ func (m *Model) prepareSnapshot(cursor int) {
 			rows[i] = table.Row{snapshotLine(tableColumns(addrWidthFor(m.width)), packetRow(m.displayed[m.snapshotStart+i]))}
 		}
 	}
+	m.table.renderSnapshot(table.DefaultStyles())
 }
 
 // packetRow formats one frame for the five table columns.

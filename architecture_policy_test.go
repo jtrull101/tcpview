@@ -35,7 +35,16 @@ func TestDependencyPolicy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			write("go.mod", "module "+module+"\n\ngo 1.26\n")
+			const bubbles = "github.com/charmbracelet/bubbles"
+			write("go.mod", "module "+module+"\n\ngo 1.26\n\nrequire "+bubbles+" v1.0.0\nreplace "+bubbles+" => ./bubbles\n")
+			write("bubbles/go.mod", "module "+bubbles+"\n\ngo 1.26\n")
+			write("bubbles/viewport/viewport.go", "package viewport\n")
+			write("bubbles/list/list.go", "package list\n")
+			component := "viewport"
+			if invalid {
+				component = "list"
+			}
+			write("internal/ui/packet_table.go", "package ui\nimport _ \""+bubbles+"/"+component+"\"\n")
 			write("internal/forbidden/fixture.go", "package forbidden\n")
 			layers := []struct{ dir, allowed, denied string }{
 				{"store", "", "filter"}, {"filter", "store", "capture"}, {"capture", "store", "ui"}, {"export", "store", "remote"}, {"remote", "capture", "ui"}, {"ui", "export", "testsupport/chaos"}, {"testsupport/chaos", "", "forbidden"},
@@ -61,6 +70,9 @@ func TestDependencyPolicy(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatal("forbidden dependencies passed")
+			}
+			if !strings.Contains(filepath.ToSlash(string(output)), "internal/ui/packet_table.go:2:") {
+				t.Errorf("unrelated terminal component accepted: %s", output)
 			}
 			for _, layer := range layers {
 				if !strings.Contains(filepath.ToSlash(string(output)), "internal/"+layer.dir+"/fixture.go:2:") {

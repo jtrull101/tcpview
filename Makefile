@@ -222,6 +222,10 @@ performance-retention-entropy: ## Verify six million distinct TCP frames using w
 performance-binary: ## Verify the same sustained rate and UI latency with opt-in binary archives
 	go test -exec '$(WORKSPACE_EXEC)' -tags=performance -count=1 -v ./internal/ui -run '^TestBinaryTargetRate$$'
 
+.PHONY: performance-rewind-navigation
+performance-rewind-navigation: ## Check 32 large rewind views with arriving packets and race detection
+	sh scripts/require-pass.sh TestRewindNavigationStress go test -race -tags=performance -count=1 -v ./internal/ui -run '^TestRewindNavigationStress$$'
+
 .PHONY: performance-rewind-preview
 performance-rewind-preview: ## Measure key-to-View response while a full archive queue waits for disk
 	go test -tags=performance -count=1 -v ./internal/ui -run '^TestRewindPreviewLoad$$'

@@ -18,7 +18,12 @@ func TestMetadataMutations(t *testing.T) {
 	const remote = "internal/remote/ssh.go"
 	const model = "internal/ui/model.go"
 	const exportUI = "internal/ui/export.go"
+	const packetTable = "internal/ui/packet_table.go"
 	for _, tc := range []sourceMutation{
+		{"repaint cached rows", packetTable, "t.Model.SetRows(make([]table.Row, size))", "t.Model.SetRows(t.fixed)", "TestSnapshotPaint", "navigation re-renders cached rows"},
+		{"retain old page", packetTable, `t.rendered = ""`, "", "TestSnapshotPaint", "live view retained a fixed page"},
+		{"lose selection style", packetTable, "line = styles.Selected.Render(line)", "line = strings.Clone(line)", "TestSnapshotPaint", "wrong selected row"},
+		{"ignore scrolling", packetTable, "min(t.top, cursor)", "cursor", "TestSnapshotVisibleRows", "visible row"},
 		{"blocking offline export", model, "return m.pendingExport.run", "m.pendingExport.run(); return nil", "TestOfflineExportCommand", "export key blocked"},
 		{"lost export offsets", model, "newOfflineExport(path, m.offline.file, m.offline.matches)", "newOfflineExport(path, m.offline.file, nil)", "TestOfflineExportSelection", "no pending flow export"},
 		{"accepted stale export", exportUI, "job == nil || job != msg.job", "job == nil", "TestOfflineExportSelection", "stale export result changed retry"},

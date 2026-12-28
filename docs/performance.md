@@ -665,6 +665,10 @@ Use `make performance-soak-hdd-large` to compare the same workload and assertion
 
 Run `make performance-rewind-preview` and `make performance-rewind-preview-large` to measure repeated rewind keys through model rendering while archive writes are blocked. The tests use 50,001 and 1,000,001 queued frames respectively, including the first blocked write. Both require the complete preview count, a loading indicator, p95 below 100 ms and a lossless drain. The larger test uses the experimental queue and a fixed scrub point. Both reuse a synthetic payload and exclude terminal transport.
 
+Run `make performance-rewind-navigation` to exercise 32 independent 140 × 40 views with the race detector. Each loads a 50,000-frame snapshot, then measures 100 capture ticks, down keys and full renders as more packets arrive. Every view must stay below 100 ms p95. Set `GOMAXPROCS=32` for 32 simultaneous test workers. This measures the model and renderer. Use `make performance-rewind` for a real terminal.
+
+At 32 workers with 4 GiB and no swap, the original rendering path exceeded the limit in three views, with a worst p95 of 104.27 ms. Caching the visible page reduced the worst p95 to 33.49 ms. The separate terminal check opened 50,000 archived rows at 33.36 ms p95 and returned live at 16.82 ms p95.
+
 During live recording press `?` to inspect archive losses. The queue drop total includes both full-queue and payload-limit rejections. The longest drop run counts consecutive rejected evictions. Accepting a frame into the queue ends the run, even if its write later fails. Failed writes count separately. These counters remain visible after the queue drains. Check the live screen for kernel and interface drops.
 
 Press `?` during capture to compare current pending frames and payload bytes with their independent peaks. The current byte count includes the batch being written. It measures the capacity of retained packet buffers, which can exceed the captured lengths. A rising count indicates that the archive writer is falling behind. Check the queue-full and payload-limit counters separately from source drops.

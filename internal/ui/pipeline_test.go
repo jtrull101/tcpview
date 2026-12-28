@@ -446,8 +446,13 @@ func TestRewindRefreshScope(t *testing.T) {
 // TestRewindRefreshLoad measures navigation through a loaded window while capture ticks continue.
 func TestRewindRefreshLoad(t *testing.T) {
 	t.Parallel()
+	measureRewindRefresh(t, NewModelWithSource("eth0", nil))
+}
+
+// measureRewindRefresh includes the capture tick, cursor movement and complete terminal view.
+func measureRewindRefresh(t *testing.T, m Model) {
+	t.Helper()
 	const steps = 100
-	m := NewModelWithSource("eth0", nil)
 	frame := samplePacket(0)
 	m.timeline = timelineState{active: true, at: frame.Time}
 	m.pendingRewind = &frame.Time
@@ -554,90 +559,103 @@ func TestRewindBlockedWriter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m, _ := archivedModelWithFormat(t, tc.binary)
-			m.ring = store.NewRing(1, 0)
-			start := time.Now().Add(-rewindStep)
-			unit := time.Second
-			selection := timelineState{active: true, at: start}
-			if tc.recent {
-				unit = 50 * time.Millisecond
-				selection = timelineState{active: true, recent: true, at: start.Add(2 * unit)}
-			}
-			frame := func(port int, offset time.Duration) store.Packet {
-				p := samplePacket(port)
-				p.Time = start.Add(offset)
-				return p
-			}
-			if err := m.archive.Write(frame(1, -unit)); err != nil {
-				t.Fatal(err)
-			}
-			input := make(chan store.Packet)
-			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			first := true
-			archive := m.archive
-			m.pipeline = capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
-				if first {
-					first = false
-					close(entered)
-					<-release
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := archivedModelWithFormat(t, tc.binary)
+				m.ring = store.NewRing(1, 0)
+				start := time.Now().Add(-rewindStep)
+				unit := time.Second
+				selection := timelineState{active: true, at: start}
+				if tc.recent {
+					unit = 50 * time.Millisecond
+					selection = timelineState{active: true, recent: true, at: start.Add(2 * unit)}
 				}
-				return archive.WriteBatch(batch)
-			})
-			var load tea.Cmd
-			scenario := chaos.Builder{
-				Name: tc.name,
-				Faults: []chaos.Fault{{Inject: func() {
-					go func() { defer close(done); m.pipeline.Run(input) }()
-					input <- frame(3, unit)
-					input <- frame(2, 0)
-					<-entered
-					input <- frame(4, unit)
-					input <- frame(5, 2*unit)
-					input <- frame(6, 2*rewindStep)
-					close(input)
-				}, Remediate: func() { close(release); <-done }}},
-				During: []func(*testing.T){func(t *testing.T) {
-					m.timeline = selection
-					load = m.rewindMoved()
-					if load == nil || len(m.displayed) != 4 || m.displayed[0].SrcPort != 1002 || m.displayed[1].SrcPort != 1003 || m.displayed[2].SrcPort != 1004 {
-						t.Fatalf("expected queued rows in stable time order, got %v", m.displayed)
+				frame := func(port int, offset time.Duration) store.Packet {
+					p := samplePacket(port)
+					p.Time = start.Add(offset)
+					return p
+				}
+				if err := m.archive.Write(frame(1, -unit)); err != nil {
+					t.Fatal(err)
+				}
+				input := make(chan store.Packet)
+				entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				first := true
+				archive := m.archive
+				m.pipeline = capture.NewPipeline(m.ring, func(batch []store.Packet) (uint64, error) {
+					if first {
+						first = false
+						close(entered)
+						<-release
 					}
-					m, _ = update(t, m, keyMsg("left"))
-					if len(m.displayed) != 0 {
-						t.Fatal("scrubbing reused a preview from the previous window")
-					}
-					m, _ = update(t, m, keyMsg("L"))
-					if m.rewindPreview != nil || m.exportBlockReason() != "" {
-						t.Fatal("return to live retained preview state")
-					}
-					m.timeline = selection
-					load = m.rewindMoved()
-					if !strings.Contains(m.View(), "loading history") || m.exportBlockReason() == "" {
-						t.Fatal("partial preview enabled export")
-					}
-					m, _ = update(t, m, keyMsg("/"))
-					m.filterBar.input.SetValue("sport=1002")
-					m, _ = update(t, m, keyMsg("enter"))
-					if len(m.displayed) != 1 || m.displayed[0].SrcPort != 1002 {
-						t.Fatal("filter lost queued row")
-					}
-					m, _ = update(t, m, keyMsg("/"))
-					m.filterBar.input.SetValue("")
-					m, _ = update(t, m, keyMsg("enter"))
-				}},
-				After: []func(*testing.T){func(t *testing.T) {
-					m, _ = update(t, m, load())
-					if len(m.displayed) != 5 || m.exportBlockReason() != "" {
-						t.Fatalf("incomplete recovery: %v", m.displayed)
-					}
-					for i, p := range m.displayed {
-						if p.SrcPort != uint16(1001+i) {
-							t.Fatalf("position %d: %v", i, p)
+					return archive.WriteBatch(batch)
+				})
+				var load tea.Cmd
+				scenario := chaos.Builder{
+					Name: tc.name,
+					Faults: []chaos.Fault{{Inject: func() {
+						go func() { defer close(done); m.pipeline.Run(input) }()
+						input <- frame(3, unit)
+						input <- frame(2, 0)
+						<-entered
+						input <- frame(4, unit)
+						input <- frame(5, 2*unit)
+						input <- frame(6, 2*rewindStep)
+						close(input)
+						// A channel send alone does not prove the final frame has entered the ring.
+						synctest.Wait()
+						if n := m.pipeline.Progress().Received; n != 5 {
+							t.Fatalf("pipeline received %d frames before the stall check", n)
 						}
-					}
-				}},
-			}
-			scenario.Build()(t)
+					}, Remediate: func() { close(release); <-done }}},
+					During: []func(*testing.T){func(t *testing.T) {
+						m.timeline = selection
+						load = m.rewindMoved()
+						if load == nil || len(m.displayed) != 4 || m.displayed[0].SrcPort != 1002 || m.displayed[1].SrcPort != 1003 || m.displayed[2].SrcPort != 1004 {
+							t.Fatalf("expected queued rows in stable time order, got %v", m.displayed)
+						}
+						m, _ = update(t, m, tea.WindowSizeMsg{Width: 100, Height: 10})
+						m, _ = update(t, m, keyMsg("down"))
+						if !strings.Contains(m.table.View(), "10.0.0.1:1003") || strings.Contains(m.table.View(), "10.0.0.1:1002") {
+							t.Fatal("stalled writer hid the selected preview row")
+						}
+						m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
+						m, _ = update(t, m, keyMsg("left"))
+						if len(m.displayed) != 0 || strings.Contains(m.table.View(), "10.0.0.1:1003") {
+							t.Fatal("scrubbing reused a preview from the previous window")
+						}
+						m, _ = update(t, m, keyMsg("L"))
+						if m.rewindPreview != nil || m.exportBlockReason() != "" || !strings.Contains(m.table.View(), "10.0.0.1:1006") {
+							t.Fatalf("return to live retained preview state: displayed %v, progress %+v, view %q", m.displayed, m.pipeline.Progress(), m.table.View())
+						}
+						m.timeline = selection
+						load = m.rewindMoved()
+						if !strings.Contains(m.View(), "loading history") || m.exportBlockReason() == "" {
+							t.Fatal("partial preview enabled export")
+						}
+						m, _ = update(t, m, keyMsg("/"))
+						m.filterBar.input.SetValue("sport=1002")
+						m, _ = update(t, m, keyMsg("enter"))
+						if len(m.displayed) != 1 || m.displayed[0].SrcPort != 1002 {
+							t.Fatal("filter lost queued row")
+						}
+						m, _ = update(t, m, keyMsg("/"))
+						m.filterBar.input.SetValue("")
+						m, _ = update(t, m, keyMsg("enter"))
+					}},
+					After: []func(*testing.T){func(t *testing.T) {
+						m, _ = update(t, m, load())
+						if len(m.displayed) != 5 || m.exportBlockReason() != "" || !strings.Contains(m.table.View(), "10.0.0.1:1001") {
+							t.Fatalf("incomplete recovery: %v", m.displayed)
+						}
+						for i, p := range m.displayed {
+							if p.SrcPort != uint16(1001+i) {
+								t.Fatalf("position %d: %v", i, p)
+							}
+						}
+					}},
+				}
+				scenario.Build()(t)
+			})
 		})
 	}
 }
