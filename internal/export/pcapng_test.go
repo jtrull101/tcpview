@@ -684,7 +684,13 @@ func TestExportSync(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		timestamp time.Time
-	}{{"timed", time.Unix(1, 0)}, {"untimed", time.Time{}}} {
+		count     int
+	}{
+		{"timed", time.Unix(1, 0), 1},
+		{"untimed", time.Time{}, 1},
+		{"batched timed", time.Unix(1, 0), 1000},
+		{"batched untimed", time.Time{}, 1000},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -705,15 +711,15 @@ func TestExportSync(t *testing.T) {
 						t.Fatalf("missing private stage: %v %v", entries, err)
 					}
 					data, err := os.ReadFile(filepath.Join(dir, entries[0].Name()))
-					if err != nil || !bytes.Contains(data, packet.Raw) {
-						t.Fatalf("data sync before final flush: %v", err)
+					if err != nil || bytes.Count(data, packet.Raw) != tc.count {
+						t.Fatalf("data sync before final flush: found %d payloads, want %d: %v", bytes.Count(data, packet.Raw), tc.count, err)
 					}
 					if injected != nil {
 						return injected
 					}
 					return stage.Sync()
 				}
-				_, err := writeFrames(path, barrier, 1, func(int) (store.Packet, bool) { return packet, true }, func(int) (store.Packet, error) { return packet, nil })
+				_, err := writeFrames(path, barrier, tc.count, func(int) (store.Packet, bool) { return packet, true }, func(int) (store.Packet, error) { return packet, nil })
 				if calls != 1 {
 					t.Fatalf("expected one data sync, got %d", calls)
 				}
@@ -738,8 +744,8 @@ func TestExportSync(t *testing.T) {
 						t.Fatal(err)
 					}
 					data, err := os.ReadFile(path)
-					if err != nil || !bytes.Contains(data, packet.Raw) {
-						t.Fatalf("retry lost data: %v", err)
+					if err != nil || bytes.Count(data, packet.Raw) != tc.count {
+						t.Fatalf("retry found %d payloads, want %d: %v", bytes.Count(data, packet.Raw), tc.count, err)
 					}
 				}},
 			}.Build()

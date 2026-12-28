@@ -180,3 +180,31 @@ An export belongs to the selection at the keypress. Changing capture sources mus
 | Mutation | Lose interface progress, the destination or a concurrent failure and require a test failure |
 
 All 16 combinations failed on the original UI. The four reply points cover the previous interface, the picker, opening and the completed switch. Each also checks a later source error and a new export. Twenty focused race runs and four injected faults passed, along with the interface load and stress tests, stalled publication, shutdown, pipeline, model size and export checks. Both bounded source mutation stages passed. Gremlins could not collect baseline coverage because 100 consecutive durable exports took 16.19 seconds on the busy HDD against the ten-second limit. The gate remains open.
+
+### Bound writes to the private PCAPNG file
+
+A 26,240-frame live-sized selection reached the file in 7,047 writes. In an untimed selection every Simple Packet Block went directly to the file, for 1,001 writes across 1,000 frames. Flushing the section before each such block is required to preserve order.
+
+- [x] Compare the complete stream and count writes for tiny, timed, untimed and multi-section selections.
+- [x] Coalesce writes for selections of at least 256 frames in one 64 KiB file buffer. Keep the small writer and drain every buffer before the existing file sync and exclusive publication.
+- [x] Check failed full writes, partial tails and final section flushes, with recovery on a fresh destination.
+- [ ] Verify real HDD load, bounded mutation, the guide, the complete suite and native CI.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Compare byte order and write counts with direct section output |
+| Integration | Check the complete private file at sync, then reopen successful exports |
+| Positive | Verify ordinary, untimed and mixed sections with a partial tail |
+| Negative | Reject an error from either buffer and retain the destination on conflict |
+| Stress | Cross the 255 and 256 frame boundary and encode a complete 26,240-frame view |
+| Chaos | Fail a full batch, a final partial batch or a section flush and verify recovery |
+| Load | Publish 100 synced views and export 20 live snapshots during six million input frames |
+| Mutation | Detect early publication, discarded writes, merged buffers and threshold changes |
+
+The direct writer failed five write-count checks. The buffered writer produced identical bytes with one write for 1,000 timed or untimed frames, five for the mixed sections and 441 for the live view. In twelve alternating pairs on Linux tmpfs, 100 untimed exports took a median 99.05 ms with direct output and 25.61 ms with batching. The live-sized median changed from 32.08 to 29.00 ms. The small timed load showed no clear gain. A second prototype that let timed sections share the file buffer added branches without a consistent advantage.
+
+The original fault probe missed an ignored error from the final timed section. The new single-frame control caught it. All seven publication and buffer controls, ten focused race runs, the export, pipeline and shutdown suites and uncached `make check docs` passed. Aggregate coverage was 97.9%.
+
+In the Linux HDD trial using the temporary version of this buffer, 100 synced exports took 4.57 s. The separate live workload failed. All six million frames arrived, but the archive queue lost 690,274 and 17 of 20 exports completed. The whole drive averaged 99.98 MB/s written through final sync. The supplied payloads alone require 102.4 MB/s. No snapshot p95 is valid because 46 of 285 snapshots were incomplete.
+
+An independent prototype allowed one outstanding Linux writeback request per segment and waited before rotation. It lost 856,865 frames. A single flush took 2.28 s, longer than the queue can absorb. Keep that writer out of the branch.

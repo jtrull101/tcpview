@@ -7,6 +7,7 @@
 package export
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -163,7 +164,7 @@ func writeFrames(path string, syncStage func(*os.File) error, count int,
 		}
 	}()
 
-	stream := sectionWriter{output: f}
+	stream := newSectionWriter(f, count)
 	for i := range count {
 		p, err := load(i)
 		if err != nil {
@@ -183,7 +184,7 @@ func writeFrames(path string, syncStage func(*os.File) error, count int,
 		}
 	}
 	res.LinkTypes = len(linkTypes)
-	if err := stream.writer.Flush(); err != nil {
+	if err := stream.finish(); err != nil {
 		return res, fmt.Errorf("export: flush %s: %w", path, err)
 	}
 	// Delayed write errors must leave only the private stage for cleanup.
@@ -259,10 +260,37 @@ func (plan clockRange) clock(stamp time.Time, timed bool) (int64, time.Time) {
 
 // sectionWriter keeps PCAPNG interface numbers local to each source section.
 type sectionWriter struct {
+	stage   *bufio.Writer
 	output  io.Writer
 	writer  *pcapgo.NgWriter
 	section int64
 	index   map[ifaceKey]int
+}
+
+// newSectionWriter batches file writes for large selections while keeping small exports lightweight.
+func newSectionWriter(dst io.Writer, count int) sectionWriter {
+	const (
+		batchThreshold = 256 // Even 256 empty Simple Packet Blocks occupy 4 KiB.
+		batchBytes     = 64 << 10
+	)
+	if count < batchThreshold {
+		return sectionWriter{output: dst}
+	}
+	// pcapgo reuses a supplied *bufio.Writer. Give each section its own
+	// buffer so flushing for an untimed block does not also flush the file.
+	stage := bufio.NewWriterSize(dst, batchBytes)
+	return sectionWriter{output: struct{ io.Writer }{stage}, stage: stage}
+}
+
+// finish drains the last section and any partial file batch before sync.
+func (s *sectionWriter) finish() error {
+	if err := s.writer.Flush(); err != nil {
+		return err
+	}
+	if s.stage != nil {
+		return s.stage.Flush()
+	}
+	return nil
 }
 
 // begin reserves interface zero for untimed frames and starts a fresh interface table.

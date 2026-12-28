@@ -235,6 +235,8 @@
     "status": "blocked",
     "plan": "plans/live-export-response/plan.md",
     "tests": [
+      "go test -race -count=1 ./internal/export -run '^TestExport(Stage|Sync)'",
+      "make performance-export-load",
       "go test -count=1 -race ./internal/ui -run '^Test(ExportWhileSwitching|LiveExportSelection|LiveExportStall|RejectedExportFeedback|IfacePicker_.*|IfaceSwitch_.*|OfflineExportSelection|ExportRetry)$'",
       "go test -count=1 -race ./internal/ui -run '^Test(RejectedExportFeedback|OfflineExportSelection|LiveExportStall|SnapshotExportBusy|SnapshotExportRedraw|SnapshotExportTrial|TerminalExportBusy|TerminalMarker|IncompleteSnapshotFrame)$'",
       "make performance-rewind-export REQUIRE_ROTATIONAL=true",
@@ -248,7 +250,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "All 16 picker and switch reply sequences passed, including retry after both operations failed. Twenty race repetitions and the four fault controls passed. HDD export throughput, full mutation and native jobs remain open."
+    "notes": "The picker, switch replies and 64 KiB export buffer passed Linux race and fault checks. The live HDD prototype lost 690,274 of six million frames at 99.98 MB/s whole-device writes. Require the full workload, mutation and native CI."
   },
   {
     "id": "live-history",
