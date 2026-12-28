@@ -5,11 +5,45 @@ package store
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+// TestEvictionTarget leaves nonregular replacements intact even if a prior listing selected the name.
+func TestEvictionTarget(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"directory", "pipe"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "tcpview-stale.tv1")
+			if kind == "pipe" {
+				capturePipe(t, path)
+			} else if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := &Archive{retired: newRetirement(), closeEvicted: func(file *os.File) error {
+				flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFL, 0)
+				if err != nil || flags&unix.O_NONBLOCK == 0 {
+					t.Errorf("blocking eviction open %#x: %v", flags, err)
+				}
+				return file.Close()
+			}}
+			if err := errors.Join(a.evictSegment(path), a.Close()); !errors.Is(err, os.ErrInvalid) {
+				t.Errorf("evicted %s: %v", kind, err)
+			}
+			if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) {
+				t.Fatalf("lost %s: %v", kind, err)
+			}
+		})
+	}
+}
 
 // TestSegmentPinRace models eviction between opening the file and acquiring the writer lock.
 func TestSegmentPinRace(t *testing.T) {

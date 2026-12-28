@@ -68,6 +68,20 @@
     "notes": "Go 1.27.5 local checks passed, 54 changed-code mutants killed. Active writer locks verified on Linux."
   },
   {
+    "id": "capture-paths",
+    "title": "Reject substituted capture directories and nonregular eviction targets",
+    "status": "done",
+    "plan": "plans/capture-paths/plan.md",
+    "tests": [
+      "go test -race ./internal/store ./internal/export -run 'TestCaptureDirectory|TestEvictionTarget|TestExportDirectory'",
+      "go test -race ./internal/store -run 'TestCapturePipe|TestSegment|TestRetention|TestCommittedRetention'",
+      "make performance-retention",
+      "make mutation-bounded",
+      "make check"
+    ],
+    "notes": "Five blocked Linux opens now reject pipes without a peer. Eviction preserves substituted directories and pipes. Race, load, static Linux and 12 mutation checks passed. Native Windows and macOS execution awaits CI."
+  },
+  {
     "id": "capture-pipeline",
     "title": "Separate live ingestion and archive writing, report capture health",
     "status": "done",

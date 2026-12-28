@@ -330,7 +330,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.opts.Binary {
 		suffix = binarySuffix
 	}
-	dir, err := os.OpenRoot(filepath.Clean(a.opts.Dir))
+	dir, err := OpenCaptureRoot(filepath.Clean(a.opts.Dir))
 	if err != nil {
 		return fmt.Errorf("store: open archive directory: %w", err)
 	}

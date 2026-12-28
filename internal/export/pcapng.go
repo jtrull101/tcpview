@@ -117,7 +117,7 @@ func writeFrames(path string, count int, metadata func(int) (store.Packet, bool)
 		}
 		plans[p.SectionOffset] = plan
 	}
-	dir, err := os.OpenRoot(filepath.Dir(path))
+	dir, err := store.OpenCaptureRoot(filepath.Dir(path))
 	if err != nil {
 		return Result{}, fmt.Errorf("export: open destination: %w", err)
 	}

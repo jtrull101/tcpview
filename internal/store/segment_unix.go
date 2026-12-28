@@ -5,7 +5,6 @@ package store
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"syscall"
 )
@@ -47,7 +46,7 @@ func pinnedSize(file *os.File) (int64, error) {
 
 // evictSegment holds the same lock while unlinking, so a live writer keeps its directory entry.
 func (a *Archive) evictSegment(path string) (err error) {
-	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	file, err := OpenCaptureFile(path)
 	if err != nil {
 		return err
 	}
@@ -56,6 +55,14 @@ func (a *Archive) evictSegment(path string) (err error) {
 			err = errors.Join(err, a.closeEvicted(file))
 		}
 	}()
+	// The listing can go stale. Only regular files can enter the lock and unlink protocol.
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return &os.PathError{Op: "evict", Path: path, Err: os.ErrInvalid}
+	}
 	size, err := lockSegment(file)
 	if err != nil {
 		return err

@@ -90,8 +90,7 @@ func (l *directoryListing) close() error {
 
 // inspectRetention resolves enumerated basenames against one directory without retaining snapshot identities.
 func inspectRetention(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
-	// A trailing separator makes Linux reject a substituted file or FIFO before opening it.
-	root, err := os.OpenRoot(dir + "/")
+	root, err := OpenCaptureRoot(dir)
 	if err != nil {
 		return nil, err
 	}

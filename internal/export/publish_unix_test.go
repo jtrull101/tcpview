@@ -5,10 +5,27 @@ package export
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/jtrull101/tcpview/internal/store"
 )
+
+// TestExportDirectory requires the kernel to reject a nondirectory parent before opening it.
+func TestExportDirectory(t *testing.T) {
+	t.Parallel()
+	parent := filepath.Join(t.TempDir(), "capture")
+	if err := os.WriteFile(parent, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	frames := []store.Packet{exportPacket(time.Unix(42, 0), "payload")}
+	if _, err := WritePcapNG(filepath.Join(parent, "test.pcapng"), frames); !errors.Is(err, unix.ENOTDIR) {
+		t.Fatalf("expected nondirectory parent: %v", err)
+	}
+}
 
 // TestExportRenameResult distinguishes absent kernel support from ordinary failures.
 func TestExportRenameResult(t *testing.T) {

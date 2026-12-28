@@ -5,6 +5,7 @@ package store
 import (
 	"errors"
 	"os"
+	"strings"
 	"syscall"
 )
 
@@ -14,9 +15,17 @@ const sectionReadFlags = os.O_RDONLY | syscall.O_NONBLOCK | syscall.O_NOCTTY
 // sectionOpener resolves a basename within a single directory handle.
 type sectionOpener func(string, int, os.FileMode) (*os.File, error)
 
+// OpenCaptureRoot makes the kernel check the directory type before opening a possible FIFO.
+func OpenCaptureRoot(dir string) (*os.Root, error) {
+	if dir != "" && !strings.HasSuffix(dir, "/") {
+		dir += "/"
+	}
+	return os.OpenRoot(dir)
+}
+
 // openArchiveReadOnly confines all open attempts to the same directory even if its path changes.
 func openArchiveReadOnly(dir, name string) (*os.File, error) {
-	root, err := os.OpenRoot(dir)
+	root, err := OpenCaptureRoot(dir)
 	if err != nil {
 		return nil, err
 	}
