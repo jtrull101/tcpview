@@ -810,7 +810,7 @@ func TestSegmentWindow(t *testing.T) {
 			}
 			NewArchiveReader(dir).attachHistory(files)
 			for pass := range 2 {
-				got, skipped, err := files[0].readRange(packets[1].Time, packets[2].Time)
+				got, skipped, err := files[0].readRange(t.Context(), packets[1].Time, packets[2].Time)
 				if err != nil || skipped != 0 || len(got) != 2 || !bytes.Equal(got[0].Raw, packets[1].Raw) || !bytes.Equal(got[1].Raw, packets[2].Raw) {
 					t.Fatalf("pass %d materialized %d records, skipped %d: %v", pass, len(got), skipped, err)
 				}

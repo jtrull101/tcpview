@@ -3,6 +3,7 @@ package store
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -33,7 +34,9 @@ func NewArchiveSession() ArchiveSession {
 
 // Reader limits history to files belonging to this session before time-based pruning.
 func (s ArchiveSession) Reader(dir string) *ArchiveReader {
-	return &ArchiveReader{dir: dir, session: s}
+	reader := NewArchiveReader(dir)
+	reader.session = s
+	return reader
 }
 
 // ArchiveOptions configures a rotating, size-capped on-disk archive.
@@ -600,6 +603,12 @@ func (a *Archive) Close() (err error) {
 // ArchiveReader reads archived packets back in chronological order, for
 // rewind queries once data has aged out of the in-memory Ring.
 type ArchiveReader struct {
+	*archiveSource
+	ctx context.Context
+}
+
+// archiveSource shares file ownership and historical bounds across independent queries.
+type archiveSource struct {
 	writer    *Archive
 	historyMu sync.Mutex
 	history   map[string]*historicalFile
@@ -610,7 +619,9 @@ type ArchiveReader struct {
 // HistoricalReader snapshots all sessions between this writer's batches.
 // Other processes can still append or evict files independently.
 func (a *Archive) HistoricalReader() *ArchiveReader {
-	return &ArchiveReader{dir: a.opts.Dir, writer: a}
+	reader := NewArchiveReader(a.opts.Dir)
+	reader.writer = a
+	return reader
 }
 
 // listCommitted selects the session before opening handles for snapshot metadata.
@@ -640,7 +651,12 @@ func (r *ArchiveReader) listAcknowledged() ([]archiveFileInfo, uint64, error) {
 
 // NewArchiveReader reads all sessions for directory-wide offline inspection.
 func NewArchiveReader(dir string) *ArchiveReader {
-	return &ArchiveReader{dir: dir}
+	return &ArchiveReader{archiveSource: &archiveSource{dir: dir}, ctx: context.Background()}
+}
+
+// WithContext binds cancellation to this query and its snapshots without copying cache locks.
+func (r *ArchiveReader) WithContext(ctx context.Context) *ArchiveReader {
+	return &ArchiveReader{archiveSource: r.archiveSource, ctx: ctx}
 }
 
 // CorruptLinesError is returned by Range alongside the packets it could
@@ -696,6 +712,9 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	var out []Packet
 	corrupt := 0
 	for i, f := range files {
+		if err := r.ctx.Err(); err != nil {
+			return nil, err
+		}
 		if legacySegment(f.name) {
 			if start, ok := parseArchiveFileStart(f.name); ok && start.After(to) {
 				continue
@@ -704,7 +723,7 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 		if i+1 < len(files) && endsBefore(f.name, files[i+1].name, from) {
 			continue
 		}
-		pkts, skipped, err := f.readRange(from, to)
+		pkts, skipped, err := f.readRange(r.ctx, from, to)
 		var damaged *CorruptLinesError
 		if err != nil && !errors.As(err, &damaged) {
 			// Directory scans are best effort. A session snapshot backs an export and must flag gaps.
@@ -719,6 +738,9 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 		} else {
 			out = append(out, pkts...)
 		}
+	}
+	if err := r.ctx.Err(); err != nil {
+		return nil, err
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	if corrupt > 0 {
@@ -806,7 +828,7 @@ func parseArchiveFileStart(name string) (time.Time, bool) {
 // readSegment decodes each record of the archive file at path,
 // counting invalid records and stopping at an uncertain binary boundary.
 func readSegment(path string, size int64) ([]Packet, int, error) {
-	return readSection(path, 0, size, nil, nil, nil)
+	return readSection(context.Background(), path, 0, size, nil, nil, nil)
 }
 
 // OpenCaptureFile confines reads to the parent directory and avoids Linux access-time updates when permitted.
@@ -814,8 +836,22 @@ func OpenCaptureFile(path string) (*os.File, error) {
 	return openArchiveReadOnly(filepath.Dir(path), filepath.Base(path))
 }
 
+// archiveInput carries a single query across sequential and parallel decoders.
+type archiveInput struct {
+	ctx  context.Context
+	file io.ReaderAt
+}
+
+// ReadAt lets a running file read finish but stops canceled decoders at the next buffer.
+func (r archiveInput) ReadAt(buf []byte, offset int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.file.ReadAt(buf, offset)
+}
+
 // readSection decodes complete records between the frozen snapshot boundaries.
-func readSection(path string, start, size int64, idx *sessionIndex, expected os.FileInfo, window *packetWindow) (pkts []Packet, skipped int, err error) {
+func readSection(ctx context.Context, path string, start, size int64, idx *sessionIndex, expected os.FileInfo, window *packetWindow) (pkts []Packet, skipped int, err error) {
 	f, err := OpenCaptureFile(path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: open archive file %s: %w", path, err)
@@ -832,10 +868,11 @@ func readSection(path string, start, size int64, idx *sessionIndex, expected os.
 	if expected != nil && !os.SameFile(expected, current) {
 		return nil, 0, fmt.Errorf("store: session segment replaced: %s", path)
 	}
+	input := archiveInput{ctx: ctx, file: f}
 	if window.parallelWindow(path) {
-		return readIndexedWindow(f, path, start, start+size, window)
+		return readIndexedWindow(input, path, start, start+size, window)
 	}
-	return decodeRange(f, path, start, size, idx, window)
+	return decodeRange(input, path, start, size, idx, window)
 }
 
 // decodeRange rejects a short snapshot even when the truncated bytes end on a record boundary.

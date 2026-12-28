@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
@@ -30,6 +32,13 @@ func TestRewindExportResponse(t *testing.T) {
 	controller, reader, done := startTerminalAt(t, m, offlineExportBudget, initial)
 	key := exportKeyTimer(t, controller, reader)
 	feedback := key("e", fmt.Sprintf("exporting %d packet(s) to ", rewindExportCount))
+	// Cross the window boundary in both directions while the export owns its selection.
+	older := key("\x1b[D", "REWOUND to "+base.Add(rewindWindow-rewindStep).Format("15:04:05"))
+	newer := key("\x1b[C", "REWOUND to "+base.Add(rewindWindow).Format("15:04:05"))
+	t.Logf("earlier window feedback %v later window feedback %v", older, newer)
+	if older >= renderInterval || newer >= renderInterval {
+		t.Error("rewind export blocked scrubbing")
+	}
 	// Returning to live can release the displayed snapshot before the write finishes.
 	source.packets <- samplePacket(1)
 	back := key("L", liveMarker)
@@ -100,8 +109,45 @@ func loadRewindExport(t *testing.T, m *Model, base time.Time, raw []byte) {
 		}
 	}
 	m.timeline = timelineState{active: true, at: base.Add(rewindWindow)}
-	*m = loadRewindWindow(t, *m)
+	loadAfterRewindBurst(t, m)
 	if !m.snapshot || len(m.displayed) != rewindExportCount || m.exportBlockReason() != "" {
 		t.Fatalf("expected complete history, got %d frames with %q", len(m.displayed), m.exportBlockReason())
 	}
+}
+
+// loadAfterRewindBurst dispatches obsolete commands in reverse order before accepting the final full window.
+func loadAfterRewindBurst(t *testing.T, m *Model) {
+	t.Helper()
+	const moves = 100
+	var delayed [moves]tea.Cmd
+	var latencies [moves]time.Duration
+	for i := range delayed {
+		key := tea.KeyLeft
+		if i%2 == 1 {
+			key = tea.KeyRight
+		}
+		begin := time.Now()
+		*m, delayed[i] = update(t, *m, tea.KeyMsg{Type: key})
+		_ = m.View()
+		latencies[i] = time.Since(begin)
+		if delayed[i] == nil || m.exportBlockReason() == "" {
+			t.Fatalf("move %d did not start loading", i)
+		}
+	}
+	// The final reload revisits the same timestamp as the last abandoned command.
+	newest := m.rewindMoved()
+	if newest == nil {
+		t.Fatal("missing final archive request")
+	}
+	for i := len(delayed) - 1; i >= 0; i-- {
+		if msg := delayed[i](); msg != nil {
+			t.Fatalf("obsolete move %d returned %T", i, msg)
+		}
+	}
+	p95 := historyP95(latencies[:])
+	t.Logf("%d canceled moves, key through View p95 %v", moves, p95)
+	if p95 >= renderInterval {
+		t.Error("abandoned archive commands blocked scrubbing")
+	}
+	*m, _ = update(t, *m, newest())
 }

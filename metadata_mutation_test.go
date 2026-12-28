@@ -19,7 +19,13 @@ func TestMetadataMutations(t *testing.T) {
 	const model = "internal/ui/model.go"
 	const exportUI = "internal/ui/export.go"
 	const packetTable = "internal/ui/packet_table.go"
+	const rewind = "internal/ui/rewind.go"
 	for _, tc := range []sourceMutation{
+		{"overlap archive windows", model, "m.rewindSlot = make(chan struct{}, 1)", "m.rewindSlot = make(chan struct{}, 2)", "TestRewindReadStall", "overlapping archive decodes"},
+		{"orphan archive read", rewind, "m.cancelRewind()", "", "TestRewindReadStall", "in-flight read not canceled"},
+		{"deliver stale result", rewind, "result := read(ctx)", "result := read(ctx)\n\t\tctx = context.Background()", "TestRewindReadStall", "stalled read delivered a stale result"},
+		{"ignore canceled segment", archive, "input := archiveInput{ctx: ctx, file: f}", "input := archiveInput{ctx: context.Background(), file: f}", "TestCanceledIndexedRange", "canceled indexed range yielded"},
+		{"lose shared history cache", archive, "archiveSource: r.archiveSource, ctx: ctx", "archiveSource: &archiveSource{dir: r.dir, writer: r.writer, session: r.session}, ctx: ctx", "TestArchiveCanceledSnapshot", "lost the shared cache"},
 		{"repaint cached rows", packetTable, "t.Model.SetRows(make([]table.Row, size))", "t.Model.SetRows(t.fixed)", "TestSnapshotPaint", "navigation re-renders cached rows"},
 		{"retain old page", packetTable, `t.rendered = ""`, "", "TestSnapshotPaint", "live view retained a fixed page"},
 		{"lose selection style", packetTable, "line = styles.Selected.Render(line)", "line = strings.Clone(line)", "TestSnapshotPaint", "wrong selected row"},

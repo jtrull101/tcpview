@@ -809,6 +809,8 @@ The WDC WD6003FZBX results measure the first complete terminal frame after one e
 
 Run `make performance-rewind-export REQUIRE_ROTATIONAL=true` on Linux with a user systemd session, a pseudo-terminal and 3 GiB free on the workspace drive. The test writes an indexed HDD archive containing ten seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. It loads the entire window before timing the export key. A single new packet arrives during export. This checks live intake during a write. The [HDD workload](#integrated-hdd-tests) measures sustained capture separately.
 
+Before loading the final selection, the test moves left and right 100 times and dispatches the abandoned requests in reverse order. Each must return no result. It times key handling through the model's view separately from the terminal. During export it then measures the first complete terminal frame after each arrow key and after returning to live capture. The arrow keys measure feedback while a new window may still be loading. The completed export must contain every original packet.
+
 | WDC WD6003FZBX, 4 GiB limit, no swap | Time |
 | --- | ---: |
 | First response to `e` at `0b28c7e` | 6.08 s |

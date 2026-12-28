@@ -526,6 +526,25 @@
     "notes": "Local policy resolution and x/net selection passed. Verify the hosted app and issue 26 after merge to main."
   },
   {
+    "id": "rewind-cancellation",
+    "title": "Cancel obsolete archive windows during rapid rewind navigation",
+    "status": "blocked",
+    "plan": "plans/rewind-cancellation/plan.md",
+    "tests": [
+      "internal/ui/rewind_cancel_test.go",
+      "internal/store/cancel_test.go",
+      "make performance-rewind",
+      "make performance-recent-ready",
+      "make performance-rewind-export REQUIRE_ROTATIONAL=true",
+      "make performance-hdd-export REQUIRE_ROTATIONAL=true",
+      "make performance-hdd-check",
+      "make performance-soak-writeback",
+      "make mutation-bounded",
+      "make check"
+    ],
+    "notes": "Linux passed 100 canceled moves, a verified million-frame export, all 102 million HDD inputs, 15 changed-line mutants and ten full race runs. Full mutation and native CI remain pending."
+  },
+  {
     "id": "rewind-index",
     "title": "Index capture session rewind windows across timestamp jumps",
     "status": "done",
@@ -580,7 +599,7 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",

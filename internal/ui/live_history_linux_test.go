@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -84,7 +85,7 @@ func (h *liveHistory) check(expected int, budget time.Duration, since func(time.
 		at := target.Time
 		preview := request.copies
 		previews = append(previews, request.elapsed)
-		result := loadArchiveWindow(h.reader, h.pipeline, &at, at, at)().(archiveWindowMsg)
+		result := loadArchiveWindow(context.Background(), h.reader, h.pipeline, &at, at, at)
 		elapsed := since(request.requested)
 		completed = append(completed, elapsed)
 		if preview == 1 {

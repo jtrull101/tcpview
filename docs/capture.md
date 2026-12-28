@@ -56,6 +56,8 @@ Metadata can still reveal addresses and ports. Explicit exports can include raw 
 
 Press Left to rewind, Right to move forward and `L` to return to live traffic. Rewind covers interfaces visited in this run. While history loads, you can browse and filter a preview of frames in memory, including frames waiting for storage. Export stays disabled until the complete window loads successfully.
 
+Each terminal loads one archive window at a time. Moving to a different window, returning to live capture, switching interfaces or quitting cancels the previous request. A file read already in progress can finish before the next window starts. A pending export keeps its original selection.
+
 Press `e` to export the filtered live or rewound selection to a new PCAPNG file in the working directory. Export requires raw frames for every match. The status line shows the packet count and path. You can change filters, switch interfaces or return to live capture while the file is written. The original selection stays in memory until the write finishes. Large exports can increase memory use and compete with archive writes on the same disk.
 
 Only one export runs at a time. Pressing `e` again while it is running has no effect. tcpview [syncs the file before publication](offline.md#export-a-selection). Quitting with `q` or Ctrl+C stops capture, drains buffered packets and waits for any pending export. Check the exit status for write errors.

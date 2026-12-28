@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"os"
 	"sync/atomic"
 	"time"
@@ -73,9 +74,9 @@ func (r *ArchiveReader) attachHistory(files []archiveFileInfo) {
 }
 
 // readHistorical builds bounds only from a complete, undamaged first pass.
-func (h *historicalFile) readHistorical(window *packetWindow) ([]Packet, int, error) {
+func (h *historicalFile) readHistorical(ctx context.Context, window *packetWindow) ([]Packet, int, error) {
 	idx := &sessionIndex{files: make(map[string][]recordGroup)}
-	packets, skipped, err := readSection(h.path, 0, h.info.Size(), idx, nil, window)
+	packets, skipped, err := readSection(ctx, h.path, 0, h.info.Size(), idx, nil, window)
 	if err == nil && skipped == 0 && h.current() {
 		groups := idx.files[h.path]
 		h.groups.Store(&groups)
@@ -84,12 +85,12 @@ func (h *historicalFile) readHistorical(window *packetWindow) ([]Packet, int, er
 }
 
 // readRange uses a local copy so simultaneous snapshot queries can choose different spans.
-func (f archiveFileInfo) readRange(from, to time.Time) ([]Packet, int, error) {
+func (f archiveFileInfo) readRange(ctx context.Context, from, to time.Time) ([]Packet, int, error) {
 	window := &packetWindow{from: from, to: to}
 	if f.history != nil {
 		f.groups = f.history.bounds()
 		if len(f.groups) == 0 {
-			return f.history.readHistorical(window)
+			return f.history.readHistorical(ctx, window)
 		}
 	}
 	start, end, found := f.span(from, to)
@@ -98,7 +99,7 @@ func (f archiveFileInfo) readRange(from, to time.Time) ([]Packet, int, error) {
 	}
 	window.groups = f.groups
 	window.reserve(f.groups)
-	return readSection(f.path, start, end-start, nil, f.expected, window)
+	return readSection(ctx, f.path, start, end-start, nil, f.expected, window)
 }
 
 // reserve counts guaranteed matches only. Partially overlapping groups can span clock jumps.

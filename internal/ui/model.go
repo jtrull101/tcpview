@@ -5,6 +5,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -121,6 +122,8 @@ type Model struct {
 	rewindPreview    []store.Packet // Fixed in-memory rows for this request, never exported.
 	rewindArchiveAt  time.Time
 	pendingRewind    *time.Time // Each visit owns a distinct timestamp pointer, even on a return trip.
+	cancelRewind     context.CancelFunc
+	rewindSlot       chan struct{}
 	rewindReadFailed bool
 
 	shutdownErr   error
@@ -242,6 +245,7 @@ func (m Model) ifaceLabel(iface string) string {
 func (m *Model) EnableArchive(a *store.Archive, r *store.ArchiveReader) {
 	m.archive = a
 	m.archiveReader = r
+	m.rewindSlot = make(chan struct{}, 1)
 }
 
 // EnableArchiveBuffering selects the larger bounded queue before starting a live pipeline.
@@ -338,56 +342,6 @@ type openErrMsg struct {
 	prior error
 	err   error
 	gen   int
-}
-
-// archiveWindowMsg carries the archive's contents for the rewind window
-// around the requested time, read in the background by loadArchiveWindow.
-type archiveWindowMsg struct {
-	snapshot bool
-	request  *time.Time
-	pkts     []store.Packet
-	err      error
-}
-
-// loadArchiveWindow includes packets waiting for disk when ingestion is running.
-func loadArchiveWindow(r *store.ArchiveReader, pipeline *capture.Pipeline, request *time.Time, from, to time.Time) tea.Cmd {
-	return func() tea.Msg {
-		if pipeline != nil {
-			pkts, err := pipeline.Window(r, from, to)
-			sort.SliceStable(pkts, func(i, j int) bool { return pkts[i].Time.Before(pkts[j].Time) })
-			return archiveWindowMsg{request: request, pkts: pkts, err: err, snapshot: true}
-		}
-		pkts, err := r.Range(from, to)
-		return archiveWindowMsg{request: request, pkts: pkts, err: err}
-	}
-}
-
-// rewindMoved redraws after the rewind point changed, and starts loading
-// the archive's part of the new window if it isn't cached already. Until
-// that arrives the view includes buffered frames still waiting for storage.
-func (m *Model) rewindMoved() tea.Cmd {
-	m.pendingRewind = nil
-	if m.rewindPreview != nil {
-		clear(m.rewindPreview)
-		m.sparePreview = m.rewindPreview[:0]
-		m.rewindPreview = nil
-	}
-	if !m.timeline.active {
-		m.rewindArchive, m.rewindArchiveAt = nil, time.Time{}
-	}
-	if !m.timeline.active || m.archiveReader == nil || m.rewindArchiveAt.Equal(m.timeline.at) {
-		m.refreshRows()
-		return nil
-	}
-	from, to := m.timeline.window()
-	at := m.timeline.at
-	m.pendingRewind = &at
-	if m.pipeline != nil {
-		m.rewindPreview = m.pipeline.Preview(m.sparePreview, from, to)
-		m.sparePreview = nil
-	}
-	m.refreshRows()
-	return loadArchiveWindow(m.archiveReader, m.pipeline, m.pendingRewind, from, to)
 }
 
 // fromSourceMsg tags a message read off one specific source's channels.
@@ -674,6 +628,7 @@ func (m *Model) stopCapture() {
 		return
 	}
 	m.closed = true
+	m.clearRewindRequest()
 	m.shutdownErr = errors.Join(m.shutdownErr, m.opens.stop())
 	m.err = m.drain()
 	m.shutdownErr = errors.Join(m.shutdownErr, m.err)
@@ -756,7 +711,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.pendingRewind == nil || msg.request != m.pendingRewind {
 			return m, nil // scrubbed elsewhere (or back to live) since this load started
 		}
-		m.pendingRewind = nil
+		m.clearRewindRequest()
 		m.rewindPreview = nil
 		m.snapshot = msg.snapshot
 		m.rewindReadFailed = msg.err != nil
