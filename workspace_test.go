@@ -233,7 +233,17 @@ func TestWorkspaceMutations(t *testing.T) {
 	const hdd = "^TestWorkspaceHDDRequirement$/^performance-hdd-full$/"
 	const qualification = "^TestWorkspaceHDDCheck$/^TestFullHDDSoak$"
 	const dedicatedHDD = "$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-full"
+	const buildGuide = "^TestWorkspaceGuide$"
+	const navigation = "^TestGuideNavigation$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"guide without strict mode", "zensical build --strict", "zensical build", "missing guide step", buildGuide},
+		{"unchecked guide links", "awk -f " + guideValidator, "cat", "missing guide step", buildGuide},
+		{"unchecked preview", "docs-serve: docs", "docs-serve:", "missing guide step", buildGuide},
+		{"omitted page", "links[dest] != 1", "links[dest] > 1", "missed guide fault", navigation},
+		{"duplicate menu item", "links[target]++", "links[target] = 1", "missed guide fault", navigation},
+		{"missing target", "if (!(dest in pages))", "if (0)", "missed guide fault", navigation},
+		{"stale page output", "pages[$0]++", "pages[$0] = 1", "missed guide fault", navigation},
+		{"unchecked page reference", "!(target in pages)", "0", "missed guide fault", navigation},
 		{"override accepted device", "override HDD_MEDIA_FLAG := -require-rotational=true", "HDD_MEDIA_FLAG := -require-rotational=true", "replaced medium flag", "^TestWorkspaceHDDMediaOverride$/^true$"},
 		{"check accepts SSD", dedicatedHDD, "$(MAKE) REQUIRE_ROTATIONAL=false performance-soak-hdd-full", "wrong HDD sequence", qualification},
 		{"check omits shared load", "$(MAKE) REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full", "", "wrong HDD sequence", qualification},
@@ -295,7 +305,19 @@ func TestWorkspaceMutations(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.run != evidence {
+			if tc.run == navigation {
+				validator, err := os.ReadFile(guideValidator)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(dir, "scripts"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				changed := strings.Replace(string(validator), tc.before, tc.after, 1)
+				if err := os.WriteFile(filepath.Join(dir, guideValidator), []byte(changed), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.run != evidence {
 				mutant = strings.Replace(mutant, tc.before, tc.after, 1)
 			}
 			if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte(mutant), 0600); err != nil {

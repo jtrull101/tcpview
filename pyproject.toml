@@ -3,8 +3,7 @@ name = "tcpview-docs"
 version = "0.1.0"
 requires-python = "==3.13.18"
 dependencies = [
-    "mkdocs==1.6.1",
-    "mkdocs-material==9.8.2",
+    "zensical==0.1.6",
 ]
 
 [tool.uv]

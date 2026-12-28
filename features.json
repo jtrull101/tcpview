@@ -112,6 +112,20 @@
     "notes": "Interface name byte limits, per-interface clock export and rewind request isolation passed Linux checks. Windows handle-relative publication and mutation tests await native CI approval."
   },
   {
+    "id": "guide-navigation",
+    "title": "Preserve guide navigation and strict validation on Zensical",
+    "status": "done",
+    "plan": "plans/guide-navigation/plan.md",
+    "tests": [
+      "make docs",
+      "make docs-serve",
+      "make test-guide",
+      "go test -race -count=1 . -run '^TestWorkspaceMutations$'",
+      "make check"
+    ],
+    "notes": "Locked Zensical preserved all seven pages, 73 anchors and nine media files. All seven broken builds recovered, and eight recipe and navigation mutations failed as intended."
+  },
+  {
     "id": "hdd-check",
     "title": "Run the full Linux HDD acceptance workloads in order",
     "status": "blocked",

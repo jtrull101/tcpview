@@ -299,7 +299,7 @@ Precedence: an explicitly-passed CLI flag always wins over the config file, whic
 
 ## Development
 
-With uv 0.13.7, run `make docs` to check the guide or `make docs-serve` to preview it locally. uv manages Python and the locked dependencies.
+With uv 0.13.7, run `make docs` to check the guide or `make docs-serve` to preview it locally. List each guide page once in the navigation in `zensical.toml`. uv manages Python and the locked dependencies.
 
 Run `make benchmark` for synthetic ring acceptance latency and archive throughput with 1 KiB frames in batches of 50,000. The archive measurement includes draining the writer. Both measurements exclude live capture, decoding, SSH and terminal rendering.
 

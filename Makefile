@@ -435,12 +435,16 @@ test-ssh-live: ## Verify TCP interruption, silent replies and private link loss 
 	@test "$$(go env GOOS)" = linux || { echo "test-ssh-live requires Linux" >&2; exit 1; }
 	go test -exec '$(WORKSPACE_EXEC)' -v -race -count=1 -tags=integration ./internal/remote -run '^TestLiveSSHInterruption$$'
 
-.PHONY: docs docs-serve
-docs: ## Build the locked user guide and fail on broken links
-	uv run --isolated --locked mkdocs build --strict
+.PHONY: docs docs-serve test-guide
+docs: ## Build the locked user guide and check links, anchors and navigation
+	uv run --isolated --locked zensical build --strict
+	@set -eu; pages=$$(find docs -type f -name '*.md'); printf '%s\n' "$$pages" | awk -f scripts/check-guide.awk
 
-docs-serve: ## Preview the locked user guide on localhost
-	uv run --isolated --locked mkdocs serve --strict
+docs-serve: docs ## Preview the checked guide on localhost
+	uv run --isolated --locked zensical serve
+
+test-guide: ## Check guide build commands, navigation and broken link recovery
+	go test -race -count=1 . -run '^Test(Guide|WorkspaceGuide)'
 
 .PHONY: performance-offline-hdd
 performance-offline-hdd: ## Measure detail reads after cache advice on workspace captures
