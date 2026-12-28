@@ -805,6 +805,23 @@ Run `make performance-offline-export` on Linux with the read-only terminal prere
 
 The WDC WD6003FZBX results measure the first complete terminal frame after one export and one quit keypress per format. The earlier browser at `d07bb20` responded only after finishing the write. The new browser shows the pending export immediately. Each direction has 20 navigation samples during the write. The quit message confirms that tcpview is waiting for the export. Total write time depends on the source and disk. After exit the test checks every output timestamp, wire length and payload with an independent PCAPNG reader. It verifies the source digest and watches the input directory for temporary writes.
 
+### Filter a million archived frames
+
+Run `make performance-rewind-filter REQUIRE_ROTATIONAL=true` on Linux with a user systemd session, a pseudo-terminal and 2 GiB free on the workspace drive. The test loads ten seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. One frame in a hundred comes from a second interface. It times editor entry and each submitted expression through the final cursor command of a frame showing the new count. Each action must meet the 100 ms p95 budget across 20 trials in a 4 GiB scope without swap.
+
+The test measures editing after the history window loads. The [integrated HDD tests](#integrated-hdd-tests) separately measure capture, replay and contention. On a WDC WD6003FZBX, editor entry stayed at or below 17.38 ms p95. The table compares one baseline run with the slowest p95 from three consecutive runs after the change.
+
+| Filter | Matches | Before at `2484c33` | Indexed matches, worst of three |
+| --- | ---: | ---: | ---: |
+| Second interface | 10,000 | 67.21 ms | 17.51 ms |
+| All TCP | 1,000,000 | 183.22 ms | 33.61 ms |
+| Primary interface | 990,000 | 83.90 ms | 33.65 ms |
+| Both addresses, both ports and protocol | 1,000,000 | 182.37 ms | 33.85 ms |
+| Unused destination port | 0 | 66.97 ms | 17.40 ms |
+| Clear | 1,000,000 | 17.46 ms | 17.45 ms |
+
+The table, packet details and export use the same selection. A new filter replaces the selection and checks the matching packets for metadata-only records. A pending export keeps its original window and positions.
+
 ### Export from rewind
 
 Run `make performance-rewind-export REQUIRE_ROTATIONAL=true` on Linux with a user systemd session, a pseudo-terminal and 3 GiB free on the workspace drive. The test writes an indexed HDD archive containing ten seconds of TCP traffic at 100,000 frames/s with 1 KiB payloads. It loads the entire window before timing the export key. A single new packet arrives during export. This checks live intake during a write. The [HDD workload](#integrated-hdd-tests) measures sustained capture separately.

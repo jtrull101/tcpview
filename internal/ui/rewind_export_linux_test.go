@@ -27,7 +27,7 @@ func TestRewindExportResponse(t *testing.T) {
 	m := NewModelWithSource("eth0", source)
 	dir := t.TempDir()
 	m.SetExportDir(dir)
-	loadRewindExport(t, &m, base, raw)
+	loadRewindHistory(t, &m, base, raw, 0)
 	initial := fmt.Sprintf("tcpview - rewound: eth0  (%d packets shown)", rewindExportCount)
 	controller, reader, done := startTerminalAt(t, m, offlineExportBudget, initial)
 	key := exportKeyTimer(t, controller, reader)
@@ -72,8 +72,8 @@ func TestRewindExportResponse(t *testing.T) {
 	checkTerminalExport(t, dir, base, raw, rewindExportCount)
 }
 
-// loadRewindExport writes and reloads the complete indexed selection before timing keyboard input.
-func loadRewindExport(t *testing.T, m *Model, base time.Time, raw []byte) {
+// loadRewindHistory seeds a complete indexed window, optionally interleaving a second interface.
+func loadRewindHistory(t *testing.T, m *Model, base time.Time, raw []byte, alternateEvery int) {
 	t.Helper()
 	dir := t.TempDir()
 	device, err := archiveDevice(dir, *requireRotational)
@@ -103,6 +103,9 @@ func loadRewindExport(t *testing.T, m *Model, base time.Time, raw []byte) {
 		for i := range part {
 			packet.Time = base.Add(time.Duration(first+i) * (time.Second / targetRate))
 			part[i] = packet
+			if alternateEvery != 0 && (first+i)%alternateEvery == 0 {
+				part[i].Iface = "eth1"
+			}
 		}
 		if failed, err := writer.WriteBatch(part); err != nil || failed != 0 {
 			t.Fatalf("seed history: %d failures: %v", failed, err)
@@ -110,8 +113,8 @@ func loadRewindExport(t *testing.T, m *Model, base time.Time, raw []byte) {
 	}
 	m.timeline = timelineState{active: true, at: base.Add(rewindWindow)}
 	loadAfterRewindBurst(t, m)
-	if !m.snapshot || len(m.displayed) != rewindExportCount || m.exportBlockReason() != "" {
-		t.Fatalf("expected complete history, got %d frames with %q", len(m.displayed), m.exportBlockReason())
+	if !m.snapshot || m.displayed.count() != rewindExportCount || m.exportBlockReason() != "" {
+		t.Fatalf("expected complete history, got %d frames with %q", m.displayed.count(), m.exportBlockReason())
 	}
 }
 

@@ -20,7 +20,13 @@ func TestMetadataMutations(t *testing.T) {
 	const exportUI = "internal/ui/export.go"
 	const packetTable = "internal/ui/packet_table.go"
 	const rewind = "internal/ui/rewind.go"
+	const selection = "internal/ui/selection.go"
 	for _, tc := range []sourceMutation{
+		{"reuse first match", selection, "i = s.offsets[i]", "i = s.offsets[0]", "TestRewindFilterOrder", "match 1 reordered"},
+		{"include unselected capacity", selection, "pkts[first:end:end]", "pkts[first:end]", "TestRewindFilterStorage", "selection size"},
+		{"filter only first packet", selection, "pkts[i].View()", "pkts[start].View()", "TestRewindFilterStorage", "selection size"},
+		{"write unfiltered prefix", exportUI, "export.WriteSnapshot(path, count, packets.at)", "export.WritePcapNG(path, packets.packets[:count])", "TestRewindFilterExport", "exported match 0"},
+		{"repeat first exported packet", "internal/export/pcapng.go", "return *at(i), nil", "return *at(0), nil", "TestWritePcapNG_RoundTrip", "packet 1 ="},
 		{"overlap archive windows", model, "m.rewindSlot = make(chan struct{}, 1)", "m.rewindSlot = make(chan struct{}, 2)", "TestRewindReadStall", "overlapping archive decodes"},
 		{"orphan archive read", rewind, "m.cancelRewind()", "", "TestRewindReadStall", "in-flight read not canceled"},
 		{"deliver stale result", rewind, "result := read(ctx)", "result := read(ctx)\n\t\tctx = context.Background()", "TestRewindReadStall", "stalled read delivered a stale result"},
@@ -35,7 +41,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"accepted stale export", exportUI, "job == nil || job != msg.job", "job == nil", "TestOfflineExportSelection", "stale export result changed retry"},
 		{"lost export exit error", exportUI, "errors.Join(m.shutdownErr, msg.err)", "errors.Join(m.shutdownErr, nil)", "TestOfflineExportQuit", "wrong export exit"},
 		{"lost terminal export", model, "_, err := job.write()", "var err error", "TestOfflineExportDirectExit", "direct exit outcome"},
-		{"lost live selection", model, "newLiveExport(path, m.displayed)", "newLiveExport(path, nil)", "TestLiveExportSelection", "live export did not defer"},
+		{"lost live selection", model, "newLiveExport(path, m.displayed)", "newLiveExport(path, packetSelection{})", "TestLiveExportSelection", "live export did not defer"},
 		{"blocking live export", model, "m.pendingExport = newLiveExport(path, m.displayed)", "m.pendingExport = newLiveExport(path, m.displayed); m.pendingExport.run()", "TestLiveExportSelection", "live export did not defer"},
 		{"capture left open", model, "\t\t\tm.stopCapture()\n", "", "TestLiveExportQuit", "capture was not retired"},
 		{"delayed capture drain", model, "\tm.stopCapture()\n\tif job := m.pendingExport", "\tdefer m.stopCapture()\n\tif job := m.pendingExport", "TestLiveExportDirectExit", "terminal exit waited on export before draining capture"},
@@ -120,7 +126,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"missing marker", archive, "p.MetadataOnly = true", "", storageTest, "redaction or ownership failed"},
 		{"reversed precedence", "config.go", `!explicitFlags["archive-metadata-only"]`, `explicitFlags["archive-metadata-only"]`, cliTest, "unexpected retention"},
 		{"lost option", "main.go", "ac.metadataOnly,", "false,", cliTest, "unexpected retention"},
-		{"partial export", "internal/ui/model.go", "if packet.MetadataOnly", "if packet.MetadataOnly && packet.Raw != nil", "TestMetadataOnlyExport", "mixed history export"},
+		{"partial export", selection, "if packet.MetadataOnly", "if packet.MetadataOnly && packet.Raw != nil", "TestMetadataOnlyExport", "mixed history export"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

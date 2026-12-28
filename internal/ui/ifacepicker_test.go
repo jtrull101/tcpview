@@ -232,8 +232,8 @@ func TestIfacePicker_Chaos_PacketsKeepArrivingWhileListIsOpen(t *testing.T) {
 	}
 	m = press(t, m, "esc")
 	m, _ = update(t, m, tickMsg(time.Now()))
-	if len(m.displayed) != 20 {
-		t.Fatalf("displayed %d packets after returning, want 20", len(m.displayed))
+	if m.displayed.count() != 20 {
+		t.Fatalf("displayed %d packets after returning, want 20", m.displayed.count())
 	}
 }
 

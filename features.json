@@ -546,6 +546,24 @@
     "notes": "Linux passed 100 canceled moves, a verified million-frame export, all 102 million HDD inputs, 15 changed-line mutants and ten full race runs. Full mutation and native CI remain pending."
   },
   {
+    "id": "rewind-filter",
+    "title": "Keep large rewind filters responsive through a complete terminal frame",
+    "status": "blocked",
+    "plan": "plans/rewind-filter/plan.md",
+    "tests": [
+      "internal/ui/rewind_filter_test.go",
+      "internal/ui/rewind_filter_linux_test.go",
+      "make performance-rewind-filter REQUIRE_ROTATIONAL=true",
+      "make performance-rewind-export REQUIRE_ROTATIONAL=true",
+      "make performance-rewind-navigation",
+      "make performance-offline",
+      "make performance-hdd-check",
+      "make mutation-bounded",
+      "make check"
+    ],
+    "notes": "All 360 submissions passed on one million HDD frames, worst p95 33.85 ms. Verified a full one-million-frame export, 33 mutants and ten full race runs. Holding an export across three complete windows exceeded 4 GiB. Full mutation and native CI remain pending."
+  },
+  {
     "id": "rewind-index",
     "title": "Index capture session rewind windows across timestamp jumps",
     "status": "done",

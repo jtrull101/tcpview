@@ -81,7 +81,7 @@ type Model struct {
 
 	// displayed retains the complete filtered snapshot for export. The table
 	// cursor is relative to the first rendered row in that selection.
-	displayed     []store.Packet
+	displayed     packetSelection
 	snapshotStart int
 	selected      store.Packet
 	detailTop     int
@@ -277,10 +277,8 @@ func (m Model) exportBlockReason() string {
 	if m.rewindReadFailed || m.archiveGaps.Overlaps(from, to) {
 		return "incomplete history, export unavailable"
 	}
-	for _, packet := range m.displayed {
-		if packet.MetadataOnly {
-			return "metadata-only history, export unavailable"
-		}
+	if m.displayed.hasMetadataOnly {
+		return "metadata-only history, export unavailable"
 	}
 	return ""
 }
@@ -915,8 +913,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.timeline.jumpToLive()
 		return m, m.rewindMoved()
 	case "enter":
-		if cursor := m.snapshotStart + m.table.Cursor(); cursor >= 0 && cursor < len(m.displayed) {
-			m.selected = m.displayed[cursor]
+		if cursor := m.snapshotStart + m.table.Cursor(); cursor >= 0 && cursor < m.displayed.count() {
+			m.selected = *m.displayed.at(cursor)
 			m.state = viewDetail
 		}
 		return m, nil
@@ -977,15 +975,7 @@ func (m *Model) refreshRows() {
 
 // setRows formats the visible packet window for the table.
 func (m *Model) setRows(pkts []store.Packet) {
-	displayed := pkts
-	if !m.filterBar.active.IsZero() {
-		displayed = make([]store.Packet, 0, len(pkts))
-		for _, p := range pkts {
-			if m.filterBar.active.Matches(p) {
-				displayed = append(displayed, p)
-			}
-		}
-	}
+	displayed := filterPackets(pkts, m.filterBar.active)
 	position := m.snapshotStart + m.table.Cursor()
 	m.snapshotStart = 0
 	m.displayed = displayed
@@ -997,9 +987,9 @@ func (m *Model) setRows(pkts []store.Packet) {
 	if len(m.table.Columns()) == 1 {
 		m.table.SetColumns(tableColumns(addrWidthFor(m.width)))
 	}
-	rows := make([]table.Row, len(displayed))
-	for i, p := range displayed {
-		rows[i] = packetRow(p)
+	rows := make([]table.Row, displayed.count())
+	for i := range rows {
+		rows[i] = packetRow(*displayed.at(i))
 	}
 	m.table.SetRows(rows)
 }
@@ -1007,13 +997,13 @@ func (m *Model) setRows(pkts []store.Packet) {
 // snapshotSize allows two screens of movement and a screen of rendering on either side.
 func (m *Model) snapshotSize() int {
 	const screens = 6
-	return min(len(m.displayed), max(offlinePageSize, screens*m.table.Height()))
+	return min(m.displayed.count(), max(offlinePageSize, screens*m.table.Height()))
 }
 
 // placeSnapshot bounds Bubbles viewport allocations, which scale with its row count.
 func (m *Model) placeSnapshot(position int) {
 	size := m.snapshotSize()
-	m.snapshotStart = min(max(0, position-size/2), len(m.displayed)-size)
+	m.snapshotStart = min(max(0, position-size/2), m.displayed.count()-size)
 	m.table.beginSnapshot(size)
 	m.resizeSnapshot()
 	m.table.SetCursor(position - m.snapshotStart)
@@ -1068,7 +1058,7 @@ func (m *Model) resizeSnapshot() {
 	title := snapshotLine(cols, titles)
 	for i, row := range m.table.Rows() {
 		if row != nil {
-			row[0] = snapshotLine(cols, packetRow(m.displayed[m.snapshotStart+i]))
+			row[0] = snapshotLine(cols, packetRow(*m.displayed.at(m.snapshotStart + i)))
 		}
 	}
 	m.table.SetColumns([]table.Column{{Title: title, Width: len(title)}})
@@ -1085,12 +1075,12 @@ func (m *Model) shiftSnapshot(msg tea.KeyMsg) {
 			m.placeSnapshot(0)
 		}
 	case slices.Contains(m.table.KeyMap.GotoBottom.Keys(), msg.String()):
-		if m.snapshotStart+size < len(m.displayed) {
-			m.placeSnapshot(len(m.displayed))
+		if m.snapshotStart+size < m.displayed.count() {
+			m.placeSnapshot(m.displayed.count())
 		}
 	case m.snapshotStart > 0 && cursor < margin:
 		m.placeSnapshot(m.snapshotStart + cursor)
-	case m.snapshotStart+size < len(m.displayed) && cursor+margin >= size:
+	case m.snapshotStart+size < m.displayed.count() && cursor+margin >= size:
 		m.placeSnapshot(m.snapshotStart + cursor)
 	}
 }
@@ -1107,7 +1097,7 @@ func (m *Model) formatSnapshot() {
 	end := min(len(rows), cursor+height)
 	for i := start; i < end; i++ {
 		if rows[i] == nil {
-			rows[i] = table.Row{snapshotLine(tableColumns(addrWidthFor(m.width)), packetRow(m.displayed[m.snapshotStart+i]))}
+			rows[i] = table.Row{snapshotLine(tableColumns(addrWidthFor(m.width)), packetRow(*m.displayed.at(m.snapshotStart + i)))}
 		}
 	}
 	m.table.renderSnapshot(table.DefaultStyles())
@@ -1306,7 +1296,7 @@ func (m Model) viewLiveTail() string {
 	if m.canSwitchInterface() {
 		current = fmt.Sprintf("%s [%d/%d, i to choose, tab to cycle]", m.label, m.cursor+1, len(m.ifaces))
 	}
-	fmt.Fprintf(&b, "tcpview - %s: %s  (%d packets shown)\n", modeLabel, current, len(m.displayed))
+	fmt.Fprintf(&b, "tcpview - %s: %s  (%d packets shown)\n", modeLabel, current, m.displayed.count())
 	state := "capturing"
 	if m.streamStatus != "" {
 		state = m.streamStatus

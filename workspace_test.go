@@ -17,7 +17,8 @@ func TestWorkspaceFixtures(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{
 		"performance", "profile-performance", "performance-rate", "performance-binary",
-		"performance-rewind", "performance-rewind-export", "performance-hdd-full", "performance-hdd-export", "performance-offline-hdd",
+		"performance-rewind", "performance-rewind-export", "performance-rewind-filter",
+		"performance-hdd-full", "performance-hdd-export", "performance-offline-hdd",
 		"performance-terminal", "performance-detail", "performance-detail-binary",
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
@@ -106,7 +107,8 @@ func TestWorkspaceDedicated(t *testing.T) {
 func TestWorkspaceHDDRequirement(t *testing.T) {
 	t.Parallel()
 	const rewind = "performance-rewind-export"
-	for _, target := range []string{"performance-hdd-full", "performance-hdd-export", "performance-soak-hdd-full", "performance-soak-hdd-shared-full", rewind} {
+	const filter = "performance-rewind-filter"
+	for _, target := range []string{"performance-hdd-full", "performance-hdd-export", "performance-soak-hdd-full", "performance-soak-hdd-shared-full", rewind, filter} {
 		for _, required := range []string{"true", "false", "", "typo", "true -require-rotational=false"} {
 			t.Run(target+"/rotational="+required, func(t *testing.T) {
 				t.Parallel()
@@ -125,7 +127,7 @@ func TestWorkspaceHDDRequirement(t *testing.T) {
 					t.Fatalf("missing 4 GiB scope in %s", out)
 				}
 				want := "-args -buffered-archive-queue -require-rotational=" + required
-				if target == rewind {
+				if target == rewind || target == filter {
 					want = "-args -require-rotational=" + required
 				}
 				if !strings.Contains(string(out), want+"\n") || strings.Count(string(out), "-require-rotational=") != 1 {
@@ -224,6 +226,7 @@ func TestWorkspaceMutations(t *testing.T) {
 	const fixture = "^TestWorkspaceFixtures$/^test-ssh-replay$"
 	const compact = "^TestWorkspaceSoak$/^performance-soak-compact$"
 	const rewind = "^TestWorkspaceHDDRequirement$/^performance-rewind-export$/^rotational=true$"
+	const filter = "^TestWorkspaceHDDRequirement$/^performance-rewind-filter$/^rotational=true$"
 	const soak = "^TestWorkspaceSoak$/^performance-soak-defaults-buffered$"
 	const hdd = "^TestWorkspaceHDDRequirement$/^performance-hdd-full$/"
 	const qualification = "^TestWorkspaceHDDCheck$/^TestFullHDDSoak$"
@@ -263,7 +266,9 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"memory cap", "MemoryMax=4G", "MemoryMax=8G", "wrong compact settings", compact},
 		{"swap", "MemorySwapMax=0", "MemorySwapMax=1G", "wrong compact settings", compact},
 		{"unbounded rewind", "performance-rewind-export performance-soak-dedicated", "performance-soak-dedicated", "missing 4 GiB scope", rewind},
+		{"unbounded filter", "performance-rewind-filter performance-rewind-export performance-soak-dedicated", "performance-rewind-export performance-soak-dedicated", "missing 4 GiB scope", filter},
 		{"wrong rewind medium", "TestRewindExportResponse$$' -args $(HDD_MEDIA_FLAG)", "TestRewindExportResponse$$' -args -require-rotational=false", "expected full archive arguments", rewind},
+		{"wrong filter medium", "TestRewindFilterResponse$$' -args $(HDD_MEDIA_FLAG)", "TestRewindFilterResponse$$' -args -require-rotational=false", "expected full archive arguments", filter},
 		{"retention", "-quarter-gib-retention", "-other-retention", "wrong compact settings", compact},
 		{"wrong queue", "performance-soak-defaults-buffered: shared_args := -args -buffered-archive-queue", "performance-soak-defaults-buffered: shared_args :=", "wrong queue", soak},
 		{"one format", "for trial in SharedJSONL SharedBinary;", "for trial in SharedJSONL;", "missing", soak},
@@ -575,6 +580,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
 		{"performance-offline-export", []string{response + "export-pcap", response + "export-pcapng"}},
 		{"performance-rewind-export", []string{"TestRewindExportResponse"}},
+		{"performance-rewind-filter", []string{"TestRewindFilterResponse"}},
 		{"performance-offline-terminal-clock", []string{response + "jump-pcap", response + "gap-pcapng"}},
 		{"performance-offline-mixed", []string{response + "mixed-pcap", response + "mixed-pcapng"}},
 		{"test-loopback", []string{"TestIsolatedLoopback"}},

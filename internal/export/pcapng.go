@@ -70,9 +70,18 @@ type Result struct {
 // Wireshark reads, but libpcap-based tools such as tcpdump refuse it;
 // Result.LinkTypes lets the caller say so.
 func WritePcapNG(path string, pkts []store.Packet) (res Result, err error) {
-	return writeFrames(path, (*os.File).Sync, len(pkts),
-		func(i int) (store.Packet, bool) { return pkts[i], len(pkts[i].Raw) != 0 },
-		func(i int) (store.Packet, error) { return pkts[i], nil },
+	return WriteSnapshot(path, len(pkts), func(i int) *store.Packet { return &pkts[i] })
+}
+
+// WriteSnapshot reads the same immutable selection twice for interface planning and packet output.
+// The provider must return a non-nil packet for every position in [0, count).
+func WriteSnapshot(path string, count int, at func(int) *store.Packet) (Result, error) {
+	return writeFrames(path, (*os.File).Sync, count,
+		func(i int) (store.Packet, bool) {
+			p := at(i)
+			return *p, len(p.Raw) != 0
+		},
+		func(i int) (store.Packet, error) { return *at(i), nil },
 	)
 }
 

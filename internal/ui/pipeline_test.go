@@ -38,8 +38,8 @@ func TestSourceIngestion(t *testing.T) {
 		t.Fatal("completion did not mark new frames for redraw")
 	}
 	m, _ = update(t, m, tickMsg(time.Now()))
-	if m.ring.Len() != ringCapacity || len(m.displayed) != ringCapacity {
-		t.Errorf("ring=%d displayed=%d, want %d", m.ring.Len(), len(m.displayed), ringCapacity)
+	if m.ring.Len() != ringCapacity || m.displayed.count() != ringCapacity {
+		t.Errorf("ring=%d displayed=%d, want %d", m.ring.Len(), m.displayed.count(), ringCapacity)
 	}
 	m, _ = update(t, m, sourceErrMsg{err: errors.New("offline")})
 	for _, want := range []string{"stopped", "received 1005 |", "source errors 1 | archive pending 0 dropped 0 failed 0"} {
@@ -82,11 +82,11 @@ func TestPipelineScrub(t *testing.T) {
 	m, _ = update(t, m, packetMsg(p))
 	m.timeline = timelineState{active: true, at: p.Time}
 	m = loadRewindWindow(t, m)
-	if len(m.displayed) != 1 {
+	if m.displayed.count() != 1 {
 		t.Fatal("missing resident frame")
 	}
 	m, _ = update(t, m, keyMsg("left"))
-	if len(m.displayed) != 0 {
+	if m.displayed.count() != 0 {
 		t.Fatal("previous snapshot leaked into pending view")
 	}
 }
@@ -385,29 +385,29 @@ func TestPipelineRewindRefresh(t *testing.T) {
 			m, consume := update(t, m, waitForPacket(source)())
 			m.timeline = timelineState{active: true, at: first.Time}
 			m = loadRewindWindow(t, m)
-			if !m.snapshot || len(m.displayed) != 1 {
+			if !m.snapshot || m.displayed.count() != 1 {
 				t.Fatal("missing pipeline snapshot")
 			}
-			original := &m.displayed[0]
+			original := m.displayed.at(0)
 			m, _ = update(t, m, consume())
 			m, next := update(t, m, tickMsg(first.Time))
-			if next == nil || m.dirty || m.progress.Received != 1 || len(m.displayed) != 1 || &m.displayed[0] != original {
+			if next == nil || m.dirty || m.progress.Received != 1 || m.displayed.count() != 1 || m.displayed.at(0) != original {
 				t.Fatal("live arrival rebuilt a fixed rewind window or lost progress")
 			}
 			m, _ = update(t, m, keyMsg("/"))
 			m.filterBar.input.SetValue("dport=9999")
 			m, _ = update(t, m, keyMsg("enter"))
-			if len(m.displayed) != 0 {
+			if m.displayed.count() != 0 {
 				t.Fatal("filter did not refresh historical rows")
 			}
 			m, _ = update(t, m, keyMsg("/"))
 			m.filterBar.input.SetValue("")
 			m, _ = update(t, m, keyMsg("enter"))
-			if len(m.displayed) != 1 {
+			if m.displayed.count() != 1 {
 				t.Fatal("clearing filter lost historical rows")
 			}
 			m, _ = update(t, m, keyMsg("L"))
-			if len(m.displayed) != 2 {
+			if m.displayed.count() != 2 {
 				t.Fatal("return to live lost an arrival")
 			}
 		})
@@ -436,7 +436,7 @@ func TestRewindRefreshScope(t *testing.T) {
 			m.snapshot = tc.snapshot
 			m, _ = update(t, m, packetMsg(frame))
 			m, _ = update(t, m, tickMsg(frame.Time))
-			if len(m.displayed) != 1 || m.displayed[0].SrcPort != frame.SrcPort {
+			if m.displayed.count() != 1 || m.displayed.at(0).SrcPort != frame.SrcPort {
 				t.Fatal("stale snapshot blocked current rows")
 			}
 		})
@@ -610,7 +610,7 @@ func TestRewindBlockedWriter(t *testing.T) {
 					During: []func(*testing.T){func(t *testing.T) {
 						m.timeline = selection
 						load = m.rewindMoved()
-						if load == nil || len(m.displayed) != 4 || m.displayed[0].SrcPort != 1002 || m.displayed[1].SrcPort != 1003 || m.displayed[2].SrcPort != 1004 {
+						if load == nil || m.displayed.count() != 4 || m.displayed.at(0).SrcPort != 1002 || m.displayed.at(1).SrcPort != 1003 || m.displayed.at(2).SrcPort != 1004 {
 							t.Fatalf("expected queued rows in stable time order, got %v", m.displayed)
 						}
 						m, _ = update(t, m, tea.WindowSizeMsg{Width: 100, Height: 10})
@@ -620,7 +620,7 @@ func TestRewindBlockedWriter(t *testing.T) {
 						}
 						m, _ = update(t, m, tea.WindowSizeMsg{Width: 120, Height: 20})
 						m, _ = update(t, m, keyMsg("left"))
-						if len(m.displayed) != 0 || strings.Contains(m.table.View(), "10.0.0.1:1003") {
+						if m.displayed.count() != 0 || strings.Contains(m.table.View(), "10.0.0.1:1003") {
 							t.Fatal("scrubbing reused a preview from the previous window")
 						}
 						m, _ = update(t, m, keyMsg("L"))
@@ -635,7 +635,7 @@ func TestRewindBlockedWriter(t *testing.T) {
 						m, _ = update(t, m, keyMsg("/"))
 						m.filterBar.input.SetValue("sport=1002")
 						m, _ = update(t, m, keyMsg("enter"))
-						if len(m.displayed) != 1 || m.displayed[0].SrcPort != 1002 {
+						if m.displayed.count() != 1 || m.displayed.at(0).SrcPort != 1002 {
 							t.Fatal("filter lost queued row")
 						}
 						m, _ = update(t, m, keyMsg("/"))
@@ -644,10 +644,11 @@ func TestRewindBlockedWriter(t *testing.T) {
 					}},
 					After: []func(*testing.T){func(t *testing.T) {
 						m, _ = update(t, m, load())
-						if len(m.displayed) != 5 || m.exportBlockReason() != "" || !strings.Contains(m.table.View(), "10.0.0.1:1001") {
+						if m.displayed.count() != 5 || m.exportBlockReason() != "" || !strings.Contains(m.table.View(), "10.0.0.1:1001") {
 							t.Fatalf("incomplete recovery: %v", m.displayed)
 						}
-						for i, p := range m.displayed {
+						for i := range m.displayed.count() {
+							p := m.displayed.at(i)
 							if p.SrcPort != uint16(1001+i) {
 								t.Fatalf("position %d: %v", i, p)
 							}
@@ -703,7 +704,7 @@ func TestRewindArchiveLoss(t *testing.T) {
 				During: []func(*testing.T){func(t *testing.T) {
 					m.timeline = timelineState{active: true, at: lost.Time}
 					load = m.rewindMoved()
-					if len(m.displayed) != 2 || load == nil {
+					if m.displayed.count() != 2 || load == nil {
 						t.Fatal("missing buffered preview")
 					}
 				}},
@@ -712,12 +713,12 @@ func TestRewindArchiveLoss(t *testing.T) {
 					for range 2 {
 						m = press(t, m, "e")
 						files, err := os.ReadDir(m.exportDir)
-						if err != nil || len(files) != 0 || len(m.displayed) != 1 || !strings.Contains(m.View(), "incomplete history") {
-							t.Fatalf("partial export: %d files, %d displayed, reason %q, %v", len(files), len(m.displayed), m.exportBlockReason(), err)
+						if err != nil || len(files) != 0 || m.displayed.count() != 1 || !strings.Contains(m.View(), "incomplete history") {
+							t.Fatalf("partial export: %d files, %d displayed, reason %q, %v", len(files), m.displayed.count(), m.exportBlockReason(), err)
 						}
 						m.timeline.at = later.Time
 						m = loadRewindWindow(t, m)
-						if m.exportBlockReason() != "" || len(m.displayed) != 1 || strings.Contains(m.View(), "archive loss in rewind window") {
+						if m.exportBlockReason() != "" || m.displayed.count() != 1 || strings.Contains(m.View(), "archive loss in rewind window") {
 							t.Fatal("unaffected window blocked or still displaying a loss")
 						}
 						m.timeline.at = lost.Time
@@ -843,7 +844,7 @@ func TestPreviewReuse(t *testing.T) {
 		t.Fatal("stale result displaced preview")
 	}
 	m, _ = update(t, m, current())
-	if len(m.displayed) != 2 || &first[0] == &m.displayed[0] {
+	if m.displayed.count() != 2 || &first[0] == m.displayed.at(0) {
 		t.Fatal("archive result aliases preview")
 	}
 	m.timeline = timelineState{active: true, at: at.Add(time.Second)}
@@ -932,12 +933,12 @@ func TestRecentArchive(t *testing.T) {
 					t.Fatalf("missing snapshot header: %s", m.View())
 				}
 				m, _ = update(t, m, old())
-				if len(m.displayed) != 2 || m.displayed[0].SrcPort != 1002 || m.displayed[1].SrcPort != 1003 || !strings.Contains(m.View(), "RECENT") {
+				if m.displayed.count() != 2 || m.displayed.at(0).SrcPort != 1002 || m.displayed.at(1).SrcPort != 1003 || !strings.Contains(m.View(), "RECENT") {
 					t.Fatalf("recent selection: %v", m.displayed)
 				}
 				m, cmd = update(t, m, keyMsg("left"))
 				m, _ = update(t, m, cmd())
-				if len(m.displayed) != 1 || m.displayed[0].SrcPort != 1001 {
+				if m.displayed.count() != 1 || m.displayed.at(0).SrcPort != 1001 {
 					t.Fatalf("previous selection: %v", m.displayed)
 				}
 				m, _ = update(t, m, keyMsg("L"))

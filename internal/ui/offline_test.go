@@ -33,7 +33,7 @@ func TestOfflineNavigation(t *testing.T) {
 	}
 	defer file.Close()
 	m := NewOfflineModel("test", file)
-	if m.Init() != nil || len(m.displayed) != offlinePageSize || m.displayed[0].Raw != nil {
+	if m.Init() != nil || m.displayed.count() != offlinePageSize || m.displayed.at(0).Raw != nil {
 		t.Fatal("expected bounded metadata page")
 	}
 	press := func(key string) {
@@ -50,10 +50,10 @@ func TestOfflineNavigation(t *testing.T) {
 	}{
 		{"up", 0}, {"j", 1}, {"k", 0}, {"right", 10}, {"left", 0}, {"left", 0}, {"pgdown", 256}, {"pgdown", 512}, {"left", 502}, {"right", 512}, {"pgup", 256}, {"up", 255}, {"down", 256}, {"pgup", 0}, {"end", count - 1}, {"down", count - 1}, {"right", count - 1}, {"home", 0}, {"G", count - 1}, {"g", 0}, {"tab", 0}, {"i", 0},
 	} {
-		previous := &m.displayed[0]
+		previous := m.displayed.at(0)
 		samePage := step.want/offlinePageSize == m.offline.position/offlinePageSize
 		press(step.key)
-		if samePage != (&m.displayed[0] == previous) || !m.displayed[m.table.Cursor()].Time.Equal(packets[step.want].Time) {
+		if samePage != (m.displayed.at(0) == previous) || !m.displayed.at(m.table.Cursor()).Time.Equal(packets[step.want].Time) {
 			t.Fatalf("page mismatch at %s %d", step.key, step.want)
 		}
 		if m.offline.position != step.want || m.table.Cursor() != step.want%offlinePageSize || m.state != viewLiveTail {
@@ -122,7 +122,7 @@ func TestOfflineNavigation(t *testing.T) {
 	m.filterBar.input.SetValue("iface=missing")
 	press("enter")
 	press("enter")
-	if !strings.Contains(m.View(), "0 of 0 matches") || len(m.displayed) != 0 {
+	if !strings.Contains(m.View(), "0 of 0 matches") || m.displayed.count() != 0 {
 		t.Fatal(m.View())
 	}
 	// Clearing uses the metadata index even when a payload is no longer readable.

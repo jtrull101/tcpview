@@ -574,12 +574,12 @@ func TestRewind_ArchiveLoadsInBackgroundNotOnEveryRedraw(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("left with an archive enabled started no background load")
 	}
-	if len(m.displayed) != 0 {
+	if m.displayed.count() != 0 {
 		t.Fatal("archived packet shown before its load finished - the read happened on the Update goroutine")
 	}
 	m, _ = update(t, m, cmd())
-	if len(m.displayed) != 1 || !m.displayed[0].Time.Equal(old.Time) {
-		t.Fatalf("displayed %d packets after the load, want the archived one", len(m.displayed))
+	if m.displayed.count() != 1 || !m.displayed.at(0).Time.Equal(old.Time) {
+		t.Fatalf("displayed %d packets after the load, want the archived one", m.displayed.count())
 	}
 
 	// Point the reader at an empty archive: redraws while rewound must
@@ -589,7 +589,7 @@ func TestRewind_ArchiveLoadsInBackgroundNotOnEveryRedraw(t *testing.T) {
 	m.archiveReader = store.NewArchiveReader(t.TempDir())
 	m.dirty = true
 	m, _ = update(t, m, tickMsg(time.Now()))
-	if len(m.displayed) != 1 {
+	if m.displayed.count() != 1 {
 		t.Fatal("redraw re-read the archive instead of using the cached window")
 	}
 }
@@ -650,8 +650,8 @@ func TestRewind_CorruptArchiveWarnsButStillShowsGoodPackets(t *testing.T) {
 
 	m, cmd := update(t, m, keyMsg("left"))
 	m, _ = update(t, m, cmd())
-	if len(m.displayed) != 1 || !m.displayed[0].Time.Equal(old.Time) {
-		t.Fatalf("displayed %d packets, want the good archived one despite the corrupt line", len(m.displayed))
+	if m.displayed.count() != 1 || !m.displayed.at(0).Time.Equal(old.Time) {
+		t.Fatalf("displayed %d packets, want the good archived one despite the corrupt line", m.displayed.count())
 	}
 	if !strings.Contains(m.View(), "1 corrupt archive line") || m.err != nil {
 		t.Fatalf("View() = %q (err %v), want a corruption warning, not an error", m.View(), m.err)
@@ -939,13 +939,13 @@ func TestMetadataOnlyExport(t *testing.T) {
 	m, _ = update(t, m, load())
 	live := samplePacket(1)
 	live.Raw = []byte("frame")
-	m.displayed = []store.Packet{live, {MetadataOnly: true}}
+	m.setRows([]store.Packet{live, {MetadataOnly: true}})
 	m = press(t, m, "e")
 	entries, err := os.ReadDir(m.exportDir)
 	if err != nil || len(entries) != 0 || !strings.Contains(m.View(), "metadata-only") {
 		t.Fatalf("mixed history export created %d files, err %v, reason %q", len(entries), err, m.exportBlockReason())
 	}
-	m.displayed = []store.Packet{live}
+	m.setRows([]store.Packet{live})
 	m = press(t, m, "e")
 	if !strings.Contains(m.status, "exported 1 packet") {
 		t.Fatalf("export after filtering: %s, %v", m.status, m.err)
@@ -1073,7 +1073,7 @@ func TestBinaryRewindRecovery(t *testing.T) {
 		}},
 		During: []func(*testing.T){func(t *testing.T) {
 			view := load(t)
-			if len(view.displayed) != 1 || string(view.displayed[0].Raw) != "first" || !strings.Contains(view.View(), "corrupt archive") || view.exportBlockReason() == "" {
+			if view.displayed.count() != 1 || string(view.displayed.at(0).Raw) != "first" || !strings.Contains(view.View(), "corrupt archive") || view.exportBlockReason() == "" {
 				t.Fatal(view.View())
 			}
 			if files, err := os.ReadDir(output); err != nil || len(files) != 0 {
@@ -1082,7 +1082,7 @@ func TestBinaryRewindRecovery(t *testing.T) {
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
 			view := load(t)
-			if len(view.displayed) != 2 || string(view.displayed[1].Raw) != "second" || view.exportBlockReason() != "" || view.err != nil {
+			if view.displayed.count() != 2 || string(view.displayed.at(1).Raw) != "second" || view.exportBlockReason() != "" || view.err != nil {
 				t.Fatal(view.View())
 			}
 			if files, err := os.ReadDir(output); err != nil || len(files) != 1 {
@@ -1420,7 +1420,7 @@ func TestSnapshotMargins(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := NewModelWithSource("fixture", nil)
-			m.displayed = make([]store.Packet, count)
+			m.displayed = packetSelection{packets: make([]store.Packet, count)}
 			m.placeSnapshot(tc.start + size/2)
 			m.table.SetCursor(tc.cursor)
 			before := m.table.Rows()

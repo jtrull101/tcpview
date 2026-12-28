@@ -8,7 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/export"
-	"github.com/jtrull101/tcpview/internal/store"
 )
 
 // exportRequest owns the original selection until publication or cleanup finishes.
@@ -39,9 +38,10 @@ func newOfflineExport(path string, file export.IndexedFrames, matches []int) *ex
 
 // newLiveExport borrows the fixed ring or archive snapshot. Only loading previews reuse
 // their backing storage, and the completeness check rejects them before scheduling.
-func newLiveExport(path string, packets []store.Packet) *exportRequest {
-	return newExportRequest(path, len(packets), func() (export.Result, error) {
-		return export.WritePcapNG(path, packets)
+func newLiveExport(path string, packets packetSelection) *exportRequest {
+	count := packets.count()
+	return newExportRequest(path, count, func() (export.Result, error) {
+		return export.WriteSnapshot(path, count, packets.at)
 	})
 }
 

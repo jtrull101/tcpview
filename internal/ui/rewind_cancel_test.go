@@ -53,8 +53,8 @@ func TestRewindLocalWindows(t *testing.T) {
 			if m.rewindMoved() != nil || m.pendingRewind != nil || m.cancelRewind != nil {
 				t.Fatal("unnecessary archive read")
 			}
-			if len(m.displayed) != 1 || m.displayed[0].SrcPort != p.SrcPort {
-				t.Fatalf("lost visible selection, got %d packets", len(m.displayed))
+			if m.displayed.count() != 1 || m.displayed.at(0).SrcPort != p.SrcPort {
+				t.Fatalf("lost visible selection, got %d packets", m.displayed.count())
 			}
 		})
 	}
@@ -213,8 +213,8 @@ func TestRewindReadStall(t *testing.T) {
 							t.Fatal("newest window did not resume")
 						}
 						m, _ = update(t, m, <-latest)
-						if m.cancelRewind != nil || m.pendingRewind != nil || m.err != nil || len(m.displayed) != 1 || m.displayed[0].SrcPort != p.SrcPort || m.exportBlockReason() != "" {
-							t.Fatalf("lost newest view after cancellation: %d displayed, %v", len(m.displayed), m.err)
+						if m.cancelRewind != nil || m.pendingRewind != nil || m.err != nil || m.displayed.count() != 1 || m.displayed.at(0).SrcPort != p.SrcPort || m.exportBlockReason() != "" {
+							t.Fatalf("lost newest view after cancellation: %d displayed, %v", m.displayed.count(), m.err)
 						}
 					}},
 				}
@@ -288,8 +288,8 @@ func TestRewindDelayedVisits(t *testing.T) {
 					unwanted++
 				}
 			}
-			if unwanted != 0 || len(m.displayed) != 2 || m.err != nil {
-				t.Errorf("%d abandoned replies, %d current frames: %v", unwanted, len(m.displayed), m.err)
+			if unwanted != 0 || m.displayed.count() != 2 || m.err != nil {
+				t.Errorf("%d abandoned replies, %d current frames: %v", unwanted, m.displayed.count(), m.err)
 			}
 			m, _ = update(t, m, write())
 			x, err := capture.OpenOffline(path)
