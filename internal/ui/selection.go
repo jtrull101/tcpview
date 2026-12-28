@@ -47,13 +47,12 @@ func matchingPackets(pkts []store.Packet, active filter.Filter) packetSelection 
 	if active.IsZero() {
 		return packetSelection{packets: pkts}
 	}
-	offsets := scanOffsets(make([]int, len(pkts)), func(_, start, end int, matches []int) []int {
+	offsets := scanOffsets(len(pkts), nil, func(_, start, end int, out *offsetPart) {
 		for i := start; i < end; i++ {
 			if active.MatchesView(pkts[i].View()) {
-				matches = append(matches, i)
+				out.add(i)
 			}
 		}
-		return matches
 	})
 	if len(offsets) == 0 {
 		return packetSelection{}

@@ -73,7 +73,7 @@ func (m *Model) toggleFlow() {
 	f := &offlineFlow{parent: o.matches, position: o.position, key: key}
 	type counts struct{ forward, reverse flowTotals }
 	var parts [maxFilterWorkers]counts
-	matches := scanOffsets(make([]int, len(f.parent)), func(worker, start, end int, matches []int) []int {
+	matches := scanOffsets(len(f.parent), f.parent, func(worker, start, end int, out *offsetPart) {
 		var local counts
 		for _, index := range f.parent[start:end] {
 			p := o.file.View(index)
@@ -88,10 +88,9 @@ func (m *Model) toggleFlow() {
 			}
 			totals.frames++
 			totals.bytes += int64(p.Length())
-			matches = append(matches, index)
+			out.add(index)
 		}
 		parts[worker] = local
-		return matches
 	})
 	for _, part := range parts {
 		f.forward.frames += part.forward.frames

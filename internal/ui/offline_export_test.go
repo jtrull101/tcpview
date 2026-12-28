@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -309,6 +310,20 @@ func TestOfflineExportRecovery(t *testing.T) {
 			flowPress(&m, "j", "enter")
 			if m.offline.position != 1 || m.state != viewLiveTail || !strings.Contains(m.View(), "capture changed") {
 				t.Fatal(m.View())
+			}
+			held := m.offline.matches
+			before := slices.Clone(held)
+			flowPress(&m, "/")
+			m.filterBar.input.SetValue("dport=80")
+			flowPress(&m, "enter", "f")
+			if len(m.offline.matches) != 5 || !slices.Equal(held, before) || m.pendingExport != job {
+				t.Fatal("reselection changed the paused export")
+			}
+			flowPress(&m, "/")
+			m.filterBar.input.SetValue("")
+			flowPress(&m, "enter")
+			if !slices.Equal(m.offline.matches, before) || !slices.Equal(held, before) {
+				t.Fatal("clearing filter lost the full selection")
 			}
 			release()
 			m, _ = update(t, m, <-result)

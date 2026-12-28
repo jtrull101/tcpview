@@ -276,22 +276,129 @@ func TestOfflinePartitionOrder(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	for _, tc := range []struct{ name, iface string }{
-		{"all", ""}, {"dense", "common"}, {"sparse", "rare"}, {"empty", "missing"},
+	original := NewOfflineModel("uneven", file)
+	complete := slices.Clone(original.offline.matches)
+	for _, tc := range []struct {
+		name   string
+		active filter.Filter
+	}{
+		{"all", filter.Filter{}}, {"matching protocol", filter.Filter{Proto: store.ProtoOther}},
+		{"dense", filter.Filter{Iface: "common"}}, {"sparse", filter.Filter{Iface: "rare"}}, {"empty", filter.Filter{Iface: "missing"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var want []int
 			for i, frame := range frames {
-				if tc.iface == "" || tc.iface == frame.Iface {
+				if tc.active.Iface == "" || tc.active.Iface == frame.Iface {
 					want = append(want, i)
 				}
 			}
-			got := matchingOffsets(file, filter.Filter{Iface: tc.iface})
+			got := matchingOffsets(file, tc.active, nil)
 			if !slices.Equal(got, want) {
 				t.Fatalf("selection differs from file order: got %d positions, want %d", len(got), len(want))
 			}
+			next := original
+			next.filterBar.active = tc.active
+			next.indexMatches()
+			rows := next.offline.matches
+			if !slices.Equal(rows, want) || !slices.Equal(original.offline.matches, complete) {
+				t.Fatal("changed selection order or pending export rows")
+			}
+			switch len(rows) {
+			case count:
+				if &rows[0] != &original.offline.matches[0] {
+					t.Fatal("copied the full selection")
+				}
+			case 0:
+				if cap(rows) != 0 {
+					t.Fatalf("empty result retained %d slots", cap(rows))
+				}
+			default:
+				next.filterBar.active = filter.Filter{}
+				next.indexMatches()
+				if !slices.Equal(next.offline.matches, complete) || !slices.Equal(rows, want) {
+					t.Fatal("clearing filter changed the earlier selection")
+				}
+			}
 		})
+	}
+}
+
+// TestOffsetPart checks when a worker must leave the original selection and use its private range.
+func TestOffsetPart(t *testing.T) {
+	t.Parallel()
+	const start, end = 2, 6
+	for _, tc := range []struct {
+		name             string
+		previous, chosen []int
+		wantStorage      int
+	}{
+		{"none", []int{4, 6, 8, 10}, nil, 0},
+		{"matching prefix", []int{4, 6, 8, 10}, []int{4, 6}, 0},
+		{"complete", []int{4, 6, 8, 10}, []int{4, 6, 8, 10}, 0},
+		{"first position missing", []int{4, 6, 8, 10}, []int{6, 8, 10}, 1},
+		{"gap after prefix", []int{4, 6, 8, 10}, []int{4, 6, 10}, 1},
+		{"no previous selection", nil, []int{3, 5}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var requests int
+			var storage [end + 1]int
+			original := slices.Clone(tc.previous)
+			p := offsetPart{start: start, end: end, original: original, allocate: func() []int {
+				requests++
+				return storage[:]
+			}}
+			for _, index := range tc.chosen {
+				p.add(index)
+			}
+			if requests != tc.wantStorage || !slices.Equal(original, tc.previous) || !slices.Equal(p.matched, tc.chosen) {
+				t.Fatalf("result %v, original %v, requested private storage %d times", p.matched, original, requests)
+			}
+			if requests != 0 && (&p.matched[0] != &storage[start] || cap(p.matched) != end-start) {
+				t.Fatal("worker used storage outside its own range")
+			}
+		})
+	}
+}
+
+// TestSelectionPartitions combines a borrowed prefix, a private result, a gap and a complete range.
+func TestSelectionPartitions(t *testing.T) {
+	t.Parallel()
+	const count = 200003
+	input := make([]int, count)
+	for i := range input {
+		input[i] = 2*i + 1
+	}
+	before := slices.Clone(input)
+	seen := make([]int, count)
+	got := scanOffsets(count, input, func(worker, start, end int, out *offsetPart) {
+		for i := start; i < end; i++ {
+			seen[i]++
+			switch worker {
+			case 0:
+				if i >= start+2 {
+					continue
+				}
+			case 1:
+				if i == start+1 {
+					continue
+				}
+			case 2:
+				continue
+			}
+			out.add(input[i])
+		}
+	})
+	const second, third, last = count / 4, count / 2, 3 * count / 4
+	want := slices.Concat(before[:2], before[second:second+1], before[second+2:third], before[last:])
+	if !slices.Equal(before, input) || !slices.Equal(got, want) {
+		t.Fatalf("selection order changed: got %d positions, want %d", len(got), len(want))
+	}
+	for i, visits := range seen {
+		if visits != 1 {
+			t.Fatalf("visited %d %d times", i, visits)
+		}
 	}
 }
 

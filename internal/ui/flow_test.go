@@ -153,6 +153,9 @@ func TestFlowFilter(t *testing.T) {
 	if f := m.offline.flow; f == nil || f.forward.frames != 5 || f.reverse.frames != 0 || len(m.offline.matches) != 5 {
 		t.Fatal(f)
 	}
+	if &m.offline.matches[0] != &m.offline.flow.parent[0] {
+		t.Fatal("copied the complete filtered flow")
+	}
 }
 
 // TestFlowRecovery verifies metadata-only navigation survives a stale file and detail recovers after repair.

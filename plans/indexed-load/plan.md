@@ -244,3 +244,31 @@ The capture and UI race profiles together attributed 582 MiB of cumulative alloc
 At `0ca9be4` the new checks found 301 slots for 257 frames in all four PCAP byte-order and resolution combinations, and 39,484 slots retained in a 32,768-frame block. With a full block reserved only when warranted by the input, the checks passed. Smaller frames can still require growth. No packet is accepted on the basis of the estimate.
 
 Unit, integration, positive, negative, stress and chaos scenarios passed in ten focused race runs. An instrumented full race run reduced cumulative allocations attributed to offline index growth in capture and UI from 582 to 447 MiB. The live archive test took 8.437 s. All six selected Gremlins mutations and four explicit capacity changes were caught under 4 GiB without swap. The uncached `make check` passed at 97.9% aggregate, as did strict docs, read-only browsing, summaries and export. The full browser load, full mutation comparison, ten concurrent suites and live HDD checks remain open.
+
+## Immutable offline selections under memory pressure
+
+At `91edaba` the uncached eight-case browser run used local rotational storage, 4 GiB without swap and 3,000,000 packets per case. Seven cases passed. Classic PCAP missed the unchanged 100 ms limit on two filters matching every frame. The 95th percentiles were 1,098.52 ms and 1,385.72 ms. The other 62 measurements stayed at or below 50.99 ms. Keep each input, every filter pass and every deadline.
+
+- [x] Reproduce allocating a second full set of row numbers for complete matches and retaining unused capacity for an empty result. Each active full-match filter allocated about 24.2 MB at three million rows.
+- [x] Compare alternatives that evaluate every row and preserve previous selections. Verify sparse, dense, empty, contiguous, complete and cross-partition results.
+- [x] Retain the original row order and independence of live and offline exports. Exercise flow totals and reset.
+- [ ] Test under race detection, with bounded mutation, full offline browsing and repository checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Partition matches over empty and uneven ranges, visit each input exactly once and preserve file order |
+| Integration | Read a real indexed capture and export a selection while filtering |
+| Positive | Full, sparse and dense filters, flow direction, parent and cursor restoration |
+| Negative | Empty result and stale prior rows must never expose another frame |
+| Stress | Four workers, uneven ranges, gaps around partition boundaries and independent simultaneous queries |
+| Chaos | Interrupt pending export, change the selection, then reopen and export after repair |
+| Load | Compare allocations and elapsed time, then run all eight three-million-frame workloads |
+| Mutation | Damage borrowing, private storage, compaction and row order. Retain both 100% thresholds |
+
+The instrumented control did not reproduce the original delay. Its slowest filter measured 38.03 ms p95, with no memory stall during the timed keys. A prototype reduced allocations for full matches to 0.20 and 0.22 MB. It observed 46.28 ms p95 on the longer filter and 10.36 ms on the shorter one. Host activity varied. Neither comparison isolates a cause for the two original delays.
+
+The first production assertions reproduced four failures at `91edaba`. The full selection, a protocol filter matching all rows and a complete filtered flow each received a copy. The empty selection retained 200,003 positions. The revised scan borrows an immutable matching prefix per worker. If a later match follows a gap the worker takes its own slice of one lazily allocated result. A full match returns the original positions. Empty results hold no storage. Each active filter still checks every frame.
+
+Four samples per case on 200,003 frames compared the original and selected implementations with two other temporary builds. The chosen version kept flow counters local to each worker and had the lowest median cost of the three alternatives on dense partial results. The same clear, complete and empty selections allocated 171, 175 and 10 KB per operation, down from 1,777, 1,780 and 1,615 KB. The dense partial case took 2.68 ms compared with 2.42 ms before. Sparse results took 1.85 ms compared with 1.98 ms. Partial results still require private space.
+
+Ten focused race runs at 32 workers passed unit, integration, positive, negative, stress and chaos cases. They covered independent selection changes while an export was paused and recovery after the capture metadata changed. All five explicit mutations and all 15 selected Gremlins mutations failed the expected checks under 4 GiB without swap. Uncached `make check` passed with 98.0% aggregate coverage. Strict docs, real terminal browsing, read-only, summary, export, shutdown and pipeline checks also passed. Keep the original failed load run visible until the corrected build has completed all eight cases.

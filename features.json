@@ -216,9 +216,11 @@
       "make check",
       "internal/capture/offline_test.go",
       "internal/capture/offline_limits_test.go",
-      "make performance-offline"
+      "make performance-offline",
+      "internal/ui/flow_test.go",
+      "internal/ui/offline_export_test.go"
     ],
-    "notes": "The first PCAP index reservation passed ten focused race runs and bounded mutation. Investigate small archive reads and Linux metadata costs. The full mutation, ten concurrent suite runs, live HDD and native gates remain open."
+    "notes": "Full and empty selections now avoid allocating a new list. Ten focused race runs, 15 generated and five explicit faults and make check passed. Recheck all eight browser cases after two failed p95s at 91edaba. Live HDD, mutation and native gates remain open."
   },
   {
     "id": "installer-verification",

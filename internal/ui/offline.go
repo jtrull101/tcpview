@@ -36,7 +36,7 @@ func NewOfflineModel(label string, file *capture.Offline) Model {
 // indexMatches applies the active filter to every record, including those outside the page.
 func (m *Model) indexMatches() {
 	o := &m.offline
-	o.matches = matchingOffsets(o.file, m.filterBar.active)
+	o.matches = matchingOffsets(o.file, m.filterBar.active, o.matches)
 	o.flow = nil
 	o.lastFlow = nil
 	o.position = 0
@@ -51,41 +51,85 @@ func filterWorkers(count int) int {
 	return min(maxFilterWorkers, 1+count/recordsPerWorker)
 }
 
-// matchingOffsets scans disjoint ranges and compacts their matches in file order.
-func matchingOffsets(file *capture.Offline, active filter.Filter) []int {
+// matchingOffsets applies each filter to the whole file. A full previous selection already holds every position.
+func matchingOffsets(file *capture.Offline, active filter.Filter, previous []int) []int {
 	count := file.Len()
-	offsets := make([]int, count)
 	if active.IsZero() {
+		if len(previous) == count {
+			return previous
+		}
+		offsets := make([]int, count)
 		for i := range offsets {
 			offsets[i] = i
 		}
 		return offsets
 	}
-	return scanOffsets(offsets, func(_, start, end int, matches []int) []int {
+	return scanOffsets(count, previous, func(_, start, end int, out *offsetPart) {
 		for i := start; i < end; i++ {
 			if active.MatchesView(file.View(i)) {
-				matches = append(matches, i)
+				out.add(i)
 			}
 		}
-		return matches
 	})
 }
 
-// scanOffsets compacts disjoint ranges in file order. Each worker owns its callback state.
-func scanOffsets(offsets []int, scan func(worker, start, end int, matches []int) []int) []int {
-	count := len(offsets)
+// offsetPart borrows a matching prefix until the first gap requires a private result.
+type offsetPart struct {
+	start, end        int
+	allocate          func() []int
+	original, matched []int
+}
+
+// add collects one match in input order. The caller visits each position at most once.
+func (p *offsetPart) add(index int) {
+	if p.original != nil && p.original[len(p.matched)] == index {
+		p.matched = p.original[:len(p.matched)+1]
+		return
+	}
+	if p.original != nil || p.matched == nil {
+		p.detach()
+	}
+	p.matched = append(p.matched, index)
+}
+
+// detach copies only the prefix this worker has already accepted.
+func (p *offsetPart) detach() {
+	owned := p.allocate()[p.start:p.start:p.end]
+	p.matched = append(owned, p.matched...)
+	p.original = nil
+}
+
+// scanOffsets joins disjoint scans in input order. A previous selection of length count
+// must be the whole input in scan order. It remains immutable for pending exports.
+func scanOffsets(count int, previous []int, scan func(worker, start, end int, out *offsetPart)) []int {
 	workers := filterWorkers(count)
+	storage := sync.OnceValue(func() []int { return make([]int, count) })
 	var parts [maxFilterWorkers][]int
 	var group sync.WaitGroup
 	for worker := range workers {
 		start, end := worker*count/workers, (worker+1)*count/workers
 		group.Go(func() {
-			parts[worker] = scan(worker, start, end, offsets[start:start:end])
+			p := offsetPart{start: start, end: end, allocate: storage}
+			if len(previous) == count {
+				p.original = previous[start:end:end]
+			}
+			scan(worker, start, end, &p)
+			parts[worker] = p.matched
 		})
 	}
 	group.Wait()
+	total := 0
+	for _, part := range parts[:workers] {
+		total += len(part)
+	}
+	if total == 0 {
+		return nil
+	}
+	if total == count && len(previous) == count {
+		return previous
+	}
 	// Each range contributes at most its length, so compacting cannot overwrite a later range.
-	matches := offsets[:0]
+	matches := storage()[:0]
 	for _, part := range parts[:workers] {
 		matches = append(matches, part...)
 	}
