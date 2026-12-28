@@ -386,3 +386,27 @@ This setting is confined to the CI workflow. Local Make targets retain the calle
 The workflow assertion failed on `2ba2e33`. With the workflow setting in place, the assertion and ten repeated native-job checks passed. Removing the setting, requesting two executions and shadowing it in the Windows job each failed the assertion on a private copy. All original checks passed afterward. Actionlint 1.7.12 passed.
 
 On Linux, the uncached `make check docs` run took 43.75 seconds. It covered 98.0% of statements. The race and coverage runs reported all eight packages with fresh times. Govulncheck reported no affected calls or imported packages and 11 module advisories. The static libpcap build, both compiled summary runs, read-only browser and terminal trials, pipeline, export and shutdown tests passed. The full mutation comparison, consecutive suites, HDD and native runs are still required.
+
+## Reclaim temporary files after each mutation
+
+At `6212777`, the full comparison with `2b61a35` stopped after 976 of 1,227 selected mutants. The kernel recorded 3,006,562,304 bytes of shared memory in the 4 GiB scope. Temporary test directories from the same interval held 3,006,562,304 bytes across 1,631 directories when restricted to the exact Gremlins scope interval. Two UI test processes accounted for about 1.1 GiB of anonymous memory. A failed test process can exit before parallel tests run their cleanup callbacks.
+
+- [x] Reproduce a fixture left by a failed child with the actual Go execution settings.
+- [x] Give each bounded test executable a private directory under the system temporary directory. Reclaim it when the child exits and preserve the child's result.
+- [x] Keep compiler and Gremlins scratch on disk, two workers, the 4 GiB limit, no swap and both 100% thresholds.
+- [ ] Run the full comparison, verify disk acceptance independently and check CI after publication.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Require the exact test command and both temporary directory settings |
+| Integration | Run a nested Go test with real compiler and fixture directories |
+| Positive | A successful child releases unclaimed fixtures |
+| Negative | A child fails after creating a fixture and the parent observes the failure |
+| Stress | Concurrent children leave independent directories and sibling files intact |
+| Chaos | Abort before Go cleanup, check reclamation and recover with a successful child |
+| Load | Complete the full comparison under the same memory ceiling |
+| Mutation | Reject missing cleanup, shared scratch and changes to failure propagation |
+
+An abrupt child exit left an unclaimed test directory with the original Go execution settings. The same check and recovery passed after giving each bounded executable its own directory under `/tmp`. The launcher owns cleanup and returns the child status. Terminating the entire process group can still interrupt the launcher.
+
+Ten race-enabled runs with 32 workers passed the compiler and fixture location checks, abnormal exit and recovery, sibling directory protection, and controls for a missing launcher, absent cleanup, shared directory and discarded failure. ShellCheck and the uncached `make check docs` passed with 98.0% aggregate coverage. The original Linux test files accounted for the entire shared memory measurement. They were reclaimed after verifying the owner, timestamps and identities. The full mutation and load gates remain open.

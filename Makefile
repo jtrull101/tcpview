@@ -500,7 +500,7 @@ test-static: ## Build with pinned static libpcap and verify Linux linkage and of
 # Both the source-overlay driver and Gremlins launch more Go builds. Keep their
 # scratch on disk. Only test binaries clear the build and worker directories.
 mutation-bounded: MUTATION_EXEC := systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=/var/tmp
-mutation-bounded: MUTATION_TEST_EXEC := env -u GOTMPDIR -u TMPDIR
+mutation-bounded: MUTATION_TEST_EXEC := env -u GOTMPDIR -u TMPDIR sh \"$(CURDIR)/scripts/mutation-test.sh\"
 mutation-bounded: MUTATION_DRIVER := -exec env
 mutation-bounded: mutation ## Limit each Linux stage to 4 GiB without swap and use /var/tmp for Go build files
 

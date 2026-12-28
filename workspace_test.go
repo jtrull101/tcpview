@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -247,6 +248,7 @@ test "$trial" != "$FAULT"
 // TestWorkspaceMutations checks fixture placement and the sustained workload.
 func TestWorkspaceMutations(t *testing.T) {
 	t.Parallel()
+	checkMutationWrapper(t)
 	source, err := os.ReadFile("Makefile")
 	if err != nil {
 		t.Fatal(err)
@@ -315,6 +317,7 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"unbounded mutation packages", " -p=2$(if", " -p=16$(if", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
 		{"discard inherited mutation options", "$${GOFLAGS} -p=2", "-p=2", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
 		{"cached workspace mutation", "-count=1 . -run \"^Test(Installer", ". -run \"^Test(Installer", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
+		{"missing mutation wrapper", "scripts/mutation-test.sh", "scripts/other.sh", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"redirected mutation fixtures", "env -u GOTMPDIR -u TMPDIR", "env -u GOTMPDIR", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"inherited worker scratch", "env -u GOTMPDIR -u TMPDIR", "env -u TMPDIR", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler without disk scratch", "MUTATION_DRIVER := -exec env", "MUTATION_DRIVER :=", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
@@ -385,6 +388,66 @@ func TestWorkspaceMutations(t *testing.T) {
 	}
 }
 
+// checkMutationWrapper exercises the shell wrapper in isolated directories, including controls that leave files behind.
+func checkMutationWrapper(t *testing.T) {
+	t.Helper()
+	data, err := os.ReadFile("scripts/mutation-test.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		invoke  = `TMPDIR="$fixtures" "$@"`
+		cleanup = `trap 'rm -rf -- "$fixtures"' EXIT`
+		failed  = 23
+		child   = `set -eu
+printf '%s' "$TMPDIR"
+mkdir "$TMPDIR/unfinished"
+exit "$1"`
+	)
+	for _, tc := range []struct {
+		name, before, after string
+		status              int
+		private, clean      bool
+	}{
+		{"preserve failure", "", "", failed, true, true},
+		{"missing cleanup", cleanup, "", failed, true, false},
+		{"shared directory", invoke, `"$@"`, failed, false, false},
+		{"discarded failure", invoke, "if " + invoke + "; then exit 1; fi", 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			script := string(data)
+			if tc.before != "" {
+				if strings.Count(script, tc.before) != 1 {
+					t.Fatalf("missing or repeated wrapper operation %q", tc.before)
+				}
+				script = strings.Replace(script, tc.before, tc.after, 1)
+			}
+			root := filepath.Join(t.TempDir(), "worker scratch")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", script, "runner", "sh", "-c", child, "test", strconv.Itoa(failed))
+			cmd.Env = append(os.Environ(), "TMPDIR="+root)
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.status {
+				t.Fatalf("wrong child status: %v: %s", err, out)
+			}
+			dir := string(out)
+			private := filepath.Dir(dir) == root && strings.HasPrefix(filepath.Base(dir), "tcpview-mutation.")
+			if private != tc.private || !private && dir != root {
+				t.Fatalf("wrong fixture location %q in %s", dir, root)
+			}
+			if _, err := os.Lstat(dir); tc.clean && !os.IsNotExist(err) || !tc.clean && err != nil {
+				t.Fatalf("cleanup of %s: %v", dir, err)
+			}
+			if _, err := os.Stat(root); err != nil {
+				t.Fatalf("parent directory was removed: %v", err)
+			}
+		})
+	}
+}
+
 // TestWorkspaceFuzz requires every named fuzz target in the same smoke suite locally and on Linux CI.
 func TestWorkspaceFuzz(t *testing.T) {
 	t.Parallel()
@@ -444,7 +507,11 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 	if strings.Count(regular, packages+"go test -race") != 2 || !strings.Contains(regular, packages+"GOTOOLCHAIN=") {
 		t.Errorf("missing mutation package budget: %s", regular)
 	}
-	const fixtures = `GOFLAGS="${GOFLAGS} -p=2 '-exec=env -u GOTMPDIR -u TMPDIR'" `
+	wrapper, err := filepath.Abs("scripts/mutation-test.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtures := `GOFLAGS="${GOFLAGS} -p=2 '-exec=env -u GOTMPDIR -u TMPDIR sh \"` + wrapper + `\"'" `
 	want := strings.ReplaceAll(regular, packages, prefix+fixtures)
 	want = strings.Replace(want, "-parallel=2 .", "-parallel=2 -exec env .", 1)
 	want = strings.Replace(want, "go run ", "go run -exec env ", 1)
