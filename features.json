@@ -550,6 +550,7 @@
       "go test -race -tags=performance ./internal/ui -run TestTerminalFailure",
       "go test -race ./internal/ui -run TestTerminalAbandoned",
       "go test -race ./internal/ui -run TestTerminalExpiredBudget",
+      "go test -race ./internal/ui -run TestTerminalCaptureExit",
       "go test -race ./internal/ui -run TestIncompleteSnapshotFrame",
       "make performance-soak-recent",
       "make performance-soak-dedicated",
@@ -651,7 +652,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux read-only opens and file replacement checks passed 64 model and 20 terminal measurements. The full HDD writer lost 116,394 of 30 million frames. Parallel retention did not prevent earlier losses. Check writeback pressure against process and drive traffic."
+    "notes": "Linux read-only opens passed 64 model and 20 terminal measurements. An injected terminal deadline now preserves both errors and replays all six million records. The normal HDD run passed replay and speed at 100,325/s but missed one of 158 live disk reads."
   },
   {
     "id": "windows-archive-scan",

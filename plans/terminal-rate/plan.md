@@ -3120,7 +3120,7 @@ The original scanner read 2,104 bytes of replacement PCAP and 2,236 bytes of rep
 - [x] Compare one, two, four and eight inspectors using the same names and refreshed metadata. Alternate their order within each run.
 - [x] Test a temporary Linux build with four inspectors for at least 96 entries. Preserve the queue, file layout, latency and replay gates.
 - [x] Separate drive traffic from capture process I/O. Compare the existing range size with a smaller request when several ranges are outstanding. Keep the same catch-up and pending limits for the first comparison.
-- [ ] Inspect file placement after replay and compare the size left beyond the sixteenth range. Test the same archive format and terminal load.
+- [x] Inspect file placement after replay and compare the size left beyond the sixteenth range. Test the same archive format and terminal load.
 
 At `9bd9bc1`, 384 scans per treatment of 255 names measured 623 µs median and 764 µs p95 with one inspector. Four measured 253 and 353 µs. During the 30-million-frame trial the first gap occurred at sequence 2,509,140 before the parallel path was eligible. Across 242 rotations, no retention check exceeded 23 ms. The longest flush took 2.28 seconds and the longest writeback request took 843 ms. The writer rejected 1,477,496 frames. There were 110 incomplete snapshots and 106 failed live disk reads. Keep the sequential implementation.
 
@@ -3134,6 +3134,8 @@ At `abc43a0` a control requested 8 MiB per eligible batch. The experimental writ
 | 2 MiB catch-up | 18.9 MiB | 767 MiB | 1,451 ms | 103.75 MB/s | Failed at 89,190 frames/s, 89,894 queue drops and 25 missed disk reads |
 
 The first run verified all records. The second had a 5.44-second final sync and a gap at sequence 4,969,098. Keep the 8 MiB implementation. These trials used different temporary files, so the results alone cannot separate request sizing from file placement and competing activity.
+
+At `9d4d188` post-replay extent checks found 115 extents across 51 segments in the control. It verified all six million records in 65.93 seconds through sync, missing the 60-second deadline. Changing rotation headroom from 1 MiB to 256 KiB produced 133 extents in 47 files, 546,026 drops and 34 failed reads. A 2.08-second flush occurred on a contiguous file. Keep the 129 MiB default.
 
 ### Unix source opening
 
@@ -3153,3 +3155,31 @@ The first run verified all records. The second had a 5.44-second final sync and 
 | Mutation | Remove required flags and run Gremlins in a bounded scope |
 
 All eight categories passed on Linux. Two sets of three uncached race runs exercised the Linux opener and the other Unix implementation selected with a Go overlay. Both rejected 6,144 pipe opens without a writer. Replacement, restoration, export and the live archive load and retention tests passed. Four flag mutations failed as expected. Gremlins killed all three selected mutants against `abc43a0`, with 1,427 outside the diff. Windows amd64 builds and vet passed. Darwin amd64 and arm64 store, filter and export test builds and vet passed. Native execution on those platforms still requires CI.
+
+### Terminal exit before full archive verification
+
+A temporary writer at `9d4d188` resumed missed 8 MiB ranges from up to four sealed segments, retaining paths and identities only. The trial timed out. Replay saw 5,154,971 frames. The writer closed with 5,155,971 after replay. Cleanup had archived the 1,000 remaining ring frames too late. The production CLI already drains the final model after Bubble Tea returns.
+
+- [x] Reproduce a program deadline and a PTY read failure with an unflushed ring. Check that late errors remain visible.
+- [x] Join the terminal result and drain the source before timing barriers and independent replay. Preserve the bounded bare reader and every timeout failure.
+- [x] Reproduce a race between PTY teardown and Bubble Tea’s initial size query. Require the resize event before the first key or a deadline-triggered quit.
+- [x] Verify an actual canceled terminal, cleanup and complete keyboard exit. Run the unchanged HDD acceptance gates and record each failure.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | A normal quit, a program deadline and a read deadline preceding delivery of the final model |
+| Integration | Private PTY, real Bubble Tea program and reopened segment |
+| Positive | Return the closed model with final pipeline counts |
+| Negative | Keep both deadline errors and a prior drain error |
+| Stress | Full ring and saturated terminal output |
+| Chaos | Inject a terminal deadline, verify the failed result and recover on a new terminal |
+| Load | Reproduce the formerly late drain and run the disk, interaction and history checks |
+| Mutation | Remove closing, joining and error preservation one at a time |
+
+The deadline cases initially archived zero of one and zero of 1,000 frames before replay. With a real PTY, immediate expiry also returned a 0×0 model and the race detector found the terminal closing during the initial size query. The fixture now waits for the 140×40 resize and registers cleanup before reading the first frame. Ten focused race runs and three runs with performance tags passed. The bounded mutation checks rejected all six changes to final model handling, resize delivery and error propagation. This change touches test code only, so Gremlins selected no production mutants against `9d4d188`.
+
+Unit, integration, positive, negative, stress, chaos and mutation checks passed. A temporary Linux overlay replaced the final quit key with a PTY read deadline after 5,987,331 archive acknowledgments. The trial reported both the read and program deadlines. It drained all remaining 12,669 frames before sync and replay verified every frame. The injected deadline correctly failed the workload.
+
+The normal six-million-frame rotational run closed by keyboard, flushed and replayed all records at 100,325 frames/s. Snapshot and live p95 were 47.99 and 15.20 ms. The load gate failed one of 158 live disk reads. The first pass on sequence 4,950,000 saw only 4,943,987 acknowledgments at the snapshot even though 4,962,419 were visible after the read. There were no capture or archive drops. Keep the original snapshot boundary.
+
+Strict documentation and `make check` passed with 97.7% aggregate coverage. All ten uncached suites passed all eight packages at 32 workers.

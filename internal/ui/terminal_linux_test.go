@@ -8,16 +8,22 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"golang.org/x/sys/unix"
 
+	"github.com/jtrull101/tcpview/internal/store"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
-const terminalTimeout = 20 * time.Second
+const (
+	terminalTimeout = 20 * time.Second
+	terminalRows    = 40
+	terminalColumns = 140
+)
 
 // terminalPair connects Bubble Tea to a private, fixed-size Linux pseudo-terminal.
 func terminalPair(t *testing.T) (*os.File, *os.File) {
@@ -40,7 +46,7 @@ func terminalPair(t *testing.T) (*os.File, *os.File) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { terminal.Close() })
-	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: 40, Col: 140}); err != nil {
+	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: terminalRows, Col: terminalColumns}); err != nil {
 		t.Fatal(err)
 	}
 	return controller, terminal
@@ -67,19 +73,18 @@ func startTerminalWithin(t *testing.T, m Model, budget time.Duration) (*os.File,
 	if err := controller.SetReadDeadline(time.Now().Add(budget)); err != nil {
 		t.Fatal(err)
 	}
-	program := tea.NewProgram(m, tea.WithInput(terminal), tea.WithOutput(terminal), tea.WithAltScreen(), tea.WithoutSignalHandler())
-	done := runTerminalProgram(ctx, program, m)
-	// A full width table can span many rows between ANSI commands.
-	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
-	if err := awaitTerminalFrame(reader, liveMarker); err != nil {
-		t.Fatalf("initial view: %v", err)
-	}
+	done := runTerminalProgram(ctx, terminal, m)
 	// A failed response can bypass finishTerminal. Release a blocked renderer
 	// and drain any unclaimed model before the archive fixture is removed.
 	t.Cleanup(func() {
 		cancel()
 		drainAbandonedTerminal(t, controller, done)
 	})
+	// A full width table can span many rows between ANSI commands.
+	reader := bufio.NewReaderSize(controller, bufio.MaxScanTokenSize)
+	if err := awaitTerminalFrame(reader, liveMarker); err != nil {
+		t.Fatalf("initial view: %v", err)
+	}
 	return controller, reader, done
 }
 
@@ -161,6 +166,8 @@ func TestTerminalDrain(t *testing.T) {
 	}
 }
 
+var errTerminalOutputEnded = errors.New("terminal output ended before shutdown")
+
 // finishTerminal drains final redraws so a full PTY cannot block the renderer during quit.
 func finishTerminal(controller *os.File, done <-chan terminalResult) terminalResult {
 	drained := make(chan error, 1)
@@ -178,8 +185,113 @@ func finishTerminal(controller *os.File, done <-chan terminalResult) terminalRes
 		result.err = errors.Join(result.err, closeErr, readErr)
 		return result
 	case err := <-drained:
-		return terminalResult{err: errors.Join(errors.New("terminal output ended before shutdown"), err)}
+		return terminalResult{err: errors.Join(errTerminalOutputEnded, err)}
 	}
+}
+
+// finishCaptureTerminal joins runTerminalProgram's single result before the trial syncs the archive.
+func finishCaptureTerminal(controller *os.File, done <-chan terminalResult) terminalResult {
+	result := finishTerminal(controller, done)
+	if errors.Is(result.err, errTerminalOutputEnded) {
+		// Unblock any pending redraw before waiting for the final model.
+		outputErr := errors.Join(result.err, controller.Close())
+		result = <-done
+		result.err = errors.Join(outputErr, result.err)
+	}
+	// A program deadline can bypass the model's keyboard quit handler.
+	if !result.model.closed {
+		result.model.Shutdown()
+		result.err = errors.Join(result.err, result.model.ShutdownError())
+	}
+	return result
+}
+
+// TestTerminalCaptureExit keeps all ring frames inside the timed shutdown even after a deadline.
+func TestTerminalCaptureExit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		readFirst bool
+		frames    int
+	}{
+		{"program expired", false, 1},
+		{"output expired before result", true, ringCapacity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var interrupted bool
+			check := func(t *testing.T) {
+				t.Helper()
+				m, dir := archivedModelWithFormat(t, true)
+				m.startPipeline()
+				at := time.Unix(42, 0)
+				for i := range tc.frames {
+					p := samplePacket(i)
+					p.Time = at
+					m.ring.Add(p)
+				}
+				fault := errors.New("prior source failed")
+				var programErr error
+				if interrupted {
+					programErr = context.DeadlineExceeded
+					m.finishSwitch = func() error { return fault }
+				} else {
+					m.Shutdown()
+				}
+				delayed := interrupted && tc.readFirst
+				controller, done := captureExitFixture(t, terminalResult{m, programErr}, delayed)
+				result := finishCaptureTerminal(controller, done)
+				if result.model.pipeline != m.pipeline || !result.model.closed || result.model.source != nil || m.archive.Acknowledged() != uint64(tc.frames) {
+					t.Fatalf("before replay closed %v, archived %d of %d: %v", result.model.closed, m.archive.Acknowledged(), tc.frames, result.err)
+				}
+				if errors.Is(result.err, context.DeadlineExceeded) != interrupted || errors.Is(result.err, fault) != interrupted || errors.Is(result.err, os.ErrDeadlineExceeded) != delayed || !interrupted && result.err != nil {
+					t.Fatalf("wrong terminal errors: %v", result.err)
+				}
+				rows, err := store.NewArchiveReader(dir).Range(at, at)
+				if err != nil || len(rows) != tc.frames {
+					t.Fatalf("reopened %d of %d: %v", len(rows), tc.frames, err)
+				}
+			}
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject: func() { interrupted = true }, Remediate: func() { interrupted = false },
+			}}, During: []func(*testing.T){check}, After: []func(*testing.T){check}}.Build()
+			run(t)
+		})
+	}
+}
+
+// captureExitFixture can hold the final result until the failed controller releases its peer.
+func captureExitFixture(t *testing.T, final terminalResult, delayed bool) (*os.File, <-chan terminalResult) {
+	t.Helper()
+	controller, terminal := terminalPair(t)
+	deadline := time.Now()
+	if !delayed {
+		deadline = deadline.Add(terminalTimeout)
+	} else if err := terminal.SetReadDeadline(deadline.Add(terminalTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan terminalResult, 1)
+	t.Cleanup(func() {
+		controller.Close()
+		for pending := range done {
+			pending.model.Shutdown()
+			t.Error("terminal result left for cleanup")
+		}
+	})
+	go func() {
+		defer close(done)
+		if delayed {
+			var b [1]byte
+			if _, err := terminal.Read(b[:]); !errors.Is(err, io.EOF) && !errors.Is(err, unix.EIO) {
+				t.Errorf("expected controller hangup: %v", err)
+			}
+		}
+		done <- final
+	}()
+	return controller, done
 }
 
 // TestTerminalDrainDeadline ensures a missing exit cannot strand the shutdown reader.
@@ -272,14 +384,36 @@ func TestTerminalAbandonedOutput(t *testing.T) {
 	drainAbandonedTerminal(t, controller, done)
 }
 
-// runTerminalProgram requests an orderly exit on cancellation and returns the last model.
-func runTerminalProgram(ctx context.Context, program *tea.Program, m Model) <-chan terminalResult {
+// terminalProgram signals when Bubble Tea's detached size query has finished with the descriptor.
+func terminalProgram(terminal *os.File, m Model, started func()) *tea.Program {
+	if terminal == nil {
+		started()
+		return tea.NewProgram(m, tea.WithInput(nil), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	}
+	resize := tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+		if _, ok := msg.(tea.WindowSizeMsg); ok {
+			started()
+		}
+		return msg
+	})
+	return tea.NewProgram(m, tea.WithInput(terminal), tea.WithOutput(terminal), tea.WithAltScreen(), tea.WithoutSignalHandler(), resize)
+}
+
+// runTerminalProgram waits for the initial size before accepting input or quitting a PTY.
+func runTerminalProgram(ctx context.Context, terminal *os.File, m Model) <-chan terminalResult {
+	ready := make(chan struct{})
+	started := sync.OnceFunc(func() { close(ready) })
+	program := terminalProgram(terminal, m, started)
 	// Bubble Tea's context cancellation kills the renderer without joining
 	// the input reader. Quit lets the reader finish before its pipe closes.
-	stopQuit := context.AfterFunc(ctx, program.Quit)
+	stopQuit := context.AfterFunc(ctx, func() {
+		<-ready
+		program.Quit()
+	})
 	done := make(chan terminalResult, 1)
 	go func() {
 		defer close(done)
+		defer started() // Release waiters on a startup error.
 		defer stopQuit()
 		final, err := program.Run()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -292,19 +426,37 @@ func runTerminalProgram(ctx context.Context, program *tea.Program, m Model) <-ch
 		}
 		done <- terminalResult{model, errors.Join(err, model.ShutdownError())}
 	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	}
 	return done
 }
 
-// TestTerminalExpiredBudget preserves the deadline error even when graceful quit succeeds.
+// TestTerminalExpiredBudget preserves the deadline and flushes the last frame on program exit.
 func TestTerminalExpiredBudget(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
-	defer cancel()
-	m := NewModelWithSource("eth0", newFakeSource())
-	program := tea.NewProgram(m, tea.WithInput(nil), tea.WithoutRenderer(), tea.WithoutSignalHandler())
-	result := <-runTerminalProgram(ctx, program, m)
-	result.model.Shutdown()
-	if !errors.Is(result.err, context.DeadlineExceeded) {
-		t.Fatalf("deadline returned %v", result.err)
+	for _, mode := range []string{"headless", "PTY"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
+			defer cancel()
+			m, _ := archivedModelWithFormat(t, true)
+			m.ring.Add(samplePacket(0))
+			controller, terminal := terminalPair(t)
+			if err := controller.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "headless" {
+				terminal = nil
+			}
+			result := finishCaptureTerminal(controller, runTerminalProgram(ctx, terminal, m))
+			if mode == "PTY" && (result.model.width != terminalColumns || result.model.height != terminalRows) {
+				t.Fatalf("quit before initial resize, got %dx%d", result.model.width, result.model.height)
+			}
+			if !errors.Is(result.err, context.DeadlineExceeded) || !result.model.closed || result.model.source != nil || m.archive.Acknowledged() != 1 {
+				t.Fatalf("deadline returned %v with %d archived", result.err, m.archive.Acknowledged())
+			}
+		})
 	}
 }

@@ -9,11 +9,18 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	t.Parallel()
 	const full = "internal/ui/full_archive_linux_test.go"
 	const device = "internal/ui/hdd_device_linux_test.go"
+	const terminal = "internal/ui/terminal_linux_test.go"
 	const file = "internal/ui/sync_traffic_linux_test.go"
 	const check = "if err := ctx.Err(); err != nil {\n\t\t\treturn err\n\t\t}\n\t\t"
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"discard initial size", terminal, "if _, ok := msg.(tea.WindowSizeMsg); ok {\n\t\t\tstarted()", "if _, ok := msg.(tea.WindowSizeMsg); ok { started(); return nil", "TestTerminalExpiredBudget", "quit before initial resize"},
+		{"leave final model for cleanup", terminal, "result = <-done", "result = terminalResult{model: Model{closed: true}}", "TestTerminalCaptureExit", "before replay closed"},
+		{"omit capture shutdown", terminal, "if !result.model.closed {", "if result.model.closed {", "TestTerminalCaptureExit", "before replay closed"},
+		{"discard read deadline", terminal, "outputErr := errors.Join(result.err, controller.Close())", "outputErr := controller.Close()", "TestTerminalCaptureExit", "wrong terminal errors"},
+		{"discard late program error", terminal, "result.err = errors.Join(outputErr, result.err)", "result.err = outputErr", "TestTerminalCaptureExit", "wrong terminal errors"},
+		{"discard final drain error", terminal, "result.err = errors.Join(result.err, result.model.ShutdownError())", "", "TestTerminalCaptureExit", "wrong terminal errors"},
 		{"accept nonrotational evidence", device, `requireRotational && value == "0"`, `requireRotational && value == "1"`, "TestHDDDeviceTraffic", "rotational requirement"},
 		{"sample partition only", device, "device = filepath.Dir(device)", "device = filepath.Clean(device)", "TestHDDDeviceTraffic", "rotational requirement"},
 		{"use physical sector size", device, "sectorBytes, bytesPerMB = 512", "sectorBytes, bytesPerMB = 4096", "TestHDDDeviceTraffic", "device report"},

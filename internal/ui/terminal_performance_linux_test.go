@@ -253,7 +253,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	if _, err := controller.WriteString("q"); err != nil {
 		t.Fatal(errors.Join(verificationErr, err))
 	}
-	result := finishTerminal(controller, done)
+	result := finishCaptureTerminal(controller, done)
 	full := verify.full
 	elapsed := time.Since(start)
 	if full {
