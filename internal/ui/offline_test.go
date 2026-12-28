@@ -36,6 +36,10 @@ func TestOfflineNavigation(t *testing.T) {
 	if m.Init() != nil || m.displayed.count() != offlinePageSize || m.displayed.at(0).Raw != nil {
 		t.Fatal("expected bounded metadata page")
 	}
+	moved, _ := update(t, m, keyMsg("down"))
+	if moved.table.Cursor() != 1 || m.table.Cursor() != 0 {
+		t.Fatal("offline navigation moved both cursors")
+	}
 	press := func(key string) {
 		next, _ := m.Update(keyMsg(key))
 		m = next.(Model)

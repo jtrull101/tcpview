@@ -20,9 +20,20 @@ func TestMetadataMutations(t *testing.T) {
 	const model = "internal/ui/model.go"
 	const exportUI = "internal/ui/export.go"
 	const packetTable = "internal/ui/packet_table.go"
+	const filterBar = "internal/ui/filterbar.go"
+	const copies = "TestModelTableCopies"
+	const editor = "TestModelEditorRecovery"
 	const rewind = "internal/ui/rewind.go"
 	const selection = "internal/ui/selection.go"
 	for _, tc := range []sourceMutation{
+		{"restore full table copy", model, "type Model struct {", "type Model struct { unused table.Model", "TestModelEventSize", "each UI event copies"},
+		{"shared table cursor", packetTable, "t.Model = &next", "*t.Model = next", copies, "navigation moved both cursors"},
+		{"shared captured rows", model, "m.table.edit()\n\tif len(m.table.Columns())", "if len(m.table.Columns())", copies, "empty replacement changed"},
+		{"shared historical table", packetTable, "t.edit()\n\tt.fixed", "t.fixed", copies, "empty replacement changed"},
+		{"shared historical cells", model, "m.table.fixed = slices.Clone(m.table.fixed)", "", copies, "resize changed the previous page"},
+		{"shared offline cursor", browser, "m.table.edit()", "", "TestOfflineNavigation", "offline navigation moved both cursors"},
+		{"shared opening focus", filterBar, "input.CursorEnd()\n\tf.input = &input", "input.CursorEnd()\n\t*f.input = input", editor, "invalid input lost focus"},
+		{"shared closing focus", filterBar, "input.Blur()\n\tf.input = &input", "input.Blur()\n\t*f.input = input", editor, "closing the editor changed"},
 		{"reuse exported live rows", model, "m.displayed.reusable = false", "m.displayed.reusable = true", "TestLivePageOwnership", "reused an exported page"},
 		{"lose live storage ownership", model, "m.displayed.reusable = true", "m.displayed.reusable = false", "TestLivePageOwnership", "allocated another full live page"},
 		{"retain broken payload", jsonLine, "return err == nil", "return err == nil || raw != nil", "TestJSONLinePayload", "direct payload decoding"},

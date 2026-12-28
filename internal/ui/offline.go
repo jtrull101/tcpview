@@ -241,6 +241,7 @@ func (m Model) handleOfflineKey(key string) Model {
 	if changed {
 		m.loadPage()
 	} else {
+		m.table.edit()
 		m.table.SetCursor(pos % offlinePageSize)
 	}
 	return m

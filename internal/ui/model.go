@@ -163,7 +163,8 @@ func addrWidthFor(termWidth int) int {
 
 // newTable sets up keyboard navigation before the terminal reports its size.
 func newTable() packetTable {
-	return packetTable{Model: table.New(table.WithColumns(tableColumns(minAddrWidth)), table.WithFocused(true), table.WithHeight(20))}
+	widget := table.New(table.WithColumns(tableColumns(minAddrWidth)), table.WithFocused(true), table.WithHeight(20))
+	return packetTable{Model: &widget}
 }
 
 // NewModel starts in the interface-picker view; capture begins once the
@@ -648,11 +649,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		previousWidth := m.width
 		m.width, m.height = msg.Width, msg.Height
-		if m.showingSnapshot() {
-			m.resizeSnapshot()
-		} else {
+		m.table.edit()
+		if !m.showingSnapshot() {
 			m.table.SetColumns(tableColumns(addrWidthFor(msg.Width)))
+		} else if previousWidth != m.width {
+			// Height-only changes can keep all previously formatted cells.
+			m.table.fixed = slices.Clone(m.table.fixed)
+			m.resizeSnapshot()
 		}
 		m.table.SetWidth(msg.Width)
 		if h := msg.Height - 8; h > 0 {
@@ -784,8 +789,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tickCmd()
 	}
 
-	var cmd tea.Cmd
-	m.table.Model, cmd = m.table.Update(msg)
+	cmd := m.table.process(msg)
 	return m, cmd
 }
 
@@ -932,11 +936,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	}
 
-	var cmd tea.Cmd
 	if m.showingSnapshot() {
 		m.shiftSnapshot(msg)
 	}
-	m.table.Model, cmd = m.table.Update(msg)
+	cmd := m.table.process(msg)
 	m.formatSnapshot()
 	return m, cmd
 }
@@ -958,8 +961,8 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	var cmd tea.Cmd
-	m.filterBar.input, cmd = m.filterBar.input.Update(msg)
+	input, cmd := m.filterBar.input.Update(msg)
+	m.filterBar.input = &input
 	return m, cmd
 }
 
@@ -989,6 +992,7 @@ func (m *Model) setRows(pkts []store.Packet) {
 		m.formatSnapshot()
 		return
 	}
+	m.table.edit()
 	if len(m.table.Columns()) == 1 {
 		m.table.SetColumns(tableColumns(addrWidthFor(m.width)))
 	}
@@ -1061,9 +1065,9 @@ func (m *Model) resizeSnapshot() {
 		titles[i] = col.Title
 	}
 	title := snapshotLine(cols, titles)
-	for i, row := range m.table.Rows() {
+	for i, row := range m.table.fixed {
 		if row != nil {
-			row[0] = snapshotLine(cols, packetRow(*m.displayed.at(m.snapshotStart + i)))
+			m.table.fixed[i] = table.Row{snapshotLine(cols, packetRow(*m.displayed.at(m.snapshotStart + i)))}
 		}
 	}
 	m.table.SetColumns([]table.Column{{Title: title, Width: len(title)}})

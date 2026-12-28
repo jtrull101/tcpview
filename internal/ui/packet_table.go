@@ -5,18 +5,34 @@ import (
 
 	"github.com/charmbracelet/bubbles/table"
 	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // packetTable keeps Bubbles navigation while caching complete, fixed snapshot lines.
 type packetTable struct {
-	table.Model
+	*table.Model
 	fixed    []table.Row
 	top      int
 	rendered string
 }
 
+// edit detaches the large Bubbles value before a group of in-place changes.
+// Ordinary packet arrivals and ticks share the existing table.
+func (t *packetTable) edit() {
+	current := *t.Model
+	t.Model = &current
+}
+
+// process keeps Bubbles' value semantics for a single message.
+func (t *packetTable) process(msg tea.Msg) tea.Cmd {
+	next, cmd := t.Update(msg)
+	t.Model = &next
+	return cmd
+}
+
 // beginSnapshot gives Bubbles empty rows for cursor movement. Only the page renderer sees packet text.
 func (t *packetTable) beginSnapshot(size int) {
+	t.edit()
 	t.fixed = make([]table.Row, size)
 	t.top = 0
 	t.Model.SetRows(make([]table.Row, size))

@@ -90,3 +90,59 @@ The default `make check` passed at 97.9% aggregate coverage. The first 32-worker
 | Mutation | Both fault suites passed. Gremlins killed 26 of 26 on changed lines under a 4 GiB limit with swap disabled | Passed |
 
 The combined check against the remote base, ten consecutive runs, long rotating disk tests and native CI remain open. Keep this feature blocked until the concurrent load check passes.
+
+## Rewind under load on d312628
+
+Two temporary builds tried reserving space for partly matched record groups and sharing a short result across segments. The shared build reduced sampled allocations on 65,536 frames from 158.56 to 123.32 MiB, but two 32-worker diagnostic runs took 7.95 and 9.87 seconds compared to 5.57 and 9.62 seconds with the current reader. The extra logic did not establish a speedup. Leave both out.
+
+The next unmodified race suite passed the index check in 9.154 seconds. It failed the 100-step rewind workload at 119.133 ms p95. Over the 25.2 s suite, tests used an average 5.59 CPU cores, other work 4.30 and the Linux CPU pressure counter reported runnable work waiting 32.4% of the time.
+
+- [x] Measure live model copies, fixed-page rendering, cursor updates and complete views. Compare allocation, isolated time and 32-way stress.
+- [x] Preserve cursor semantics, cancellation, filters, focus and responsive updates across live, history and offline views.
+- [x] Prove copy ownership during partial failure and recovery. Retain the full tests, all-workload concurrency and timing budgets.
+- [ ] Run bounded mutation, `make check` and ten consecutive uncached 32-worker suites.
+
+| Coverage | Verification |
+| --- | --- |
+| Unit | Table and editor state across value copies and updates |
+| Integration | Complete Bubble Tea updates with arrival, selection, filtering, rewind and inspection |
+| Positive | Preserve navigation and all rendered text |
+| Negative | Invalid edits, no rows, oversized cursor changes and resize |
+| Stress | 32 terminals with 50,000 packets and 100 timed interactions each |
+| Chaos | Interleave arrivals, failures and corrected input without losing the selected page |
+| Load | Include tick, key, full view and all ingestion checks within their original budgets |
+| Mutation | Restore measured overhead and break ownership or rendering to verify test detection |
+
+Before the fix the event-size test measured a 13,688-byte model. The table and filter editor accounted for 7,392 and 5,328 bytes. A new width also changed cached text in the previous rewind model. Keep both Bubbles values behind pointers, detach before in-place changes and retain the new value returned by each message update. Detach cached cells only when width changes. The first version failed the height-only check by discarding useful rows. Preserve its existing requirement to extend the cache on a height change.
+
+| Linux measurement | Before | After |
+| --- | ---: | ---: |
+| Model size, bytes | 13,688 | 1,176 |
+| Race build, bytes per capture tick | 14,608 | 1,552 |
+| Race build, bytes per tick, down key and complete view | 46,753 | 28,848 |
+| Ordinary build, bytes per tick, down key and complete view | 46,398 | 28,467 |
+
+A temporary benchmark measured each operation 500 times over a prepared 50,000-row selection. A separate race run at 140 × 40 exercised 32 terminals and 3,200 complete interactions. The worst p95 was 5.97 ms. The focused race checks held the old cursor, rows and input while moving through offline, live and historical views. The fault scenario rejected an invalid filter during an arrival and recovered on both apply and cancel. All eight explicit faults and two changed-line Gremlins mutations were caught with a 4 GiB ceiling and no swap.
+
+The full race series measured CPU consumption across each complete command using host CPU counters and child user and system time. Other CPU usage includes all work outside the command. Pressure is the fraction of time the kernel reported runnable work waiting for CPU. These are not per-key CPU readings.
+
+| Run | Test cores | Other cores | CPU pressure | Indexed, s | Rewind p95, ms | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 4.71 | 8.31 | 46.0% | 9.997 | 44.02 | Passed |
+| 2 | 4.61 | 9.47 | 53.8% | 10.616 | 34.67 | Failed on indexed read and write time |
+
+Keep the failed series visible and the original 32 workers. This host has 16 logical CPUs. No external workload was altered.
+
+Three paired `make benchmark-rewind` trials used the original production files from `d312628` in a temporary overlay. Test order was reversed in the middle pair. The navigation benchmark moves through the full selection and draws each view. It now allocates one extra object for the new table value per key, while using fewer bytes overall.
+
+| Median | Original | Revised | Original with race detector | Revised with race detector |
+| --- | ---: | ---: | ---: | ---: |
+| Refresh | 4.164 µs | 0.754 µs | 20.887 µs | 3.952 µs |
+| Navigate and render | 29.054 µs | 25.282 µs | 197.401 µs | 191.438 µs |
+| Bytes per navigation | 33,984 | 29,208 | 34,536 | 29,759 |
+
+The static Linux build, offline and summary checks, private read-only mounts, SSH replay and three interruption cases, pipeline, shutdown, export and isolated libpcap checks passed. Windows amd64 built the executable and eight test binaries with and without the performance tag. Darwin amd64 and arm64 compiled the three portable storage, filter and export test binaries. These cross-builds do not exercise native execution.
+
+All eight three-million-frame offline cases passed 64 key-to-view checks. The highest p95 was 94.257 ms for the PCAPNG five-field filter. Synthetic TCP retained every packet in both one-million-frame runs. With fixed and high-entropy input, rates including drain were 104,958 and 104,971 frames/s and p95 measured 4.181 and 3.510 ms. With 50,001 and 125,001 pending records during a writer stall, preview p95 measured 1.158 and 4.431 ms. The independent 32-terminal check passed again at 3.371 ms worst p95.
+
+The complete uncached `make check` at 32 workers and the strict guide build passed. Aggregate coverage was 97.9%. The Windows-only Npcap integration check cannot run on Linux. The earlier interrupted flake check still needs ten consecutive passes.
