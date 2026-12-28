@@ -322,6 +322,7 @@
     "status": "blocked",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race -count=1 ./internal/capture -run '^TestOffline(VerificationSpace|InterfaceRecovery|HeaderChunks|HeaderReadError|StaleIndex|FrameReplacement|BeforeIndex|AccessTimes|Inspection|DirectoryPath|ParentTraversal)$'",
       "go test -race -count=1 ./internal/store ./internal/capture ./internal/export -run '^Test(SplitCapturePath|CaptureDirectoryPath|OfflineDirectoryPath|OfflineParentTraversal|OfflineBeforeIndex|OfflineInspection|OfflineInspectionErrors|OfflineAccessTimes|ExportDirectoryPath|ExportParentTraversal|ExportPublication|ExportContention|ExportSync)$'",
       "go test -race -count=1 ./internal/capture -run '^TestOffline(BeforeIndex|Inspection|InspectionErrors|StaleIndex|FrameReplacement|AccessTimes)$'",
       "go test -race ./internal/capture -run 'TestOfflineClassicLink|TestOfflineClassicFraction'",
@@ -360,7 +361,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Windows passed the identity test on a1a9633. Original parent traversal, invalid file names, substitution and read-only browsing passed on Linux. Native CI, full mutation and sustained timing remain open."
+    "notes": "File identities, exact path handling and private verification buffers passed Linux read-only checks. Eight three-million-frame workloads passed, worst measured p95 43.27 ms. Waiting for full mutation, concurrent races and native jobs."
   },
   {
     "id": "offline-dashboard",

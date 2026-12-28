@@ -544,3 +544,27 @@ The bounded mutation run passed the injected-fault suites. Gremlins stopped duri
 | Mutation | Detect unconfined metadata access, an altered parent and a recovered file name for a directory |
 
 Twenty race-enabled runs passed across path selection, restoration, publication and access-time checks. All five injected faults were caught. `make check` passed at 97.9% aggregate coverage. The guide, compiled summary, offline, read-only terminal and export targets passed. The Linux job on `a1a9633` timed out on the background close counter mutation at `internal/store/retirement.go:29`. That run killed 1,224 other mutations. Full mutation and native jobs remain open.
+
+## Header verification under concurrent recovery
+
+The second 32-worker run on `a1a9633` missed the ten-second interface recovery deadline. Its profile attributed about 250 MiB of cumulative allocations to `Packet`. A classic 24-byte header allocated the full 8 KiB verification buffer.
+
+- [x] Reproduce the allocation for classic, interface and multi-block verification reads.
+- [x] Size one private buffer for the largest indexed frame tail or governing header, capped at 8 KiB even for multi-megabyte options.
+- [x] Measure allocation and latency and test replacement and recovery.
+- [ ] Repeat the concurrent and mutation gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Verify zero-length, classic, boundary and multi-block reads and reuse on smaller inputs |
+| Integration | Read real PCAP and both byte orders of PCAPNG with frame and header verification |
+| Positive | Verify unchanged packets through repeated reads and export |
+| Negative | Reject truncation, closed files and stale in-place edits including the end of a chunk |
+| Stress | Reopen 10,000 sections and read every packet after restoring the damaged tail |
+| Chaos | Change bytes without changing the length, restore and read again |
+| Load | Compare header and packet benchmarks and the three-million-frame response tests |
+| Mutation | Underallocate for a larger interface or frame tail, overallocate on small reads and drop the upper bound |
+
+The first trial allocated at least 64 bytes and grew from a 56-byte interface header to a 68-byte section header. Sizing the buffer once from indexed lengths cut a plain PCAPNG packet read from 8,496 to 384 bytes with the same three allocations. Race-enabled samples measured 19.66 and 9.62 µs per read respectively. Classic headers took 24 bytes and the one MiB option case stayed at 8,512 bytes per packet.
+
+All eight three-million-frame loads passed with a worst p95 of 43.27 ms across 64 measurements. The Linux read-only terminal, compiled summary, damaged section recovery, substitution and three injected buffer faults passed. The source is still verified at each read. No header or packet bytes are cached across requests.

@@ -982,7 +982,8 @@ func TestOfflineHeaderReadError(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := indexHeader(0, []byte("header"), nil).verify(file, new(verificationBuffer)); !errors.Is(err, os.ErrClosed) {
+	header := indexHeader(0, []byte("header"), nil)
+	if err := header.verify(file, header.verificationBuffer(0)); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("closed header read: %v", err)
 	}
 }
@@ -1075,7 +1076,7 @@ func BenchmarkOfflineHeaders(b *testing.B) {
 			}
 			header := indexHeader(int64(tc.section), data[tc.section:], section)
 			for b.Loop() {
-				if err := header.verify(file, new(verificationBuffer)); err != nil {
+				if err := header.verify(file, header.verificationBuffer(0)); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -1112,7 +1113,7 @@ func TestOfflineHeaderChunks(t *testing.T) {
 				}
 			}
 			check := func(t *testing.T) {
-				if err := header.verify(file, new(verificationBuffer)); err != nil {
+				if err := header.verify(file, header.verificationBuffer(0)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1120,7 +1121,7 @@ func TestOfflineHeaderChunks(t *testing.T) {
 			restore()
 			check(t)
 			scenario := chaos.Builder{Name: "edit last header byte", Faults: []chaos.Fault{{Inject: write(43), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
-				if err := header.verify(file, new(verificationBuffer)); !errors.Is(err, errCaptureChanged) {
+				if err := header.verify(file, header.verificationBuffer(0)); !errors.Is(err, errCaptureChanged) {
 					t.Fatalf("changed tail: %v", err)
 				}
 			}}, After: []func(*testing.T){check}}
@@ -1128,7 +1129,7 @@ func TestOfflineHeaderChunks(t *testing.T) {
 			if err := file.Truncate(int64(start + tc.size - 1)); err != nil {
 				t.Fatal(err)
 			}
-			if err := header.verify(file, new(verificationBuffer)); err == nil {
+			if err := header.verify(file, header.verificationBuffer(0)); err == nil {
 				t.Fatal("accepted truncated header")
 			}
 		})
@@ -1204,7 +1205,7 @@ func TestOfflineBufferedDigest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			digest := sha256.Sum256([]byte("abc"))
-			if err := new(verificationBuffer).verifyBytes(nil, []byte(tc.data), 0, 0, digest); !errors.Is(err, tc.want) {
+			if err := verificationBuffer(nil).verifyBytes(nil, []byte(tc.data), 0, 0, digest); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
@@ -1491,6 +1492,60 @@ func TestOfflineDirectoryPath(t *testing.T) {
 			}
 			defer f.Close()
 			checkOfflineExport(t, f, []int{0, 1})
+		})
+	}
+}
+
+// TestOfflineVerificationSpace requires one buffer for the largest read, bounded even for large options.
+func TestOfflineVerificationSpace(t *testing.T) {
+	t.Parallel()
+	const (
+		classic  = 24
+		standard = 64
+	)
+	for _, tc := range []struct {
+		name                          string
+		header, section, suffix, want int
+	}{
+		{"inline only", 0, 0, 0, 0},
+		{"classic", classic, 0, 0, classic},
+		{"interface", standard, 28, 4, standard},
+		{"larger interface", standard + 1, standard, 0, standard + 1},
+		{"larger section", 56, 68, 0, 68},
+		{"larger suffix", standard, standard, 100, 100},
+		{"multi-block option", standard, 28, headerChunkSize + 1, headerChunkSize},
+		{"multi-block header", headerChunkSize + 1, 28, 1, headerChunkSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := bytes.Repeat([]byte{42}, max(tc.header, tc.section, tc.suffix))
+			path := filepath.Join(t.TempDir(), "headers")
+			if err := os.WriteFile(path, data, 0400); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			var h *captureHeader
+			for _, n := range []int{tc.section, tc.header} {
+				if n > 0 {
+					h = indexHeader(0, data[:n], h)
+				}
+			}
+			scratch := h.verificationBuffer(int64(tc.suffix))
+			if len(scratch) != tc.want || cap(scratch) != tc.want {
+				t.Fatalf("verification storage %d/%d, want %d", len(scratch), cap(scratch), tc.want)
+			}
+			for range 2 {
+				if err := scratch.verifyBytes(file, nil, 0, int64(tc.suffix), sha256.Sum256(data[:tc.suffix])); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.verify(file, scratch); err != nil {
+					t.Fatal(err)
+				}
+			}
 		})
 	}
 }

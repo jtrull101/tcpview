@@ -51,10 +51,18 @@ func indexHeader(offset int64, data []byte, section *captureHeader) *captureHead
 const headerChunkSize = 8 << 10
 
 // verificationBuffer belongs to one packet read and is reused across its frame and headers.
-type verificationBuffer [headerChunkSize]byte
+type verificationBuffer []byte
+
+// verificationBuffer sizes one private allocation for the frame tail and all governing headers.
+func (h *captureHeader) verificationBuffer(tail int64) verificationBuffer {
+	for ; h != nil; h = h.section {
+		tail = max(tail, h.size)
+	}
+	return make(verificationBuffer, min(tail, headerChunkSize))
+}
 
 // verify checks the shared headers governing this packet.
-func (h *captureHeader) verify(file *os.File, scratch *verificationBuffer) error {
+func (h *captureHeader) verify(file *os.File, scratch verificationBuffer) error {
 	for ; h != nil; h = h.section {
 		if err := scratch.verifyBytes(file, nil, h.offset, h.size, h.digest); err != nil {
 			return err
@@ -64,7 +72,7 @@ func (h *captureHeader) verify(file *os.File, scratch *verificationBuffer) error
 }
 
 // verifyBytes hashes bytes already read followed by a bounded range of the original file.
-func (scratch *verificationBuffer) verifyBytes(file *os.File, initial []byte, offset, size int64, want [sha256.Size]byte) error {
+func (scratch verificationBuffer) verifyBytes(file *os.File, initial []byte, offset, size int64, want [sha256.Size]byte) error {
 	if size == 0 {
 		if sha256.Sum256(initial) != want {
 			return errCaptureChanged
@@ -225,11 +233,12 @@ func (o *Offline) Packet(i int) (store.Packet, error) {
 		return store.Packet{}, err
 	}
 	// An in-place edit can preserve size and modification time.
-	var scratch verificationBuffer
-	if err := scratch.verifyBytes(o.file, data, start+int64(len(data)), int64(r.suffix-inline), r.digest); err != nil {
+	tail := int64(r.suffix - inline)
+	scratch := r.header.verificationBuffer(tail)
+	if err := scratch.verifyBytes(o.file, data, start+int64(len(data)), tail, r.digest); err != nil {
 		return store.Packet{}, err
 	}
-	if err := r.header.verify(o.file, &scratch); err != nil {
+	if err := r.header.verify(o.file, scratch); err != nil {
 		return store.Packet{}, err
 	}
 	// Exclude padding, options and the trailer even if a caller reslices Raw.
