@@ -323,3 +323,27 @@ The combined run against `2484c33` included the rewind selection changes. With a
 | Mutation | Run the Makefile fault cases and bounded mutation against `2484c33` | Passed, 33 of 33 plus explicit faults |
 
 The normal suite passed ten consecutive uncached race runs across eight packages with 32 workers. Strict documentation and `make check` passed with 97.8% aggregate coverage. Windows amd64 cross-compilation passed for the binary and both test modes. Darwin amd64 and arm64 storage, filter and export test programs cross-compiled. Native CI, the Material support warning and 11 module advisories without affected calls remain open.
+
+## Enhanced packet duplicate tracking
+
+The full comparison of `40e3003` to `cc189b0` killed 1,123 of 1,124 generated mutations on changed lines. One changed the length of the per-packet option tracker from nine to seven. Flags, drop count, packet ID and queue use indices 2, 4, 5 and 6. Verdicts and process/thread IDs can repeat and never access the tracker. The shorter array had the same behavior for all options.
+
+- [x] Obtain approval to use the queue code as the upper bound and keep the 100% mutation gate.
+- [x] Prove the tracker extends only through the last single-value option and accepts valid queue metadata. Check duplicates and repeated higher codes independently.
+- [x] Use a shared queue constant for sizing and validation. Verify malformed and restored captures in both byte orders, summary generation, export and read-only browsing.
+- [ ] Run focused and combined mutation checks under the memory cap. Run the repository gates and the flake check on the publication candidate.
+
+| Coverage | Planned verification |
+| --- | --- |
+| Unit | Exercise the last single-value code, its duplicate and repeated higher codes |
+| Integration | Open real files, summarize and export both byte orders |
+| Positive | Permit repeated verdicts and process/thread values |
+| Negative | Reject duplicate queues and bad option lengths |
+| Stress | Retain duplicate detection across thousands of intervening options |
+| Chaos | Repair the second packet and recover a complete index |
+| Load | Keep the four three-million-frame workloads within the response budget |
+| Mutation | Fail on the reduced bound, then require zero survivors on the entire branch |
+
+The new boundary assertion failed with nine slots, requiring seven through queue. The production tracker now uses the queue constant for size and width validation. Verdict and process/thread metadata bypass single-value tracking as before. The focused race tests, `make test-offline test-export test-summary test-offline-readonly` and formatting and lint passed. In each byte order the fault test separated a duplicate from its original with 1,024 groups of nine repeatable options. The reader rejected the damaged second packet, then reopened and exported both after restoration.
+
+Against `3b8c5c7`, bounded mutation killed the sole arithmetic change to the tracker size. Both explicit fault suites passed. Unit, integration, positive, negative, stress, chaos and focused mutation checks passed. Load and full-branch mutation remain pending on the publication candidate.

@@ -1194,6 +1194,38 @@ func TestEnhancedOptionExtensions(t *testing.T) {
 	}
 }
 
+// TestEnhancedQueueBoundary keeps tracking bounded by the last nonrepeatable option.
+func TestEnhancedQueueBoundary(t *testing.T) {
+	t.Parallel()
+	const queue, verdict, processThread = 6, 7, 8
+	var seen enhancedOptions
+	if got, want := len(seen), queue+1; got != want {
+		t.Errorf("tracking %d codes, want %d through queue", got, want)
+	}
+	for _, step := range []struct {
+		name      string
+		code      uint16
+		width     int
+		duplicate bool
+	}{
+		{"first verdict", verdict, 1, false},
+		{"first process", processThread, 8, false},
+		{"queue", queue, 4, false},
+		{"repeated verdict", verdict, 1, false},
+		{"repeated process", processThread, 8, false},
+		{"duplicate queue", queue, 4, true},
+	} {
+		err := seen.validate(step.code, step.width)
+		if step.duplicate {
+			if err == nil || !strings.Contains(err.Error(), "duplicate pcapng enhanced packet option") {
+				t.Errorf("%s error = %v, want duplicate", step.name, err)
+			}
+		} else if err != nil {
+			t.Errorf("%s rejected: %v", step.name, err)
+		}
+	}
+}
+
 // TestOfflineEnhancedMultiplicity rejects conflicting packet metadata before publishing an index.
 func TestOfflineEnhancedMultiplicity(t *testing.T) {
 	t.Parallel()

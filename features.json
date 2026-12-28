@@ -459,6 +459,8 @@
       "go test ./internal/capture -run TestOfflineDisplayName -bench BenchmarkOfflineDefaultLabel -benchmem",
       "go test -race ./internal/capture -run '^(TestInitialIndexCapacity|TestOfflineWholeSeconds)$'",
       "go test -race ./internal/store -run TestRotationDefaultRecovery",
+      "go test -race -count=1 ./internal/capture -run '^Test(Enhanced|OfflineEnhanced)'",
+      "make test-offline test-export test-summary test-offline-readonly",
       "make docs",
       "make test-summary",
       "go test -race -count=1 . -run '^(TestWorkspaceBoundedMutation|TestWorkspaceMutations)$'",
@@ -466,7 +468,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "Mutation runs limit each Go invocation to two package jobs and the source stage to two concurrent overlays. Cold source mutations peaked at 2.06 GiB with no swap or limit events. The full diff at 40e3003 against cc189b0 left one equivalent PCAPNG mutation, pending a decision. The ten fuzz targets, 32 SSH clients, private replay and recovery passed. Native CI and the Material support decision remain open."
+    "notes": "The tracker bound now uses the queue code. The changed arithmetic mutant was killed. Full origin/main mutation, platform CI and ten parallel runs remain."
   },
   {
     "id": "quality-roadmap",

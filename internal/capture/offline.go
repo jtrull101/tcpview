@@ -596,21 +596,24 @@ func (b *ngBlocks) validatePacketOptions() error {
 	return err
 }
 
-const enhancedProcessThread = 8
+const (
+	enhancedQueue         = 6
+	enhancedProcessThread = 8
+)
 
 // enhancedOptions tracks single-value fields for one Enhanced Packet Block.
-// Candidate process/thread pairs may repeat, but each must have the full width.
-type enhancedOptions [enhancedProcessThread + 1]bool
+// Queue is the last single-value option. Verdicts and process/thread pairs can repeat.
+type enhancedOptions [enhancedQueue + 1]bool
 
 // validate checks option widths and multiplicity while preserving opaque extensions.
 func (seen *enhancedOptions) validate(code uint16, length int) error {
 	const (
-		flags, hash, drops, packetID, queue, verdict = 2, 3, 4, 5, 6, 7
-		wordBytes, doubleWordBytes                   = 4, 8
+		flags, hash, drops, packetID, verdict = 2, 3, 4, 5, 7
+		wordBytes, doubleWordBytes            = 4, 8
 	)
 	var width int
 	switch code {
-	case flags, queue:
+	case flags, enhancedQueue:
 		width = wordBytes
 	case drops, packetID, enhancedProcessThread:
 		width = doubleWordBytes
