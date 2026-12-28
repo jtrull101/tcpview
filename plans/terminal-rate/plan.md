@@ -3119,8 +3119,37 @@ The original scanner read 2,104 bytes of replacement PCAP and 2,236 bytes of rep
 
 - [x] Compare one, two, four and eight inspectors using the same names and refreshed metadata. Alternate their order within each run.
 - [x] Test a temporary Linux build with four inspectors for at least 96 entries. Preserve the queue, file layout, latency and replay gates.
-- [ ] Separate drive traffic from capture process I/O. Compare the existing range size with a smaller request when several ranges are outstanding. Keep the same catch-up and pending limits for the first comparison.
+- [x] Separate drive traffic from capture process I/O. Compare the existing range size with a smaller request when several ranges are outstanding. Keep the same catch-up and pending limits for the first comparison.
+- [ ] Inspect file placement after replay and compare the size left beyond the sixteenth range. Test the same archive format and terminal load.
 
 At `9bd9bc1`, 384 scans per treatment of 255 names measured 623 µs median and 764 µs p95 with one inspector. Four measured 253 and 353 µs. During the 30-million-frame trial the first gap occurred at sequence 2,509,140 before the parallel path was eligible. Across 242 rotations, no retention check exceeded 23 ms. The longest flush took 2.28 seconds and the longest writeback request took 843 ms. The writer rejected 1,477,496 frames. There were 110 incomplete snapshots and 106 failed live disk reads. Keep the sequential implementation.
 
 Across rotations 13 through 17 the device read 642.15 MB and wrote 120.59 MB in 5.217 seconds. Dirty and writeback bytes in the capture scope grew from 202 to 622 MiB. They later peaked at 772 MiB. Device counters alone cannot identify which process performed the reads.
+
+At `abc43a0` a control requested 8 MiB per eligible batch. The experimental writer changed the request to 2 MiB only between 3,072 and 11,999 pending frames with at least 32 MiB outstanding. Both used the 129 MiB rotation limit, the 4 GiB no-swap scope and 6 million high-entropy frames on rotational ext4. The process read 0.03 MB/s during both captures between the first and last segment samples.
+
+| Trial | Submitted per segment | Peak dirty and writeback | Longest flush | Whole drive writes through sync | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Control | 113.7 MiB | 275 MiB | 102 ms | 117.17 MB/s | Passed at 100,666 frames/s, 66.55 ms snapshot p95 and 18.10 ms live p95 |
+| 2 MiB catch-up | 18.9 MiB | 767 MiB | 1,451 ms | 103.75 MB/s | Failed at 89,190 frames/s, 89,894 queue drops and 25 missed disk reads |
+
+The first run verified all records. The second had a 5.44-second final sync and a gap at sequence 4,969,098. Keep the 8 MiB implementation. These trials used different temporary files, so the results alone cannot separate request sizing from file placement and competing activity.
+
+### Unix source opening
+
+- [x] Exercise the portable opener on a named pipe without a peer. The unchanged non-Linux implementation on a Linux test host blocked in `os.OpenInRoot` through the five-second test deadline.
+- [x] Reuse the confined Unix open and close handling. Preserve the Linux access-time optimization, open other Unix inputs once and keep Windows on its native confined path.
+- [x] Check the Unix flag contract and exercise the portable path on Linux. Cross-build Darwin and Windows and keep native execution as a separate gate.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check read-only and nonblocking flags on all Unix builds |
+| Integration | Read real archive and offline files using the Unix descriptor path |
+| Positive | Browse an ordinary file and recover after replacement |
+| Negative | Reject a replaced segment and retain opening and closing errors |
+| Stress | Repeat 2,048 pipe opens per run without a peer |
+| Chaos | Replace an input with a new file of the same size and restore the original |
+| Load | Run offline and archive workloads on the Linux host with the shared code |
+| Mutation | Remove required flags and run Gremlins in a bounded scope |
+
+All eight categories passed on Linux. Two sets of three uncached race runs exercised the Linux opener and the other Unix implementation selected with a Go overlay. Both rejected 6,144 pipe opens without a writer. Replacement, restoration, export and the live archive load and retention tests passed. Four flag mutations failed as expected. Gremlins killed all three selected mutants against `abc43a0`, with 1,427 outside the diff. Windows amd64 builds and vet passed. Darwin amd64 and arm64 store, filter and export test builds and vet passed. Native execution on those platforms still requires CI.

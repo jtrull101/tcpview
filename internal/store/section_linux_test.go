@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -54,24 +53,6 @@ func TestArchiveReadAccessTime(t *testing.T) {
 	}
 }
 
-// TestCapturePipe rejects a named pipe substituted after a regular segment was enumerated.
-func TestCapturePipe(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "replaced.tv1")
-	if err := unix.Mkfifo(path, 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Hold a peer open so a regression to a blocking open fails without hanging the test.
-	peer, err := os.OpenFile(path, os.O_RDWR|unix.O_NONBLOCK, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer peer.Close()
-	if packets, skipped, err := readSegment(path, 0); !errors.Is(err, os.ErrInvalid) || len(packets) != 0 || skipped != 0 {
-		t.Fatalf("pipe produced %d packets, %d skipped: %v", len(packets), skipped, err)
-	}
-}
-
 // TestArchiveReadAccessTimeFallback verifies the exact open flags and preserves unrelated errors.
 func TestArchiveReadAccessTimeFallback(t *testing.T) {
 	t.Parallel()
@@ -107,36 +88,6 @@ func TestArchiveReadAccessTimeFallback(t *testing.T) {
 			}, segment)
 			if calls != tc.calls || !errors.Is(err, tc.want) || (got == file) != (tc.want == nil) {
 				t.Fatalf("calls %d file %p err %v", calls, got, err)
-			}
-		})
-	}
-}
-
-// TestArchiveReadAccessTimeCleanup preserves both errors and releases any acquired handle.
-func TestArchiveReadAccessTimeCleanup(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		openErr error
-	}{{"acquired", nil}, {"open failed", unix.ENOENT}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var file *os.File
-			if tc.openErr == nil {
-				var err error
-				file, err = os.CreateTemp(t.TempDir(), "segment")
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			got, err := finishSectionOpen(file, tc.openErr, unix.EIO)
-			if got != nil || !errors.Is(err, unix.EIO) || (tc.openErr != nil && !errors.Is(err, tc.openErr)) {
-				t.Fatalf("got %p error %v", got, err)
-			}
-			if file != nil {
-				if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
-					t.Fatalf("handle after failure: %v", err)
-				}
 			}
 		})
 	}
