@@ -82,7 +82,8 @@ func appendLiveText(dst []byte, text string) []byte {
 
 // appendLiveLine encodes the common capture shape. A nil result requests the standard encoder.
 func appendLiveLine(dst []byte, p *Packet) []byte {
-	if p.SrcIP.Zone() != "" || p.DstIP.Zone() != "" || !p.SrcIP.IsValid() || !p.DstIP.IsValid() {
+	// AppendTo and MarshalText both leave missing addresses empty. Zones may need JSON escaping.
+	if p.SrcIP.Zone() != "" || p.DstIP.Zone() != "" {
 		return nil
 	}
 	dst, err := p.Time.AppendText(append(dst, `{"Time":"`...))

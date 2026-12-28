@@ -3024,3 +3024,45 @@ The temporary summary flag with the new pressure check completed all 400 competi
 The README now lists all seven archive flags. The strict guide build and `make check` passed with 97.8% aggregate coverage. All eight packages passed ten consecutive uncached runs with 32 workers.
 
 - [ ] Identify and reduce the cause of the remaining shared-drive stalls without reducing competing traffic, the two live disk reads or the end-to-end sync requirement.
+
+### Competing work and full-suite load
+
+An instrumented five-minute run with ordinary summaries wrote 145.47 MB/s and completed all 400 competing syncs. It still rejected 118,245 frames, with ten incomplete snapshots of 1,428 and twelve misses in 798 live reads. One flush started with 72,686 pending records and lasted 1.45 seconds. It coincided with 101,164 rejections. Directory retention checks took 70.71 seconds over 366,513 batches.
+
+The full race run at 2acdb53 plus the Renovate change failed the ten-second indexed load and JSONL retention limits at 12.28 and 12.65 seconds. A second full run reproduced both at 10.21 and 11.16 seconds. The host reported runnable work waiting for CPU for about half the last ten seconds. In four focused race runs the respective ranges were 0.94–1.08 and 2.70–3.25 seconds. The profile includes the standard JSON encoder on every packet without IP addresses.
+
+- [x] Exercise frames missing one or both endpoints on the bounded JSON encoder. Compare wire output to the standard library, including fallback on invalid text.
+- [x] Measure the full concurrent load again. Preserve record counts, overlap, default parallelism and deadlines.
+
+| Coverage | Missing IP addresses | Result |
+| --- | --- | --- |
+| Unit | Require the live path with either or both addresses missing | All three failed before and passed after |
+| Integration | Compare archived JSON with the standard encoder and reopen rotated files | Passed |
+| Positive | Emit empty address fields with 1 KiB of raw data | Passed, byte for byte |
+| Negative | Delegate invalid UTF-8 and unsafe zone strings | Passed |
+| Stress | Check encoding boundaries and the differential fuzzer | Passed, 1,396,464 fuzz executions |
+| Chaos | Corrupt and restore JSONL windows with the shared fault builder | Passed |
+| Load | Full race suite and unchanged ten-second limits | Passed at 6.64 seconds indexed and 6.88 seconds JSONL. Fresh make check passed at 97.7% aggregate coverage |
+| Mutation | Bounded Gremlins against 4794cfc | Passed. Three killed and 1,409 outside the diff |
+
+In three samples of 1 KiB records without IP addresses, median encoding fell from 1,883 to 422 ns and from 50.74 to 24.76 µs with race instrumentation. Four focused race trials took 0.87–1.30 seconds for the indexed binary workload and 2.57–3.43 seconds for JSONL. JSON decoding still dominates the latter. The optimization changes only JSON encoding. Ambient CPU pressure varied, so the faster full-suite timings cannot establish that every contention spike is resolved.
+
+### Exact summaries for opt-in HDD archives
+
+The user approved reserving bit two for exact summaries in Linux HDD archives. Older draft readers present an empty summary on those records. Plain binary and JSONL must retain their wire formats.
+
+- [ ] Prove the existing writer stores redundant text. Check old and new bytes independently, including redacted and custom summaries.
+- [ ] Keep the v1 renderer stable, preserve the stored timestamp spelling, bound reconstruction and reject contradictory flags before selecting records.
+- [ ] Document the extension and recovery behavior, run the full gates and repeat dedicated and competing HDD trials.
+- [ ] Measure concurrent directory inspection on large archives with the same metadata freshness and ordering.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare all endpoint shapes against standard JSON. Check HDD flag and byte-level fixtures |
+| Integration | Rotate and reopen mixed records through indexed and historical readers |
+| Positive | Exact timestamps, mapped IPv6, scopes, absent addresses, missing ports and link metadata |
+| Negative | Redaction, custom text, invalid time, conflicting bits, nonempty field and damaged CRC |
+| Stress | Reconstruction size boundary, large metadata, multiple rotations, concurrent load with 65,536 records |
+| Chaos | Damage a middle record, read through a narrow window and verify repair and recovery |
+| Load | Ten-second store deadlines and real six-million and 30-million-frame trials under 4 GiB with sync |
+| Mutation | Run bounded Gremlins on changed Go lines and revert optimization decisions in temporary builds |

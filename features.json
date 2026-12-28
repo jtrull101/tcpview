@@ -518,6 +518,8 @@
     "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",
+      "go test -race ./internal/store -run TestHDDSummary",
       "go test -race . -run TestWorkspaceHDDRequirement",
       "go test -race ./internal/ui -run TestHDDDevice",
       "make performance-hdd-full REQUIRE_ROTATIONAL=true",
@@ -646,7 +648,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "The writer now checks pressure after flush. Full six-million and 30-million-frame HDD trials passed at 103,787 and 104,432 frames/s. The shared run verified all 30 million but missed throughput and completed only 330 of 400 competing syncs. A temporary summary flag missed two live disk reads. Binary format unchanged."
+    "notes": "Resolve two store deadlines under concurrent race checks, then implement the approved bit for exact summaries on opt-in HDD writes. Keep the independent live reads, competing syncs, replay and timing gates."
   },
   {
     "id": "windows-archive-scan",

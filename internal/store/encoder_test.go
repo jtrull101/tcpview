@@ -65,6 +65,39 @@ func TestArchiveEncoder(t *testing.T) {
 	}
 }
 
+// TestArchiveMissingAddresses keeps non-IP traffic on the live path without changing JSONL bytes.
+func TestArchiveMissingAddresses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		src, dst netip.Addr
+	}{
+		{"no source", netip.Addr{}, netip.MustParseAddr("192.0.2.1")},
+		{"no destination", netip.MustParseAddr("2001:db8::1"), netip.Addr{}},
+		{"neither", netip.Addr{}, netip.Addr{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := archivePacket(time.Unix(42, 123).UTC(), "")
+			p.SrcIP, p.DstIP = tc.src, tc.dst
+			p.Raw = make([]byte, 1024)
+			p.Summary = p.String()
+			want, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := appendLiveLine(nil, &p)
+			if !bytes.Equal(got, append(want, '\n')) {
+				t.Fatalf("live encoding of missing endpoints produced %d bytes, want %d", len(got), len(want)+1)
+			}
+			p.Summary = "\xff"
+			if appendLiveLine(got[:0], &p) != nil {
+				t.Fatal("invalid text bypassed standard encoding")
+			}
+		})
+	}
+}
+
 // TestArchiveEncoderAddresses checks that address scratch space never aliases the other endpoint.
 func TestArchiveEncoderAddresses(t *testing.T) {
 	t.Parallel()
