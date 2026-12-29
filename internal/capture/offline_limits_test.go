@@ -921,6 +921,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					{"long offset", withOffset(9, 1, 9, 1)},
 					{"microsecond overflow", withOffset(6, 1000000, 8, maxSeconds)},
 					{"nanosecond overflow", withOffset(9, 1000000000, 8, maxSeconds)},
+					{"wrapped clock", withOffset(9, 1, 8, maxSeconds)},
 					{"unrepresentable seconds", timed(0x80, 1<<31, 0)},
 				} {
 					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(original), fault.data...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {

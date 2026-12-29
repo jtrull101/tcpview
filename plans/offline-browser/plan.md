@@ -1162,3 +1162,27 @@ A first implementation fingerprinted the description after adapting the decoder 
 | Mutation | All four explicit faults and all 10 Gremlins mutations in the change were caught under 4 GiB with no swap. An independent diff check found no skipped mutation on a changed line. |
 
 `make check` passed with 98.1% aggregate coverage. The guide, read-only mounts, CLI summary, export, shutdown, pipeline and compiled terminal checks passed. The full branch comparison and rotational throughput checks remain separate.
+
+## Preserve clock order and reduce timestamp work
+
+The second 32-worker suite after the live allocation change took 10.015 seconds to check 30,000 big-endian sections with Enhanced Packet Blocks. The ten-second deadline and all four combinations of packet format and byte order stay in place. A five-run CPU profile attributes 240 of 2,110 ms of CPU samples to `packetTime`. Three representative clocks use 248 allocated bytes across six allocations per iteration.
+
+[PCAPNG interface offsets](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-4.2) are signed seconds. The tick count is unsigned. An otherwise valid sum can still be too late for [Go time](https://pkg.go.dev/time#Unix) comparisons. Check the last ordered second and the next one before optimizing.
+
+- [x] Reproduce the ordering failure and require rejection before publishing a partial index.
+- [x] Compare every resolution with an independent arbitrary-precision result, including negative offsets and discarded fractions of a nanosecond.
+- [ ] Preserve the original clock bytes for later reads. Measure the fixed-width conversion and recheck the original deadline.
+- [ ] Run targeted and full race checks, mutation, read-only mounts, compiled terminal, documentation and repository checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare binary and decimal timestamps at every resolution, offset sign and carry boundary. |
+| Integration | Index, display and export timed and untimed frames in both byte orders. |
+| Positive | Retain all representable seconds and truncate fractional nanoseconds once. |
+| Negative | Reject sums that overflow signed seconds or break chronological comparisons. |
+| Stress | Exercise the largest tick and offset words and extreme exponents without large intermediate values. |
+| Chaos | Insert a clock that exceeds the ordered range, restore it and check exports and later sections. |
+| Load | Verify all four 30,000-section workloads within ten seconds and compare allocations. |
+| Mutation | Exercise multiplication, division, shifts, truncation, signs and overflow. |
+
+On `4849527` the reference check failed on both bases. The first wrapped positive second sorted before 1970. All four byte order and packet type pairs accepted the malformed clock. The fixed-width candidate passed 8,960 reference comparisons, the last ordered second and rejection of both wrapped boundary cases. The 30,000-section checks passed in isolation. Concurrent acceptance, the complete branch mutation run and HDD qualification remain open at the Windows checkpoint.

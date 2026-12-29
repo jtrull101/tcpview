@@ -341,9 +341,10 @@
   {
     "id": "offline-browser",
     "title": "Browse capture files without copying packets to disk",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestOffline(ClockRange|ClockReference|FractionalClock|WholeSeconds)$'",
       "go test -race ./internal/capture -run '^TestOffline(InterfaceDigest|DiscardedMetadata)$'",
       "go test -race ./internal/capture -run '^TestOfflineDroppedInterfaces$'",
       "go test -race ./internal/export -run '^TestExportInterfaceBudget$'",
@@ -410,7 +411,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At 24df490 focused PCAPNG checks passed. Full race run five exceeded the live decode deadline. Verify UTF-8 labels, full branch and cold HDD reads."
+    "notes": "Clock range and 8,960 exact conversions passed in isolation. Check full race timing, mutations, UTF-8 label boundaries, HDD performance and native platforms."
   },
   {
     "id": "offline-dashboard",
@@ -741,7 +742,7 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/capture -run '^Test(Live.*|DropSampling|OfflineDropStats)$'",

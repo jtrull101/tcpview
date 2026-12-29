@@ -42,6 +42,8 @@ A PCAPNG section can contain many interfaces. The decoder keeps up to 16 MiB of 
 
 Each PCAPNG interface can declare one timestamp resolution and one timestamp offset. If either option appears twice on the same interface, tcpview rejects the capture, even when the values match. Different interfaces can use different clocks.
 
+The browser converts packet clocks to whole seconds and nanoseconds. It drops any smaller fraction. The [PCAPNG offset](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-4.2) is signed and applies to the whole seconds. A timestamp that would overflow or reverse the time order in [Go](https://pkg.go.dev/time#Unix) stops indexing.
+
 When you inspect or export a frame, tcpview checks its source headers and the complete packet record. For PCAPNG this includes padding, packet options and the trailing block length. The reader checks large packet options in 8 KiB chunks so keeping a frame open does not retain its entire option list. If the record changed after indexing, reopen the capture before continuing. A failed export leaves no partial output.
 
 ## Find a conversation

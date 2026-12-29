@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1252,6 +1254,103 @@ func TestOfflineFractionalClock(t *testing.T) {
 			got, err := b.packetTime(pcapgo.NgInterface{TimestampResolution: tc.clock, TimestampOffset: tc.offset}, time.Time{})
 			if (err != nil) != tc.invalid || !got.Equal(tc.want) {
 				t.Fatalf("got %v, %v want %v invalid %t", got, err, tc.want, tc.invalid)
+			}
+		})
+	}
+}
+
+// TestClockInstant rejects out-of-range fractions instead of carrying into another second.
+func TestClockInstant(t *testing.T) {
+	t.Parallel()
+	const second = uint64(time.Second)
+	for _, tc := range []struct {
+		name    string
+		nanos   uint64
+		invalid bool
+	}{
+		{"epoch", 0, false},
+		{"last nanosecond", second - 1, false},
+		{"whole second", second, true},
+		{"overflow", math.MaxUint64, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := clockInstant(0, 0, tc.nanos)
+			if (err != nil) != tc.invalid || (!tc.invalid && (got.Unix() != 0 || got.Nanosecond() != int(tc.nanos))) {
+				t.Fatalf("fraction %d returned %v, %v", tc.nanos, got, err)
+			}
+		})
+	}
+}
+
+// TestOfflineClockRange checks both sides of the time.Time comparison limit.
+func TestOfflineClockRange(t *testing.T) {
+	t.Parallel()
+	last := math.MaxInt64 + (time.Time{}).Unix()
+	const maxFraction = 999999999
+	for _, tc := range []struct {
+		name    string
+		offset  uint64
+		invalid bool
+	}{
+		{"last ordered second", uint64(last), false},
+		{"first wrapped second", uint64(last + 1), true},
+		{"maximum signed offset", math.MaxInt64, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := ngBlocks{order: binary.BigEndian, block: make([]byte, packetPrefix)}
+			b.order.PutUint32(b.block, enhancedBlock)
+			const lowOffset = 16
+			b.order.PutUint32(b.block[lowOffset:], maxFraction)
+			got, err := b.packetTime(pcapgo.NgInterface{TimestampResolution: 9, TimestampOffset: tc.offset}, time.Time{})
+			if tc.invalid {
+				if err == nil || !got.IsZero() {
+					t.Fatalf("accepted wrapped timestamp at %d, before epoch=%v", tc.offset, got.Before(time.Unix(0, 0)))
+				}
+			} else if err != nil || got.Unix() != last || got.Nanosecond() != maxFraction || !got.After(time.Unix(0, 0)) {
+				t.Fatalf("lost last ordered second at %d: %v", tc.offset, err)
+			}
+		})
+	}
+}
+
+// TestOfflineClockReference compares every resolution to an independent exact ratio.
+func TestOfflineClockReference(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		base int64
+		flag byte
+	}{
+		{"decimal", 10, 0},
+		{"binary", 2, 0x80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const tickOffset, exponentCount = 12, 128
+			b := ngBlocks{order: binary.BigEndian, block: make([]byte, packetPrefix)}
+			b.order.PutUint32(b.block, legacyBlock)
+			last := math.MaxInt64 + (time.Time{}).Unix()
+			for exp := range exponentCount {
+				clock := pcapgo.NgResolution(tc.flag | byte(exp))
+				frequency := new(big.Int).Exp(big.NewInt(tc.base), big.NewInt(int64(exp)), nil)
+				for _, ticks := range []uint64{0, 1, 999999999, 1000000000, 0x123456789abcdef, 1 << 63, math.MaxUint64} {
+					b.order.PutUint64(b.block[tickOffset:], ticks)
+					var total, sec, ns big.Int
+					total.Mul(total.SetUint64(ticks), big.NewInt(int64(time.Second)))
+					total.Quo(&total, frequency)
+					sec.QuoRem(&total, big.NewInt(int64(time.Second)), &ns)
+					for _, offset := range []int64{math.MinInt64, -1, 1, last, math.MaxInt64} {
+						var sum big.Int
+						sum.Add(&sec, big.NewInt(offset))
+						wantErr := !sum.IsInt64() || sum.Int64() > last
+						got, err := b.packetTime(pcapgo.NgInterface{TimestampResolution: clock, TimestampOffset: uint64(offset)}, time.Time{})
+						if (err != nil) != wantErr || (!wantErr && (got.Unix() != sum.Int64() || int64(got.Nanosecond()) != ns.Int64())) {
+							t.Fatalf("%d^%d ticks=%d offset=%d got %d s and %d ns, err=%v want %s s and %s ns, invalid=%v", tc.base, exp, ticks, offset, got.Unix(), got.Nanosecond(), err, sum.String(), ns.String(), wantErr)
+						}
+					}
+				}
 			}
 		})
 	}

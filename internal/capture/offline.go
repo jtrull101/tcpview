@@ -8,7 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
+	"math"
+	"math/bits"
 	"net"
 	"os"
 	"strings"
@@ -474,7 +475,6 @@ type ngInterfaceRef struct {
 
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
-	clock         clockScratch
 	input         *bufio.Reader
 	decoder       *pcapgo.NgReader
 	order         binary.ByteOrder
@@ -950,9 +950,29 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	return clock, nil
 }
 
-// clockScratch retains integer storage only for the lifetime of a sequential scan.
-type clockScratch struct {
-	frequency, seconds, fraction, offset, modulus big.Int
+// splitTicks returns unsigned whole seconds and truncates only the subnanosecond fraction.
+func splitTicks(ticks uint64, resolution pcapgo.NgResolution) (uint64, uint64) {
+	const nanos = uint64(time.Second)
+	exponent := resolution.Exponent()
+	if resolution.Binary() {
+		// Align the fraction at the top of a word. The high product keeps
+		// whole nanoseconds. Apply any exponent beyond the word afterwards.
+		const word = 64
+		digits := min(exponent, word)
+		fraction, _ := bits.Mul64(ticks<<(word-digits), nanos)
+		return ticks >> exponent, fraction >> (exponent - digits)
+	}
+	// Discard subnanosecond decimal digits before scaling to avoid overflow.
+	const base, precision = 10, 9
+	digits := min(exponent, precision)
+	for range exponent - digits {
+		ticks /= base
+	}
+	frequency := uint64(1)
+	for range digits {
+		frequency *= base
+	}
+	return ticks / frequency, (ticks % frequency) * (nanos / frequency)
 }
 
 // packetTime scales a full tick count before dropping subnanosecond precision.
@@ -973,26 +993,32 @@ func (b *ngBlocks) packetTime(iface pcapgo.NgInterface, decoded time.Time) (time
 	high := uint64(b.order.Uint32(b.block[highOffset:]))
 	low := uint64(b.order.Uint32(b.block[lowOffset:]))
 	ticks := high<<wordBits | low
-	resolution := iface.TimestampResolution.ToTimestampResolution()
-	clock := &b.clock
-	frequency, seconds := &clock.frequency, &clock.seconds
-	fraction, offset := &clock.fraction, &clock.offset
-	frequency.Exp(big.NewInt(int64(resolution.Base)), big.NewInt(int64(iface.TimestampResolution.Exponent())), nil)
-	seconds.SetUint64(ticks)
-	seconds.QuoRem(seconds, frequency, fraction)
-	fraction.Mul(fraction, big.NewInt(int64(time.Second)))
-	fraction.Quo(fraction, frequency)
-	// if_tsoffset is signed, but pcapgo exposes its two's-complement bits as uint64.
-	const offsetBits = 64
-	offset.SetUint64(iface.TimestampOffset)
-	if offset.Bit(offsetBits-1) != 0 {
-		offset.Sub(offset, clock.modulus.Lsh(big.NewInt(1), offsetBits))
+	seconds, nanos := splitTicks(ticks, iface.TimestampResolution)
+	return clockInstant(iface.TimestampOffset, seconds, nanos)
+}
+
+// clockInstant adds an unsigned elapsed time to signed offset bits without normalizing invalid fractions.
+func clockInstant(offset, seconds, nanos uint64) (time.Time, error) {
+	if nanos >= uint64(time.Second) {
+		return time.Time{}, errors.New("invalid pcapng timestamp fraction")
 	}
-	seconds.Add(seconds, offset)
-	if !seconds.IsInt64() {
+	// Bias the signed offset into unsigned order. Adding unsigned seconds
+	// can exceed the signed range only by carrying out of this word.
+	const sign uint64 = 1 << 63
+	biased, carry := bits.Add64(offset^sign, seconds, 0)
+	if carry != 0 {
 		return time.Time{}, errors.New("pcapng timestamp exceeds signed seconds")
 	}
-	return time.Unix(seconds.Int64(), fraction.Int64()).UTC(), nil
+	unix := int64(biased & math.MaxInt64)
+	if biased < sign {
+		unix += math.MinInt64
+	}
+	// time.Time compares seconds since year one. The epoch adjustment
+	// must still fit even when the Unix second itself fits in int64.
+	if unix > math.MaxInt64+(time.Time{}).Unix() {
+		return time.Time{}, errors.New("pcapng timestamp exceeds time range")
+	}
+	return time.Unix(unix, int64(nanos)).UTC(), nil
 }
 
 const recordsPerBlock = 32_768
