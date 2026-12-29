@@ -337,6 +337,7 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^Test(LegacyOptionScope|OfflineLegacyOptions)$'",
       "go test -race ./internal/capture -run '^TestOffline(ImplicitLength|SimpleLengths|InterfaceRecovery)$'",
       "go test -race -count=1 ./internal/capture -run '^TestOffline(VerificationSpace|InterfaceRecovery|HeaderChunks|HeaderReadError|StaleIndex|FrameReplacement|BeforeIndex|AccessTimes|Inspection|DirectoryPath|ParentTraversal)$'",
       "go test -race -count=1 ./internal/store ./internal/capture ./internal/export -run '^Test(SplitCapturePath|CaptureDirectoryPath|OfflineDirectoryPath|OfflineParentTraversal|OfflineBeforeIndex|OfflineInspection|OfflineInspectionErrors|OfflineAccessTimes|ExportDirectoryPath|ExportParentTraversal|ExportPublication|ExportContention|ExportSync)$'",
@@ -377,7 +378,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Simple Packet Blocks with short data are rejected in the browser and summary. Ten race runs and all five mutations passed. Verify large-file response, the full comparison and native jobs."
+    "notes": "The browser and summary reject short Simple Packet Blocks and malformed legacy flags or hashes. Ten focused race runs and both mutation sets passed. Large-file, full comparison and native checks remain open."
   },
   {
     "id": "offline-dashboard",

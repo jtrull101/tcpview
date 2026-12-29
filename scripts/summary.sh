@@ -58,6 +58,8 @@ TestSummaryLoad
 TestSummaryTrailingMetadata
 TestSummaryTrailingMetadata/duplicate_big
 TestSummaryTrailingMetadata/duplicate_little
+TestSummaryTrailingMetadata/legacy_big
+TestSummaryTrailingMetadata/legacy_little
 TestSummaryTrailingMetadata/names_big
 TestSummaryTrailingMetadata/names_little
 TestSummaryTrailingMetadata/packet_big

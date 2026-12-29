@@ -1204,6 +1204,120 @@ func BenchmarkOfflineDefaultLabel(b *testing.B) {
 	}
 }
 
+// legacyOption encodes a padded field with an opaque algorithm ID for nonempty hashes.
+func legacyOption(order binary.AppendByteOrder, code, width uint16) []byte {
+	const hash, opaque = 3, 0xff
+	field := order.AppendUint16(nil, code)
+	field = order.AppendUint16(field, width)
+	value := make([]byte, paddedSize(int(width)))
+	if code == hash && width != 0 {
+		value[0] = opaque
+	}
+	return append(field, value...)
+}
+
+// TestLegacyOptionScope leaves enhanced-only fields opaque in an older Packet Block.
+func TestLegacyOptionScope(t *testing.T) {
+	t.Parallel()
+	const flags, hash = 2, 3
+	for _, tc := range []struct {
+		name  string
+		code  uint16
+		width uint16
+		valid bool
+	}{
+		{"duplicate flags", flags, 4, false},
+		{"two opaque hashes", hash, 1, true},
+		{"missing hash type", hash, 0, false},
+		{"not a drop count", 4, 1, true},
+		{"not a packet ID", 5, 1, true},
+		{"not a queue", 6, 1, true},
+		{"not a verdict", 7, 0, true},
+		{"not a process", 8, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			field := legacyOption(binary.LittleEndian, tc.code, tc.width)
+			b := ngBlocks{order: binary.LittleEndian}
+			if _, err := b.validateOptions(bytes.Repeat(field, 2), legacyBlock); (err == nil) != tc.valid {
+				t.Fatalf("repeated code %d, width %d: %v", tc.code, tc.width, err)
+			}
+		})
+	}
+}
+
+// TestOfflineLegacyOptions restores valid flags and hashes after a malformed final packet.
+func TestOfflineLegacyOptions(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		const flags, hash, repeats = 2, 3, 4096
+		field := func(code, width uint16) []byte {
+			return legacyOption(order, code, width)
+		}
+		const packetSize, sizeOffset = 36, 4
+		packet := func(options []byte) []byte {
+			data := limitSection(order, legacyBlock, 4, false)
+			block := append(data[len(data)-packetSize:len(data)-trailerSize], options...)
+			size := uint32(len(block) + trailerSize)
+			order.PutUint32(block[sizeOffset:], size)
+			return order.AppendUint32(block, size)
+		}
+		// Duplicates can be separated by thousands of valid, repeated hash options.
+		options := append(field(flags, 4), bytes.Repeat(field(hash, 1), repeats)...)
+		valid := packet(options)
+		for _, tc := range []struct {
+			name    string
+			options []byte
+			want    string
+		}{
+			{"short flags", field(flags, 3), "invalid pcapng legacy packet option length"},
+			{"wide flags", field(flags, 5), "invalid pcapng legacy packet option length"},
+			{"empty hash", field(hash, 0), "invalid pcapng legacy packet option length"},
+			{"duplicate flags", append(bytes.Clone(options), field(flags, 4)...), "duplicate pcapng legacy packet option"},
+		} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				path := filepath.Join(t.TempDir(), "legacy.pcapng")
+				data := limitSection(order, legacyBlock, 4, false)
+				prefix := append(data[:len(data)-packetSize], valid...)
+				write := func(last []byte) func() {
+					return func() {
+						if err := os.WriteFile(path, append(prefix, last...), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+					Inject: write(packet(tc.options)), Remediate: write(valid),
+				}}, During: []func(*testing.T){func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if file != nil {
+						file.Close()
+						t.Fatal("published malformed legacy packet")
+					}
+					if err == nil || !strings.Contains(err.Error(), "index record 2: "+tc.want) {
+						t.Fatalf("unexpected diagnostic: %v", err)
+					}
+				}}, After: []func(*testing.T){func(t *testing.T) {
+					file, err := OpenOffline(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					if file.Len() != 2 {
+						t.Fatal(file.Len())
+					}
+					checkOfflineExport(t, file, []int{0, 1})
+				}}}.Build()
+				run(t)
+			})
+		}
+	}
+}
+
 // TestOfflineEnhancedOptions checks type-specific sizes independently of padded block bounds.
 func TestOfflineEnhancedOptions(t *testing.T) {
 	t.Parallel()
@@ -1289,8 +1403,8 @@ func TestEnhancedOptionExtensions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var seen enhancedOptions
-			if err := seen.validate(tc.code, tc.length); err != nil {
+			var seen packetOptions
+			if err := seen.validate(enhancedBlock, tc.code, tc.length); err != nil {
 				t.Fatal("rejected variable-width option")
 			}
 		})
@@ -1301,7 +1415,7 @@ func TestEnhancedOptionExtensions(t *testing.T) {
 func TestEnhancedQueueBoundary(t *testing.T) {
 	t.Parallel()
 	const queue, verdict, processThread = 6, 7, 8
-	var seen enhancedOptions
+	var seen packetOptions
 	if got, want := len(seen), queue+1; got != want {
 		t.Errorf("tracking %d codes, want %d through queue", got, want)
 	}
@@ -1318,7 +1432,7 @@ func TestEnhancedQueueBoundary(t *testing.T) {
 		{"repeated process", processThread, 8, false},
 		{"duplicate queue", queue, 4, true},
 	} {
-		err := seen.validate(step.code, step.width)
+		err := seen.validate(enhancedBlock, step.code, step.width)
 		if step.duplicate {
 			if err == nil || !strings.Contains(err.Error(), "duplicate pcapng enhanced packet option") {
 				t.Errorf("%s error = %v, want duplicate", step.name, err)

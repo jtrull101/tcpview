@@ -413,17 +413,21 @@ func buildSummaryCLI(t *testing.T) string {
 func TestSummaryTrailingMetadata(t *testing.T) {
 	t.Parallel()
 	exe := buildSummaryCLI(t)
+	const legacy, nameBlock, enhanced = 2, 4, 6
 	for _, tc := range []struct {
 		name, endian string
 		order        binary.AppendByteOrder
+		kind         uint32
 		flagWidths   []uint16
 	}{
-		{"names big", "be", binary.BigEndian, nil},
-		{"names little", "le", binary.LittleEndian, nil},
-		{"packet big", "be", binary.BigEndian, []uint16{3}},
-		{"packet little", "le", binary.LittleEndian, []uint16{3}},
-		{"duplicate big", "be", binary.BigEndian, []uint16{4, 4}},
-		{"duplicate little", "le", binary.LittleEndian, []uint16{4, 4}},
+		{"names big", "be", binary.BigEndian, nameBlock, nil},
+		{"names little", "le", binary.LittleEndian, nameBlock, nil},
+		{"packet big", "be", binary.BigEndian, enhanced, []uint16{3}},
+		{"packet little", "le", binary.LittleEndian, enhanced, []uint16{3}},
+		{"duplicate big", "be", binary.BigEndian, enhanced, []uint16{4, 4}},
+		{"duplicate little", "le", binary.LittleEndian, enhanced, []uint16{4, 4}},
+		{"legacy big", "be", binary.BigEndian, legacy, []uint16{4, 4}},
+		{"legacy little", "le", binary.LittleEndian, legacy, []uint16{4, 4}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -431,10 +435,11 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.flagWidths != nil {
-				const enhanced, baseSize, flags, optionSize = 6, 36, 2, 8
+			if tc.kind != nameBlock {
+				const baseSize, flags, optionSize = 36, 2, 8
 				size := uint32(baseSize + optionSize*len(tc.flagWidths))
-				for _, word := range []uint32{enhanced, size, 0, 0, 1, 4, 4, 0xabababab} {
+				// A zero interface word also encodes interface zero and zero drops in a legacy block.
+				for _, word := range []uint32{tc.kind, size, 0, 0, 1, 4, 4, 0xabababab} {
 					data = tc.order.AppendUint32(data, word)
 				}
 				for _, width := range tc.flagWidths {
@@ -444,8 +449,8 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 				}
 				data = tc.order.AppendUint32(data, size)
 			} else {
-				const nameBlock, size = 4, 12
-				data = tc.order.AppendUint32(data, nameBlock)
+				const size = 12
+				data = tc.order.AppendUint32(data, tc.kind)
 				data = tc.order.AppendUint32(data, size)
 				data = tc.order.AppendUint32(data, size)
 			}
@@ -461,6 +466,9 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 			err = cmd.Run()
 			if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || out.Len() != 0 || !strings.Contains(diagnostic.String(), "index record 5:") {
 				t.Fatalf("status %v stdout %d bytes diagnostic %q", err, out.Len(), diagnostic.String())
+			}
+			if tc.kind == legacy && !strings.Contains(diagnostic.String(), "index record 5: duplicate pcapng legacy packet option") {
+				t.Fatalf("wrong legacy packet diagnostic %q", diagnostic.String())
 			}
 			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, data) {
 				t.Fatal("source changed", err)

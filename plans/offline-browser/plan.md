@@ -595,3 +595,27 @@ Check the decoded length before adding the packet. Only a Simple Packet Block us
 The corrected reader passed the unit and round-trip cases. The compiled summary exited with status 1, no output and the fifth record identified in both byte orders. A separate test on private read-only Linux mounts verified the compiled browser rejected both short packets before opening the terminal. Each source remained unchanged and no additional files appeared. Ten focused race runs with 32 workers passed, including the 10,000-section damage and recovery scenarios. All five selected mutations since `14431a0` were killed in the 4 GiB no-swap scope. The strict guide, summaries, terminal, pipeline, shutdown, export and uncached `make check` passed. Aggregate coverage was 97.9%.
 
 The preceding `14431a0` build passed both cold detail trials on the Linux HDD at 27.80 and 29.51 ms p95. The six three-million-frame read-only terminal trials passed all 60 navigation budgets, worst p95 66.72 ms. Both exports matched all three million packets each, with 15.89 and 15.96 ms initial feedback. Navigation during export stayed below 17.24 ms p95. Verify the three-million-frame workloads again on the updated reader.
+
+## Check flags and hashes in legacy Packet Blocks
+
+The older [PCAPNG Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#appendix-A) defines the same four-byte flag and typed hash fields as an Enhanced Packet Block. Flags are single-valued and hashes can repeat. Other enhanced option codes do not have these meanings in older packet blocks.
+
+- [x] Exercise the local reader, export and compiled summary command on both byte orders with malformed options after valid packets.
+- [x] Validate the two shared fields, leaving other option codes scoped to their actual block types.
+- [x] Run the full suite, focused mutation and recovery checks.
+- [ ] Verify the updated reader on the large read-only workloads, then check the complete branch and native platforms.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check both field widths, count duplicates and preserve opaque extension values |
+| Integration | Reject an invalid last packet in the compiled summary, preserving the source and emitting no report |
+| Positive | Accept valid variants, repeated hashes and independent flag values in successive packets. Verify export |
+| Negative | Short or oversized flags, repeated flags and empty hash data in both byte orders |
+| Stress | Separate repeated flags with thousands of valid options |
+| Chaos | Corrupt a final legacy block and restore a complete capture, then reopen and export |
+| Load | Run the three-million-frame trials under the existing memory and latency limits |
+| Mutation | Remove the legacy scope, treat extensions as enhanced options or lose the duplicate flag |
+
+On `b63cb00` the reader exposed all eight malformed final packets. The compiled summary succeeded and printed 483 bytes for each duplicate flag case. A missing named test result also passed the summary script. Require the two new results explicitly.
+
+The new reader rejects these packets before publishing the index or report. Recovery checks in each byte order reopened and exported both valid packets with 4,096 hashes per packet. Ten focused race runs with 32 workers passed. The duplicate tracking fault and all nine generated mutations since `b63cb00` were caught in the 4 GiB no-swap scope. The uncached `make check` reported 98.0% aggregate coverage. The guide, read-only mounts, compiled terminal, summary, export, pipeline and shutdown tests passed.

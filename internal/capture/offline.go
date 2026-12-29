@@ -642,16 +642,24 @@ const (
 	enhancedProcessThread = 8
 )
 
-// enhancedOptions tracks single-value fields for one Enhanced Packet Block.
+// packetOptions tracks single-value fields within one enhanced or legacy packet.
 // Queue is the last single-value option. Verdicts and process/thread pairs can repeat.
-type enhancedOptions [enhancedQueue + 1]bool
+type packetOptions [enhancedQueue + 1]bool
 
 // validate checks option widths and multiplicity while preserving opaque extensions.
-func (seen *enhancedOptions) validate(code uint16, length int) error {
+func (seen *packetOptions) validate(kind uint32, code uint16, length int) error {
 	const (
 		flags, hash, drops, packetID, verdict = 2, 3, 4, 5, 7
 		wordBytes, doubleWordBytes            = 4, 8
 	)
+	name := "enhanced"
+	if kind == legacyBlock {
+		// Only the flag word and hash options are defined for legacy packets.
+		if code != flags && code != hash {
+			return nil
+		}
+		name = "legacy"
+	}
 	var width int
 	switch code {
 	case flags, enhancedQueue:
@@ -661,20 +669,20 @@ func (seen *enhancedOptions) validate(code uint16, length int) error {
 	case hash, verdict:
 		// Each occurrence must identify its own algorithm or verdict type.
 		if length == 0 {
-			return errors.New("invalid pcapng enhanced packet option length")
+			return fmt.Errorf("invalid pcapng %s packet option length", name)
 		}
 		return nil
 	default:
 		return nil
 	}
 	if length != width {
-		return errors.New("invalid pcapng enhanced packet option length")
+		return fmt.Errorf("invalid pcapng %s packet option length", name)
 	}
 	if code == enhancedProcessThread {
 		return nil
 	}
 	if seen[code] {
-		return errors.New("duplicate pcapng enhanced packet option")
+		return fmt.Errorf("duplicate pcapng %s packet option", name)
 	}
 	seen[code] = true
 	return nil
@@ -746,7 +754,7 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 	const dnsName, dnsIPv4, dnsIPv6 = 2, 3, 4
 	var seenMetadata uint16
 	var seenResolution, seenOffset bool
-	var packetOptions enhancedOptions
+	var packetFields packetOptions
 	var metadata interfaceOptions
 	for len(options) != 0 {
 		length := int(b.order.Uint16(options[lengthOffset:]))
@@ -770,8 +778,8 @@ func (b *ngBlocks) validateOptions(options []byte, kind uint32) (pcapgo.NgResolu
 				return 0, err
 			}
 		}
-		if kind == enhancedBlock {
-			if err := packetOptions.validate(code, length); err != nil {
+		if kind == enhancedBlock || kind == legacyBlock {
+			if err := packetFields.validate(kind, code, length); err != nil {
 				return 0, err
 			}
 		}
