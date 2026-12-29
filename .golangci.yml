@@ -76,11 +76,6 @@ linters:
           files: ["**/internal/testsupport/chaos/*.go", "!$test"]
           allow:
             - "$gostd"
-    errcheck:
-      exclude-functions:
-        - fmt.Fprintf
-        - fmt.Fprintln
-        - fmt.Fprint
   exclusions:
     rules:
       # Deferred Close() on a test double/fixture in test files is a very

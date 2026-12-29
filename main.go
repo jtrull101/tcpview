@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -29,6 +30,7 @@ type command struct {
 	listRemoteInterfaces func(remote.Options) ([]capture.Interface, error)
 	listLocalInterfaces  func() ([]capture.Interface, error)
 	newArchive           func(store.ArchiveOptions) (*store.Archive, error)
+	closeArchive         func(*store.Archive) error
 }
 
 // newCommand connects the CLI to the native terminal, interfaces and archive.
@@ -44,6 +46,7 @@ func newCommand() command {
 		listRemoteInterfaces: remote.ListInterfaces,
 		listLocalInterfaces:  capture.ListInterfaces,
 		newArchive:           store.NewArchive,
+		closeArchive:         (*store.Archive).Close,
 	}
 }
 
@@ -73,6 +76,28 @@ func (cli command) run(args []string, stderr io.Writer) int {
 	return cli.runWithOutput(args, os.Stdout, stderr)
 }
 
+// completeWriter converts a silent partial write into an error for encoders and diagnostics.
+type completeWriter struct {
+	out io.Writer
+}
+
+// Write preserves the underlying error, including an error after a full byte count.
+func (w completeWriter) Write(buf []byte) (int, error) {
+	n, err := w.out.Write(buf)
+	if err == nil && n != len(buf) {
+		return n, io.ErrShortWrite
+	}
+	return n, err
+}
+
+// diagnostic returns the requested exit status only when the entire message reached stderr.
+func diagnostic(stderr io.Writer, status int, message string) int {
+	if _, err := fmt.Fprintln(completeWriter{stderr}, message); err != nil {
+		return 1
+	}
+	return status
+}
+
 // singleInputFlag rejects duplicate source and filter arguments even when the first value was empty.
 func singleInputFlag(fs *flag.FlagSet, name, usage string) *string {
 	var value string
@@ -91,7 +116,8 @@ func singleInputFlag(fs *flag.FlagSet, name, usage string) *string {
 // runWithOutput keeps machine-readable output separate from diagnostics.
 func (cli command) runWithOutput(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tcpview", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	var usage strings.Builder
+	fs.SetOutput(&usage)
 	summary := fs.Bool("summary", false, "print a JSON summary of -read and exit")
 	expression := singleInputFlag(fs, "filter", "one display filter for -summary")
 	readPath := singleInputFlag(fs, "read", "browse one uncompressed PCAP or PCAPNG `file` read-only")
@@ -108,29 +134,25 @@ func (cli command) runWithOutput(args []string, stdout, stderr io.Writer) int {
 	configPath := fs.String("config", defaultConfigPath(), "path to an optional JSON config file (archive_dir, archive_cap_gib, archive_binary, archive_buffered, archive_metadata_only, no_archive) - explicit flags always override it")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return diagnostic(stderr, 2, strings.TrimSuffix(usage.String(), "\n"))
 	}
 	if *showVersion {
-		fmt.Fprintf(stderr, "tcpview %s\n", version)
-		return 0
+		return diagnostic(stderr, 0, "tcpview "+version)
 	}
 
 	explicit := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
 	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "tcpview: unexpected positional argument, use -read FILE to open a capture")
-		return 2
+		return diagnostic(stderr, 2, "tcpview: unexpected positional argument, use -read FILE to open a capture")
 	}
 	if *summary && !explicit["read"] || explicit["filter"] && !*summary {
-		fmt.Fprintln(stderr, "tcpview: -summary requires -read and -filter requires -summary")
-		return 2
+		return diagnostic(stderr, 2, "tcpview: -summary requires -read and -filter requires -summary")
 	}
 	remoteRequested := explicit["remote"] || explicit["remote-iface"] || explicit["remote-tcpdump"]
 	if explicit["read"] {
 		if *readPath == "" || remoteRequested {
-			fmt.Fprintln(stderr, "tcpview: -read requires a file and cannot be combined with remote capture flags")
-			return 2
+			return diagnostic(stderr, 2, "tcpview: -read requires a file and cannot be combined with remote capture flags")
 		}
 		if *summary {
 			return runSummary(*readPath, *expression, stdout, stderr)
@@ -138,13 +160,11 @@ func (cli command) runWithOutput(args []string, stdout, stderr io.Writer) int {
 		return cli.runOffline(*readPath, stderr)
 	}
 	if remoteRequested && *remoteHost == "" {
-		fmt.Fprintln(stderr, "tcpview: remote capture requires a nonempty -remote host")
-		return 2
+		return diagnostic(stderr, 2, "tcpview: remote capture requires a nonempty -remote host")
 	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "tcpview: %v\n", err)
-		return 1
+		return diagnostic(stderr, 1, fmt.Sprintf("tcpview: %v", err))
 	}
 
 	ac := mergeArchiveConfig(
@@ -154,12 +174,10 @@ func (cli command) runWithOutput(args []string, stdout, stderr io.Writer) int {
 	)
 	ac.hdd = *hddArchive
 	if ac.hdd && (ac.disabled || !ac.binary || !ac.buffered) {
-		fmt.Fprintln(stderr, "tcpview: -archive-hdd requires enabled binary and buffered archiving")
-		return 2
+		return diagnostic(stderr, 2, "tcpview: -archive-hdd requires enabled binary and buffered archiving")
 	}
 	if !ac.disabled && !ac.validCap() {
-		fmt.Fprintln(stderr, "tcpview: archive cap (-archive-cap-gib, or archive_cap_gib in the config file) must be at least 1 byte and less than 8 EiB, or use -no-archive to disable it")
-		return 2
+		return diagnostic(stderr, 2, "tcpview: archive cap (-archive-cap-gib, or archive_cap_gib in the config file) must be at least 1 byte and less than 8 EiB, or use -no-archive to disable it")
 	}
 
 	if *remoteHost != "" {
@@ -235,16 +253,14 @@ func (cli command) runRemote(opts remote.Options, ac archiveConfig, stderr io.Wr
 	var m ui.Model
 	if iface == "" {
 		if listErr != nil {
-			fmt.Fprintf(stderr, "tcpview: %v\n(pass -remote-iface to capture on a known interface without listing them)\n", listErr)
-			return 1
+			return diagnostic(stderr, 1, fmt.Sprintf("tcpview: %v\n(pass -remote-iface to capture on a known interface without listing them)", listErr))
 		}
 		m = ui.NewModel(ifaces, open)
 		m.SetRemoteHost(host)
 	} else {
 		src, err := open(iface)
 		if err != nil {
-			fmt.Fprintf(stderr, "tcpview: %v\n", err)
-			return 1
+			return diagnostic(stderr, 1, fmt.Sprintf("tcpview: %v", err))
 		}
 		m = ui.NewModelWithSource(fmt.Sprintf("%s (%s)", host, iface), src)
 		m.SetRemoteHost(host)
@@ -261,14 +277,12 @@ func (cli command) runRemote(opts remote.Options, ac archiveConfig, stderr io.Wr
 // runLocal starts the interface picker after checking capture access.
 func (cli command) runLocal(ac archiveConfig, stderr io.Writer) int {
 	if err := cli.checkPrivileges(); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return diagnostic(stderr, 1, err.Error())
 	}
 
 	ifaces, err := cli.listLocalInterfaces()
 	if err != nil {
-		fmt.Fprintf(stderr, "tcpview: %v\n", err)
-		return 1
+		return diagnostic(stderr, 1, fmt.Sprintf("tcpview: %v", err))
 	}
 
 	open := func(name string) (capture.Source, error) {
@@ -278,17 +292,16 @@ func (cli command) runLocal(ac archiveConfig, stderr io.Writer) int {
 	return cli.runLive(ui.NewModel(ifaces, open), ac, stderr)
 }
 
-// runLive applies the same retention and queue policy to local and SSH capture.
-func (cli command) runLive(m ui.Model, ac archiveConfig, stderr io.Writer) int {
+// runLive applies the same retention policy to local and SSH capture and reports final close errors.
+func (cli command) runLive(m ui.Model, ac archiveConfig, stderr io.Writer) (status int) {
 	if a, r, err := cli.setupArchive(ac); err != nil {
 		// An explicitly selected remote interface may already be streaming.
 		m.Shutdown()
-		fmt.Fprintf(stderr, "tcpview: archive: %v\n", errors.Join(err, m.ShutdownError()))
-		return 1
+		return diagnostic(stderr, 1, fmt.Sprintf("tcpview: archive: %v", errors.Join(err, m.ShutdownError())))
 	} else if a != nil {
 		defer func() {
-			if err := a.Close(); err != nil {
-				fmt.Fprintf(stderr, "tcpview: archive: %v\n", err)
+			if err := cli.closeArchive(a); err != nil {
+				status = diagnostic(stderr, 1, fmt.Sprintf("tcpview: archive: %v", err))
 			}
 		}()
 		m.EnableArchive(a, r)
@@ -298,8 +311,7 @@ func (cli command) runLive(m ui.Model, ac archiveConfig, stderr io.Writer) int {
 	}
 
 	if err := cli.runTerminal(m); err != nil {
-		fmt.Fprintf(stderr, "tcpview: %v\n", err)
-		return 1
+		return diagnostic(stderr, 1, fmt.Sprintf("tcpview: %v", err))
 	}
 	return 0
 }
@@ -312,8 +324,7 @@ func (cli command) runOffline(path string, stderr io.Writer) int {
 		err = errors.Join(cli.runTerminal(model), file.Close())
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "tcpview: %v\n", err)
-		return 1
+		return diagnostic(stderr, 1, fmt.Sprintf("tcpview: %v", err))
 	}
 	return 0
 }
@@ -322,8 +333,7 @@ func (cli command) runOffline(path string, stderr io.Writer) int {
 func runSummary(path, expression string, stdout, stderr io.Writer) int {
 	query, err := filter.ParseExpression(expression)
 	if err != nil {
-		fmt.Fprintf(stderr, "tcpview: invalid filter: %v\n", err)
-		return 2
+		return diagnostic(stderr, 2, fmt.Sprintf("tcpview: invalid filter: %v", err))
 	}
 	file, err := capture.OpenOffline(path)
 	if err == nil {
@@ -333,11 +343,10 @@ func runSummary(path, expression string, stdout, stderr io.Writer) int {
 				matches = append(matches, i)
 			}
 		}
-		err = errors.Join(json.NewEncoder(stdout).Encode(file.Summary(matches)), file.Close())
+		err = errors.Join(json.NewEncoder(completeWriter{stdout}).Encode(file.Summary(matches)), file.Close())
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "tcpview: summary: %v\n", err)
-		return 1
+		return diagnostic(stderr, 1, fmt.Sprintf("tcpview: summary: %v", err))
 	}
 	return 0
 }

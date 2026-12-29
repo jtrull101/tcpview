@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// TestDependencyPolicy exercises each real depguard glob against an isolated, compilable module.
+// TestDependencyPolicy verifies package boundaries and checked diagnostics in an isolated module.
 func TestDependencyPolicy(t *testing.T) {
 	t.Parallel()
 	config, err := filepath.Abs(".golangci.yml")
@@ -45,6 +45,20 @@ func TestDependencyPolicy(t *testing.T) {
 				component = "list"
 			}
 			write("internal/ui/packet_table.go", "package ui\nimport _ \""+bubbles+"/"+component+"\"\n")
+			const reports = "package main\nimport (\n\t\"fmt\"\n\t\"io\"\n)\nfunc Report(out io.Writer) error {\n"
+			var report strings.Builder
+			report.WriteString(reports)
+			formats := []string{"Fprint", "Fprintf", "Fprintln"}
+			for _, format := range formats {
+				call := "fmt." + format + "(out, \"message\")"
+				if invalid {
+					report.WriteString(call + "\n")
+				} else {
+					report.WriteString("if _, err := " + call + "; err != nil { return err }\n")
+				}
+			}
+			report.WriteString("return nil\n}\nfunc main() {}\n")
+			write("main.go", report.String())
 			write("internal/forbidden/fixture.go", "package forbidden\n")
 			layers := []struct{ dir, allowed, denied string }{
 				{"store", "", "filter"}, {"filter", "store", "capture"}, {"capture", "store", "ui"}, {"export", "store", "remote"}, {"remote", "capture", "ui"}, {"ui", "export", "testsupport/chaos"}, {"testsupport/chaos", "", "forbidden"},
@@ -70,6 +84,11 @@ func TestDependencyPolicy(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatal("forbidden dependencies passed")
+			}
+			for _, format := range formats {
+				if !strings.Contains(string(output), "fmt."+format+"`") {
+					t.Errorf("unchecked fmt.%s accepted: %s", format, output)
+				}
 			}
 			if !strings.Contains(filepath.ToSlash(string(output)), "internal/ui/packet_table.go:2:") {
 				t.Errorf("unrelated terminal component accepted: %s", output)

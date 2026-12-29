@@ -89,7 +89,7 @@ The dashboard and JSON `diagnostics` count observed TCP flags and decoded UDP DN
 | Exit | Meaning |
 | --- | --- |
 | 0 | Report written, including an empty selection |
-| 1 | File or report output failed |
+| 1 | Input read, report output or diagnostic write failed |
 | 2 | Invalid arguments or filter |
 
-Errors go to standard error. Reports omit payloads, endpoint addresses, DNS names and input paths.
+Errors go to standard error. Check the exit status before using the report. A failed write can leave partial JSON on standard output. Reports omit payloads, endpoint addresses, DNS names and input paths.

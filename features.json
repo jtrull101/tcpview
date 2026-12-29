@@ -102,6 +102,19 @@
     "notes": "Local race, overflow, fault, benchmark and mutation checks passed. Kernel drops and real link throughput remain unmeasured."
   },
   {
+    "id": "cli-diagnostics",
+    "title": "Report incomplete command output and preserve exit status",
+    "status": "blocked",
+    "plan": "plans/cli-diagnostics/plan.md",
+    "tests": [
+      "go test -race . -run '^Test(Summary(Diagnostics|OutputContract|Load)|ArchiveCloseStatus|DiagnosticWrites)$'",
+      "make test-summary",
+      "make check",
+      "make mutation-bounded"
+    ],
+    "notes": "Native and staged command output, shutdown, load and all five generated mutations passed on Linux. The full race suite missed live decode and live index deadlines. Need repeatable full checks and native CI."
+  },
+  {
     "id": "export-integrity",
     "title": "Protect packet exports and gate incomplete rewind reads",
     "status": "blocked",
