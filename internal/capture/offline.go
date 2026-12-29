@@ -312,7 +312,7 @@ func (o *Offline) scan() error {
 	}
 	iface := pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap", SnapLength: reader.Snaplen()}
 	reader.SetSnaplen(min(iface.SnapLength, maxRecordSize))
-	const fractionOffset = 4
+	const fractionOffset, frameSizeOffset = 4, 8
 	ticksPerSecond := int64(time.Second / reader.Resolution().ToDuration())
 	offset := int64(globalHeader)
 	o.records = make([]record, 0, classicIndexCapacity(o.initial.Size()-offset, iface.SnapLength))
@@ -325,6 +325,11 @@ func (o *Offline) scan() error {
 		}
 		if int64(order.Uint32(header[fractionOffset:])) >= ticksPerSecond {
 			return errors.New("invalid pcap timestamp fraction")
+		}
+		// With no declared limit pcapgo falls back to 256 KiB. Use this record's
+		// bounded size so small packets still need only a small read buffer.
+		if iface.SnapLength == 0 {
+			reader.SetSnaplen(min(order.Uint32(header[frameSizeOffset:]), maxRecordSize))
 		}
 		// Peek aliases the reader buffer, which may refill while reading the payload.
 		var prefix [classicRecordHeader]byte

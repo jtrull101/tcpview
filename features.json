@@ -337,6 +337,7 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestOfflineClassic(Unspecified|SnapLength|DecoderLimit|Recovery)$'",
       "go test -race ./internal/capture -run '^Test(LegacyOptionScope|OfflineLegacyOptions)$'",
       "go test -race ./internal/capture -run '^TestOffline(ImplicitLength|SimpleLengths|InterfaceRecovery)$'",
       "go test -race -count=1 ./internal/capture -run '^TestOffline(VerificationSpace|InterfaceRecovery|HeaderChunks|HeaderReadError|StaleIndex|FrameReplacement|BeforeIndex|AccessTimes|Inspection|DirectoryPath|ParentTraversal)$'",
@@ -378,7 +379,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "The browser and summary reject short Simple Packet Blocks and malformed legacy flags or hashes. Ten focused race runs and both mutation sets passed. Large-file, full comparison and native checks remain open."
+    "notes": "Zero-limit PCAP now reads complete frames through 16 MiB and rejects larger declarations. At the exact limit, the PCAPNG export needs 32 bytes of framing before the reader can reopen it. Large trials and native CI remain open."
   },
   {
     "id": "offline-dashboard",

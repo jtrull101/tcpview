@@ -856,6 +856,94 @@ func (format classicFormat) twoPackets() ([]byte, int) {
 	return data, second
 }
 
+// secondHeader retains a small first packet and declares the size of the next frame.
+func (format classicFormat) secondHeader(snap, captured, wire uint32) []byte {
+	const snapOffset, capturedOffset, wireOffset = 16, 8, 12
+	data, second := format.twoPackets()
+	format.order.PutUint32(data[snapOffset:], snap)
+	format.order.PutUint32(data[second+capturedOffset:], captured)
+	format.order.PutUint32(data[second+wireOffset:], wire)
+	return data[:second+classicRecordHeader]
+}
+
+// TestOfflineClassicUnspecified reads a large frame after a small one without changing the header.
+func TestOfflineClassicUnspecified(t *testing.T) {
+	t.Parallel()
+	const frameBytes = (256 << 10) + 1 // One byte past the decoder's default buffer.
+	for _, format := range classicFormats() {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+			header := format.secondHeader(0, frameBytes, frameBytes+1)
+			payload := bytes.Repeat([]byte{0x6c}, frameBytes)
+			data := append(header, payload...)
+			path := filepath.Join(t.TempDir(), "zero.pcap")
+			write := func(body []byte) func() {
+				return func() {
+					if err := os.WriteFile(path, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			run := chaos.Builder{Name: format.name, Faults: []chaos.Fault{{
+				Inject: write(data[:len(data)-1]), Remediate: write(data),
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				file, err := OpenOffline(path)
+				if file != nil {
+					file.Close()
+					t.Fatal("published incomplete large frame")
+				}
+				if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "index record 2:") {
+					t.Errorf("expected a truncated second frame: %v", err)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				file, err := OpenOffline(path)
+				if err != nil {
+					t.Fatalf("rejected valid large frame: %v", err)
+				}
+				defer file.Close()
+				packet, err := file.Packet(1)
+				if err != nil || file.Len() != 2 || packet.SnapLength != 0 || packet.Length != frameBytes+1 || !bytes.Equal(packet.Raw, payload) {
+					t.Fatalf("unexpected large packet: frames=%d snap=%d wire=%d captured=%d error=%v", file.Len(), packet.SnapLength, packet.Length, len(packet.Raw), err)
+				}
+				checkOfflineExport(t, file, []int{0, 1})
+			}}}.Build()
+			run(t)
+		})
+	}
+}
+
+// TestOfflineClassicDecoderLimit rejects overlong claims before reading any payload.
+func TestOfflineClassicDecoderLimit(t *testing.T) {
+	t.Parallel()
+	const ceiling = 16 << 20
+	for _, tc := range []struct {
+		name          string
+		snap, claimed uint32
+	}{
+		{"unspecified limit", 0, ceiling + 1},
+		{"maximum size field", 0, ^uint32(0)},
+		{"maximum declaration", ^uint32(0), ceiling + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			header := classicFormats()[0].secondHeader(tc.snap, tc.claimed, tc.claimed)
+			path := filepath.Join(t.TempDir(), "oversize.pcap")
+			if err := os.WriteFile(path, header, 0400); err != nil {
+				t.Fatal(err)
+			}
+			file, err := OpenOffline(path)
+			if file != nil {
+				file.Close()
+				t.Fatal("accepted overlong classic declaration")
+			}
+			want := fmt.Sprintf("index record 2: capture length exceeds snap length: %d > %d", tc.claimed, ceiling)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("missing decoder ceiling: %v", err)
+			}
+		})
+	}
+}
+
 // TestOfflineClassicReservation checks that complete fixed-size packets do not outgrow the first index allocation.
 func TestOfflineClassicReservation(t *testing.T) {
 	t.Parallel()

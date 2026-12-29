@@ -619,3 +619,29 @@ The older [PCAPNG Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf
 On `b63cb00` the reader exposed all eight malformed final packets. The compiled summary succeeded and printed 483 bytes for each duplicate flag case. A missing named test result also passed the summary script. Require the two new results explicitly.
 
 The new reader rejects these packets before publishing the index or report. Recovery checks in each byte order reopened and exported both valid packets with 4,096 hashes per packet. Ten focused race runs with 32 workers passed. The duplicate tracking fault and all nine generated mutations since `b63cb00` were caught in the 4 GiB no-swap scope. The uncached `make check` reported 98.0% aggregate coverage. The guide, read-only mounts, compiled terminal, summary, export, pipeline and shutdown tests passed.
+
+## Unspecified snapshot length in classic PCAP
+
+Honor the existing compatibility policy when a classic PCAP header declares zero. Test records beyond the decoder's default buffer size. Keep the 16 MiB per-frame ceiling and preserve the actual declared limit in metadata and exports.
+
+- [x] Exercise large and small frames together in all four classic byte order and clock combinations.
+- [x] Use the same bounded record length for decoder setup and initial index capacity. Leave positive capture limits enforced.
+- [x] Verify recovery, round-trip exports above 256 KiB, decoder boundaries, local checks and mutations.
+- [ ] Verify the maximum frame export and the large-file workloads on the integrated reader.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check the effective limit at zero, a small declaration, the ceiling and the largest unsigned declaration |
+| Integration | Index mixed-size records, inspect original data, export and reopen |
+| Positive | Preserve the original zero value with a packet above 256 KiB in either byte order and both clocks |
+| Negative | Reject over-limit or incomplete records before publishing a partial index |
+| Stress | Use the byte following the 16 MiB ceiling and the largest header value |
+| Chaos | Truncate the final large frame and restore it, then reopen and compare the export |
+| Load | Recheck the three-million-record workloads and compiled terminal budgets |
+| Mutation | Restore the decoder fallback or remove its byte limit and verify that the checks detect the change |
+
+At `fb5dca7` all four variants rejected a valid 262,145-byte second frame as exceeding a zero snapshot length. A missing final byte produced the same error. A decoder with a zero limit accepts only its default buffer size. When the original header declares zero, pass each captured size to the decoder, capped at 16 MiB. This keeps eager allocation small for short packets. Preserve the original value in the index and exported interface.
+
+Ten focused race runs at 32 workers passed. Truncation now fails at the second frame and a restored capture reopens and exports byte for byte. A header without payload claiming either 16 MiB plus one or the maximum 32-bit length was rejected at the decoder ceiling. Both explicit faults and the generated conditional mutation since `fb5dca7` were killed under the 4 GiB no-swap cap.
+
+A compiled CLI experiment on private Linux read-only mounts exercised all four variants at 262,145 bytes and 16 MiB, truncation and excess lengths, plus duplicate legacy flags in each PCAPNG byte order. All 18 checks passed, with matching source bytes and no directory writes. The strict guide, summary, terminal, read-only, export, shutdown, pipeline and uncached `make check` passed at 98.0% aggregate coverage. A separate export at the exact 16 MiB ceiling exposed a PCAPNG framing issue. The maximum export still needs a separate check.
