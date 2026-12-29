@@ -214,9 +214,11 @@ Every remote interface (and every switch) is its own `ssh` session, so key-based
 
 Requires SSH access to the host and `tcpdump` installed there (no root needed locally for this mode - the privilege requirement is on the remote end, where `tcpdump` runs). If you SSH in as a non-root user, pass the command to run instead, e.g. with passwordless sudo for tcpdump:
 
-```sh
+```fish
 ./tcpview -remote user@host -remote-tcpdump "sudo -n tcpdump"
 ```
+
+Pass the program and its space-separated arguments as one local `-remote-tcpdump` value. Discovery and capture both treat wildcards, quotes and variable names literally. For shell logic or a program path containing spaces, use a wrapper script on the remote host.
 
 The capture never includes its own SSH connection: tcpview asks the remote `tcpdump` to exclude it (from `$SSH_CONNECTION` on the remote side), so you don't see tcpview's own pcap stream, which would otherwise grow with every packet it forwards. Other SSH sessions to the host still show up as normal.
 

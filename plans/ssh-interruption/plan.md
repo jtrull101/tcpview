@@ -84,3 +84,34 @@ Both malformed records reproduced a five-second stall at `9fdfed3`. With the fix
 The unit, positive, negative, rapid retry, interrupted read, load and authenticated replay cases passed. The half-close, silent reply and disconnected private link tests each verified 2,048 frames per session. Ten focused 32-worker race runs and four explicit source mutations passed. Windows amd64 compiled and passed vet. A local macOS cross-build without cgo failed on missing libpcap bindings. Native CI must verify macOS. The private-link tests use one Linux kernel. Separate physical machines remain unverified.
 
 Linux `make check` reached 97.9% aggregate coverage. The 4 GiB mutation run against `84ba4a5` passed both explicit suites and killed the one generated condition on the new termination path. All 1,696 skipped sites were outside the changed lines.
+
+## Keep remote command arguments consistent
+
+Use one command contract for discovery and capture. The configured tcpdump command is a program with optional space-separated arguments. The remote shell must not interpret the words as scripting, expand wildcards, or change the selected interface. Preserve the plain default discovery command, sudo prefixes, self-traffic filter and connection retry behavior.
+
+- [x] Reproduce different handling of the same literal command arguments by discovery and capture with a private local shell fixture.
+- [x] Reject invalid destinations, commands and interface text before starting or retrying SSH. Keep only the native SSH client in production.
+- [x] Preserve the exact capture filter, discovery output limits, reconnect and stderr behavior. Remove both command execution exemptions.
+- [x] Verify the native shell, dependency rules, authenticated replay, interruptions, ten parallel runs and bounded mutations.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Inspect the launcher and argument list without connecting. |
+| Integration | Exercise the login shell fixture and existing isolated OpenSSH services. |
+| Positive | Run default discovery and an argument prefix, including passwordless sudo syntax. |
+| Negative | Reject empty words, command options and embedded NUL characters. Keep punctuation literal. |
+| Stress | Keep large discovery output and rapid reconnection checks. |
+| Chaos | Recover from an interrupted command on a private link. |
+| Load | Verify all 2,048 frames before and after each interruption. |
+| Mutation | Restore raw discovery text and pathname expansion. Require both regressions to fail. |
+
+At `5736b95`, discovery expanded a variable, parsed a literal apostrophe and expanded a wildcard. Capture also expanded the wildcard. Whitespace-only destinations and commands and embedded zero bytes reached the launcher. The shared builder now validates the program and destination before constructing fresh arguments for each SSH attempt.
+
+| Coverage | Result on Linux |
+| --- | --- |
+| Unit, positive and negative | Passed. Both commands preserved each argument and rejected invalid options before launch. Fresh attempts had independent argument slices. |
+| Integration and stress | Passed. Ten 32-worker race runs of the remote package, bounded discovery, authenticated replay and the local shell fixture. |
+| Chaos and load | Passed. Each private-link interruption preserved all 2,048 frames per session. Recovery times were 1.19, 3.86 and 4.57 seconds. |
+| Mutation | Passed. All seven focused faults and the full explicit suite failed as expected under the 4 GiB limit. Gremlins caught all nine changes relative to `5736b95`. All 1,714 unselected sites were outside the changed lines. |
+
+The guide and `make check` passed with 98.0% aggregate coverage. Windows vet and test compilation passed. Native Windows and macOS execution and independent physical-host recovery remain open.

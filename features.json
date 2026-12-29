@@ -755,9 +755,10 @@
       "make test-ssh-replay",
       "make check",
       "internal/remote/ssh_test.go",
-      "make mutation-bounded"
+      "make mutation-bounded",
+      "internal/remote/command_test.go"
     ],
-    "notes": "Two malformed open streams, authenticated replay and three private link interruptions passed. Native macOS and physical-host evidence remain separate."
+    "notes": "Literal command arguments, ten remote race runs, authenticated replay, all three private interruptions and nine generated mutations passed on Linux. Need native CI and independent physical hosts."
   },
   {
     "id": "terminal-rate",

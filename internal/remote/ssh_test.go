@@ -171,8 +171,8 @@ func TestSSH_OptionLikeHostIsRejected(t *testing.T) {
 	for _, tc := range optionLikeHosts {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			// A nonexistent ssh binary keeps a regression from launching anything real.
-			s, err := New(Options{Host: tc.host, Iface: "eth0", SSHBinary: "tcpview-test-no-such-ssh"})
+			// A local failing command keeps a regression from contacting a host.
+			s, err := New(Options{Host: tc.host, Iface: "eth0", cmdFactory: failFactory()})
 			if err == nil {
 				_ = s.Close()
 				t.Fatalf("New() accepted host %q, which ssh would parse as an option", tc.host)

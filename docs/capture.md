@@ -9,7 +9,10 @@ Select one source per invocation. Use `tcpview -read trace.pcapng` to [inspect a
 ```fish
 tcpview -remote user@host
 tcpview -remote user@host -remote-iface eth0
+tcpview -remote user@host -remote-tcpdump "sudo -n tcpdump"
 ```
+
+Pass the program and its space-separated arguments as one local `-remote-tcpdump` value. Discovery and capture both treat wildcards, quotes and variable names literally. For shell logic or a program path containing spaces, use a wrapper script on the remote host.
 
 Specify `-remote` and `-remote-iface` at most once each. Both `-remote-iface` and `-remote-tcpdump` require a nonempty `-remote` host. Use separate invocations for simultaneous sources.
 

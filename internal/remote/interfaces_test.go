@@ -81,7 +81,7 @@ func TestListInterfaces_ParsesRemoteOutput(t *testing.T) {
 func TestBuildCmd_RunsCaptureScriptOverSSH(t *testing.T) {
 	t.Parallel()
 	o := Options{Host: "user@box", Iface: "eth0"}.withDefaults()
-	cmd := o.buildCmd()
+	cmd := checkedCommand(t, o, streamPackets).buildCmd()
 	if filepath.Base(cmd.Path) != "ssh" && cmd.Args[0] != "ssh" {
 		t.Fatalf("capture runs %q, want ssh", cmd.Path)
 	}
@@ -95,7 +95,7 @@ func TestBuildCmd_RunsCaptureScriptOverSSH(t *testing.T) {
 
 func TestBuildListCmd_RunsTcpdumpDOverSSH(t *testing.T) {
 	t.Parallel()
-	cmd := Options{Host: "user@box"}.withDefaults().buildListCmd()
+	cmd := checkedCommand(t, Options{Host: "user@box"}, listDevices).buildCmd()
 	if got := strings.Join(cmd.Args, " "); got != "ssh user@box tcpdump -D" {
 		t.Fatalf("list cmd = %q, want ssh user@box tcpdump -D", got)
 	}
@@ -115,7 +115,7 @@ func TestListInterfaces_OptionLikeHostIsRejected(t *testing.T) {
 	for _, tc := range optionLikeHosts {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := ListInterfaces(Options{Host: tc.host, SSHBinary: "tcpview-test-no-such-ssh"})
+			_, err := ListInterfaces(Options{Host: tc.host, cmdFactory: failFactory()})
 			if err == nil || !strings.Contains(err.Error(), "must not start with") {
 				t.Fatalf("ListInterfaces(%q) error = %v, want the host must not start with '-'", tc.host, err)
 			}

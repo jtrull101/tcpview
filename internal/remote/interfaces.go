@@ -21,14 +21,15 @@ const (
 	pipeDrainTimeout = time.Second
 )
 
-// buildListCmd creates the SSH command for remote interface discovery.
-func (o Options) buildListCmd() *exec.Cmd {
-	if o.cmdFactory != nil {
-		return o.cmdFactory()
+// listScript splits the same literal command words as captureScript without expanding remote files.
+const listScript = `set -f; exec $1 -D`
+
+// listArgs keeps the plain default command and quotes custom programs for the login shell.
+func (o Options) listArgs() []string {
+	if o.TcpdumpPath == defaultTcpdump {
+		return []string{o.Host, defaultTcpdump, "-D"}
 	}
-	// G204: argv list with no shell; Host is validated by validateHost so it cannot be read as an ssh option,
-	// and SSHBinary is the user's own configured ssh.
-	return exec.Command(o.SSHBinary, o.Host, o.TcpdumpPath, "-D") //nolint:gosec
+	return []string{o.Host, "sh", "-c", shellQuote(listScript), "tcpview", shellQuote(o.TcpdumpPath)}
 }
 
 // ListInterfaces enumerates the capturable interfaces on opts.Host by
@@ -41,12 +42,12 @@ func ListInterfaces(opts Options) ([]capture.Interface, error) {
 
 // listInterfaces accepts a discovery budget for deterministic deadline tests.
 func listInterfaces(opts Options, timeout time.Duration) ([]capture.Interface, error) {
-	if err := validateHost(opts.Host); err != nil {
+	command, err := opts.prepare(listDevices)
+	if err != nil {
 		return nil, err
 	}
-	opts = opts.withDefaults()
 
-	cmd := opts.buildListCmd()
+	cmd := command.buildCmd()
 	// One byte of lookahead distinguishes a complete final name from a cut prefix.
 	stdout := &boundedBuffer{maxLen: maxListOutput + 1}
 	stderr := &boundedBuffer{maxLen: maxStderrCapture}
