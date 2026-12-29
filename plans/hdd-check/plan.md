@@ -232,3 +232,24 @@ The next control used one sequential file, 1 MiB writes and six million high-ent
 The unmodified `performance-soak-hdd-full` ran separately with `REQUIRE_ROTATIONAL=true`. It received all 30 million packets and acknowledged 29,847,130 at 102,699/s including 3.55 s of final barriers. The disk averaged 118.33 MB/s of writes. The first failed read at sequence 27,675,000 preceded any drops. It saw 99,294 pending and 27,649,964 acknowledged. Replay first found a gap at sequence 27,776,116.
 
 The queue dropped 152,870 frames at its slot limit. Twelve of 798 disk reads and 13 of 1,428 snapshots were incomplete. Final kernel and interface drops, write errors and payload rejections were zero. The 253 segments totaled 34,171,647,694 bytes. Throughput alone cannot qualify this result. The separate competing-writer check remains open.
+
+### Full retention with competing writes at `07cb232`
+
+The standalone `make REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full` trial used the Linux ext4 project HDD under 4 GiB without swap. The machine remained busy. No other tcpview build ran during this trial. The workload received all 30 million frames. Its last libpcap sample reported zero kernel and interface drops.
+
+| Check | Result |
+| --- | ---: |
+| Acknowledged through shutdown | 28,135,697 at 93,607/s |
+| Queue drops, all at the slot limit | 1,864,303 |
+| Peak pending frames and payload bytes | 125,128 and 133,386,448 |
+| Longest consecutive loss | 169,819 frames |
+| Failed writes | 0 |
+| Incomplete recent snapshots | 131 of 1,428 |
+| Failed disk reads | 145 of 798 |
+| Other file syncs by end of input and deadline | 230 then 296 of 400 |
+| Final file and directory sync | 527 ms |
+| Device write rate through shutdown, all jobs | 124.43 MB/s |
+
+The first disk miss requested sequence 1,275,000 with 82,160 still pending and zero drops. That snapshot covered 1,273,086 records. Reopening verified 2,644,166 consecutive frames before finding sequence 2,750,015. The 239 segments occupied 32,212,244,586 bytes. The competing file reached 4,982,833,152 bytes. A 297th block was present, but only 296 syncs completed within the deadline. The incomplete views invalidate the snapshot p95.
+
+Over 300 seconds, 30 million 1 KiB payloads plus 400 writes of 16 MiB need 124.77 MB/s before headers or filesystem overhead. At 1,144.89 bytes per recorded frame, the workload needs 136.86 MB/s. The device sample includes other jobs and shutdown, and cannot establish a hardware ceiling. This failed result cannot qualify a capture even if another run on the drive passes.

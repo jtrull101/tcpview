@@ -150,7 +150,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "ff7b92c reopened 6M at 100,625/s with one failed disk read. The 30M run dropped 152,870 at 102,699/s. Live exports confirmed 17/20 and both cold details missed 100 ms. Standalone exports passed. Improve sustained write stalls and recheck full and shared retention."
+    "notes": "At 07cb232 all 30M frames arrived, but 1,864,303 queue drops and 296 of 400 syncs failed the shared HDD trial. Earlier full, live export and cold detail acceptance also remain open."
   },
   {
     "id": "headless-summary",
