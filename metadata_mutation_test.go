@@ -107,7 +107,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"strand saturated producer", "internal/capture/live.go", "PacketsCtx(ctx)", "PacketsCtx(context.WithoutCancel(ctx))", "TestLiveSaturatedShutdown", "blocked goroutines remain"},
 		{"trust replacement segment", archive, "!os.SameFile(expected, current)", "!os.SameFile(current, current)", "TestSessionSnapshotReplacement", "substituted segment"},
 		{"inspect unrelated sessions", archive, "!strings.HasSuffix(segmentStem(f.name), r.session.suffix)", "false", "TestSessionRetention", "unrelated segment selected"},
-		{"unmatched relative segment", archive, "filepath.Clean(f.Name())", "f.Name()", "TestRotationWorkingDirectory", "working directory segment missing"},
+		{"unmatched relative segment", archive, "archiveSegmentPath(filepath.Split(f.Name()))", "f.Name()", "TestRotationWorkingDirectory", "working directory segment missing"},
 		{"append to prior segment", archive, "os.O_EXCL", "os.O_APPEND", "TestRotationExistingFile", "original segment changed"},
 		{"forget retained ordinal", archive, "lastRotation(files)", "lastRotation(files[:0])", "TestRotationRestart", "restart reordered"},
 		{"variable width rotation", archive, "%020d", "%d", "TestRotationTimestamp", "rotation "},

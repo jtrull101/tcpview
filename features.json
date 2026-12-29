@@ -70,16 +70,18 @@
   {
     "id": "capture-paths",
     "title": "Reject substituted capture directories and nonregular eviction targets",
-    "status": "done",
+    "status": "blocked",
     "plan": "plans/capture-paths/plan.md",
     "tests": [
+      "go test -race ./internal/store -run '^Test(ArchiveSegmentPath|ArchiveParentTraversal|RotationWorkingDirectory|RetentionMetadataRace|SessionSnapshotReplacement)$'",
+      "make performance-hdd-check",
       "go test -race ./internal/store ./internal/export -run 'TestCaptureDirectory|TestEvictionTarget|TestExportDirectory'",
       "go test -race ./internal/store -run 'TestCapturePipe|TestSegment|TestRetention|TestCommittedRetention'",
       "make performance-retention",
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "Five blocked Linux opens now reject pipes without a peer. Eviction preserves substituted directories and pipes. Race, load, static Linux and 12 mutation checks passed. Native Windows and macOS execution awaits CI."
+    "notes": "OS parent traversal is preserved for archive creation, indexing, reads and eviction. Unix twin-directory tests and both million-frame controls passed. Qualify the combined revision on rotational storage and native CI."
   },
   {
     "id": "capture-pipeline",

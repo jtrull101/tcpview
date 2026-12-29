@@ -38,3 +38,42 @@ Unix capture roots now require a directory during path resolution. The empty pat
 | Mutation | Passed four of four selected Gremlins mutations in a 4 GiB scope and eight explicit reversions of the path and type checks |
 
 An initial diagnostic used the portable opener without the Linux access-time option for a Linux-only access-time test. That assertion failed as expected for the substituted implementation. The native Linux access-time tests passed three race runs. Both implementations passed the Unix path suite on Linux. Staged Linux packaging and `make check` passed with 97.7% aggregate coverage. Windows amd64 built all eight test packages with and without performance tags. Darwin amd64 and arm64 built store, filter and export tests. These builds and vet do not establish native behavior.
+
+## Archive directories containing parent traversal
+
+Keep the OS choice of parent directory for writes, history, snapshots and size-based eviction. Preserve relative paths, the existing directory creation behavior, lock protocol and the limits on detached files. Use synthetic archives in private temporary directories for every scenario.
+
+- [x] Put different content under equal segment names in two directories. Check what happens when a symlink is followed by `..`.
+- [x] Use the same directory for enumeration, segment creation, index binding and removal. Keep working-directory aliases and regular segment checks.
+- [x] Verify recovery, races, load, fault controls, portable builds and the repository gates.
+- [ ] Verify the full HDD gate and the native platforms on the integrated revision.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Compare path and session keys for a relative directory, parent traversal and a trailing separator. |
+| Integration | Reopen synthetic JSONL and binary segments from the OS-selected directory. |
+| Positive | Preserve the active segment and exact history across rotation and restart. |
+| Negative | A same-named file in the other directory must never supply data, change or disappear. |
+| Stress | Force rotation and retention on each write in concurrent tests. |
+| Chaos | Interrupt traversal between listing and access, then restore and read the same snapshot. |
+| Load | Run the sustained archive and export checks with the current throughput and latency budgets. |
+| Mutation | Reverse each path check and run bounded mutation on the diff. |
+
+No change to capture permissions or retention policy is planned.
+
+At `1d3b195` a Unix directory spelled `alias/../archive` named a different directory after lexical cleanup. For each format the temporary test returned a different packet, wrote 32 files to the other directory and removed its original same-named segment. The intended segment survived retention. Four path-only checks failed with a parent component before, after and between separators.
+
+Pass the unmodified directory to the OS. Join only generated or enumerated basenames. Use the same path for active segment bookkeeping, session ownership, scans and retention. Windows now uses the shared capture-file opener for locks and snapshot metadata so those paths no longer go through a second lexical cleanup. An initial check for two consecutive dots was too broad. A directory named `captures..old` exposed the extra `./` in the index key. Check full components instead.
+
+| Category | Result |
+| --- | --- |
+| Unit | Passed. Seven scan paths, including the working directory, a name with two dots and parent traversals with or without a trailing separator. |
+| Integration | Passed on Linux. Real JSONL and binary segments under a symlink followed by a parent component. |
+| Positive | Passed. The session and historical readers returned the newest segment. Direct reopen and indexed reads agreed. |
+| Negative | Passed. The other directory kept its single byte-identical segment. |
+| Stress | Passed. 32 forced rotations per format with a one-byte cap. All 20 focused tests passed ten times with 32 workers and the race detector. |
+| Chaos | Passed. The frozen session reported the missing parent and returned its packet once the parent came back. |
+| Load | Passed both million-frame TCP controls on tmpfs with zero loss. Fixed and high-entropy inputs achieved 104,991 and 104,987 frames/s with p95 of 4.165 and 4.146 ms. Rotational qualification remains separate. |
+| Mutation | Passed all five targeted controls and both generated faults in 4 GiB scopes without swap. |
+
+Linux `make check` passed with 98.0% aggregate coverage. Both lint profiles, strict docs, read-only terminal trials, summaries, exports, shutdown and the pipeline passed. Windows amd64 built the CLI and all eight test packages for each of the default and performance profiles. Darwin amd64 and arm64 built the three portable test packages. Vet passed for these profiles. Native tests and the Windows store policy check are still pending. The Linux source scan and Windows binary scan reported zero reachable vulnerabilities. The scanners also identified 11 and two module-level advisories respectively outside the imported packages.

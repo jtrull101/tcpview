@@ -35,6 +35,32 @@ func TestCaptureDirectoryPath(t *testing.T) {
 	}
 }
 
+// TestArchiveSegmentPath checks scan keys without consulting the filesystem.
+func TestArchiveSegmentPath(t *testing.T) {
+	t.Parallel()
+	const name = "tcpview-example.tv1"
+	for _, tc := range []struct{ label, dir, prefix string }{
+		{"working directory", ".", ""},
+		{"current component", "captures/.", "captures/"},
+		{"dots inside a directory name", "captures..old/.", "captures..old/"},
+		{"parent through symlink", "link/../captures", "link/../captures/"},
+		{"trailing separator", "link/../captures/", "link/../captures/"},
+		{"ends in parent", "link/..", "link/../"},
+		{"repeated separators", "link//..//captures//", "link//..//captures//"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.FromSlash(tc.dir)
+			files, err := inspectCandidates(dir, []string{name}, nil, func(_, _ string) (archiveFileInfo, bool, error) {
+				return archiveFileInfo{}, true, nil
+			})
+			if err != nil || len(files) != 1 || files[0].path != filepath.FromSlash(tc.prefix+name) {
+				t.Fatalf("directory %q returned %v: %v", dir, files, err)
+			}
+		})
+	}
+}
+
 // TestSplitCapturePath retains each parent component until the OS resolves it.
 func TestSplitCapturePath(t *testing.T) {
 	t.Parallel()

@@ -53,7 +53,7 @@ func (idx *sessionIndex) bind(file *os.File) error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	path := filepath.Clean(file.Name())
+	path := archiveSegmentPath(filepath.Split(file.Name()))
 	idx.boundary.batch = nil // Rotation may expose another segment in the same write.
 	idx.owners[path] = segmentOwner{info: info}
 	delete(idx.files, path)
