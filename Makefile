@@ -396,9 +396,9 @@ performance-history: ## Verify live loopback throughput and PTY latency during h
 	sh scripts/require-pass.sh TestHistoryTargetRate go test -v -count=1 -tags=loopback,performance -exec '$(WORKSPACE_EXEC) sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/ui -run '^TestHistoryTargetRate$$'
 
 .PHONY: benchmark-export-feedback
-benchmark-export-feedback: ## Measure Linux export reply parsing without file I/O
+benchmark-export-feedback: ## Measure single Linux export replies and queued redraws without file I/O
 	@test "$$(go env GOOS)" = linux || { echo "$@ requires Linux" >&2; exit 1; }
-	go test ./internal/ui -run '^$$' -bench '^BenchmarkExportFeedback$$' -benchmem
+	go test ./internal/ui -run '^$$' -bench '^BenchmarkExport(Feedback|Backlog)$$' -benchmem
 
 .PHONY: test-export
 test-export: ## Check PCAPNG output and read-only round trips with the race detector

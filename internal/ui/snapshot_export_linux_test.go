@@ -94,32 +94,54 @@ func (s *snapshotExports) awaitExport(output *bufio.Reader, rows int) (string, e
 	for {
 		// A directory name may contain H, the final byte of a cursor command.
 		span, err := output.ReadSlice('H')
-		if err != nil {
+		// A screen, including the closing command, can cross a reader buffer boundary.
+		if err != nil && (err != bufio.ErrBufferFull || len(span) != output.Size()) {
 			return "", err
 		}
 		if len(frame)+len(span) > bufio.MaxScanTokenSize {
 			return "", bufio.ErrBufferFull
 		}
 		frame = append(frame, span...)
-		if !terminalFrameEnd(span) {
+		if !terminalFrameEnd(frame) {
 			continue
 		}
 		if bytes.Contains(frame, []byte(exportBusyNotice)) {
 			return "", errExportBusy
 		}
 		if _, tail, ok := bytes.Cut(frame, marker); ok {
-			if name := string(exportBasename(tail)); name != "" && !s.seen(name) {
-				return name, nil
+			if name := exportBasename(tail); len(name) != 0 && !s.seen(name) {
+				return string(name), nil
 			}
+		}
+		if err := discardRedraws(output, frame); err != nil {
+			return "", err
 		}
 		frame = frame[:0]
 	}
 }
 
+// discardRedraws consumes only byte-identical copies of an already rejected complete screen.
+// Restrict comparison to bytes already buffered so a partial redraw never blocks a fresh reply.
+func discardRedraws(output *bufio.Reader, frame []byte) error {
+	n := output.Buffered()
+	if len(frame) == 0 || n < len(frame) {
+		return nil
+	}
+	pending, err := output.Peek(n)
+	if err != nil {
+		return err
+	}
+	for bytes.HasPrefix(pending, frame) {
+		pending = pending[len(frame):]
+	}
+	_, err = output.Discard(n - len(pending))
+	return err
+}
+
 // seen rejects a previous command's completion even if the new snapshot has the same count.
-func (s *snapshotExports) seen(name string) bool {
+func (s *snapshotExports) seen(name []byte) bool {
 	for _, prior := range s.confirmed {
-		if prior.name == name {
+		if prior.name == string(name) {
 			return true
 		}
 	}

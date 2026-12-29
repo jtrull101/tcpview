@@ -240,3 +240,36 @@ The new test queues 2,048 stale redraws before each of 20 fresh confirmations. W
 | Race build | 36,736 ns, 28,293 B | 3,526 ns, 188 B |
 
 Ten focused race runs verified all export files and the original deadline. The worst backlog p95 was 7.51 ms. The interrupted reader rejected the partial cursor and recovered on a complete response. All 17 explicit fault controls passed, including malformed timestamps in filenames, stale replies, incomplete screens and an added 100 ms delay. No clocks or response thresholds changed.
+
+## Processing pending redraws at high concurrency
+
+On `e6ba48d` the first four 32-worker runs passed. The fifth failed `TestSnapshotExportBacklog` at 154.72 ms p95. The actual 20-file confirmation trial in the same run took 34.57 µs p95. The backlog trial still needs to accept the first fresh response after every stale reply in the original 100 ms budget.
+
+- [x] Profile queued responses under the race detector, with repeated and differing old names. Locate work performed once per redraw.
+- [x] Reproduce the issue in a focused test, then improve the reader while keeping frame boundaries, refusals, timing and file validation intact.
+- [x] Verify fragmented responses, failure recovery, mutation controls and focused race runs.
+- [ ] Verify all eight packages in ten consecutive 32-worker race runs.
+- [ ] Verify the real terminal with simultaneous capture, sync and reopening every exported file.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Complete and incomplete cursor commands and exact filename comparisons |
+| Integration | Real file output and terminal command feedback in the same request |
+| Positive | Each fresh reply follows only stale redraws, even if earlier names or display text change |
+| Negative | Refusal, older filenames, partial responses, invalid delimiters and errors |
+| Stress | Thousands of redraws and buffer boundaries under concurrent race tests |
+| Chaos | Interrupt a partial frame, resume and preserve all prior confirmations |
+| Load | Twenty 2,048-reply backlogs under the same p95 bound, plus the concurrent HDD export |
+| Mutation | Alter reply boundaries, duplicate handling, confirmation identity, timing and refusal checks |
+
+A race profile recorded 2,052 allocations per key after 2,048 stale replies. The reader copied each filename into a string before checking whether it belonged to an earlier command. The cursor check searched for a two-byte prefix on every redraw. An additional test found that a complete reply could fail with a full reader buffer even below the 64 KiB screen limit. That failure reproduced on a small buffer, a split cursor and a screen exactly at the limit.
+
+The reader now compares borrowed names first and copies only a fresh match. It checks the last escape byte, opening bracket, row digits and terminator. A partial reader buffer continues into the same bounded screen. After rejecting a complete screen it consumes byte-identical copies already in the buffer, stopping before the first difference or partial copy. A different filename, refusal, cursor or next view remains available for full parsing.
+
+| Race benchmark, median of four | Original | Revised |
+| --- | ---: | ---: |
+| 2,048 repeated replies, then a fresh name | 2.511 ms | 0.199 ms |
+| 2,048 alternating replies, then a fresh name | 2.586 ms | 2.520 ms |
+| Allocations per backlog in both cases | 2,052 | 4 |
+
+The original full-suite delay also included scheduling and competing work. The isolated comparison does not establish how much of that delay came from the reader. Ten focused, 32-worker race runs passed, with the slowest backlog p95 at 1.43 ms rounded up. All 20 files were reopened per trial. Tests checked the first differing byte, a frame one byte over the limit, a truncated cursor, the next command and the restored reader after interruption. Six additional explicit mutations were caught. The bounded comparison from `683be61` also killed all nine selected production mutations in the archive reader. Gremlins does not generate mutations for Go test files. Uncached `make check` reported 97.9% aggregate coverage at the gate. Strict guide, read-only browsing, terminal, summary, pipeline, export and shutdown tests passed.

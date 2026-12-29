@@ -30,8 +30,8 @@ func terminalFrameEnd(span []byte) bool {
 	if !ok {
 		return false
 	}
-	start := bytes.LastIndex(command, []byte(prefix))
-	return start >= 0 && decimalDigits(command[start+len(prefix):])
+	start := bytes.LastIndexByte(command, prefix[0])
+	return start >= 0 && start+len(prefix) <= len(command) && command[start+1] == prefix[1] && decimalDigits(command[start+len(prefix):])
 }
 
 // decimalDigits accepts a nonempty ASCII numeral without converting it to a machine integer.

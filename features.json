@@ -191,7 +191,7 @@
   {
     "id": "indexed-load",
     "title": "Stabilize concurrent indexed reads under the race detector",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/indexed-load/plan.md",
     "tests": [
       "internal/store/index_test.go",
@@ -222,7 +222,7 @@
       "internal/store/snapshot_buffer_test.go",
       "make benchmark-history"
     ],
-    "notes": "The eight offline model trials passed at 683be61. Bounded reads passed ten focused race runs, 12 injected faults and make check. Verify whole-suite concurrency, sustained HDD throughput, full mutation and native CI."
+    "notes": "Ten focused race runs, 12 faults and make check passed. Five full 32-worker index trials passed in 6.78–9.10 s. Export backlog stopped the series on run five. Verify the full suite, HDD, mutation and native jobs after that fix."
   },
   {
     "id": "installer-verification",
@@ -239,7 +239,7 @@
   {
     "id": "live-export-response",
     "title": "Keep live and rewound capture responsive while writing PCAPNG exports",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/live-export-response/plan.md",
     "tests": [
       "go test -race -count=1 ./internal/export -run '^TestExport(Stage|Sync)'",
@@ -256,9 +256,12 @@
       "make mutation-bounded",
       "make docs",
       "make check",
-      "make benchmark-export-feedback"
+      "make benchmark-export-feedback",
+      "internal/ui/export_feedback_linux_test.go",
+      "internal/ui/snapshot_export_linux_test.go",
+      "internal/ui/terminal_test.go"
     ],
-    "notes": "The byte recognizers passed 3,341 comparisons to the original expressions, ten race runs and 17 fault checks. Backlog p95 was 39.36 ms in the first full suite. Whole-branch mutation, repeated suites, HDD acceptance and native CI remain open."
+    "notes": "Identical redraws and fragmented replies passed ten focused race runs, six new mutation controls and make check. Verify ten complete 32-worker runs, uncached full mutation, HDD export and native CI before publication."
   },
   {
     "id": "live-history",
