@@ -151,8 +151,8 @@ benchmark-index-append: ## Measure session index updates during sequential archi
 	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexAppend$$" -benchmem
 
 .PHONY: benchmark-history
-benchmark-history: ## Measure active, cold and rotated archive history lookups
-	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory|ActivePoint|BinaryRewind)$$" -benchmem
+benchmark-history: ## Measure active, cold, rotated and bounded archive reads
+	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory|ActivePoint|BinaryRewind|SnapshotRange)$$" -benchmem
 
 .PHONY: benchmark-retention benchmark-retention-workspace
 benchmark-retention: ## Measure archive scans using the default temporary directory

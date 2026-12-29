@@ -317,7 +317,8 @@ func TestRecordBuffer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tail := make([]byte, 8)
-			got := recordBuffer(tail[:0], tc.size)
+			r := recordReader{free: tail[:0]}
+			got := r.recordBuffer(tc.size)
 			if len(got) != tc.size || (&got[0] == &tail[0]) != tc.reuse {
 				t.Fatalf("size %d, reused %v", len(got), &got[0] == &tail[0])
 			}

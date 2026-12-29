@@ -218,9 +218,11 @@
       "internal/capture/offline_limits_test.go",
       "make performance-offline",
       "internal/ui/flow_test.go",
-      "internal/ui/offline_export_test.go"
+      "internal/ui/offline_export_test.go",
+      "internal/store/snapshot_buffer_test.go",
+      "make benchmark-history"
     ],
-    "notes": "Full and empty selections now avoid allocating a new list. Ten focused race runs, 15 generated and five explicit faults and make check passed. Recheck all eight browser cases after two failed p95s at 91edaba. Live HDD, mutation and native gates remain open."
+    "notes": "The eight offline model trials passed at 683be61. Bounded reads passed ten focused race runs, 12 injected faults and make check. Verify whole-suite concurrency, sustained HDD throughput, full mutation and native CI."
   },
   {
     "id": "installer-verification",

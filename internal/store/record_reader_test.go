@@ -107,7 +107,8 @@ func TestRecordBlockRetention(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			block := make([]byte, tc.size)
-			got := recordBuffer(block[:0], binaryHeaderSize)
+			r := recordReader{free: block[:0]}
+			got := r.recordBuffer(binaryHeaderSize)
 			if (&got[0] == &block[0]) != tc.reuse || cap(got) != readBlockLimit {
 				t.Fatalf("unclaimed block size %d became a %d byte header buffer", tc.size, cap(got))
 			}

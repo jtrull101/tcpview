@@ -909,6 +909,16 @@ func decodeRange(f io.ReaderAt, path string, start, size int64, idx *sessionInde
 	return pkts, skipped, err
 }
 
+const archiveReadBlock = 64 << 10
+
+// readAhead caps new storage at the bytes still available in a snapshot, including its final short block.
+func readAhead(input io.Reader, limit int) int {
+	if section, ok := input.(*io.LimitedReader); ok {
+		return int(min(max(section.N, 0), int64(limit)))
+	}
+	return limit
+}
+
 // decodeSection dispatches one bounded byte range to its on-disk decoder.
 func decodeSection(path string, input io.Reader, idx *sessionIndex, window *packetWindow) (pkts []Packet, skipped int, err error) {
 	if strings.HasSuffix(path, binarySuffix) {
@@ -925,7 +935,8 @@ func decodeSection(path string, input io.Reader, idx *sessionIndex, window *pack
 		start, end = end, end+int64(advance)
 		return advance, token, err
 	})
-	scanner.Buffer(make([]byte, 64*1024), 16<<20) // allow for large payload packets
+	// One spare byte lets ScanLines observe EOF without doubling an unterminated short line.
+	scanner.Buffer(make([]byte, 1+readAhead(input, archiveReadBlock-1)), 16<<20) // allow for large payload packets
 	var buffer jsonLineBuffer
 	for scanner.Scan() {
 		line := scanner.Bytes()

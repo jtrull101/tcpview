@@ -297,7 +297,7 @@ func (r *recordReader) take(size int) ([]byte, error) {
 // fill reuses unclaimed space and bounds consecutive empty reads as bufio.Reader does.
 func (r *recordReader) fill(size int) {
 	const maxEmptyReads = 100
-	r.free = recordBuffer(r.free, size)
+	r.free = r.recordBuffer(size)
 	copied := copy(r.free, r.unread)
 	r.unread = r.free[:copied]
 	empty := 0
@@ -320,11 +320,14 @@ func (r *recordReader) fill(size int) {
 	}
 }
 
-// recordBuffer keeps a rejected oversized body from backing a later small match.
-func recordBuffer(tail []byte, size int) []byte {
-	const blockSize = 64 << 10
-	if cap(tail) < size || cap(tail) > blockSize {
-		tail = make([]byte, max(blockSize, size))
+// recordBuffer reuses unclaimed space and keeps a rejected jumbo body from backing a later small match.
+func (r *recordReader) recordBuffer(size int) []byte {
+	tail := r.free
+	if cap(tail) < size || cap(tail) > archiveReadBlock {
+		// A truncated record can advertise a body far larger than its snapshot.
+		buffered := len(r.unread)
+		limit := max(archiveReadBlock, size) - buffered
+		tail = make([]byte, buffered+readAhead(r.input, limit))
 	}
-	return tail[:size]
+	return tail[:min(size, cap(tail))]
 }

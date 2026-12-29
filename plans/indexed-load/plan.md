@@ -252,7 +252,7 @@ At `91edaba` the uncached eight-case browser run used local rotational storage, 
 - [x] Reproduce allocating a second full set of row numbers for complete matches and retaining unused capacity for an empty result. Each active full-match filter allocated about 24.2 MB at three million rows.
 - [x] Compare alternatives that evaluate every row and preserve previous selections. Verify sparse, dense, empty, contiguous, complete and cross-partition results.
 - [x] Retain the original row order and independence of live and offline exports. Exercise flow totals and reset.
-- [ ] Test under race detection, with bounded mutation, full offline browsing and repository checks.
+- [x] Test under race detection, with bounded mutation, full offline browsing and repository checks.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -271,4 +271,29 @@ The first production assertions reproduced four failures at `91edaba`. The full 
 
 Four samples per case on 200,003 frames compared the original and selected implementations with two other temporary builds. The chosen version kept flow counters local to each worker and had the lowest median cost of the three alternatives on dense partial results. The same clear, complete and empty selections allocated 171, 175 and 10 KB per operation, down from 1,777, 1,780 and 1,615 KB. The dense partial case took 2.68 ms compared with 2.42 ms before. Sparse results took 1.85 ms compared with 1.98 ms. Partial results still require private space.
 
-Ten focused race runs at 32 workers passed unit, integration, positive, negative, stress and chaos cases. They covered independent selection changes while an export was paused and recovery after the capture metadata changed. All five explicit mutations and all 15 selected Gremlins mutations failed the expected checks under 4 GiB without swap. Uncached `make check` passed with 98.0% aggregate coverage. Strict docs, real terminal browsing, read-only, summary, export, shutdown and pipeline checks also passed. Keep the original failed load run visible until the corrected build has completed all eight cases.
+Ten focused race runs at 32 workers passed unit, integration, positive, negative, stress and chaos cases. They covered independent selection changes while an export was paused and recovery after the capture metadata changed. All five explicit mutations and all 15 selected Gremlins mutations failed the expected checks under 4 GiB without swap. Uncached `make check` passed with 98.0% aggregate coverage. Strict docs, real terminal browsing, read-only, summary, export, shutdown and pipeline checks also passed. On `683be61` all eight three-million-frame workloads passed on the Linux HDD in 4 GiB without swap. The slowest of 64 p95 measurements was 39.00 ms. These were model responses. End-to-end terminal and live archive checks are separate.
+
+## Short reads from indexed archive sections
+
+The concurrent store profile attributed 280.55 MB of allocations to the binary record buffer and 128.62 MB directly to the section decoder. Indexed queries often end with a short section. Use its remaining byte count to bound new read buffers while preserving full blocks for large or unbounded streams. Keep a spare byte for the JSONL scanner to observe EOF.
+
+- [x] Show the allocations on both actual decoders and the truncated binary body before changing the implementation.
+- [x] Bound new storage without exposing neighboring data, clobbering retained packets or hiding errors.
+- [x] Compare small and large reads and verify mutation, race and repository checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Bound available space, split prefixes and known section limits |
+| Integration | Read indexed, rotated and actively growing archive files |
+| Positive | Recover exact packets, with and without a trailing JSONL newline |
+| Negative | Reject partial headers and bodies without exposing later appends |
+| Stress | Bound a maximum advertised body with one remaining byte and cross the normal block limit |
+| Chaos | Fail after one byte, restore the input and recover the original packet |
+| Load | Compare one-record reads with longer windows and keep the 10 s live index limit |
+| Mutation | Change each buffer bound under the existing memory and mutation limits |
+
+At `683be61` both readers allocated 65,536 bytes for sections as small as 79 bytes. A maximum binary body with one byte available allocated 16 MiB. The bounded reader reserves one byte in that case and still reports an unexpected end of input. Each JSONL buffer can observe EOF after an unterminated short line. Full blocks and unknown-length streams retain the existing limit.
+
+In four alternating samples with 1 KiB payloads, a single binary read went from 65,880 to 1,496 bytes allocated and 11.90 to 1.58 µs at the median. Single-line JSONL went from 68,317 to 4,371 bytes and 19.49 to 8.28 µs. At 256 records the median JSONL time rose from 1.625 to 1.686 ms with the same storage. At 1,024 records binary used 1.60 MB instead of 1.65 MB. These comparisons use an in-memory source and include decoding, verification and the returned payloads.
+
+Ten focused race runs passed unit, integration, positive, negative, stress and chaos checks. The 65,536-frame live load took 1.10 to 1.35 s in that set. It must also pass in the full concurrent suite. All three explicit faults and nine generated mutations were caught under the 4 GiB no-swap policy. The expanded `make benchmark-history` ran all eight section sizes and formats. Uncached `make check` passed the 97.9% aggregate gate measurement. The strict guide, real terminal, read-only, shutdown, summary, export and pipeline checks passed. The next checks cover full concurrency, sustained physical storage and native CI.
