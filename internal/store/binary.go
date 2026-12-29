@@ -47,6 +47,18 @@ func (f *binaryFields) summaryFits() bool {
 	return len(f[0])+len(f[1])+len(f[2])+len(f[4]) <= inputLimit
 }
 
+// binaryBufferSpace bounds the record before encoding, including zoned addresses and a literal summary.
+func binaryBufferSpace(p *Packet) int {
+	// Six byte fields and the wire length use variable-length integers.
+	const variableInts = len(binaryFields{}) + 1
+	const portsAndLink = 6
+	const flags = 1
+	const fixed = binaryHeaderSize + len(time.RFC3339Nano) + 2*net.IPv6len +
+		variableInts*binary.MaxVarintLen64 + portsAndLink + flags
+	return fixed + len(p.SrcIP.Zone()) + len(p.DstIP.Zone()) + len(p.Iface) +
+		len(p.Proto) + len(p.Summary) + len(p.Raw)
+}
+
 // encodeBinary writes a bounded CRC32C record. Only HDD writers may elide exact v1 summaries.
 func encodeBinary(dst []byte, p Packet, hdd bool) ([]byte, error) {
 	if err := p.ValidatePayload(); err != nil {

@@ -151,6 +151,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"lose comparison failure", retained, "if err := observe(frame); err != nil {", "if err := observe(frame); err == nil {", "TestRetainedObserver", "observer failure"},
 		{"stale encoder input", archive, "a.jsonInput = p", "", "TestArchiveEncoder", "JSONL bytes changed"},
 		{"retained encoder input", archive, "a.jsonInput = Packet{}", "", "TestArchiveEncoder", "retained packet"},
+		{"unused binary space", archive, "return encodeBinary(a.curBuf.AvailableBuffer(),", "return encodeBinary(a.scratch,", "TestBinaryReservation", "direct encoding false"},
+		{"borrow across rotation", archive, "data = a.scratch", "", "TestBinaryRotationOwnership", "rotation retained borrowed bytes"},
 		{"wrong binary destination", "internal/store/binary.go", "p.DstIP.AppendBinary", "p.SrcIP.AppendBinary", "TestArchiveEncoderAddresses", "address round trip"},
 		{"wrong binary source", "internal/store/binary.go", "p.SrcIP.AppendBinary", "p.DstIP.AppendBinary", "TestArchiveEncoderAddresses", "address round trip"},
 		{"phantom legacy eviction", ring, "r.AppendEvictions(p, nil)", "r.AppendEvictions(p, []Packet{{}})", "TestRing_AddAndSnapshot_Order", "unexpected eviction"},

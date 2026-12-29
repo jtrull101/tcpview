@@ -248,9 +248,10 @@
       "make performance-hdd-check",
       "make performance-soak-writeback",
       "make REQUIRE_ROTATIONAL=true performance-hdd-export",
-      "internal/store/window_buffer_test.go"
+      "internal/store/window_buffer_test.go",
+      "internal/store/direct_binary_test.go"
     ],
-    "notes": "Bounded live session reads passed ten focused race runs, two complete race suites and all 28 changed-line mutations. Ten full suites, branch mutation, HDD and native results remain open."
+    "notes": "Direct assembly passed ten focused race runs, rotation fault recovery, make check and all 20 generated mutations. Need ten full suites and rotational and native verification."
   },
   {
     "id": "installer-verification",

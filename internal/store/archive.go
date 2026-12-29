@@ -283,14 +283,14 @@ func (a *Archive) appendLocked(p Packet) error {
 		return fmt.Errorf("store: marshal archived packet: %w", err)
 	}
 	if a.cur == nil || time.Since(a.curOpenedAt) >= a.opts.MaxFileAge || a.curBytes >= a.opts.MaxFileBytes {
-		if err := a.rotateLocked(p.Time); err != nil {
+		if data, err = a.rotateRecord(p.Time, data); err != nil {
 			return err
 		}
 	}
 	// Keep two default segments within the 64 MiB retirement budget. An
 	// indivisible oversized record still gets one segment of its own.
 	if a.defaultSize && a.curBytes != 0 && int64(len(data)) > a.opts.MaxFileBytes-a.curBytes {
-		if err := a.rotateLocked(p.Time); err != nil {
+		if data, err = a.rotateRecord(p.Time, data); err != nil {
 			return err
 		}
 	}
@@ -310,9 +310,22 @@ func (a *Archive) appendLocked(p Packet) error {
 	return nil
 }
 
+// rotateRecord detaches binary data from the segment buffer before a flush or reset can reclaim it.
+func (a *Archive) rotateRecord(at time.Time, data []byte) ([]byte, error) {
+	if a.opts.Binary {
+		a.scratch = append(a.scratch[:0], data...)
+		data = a.scratch
+	}
+	return data, a.rotateLocked(at)
+}
+
 // encode returns storage owned by the writer until the next record.
 func (a *Archive) encode(p Packet) ([]byte, error) {
 	if a.opts.Binary {
+		// AvailableBuffer remains uncommitted until Write, so a failed encode leaves prior records intact.
+		if a.curBuf != nil && a.curBuf.Available() >= binaryBufferSpace(&p) {
+			return encodeBinary(a.curBuf.AvailableBuffer(), p, a.opts.HDD)
+		}
 		record, err := encodeBinary(a.scratch, p, a.opts.HDD)
 		a.scratch = record
 		return record, err

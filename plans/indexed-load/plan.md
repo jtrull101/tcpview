@@ -439,3 +439,34 @@ The binary and JSONL edge tests first kept 853 packet slots for 768 indexed fram
 The initial mutation run caught 27 of 28 generated changes. A reversed address check discarded the shared reservation but could still return the expected rows. With the first segment reporting one indexed frame and two actual records, that mutant tried to extend a one-slot buffer to two and failed. Keep this case alongside a spill after two valid segments. Both formats must deliver every packet in order during the fault and after restoration.
 
 Unit, integration, positive, negative, stress and chaos checks passed in ten focused race runs at 32 workers. Coverage included empty groups, jumps, cancellation, all rows during a count mismatch, recovery, and the first and last segment of a selection. Both complete race suites after the change passed the original 65,536-frame load and 100,000 individual writes. Uncached `make check` passed at 98.0% aggregate coverage. Both explicit mutation suites passed. Gremlins killed all 28 selected changes from `bcbe55f` with 4 GiB and no swap, including the reversed address check. Ten full runs, the full branch mutation check, native CI and fresh HDD trials remain open.
+
+## Direct binary assembly before a live flush
+
+Two more full 32-worker race runs missed ten seconds at 10.736 and 11.208 seconds. The first had the command output patch on top of `b01cf95`. The second included the live decoder on top of `5404d4d`. Keep every existing load, durability, ownership, rotation and query assertion. Avoid the second copy of the raw frame when the complete encoded record fits in the unused part of the segment buffer.
+
+- [x] Compare two alternatives against the original encoder with unchanged concurrent deferred queries. Reproduce the redundant copy on ordinary 1 KiB frames.
+- [x] Keep the reusable fallback for a full buffer, oversized records and the first record. Prevent borrowed bytes from crossing a flush or rotation.
+- [x] Compare every byte with the original encoding. Verify caller data and earlier records survive a fault or rotation.
+- [x] Verify the full suite, rotation limits, recovery, retention, concurrent snapshots and bounded mutations.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Exact buffer limit, spare byte, small tail, pending header and large variable fields. |
+| Integration | Rotate real binary segments, close and reopen on the original clock. |
+| Positive | Compare CRC, timestamps, addresses, zones, summaries and raw bytes against the standalone encoder. |
+| Negative | Refuse malformed payloads and preserve earlier buffered data. |
+| Stress | Repeated 128-frame submissions with a segment change and oversized payloads. |
+| Chaos | Fail a flush and confirm a fresh archive can accept more data. |
+| Load | All 64 batches of 1,024 frames, with simultaneous deferred reads and the original ten-second budget. |
+| Mutation | Bypass the buffer or include insufficient space, lose a field, or rely on a borrowed slice after rotation. |
+
+At `5404d4d`, three isolated samples per build in forward then reverse order gave medians of 863.06 ms for the original, 752.13 ms for direct assembly and 1,026.09 ms for separate header and payload writes. These are diagnostics under the race detector. The direct prototype used an estimate of fixed overhead. The retained implementation needs to cover all variable fields.
+
+The ordinary writer used a separate slice even when the segment had sufficient space. A test that reclaimed the available space immediately after a simulated handoff also corrupted the next record. The writer now reserves for all fixed and variable fields, including both IPv6 zones. It uses the active segment's free area only when that entire bound fits. Rotation copies the encoded record into writer-owned scratch before the old buffer can be flushed or reset.
+
+| Coverage | Result on Linux |
+| --- | --- |
+| Unit, positive and negative | Passed for no payload, exact space, one byte short or spare, 1 MiB, link metadata, zones, byte equivalence and an unchanged buffered prefix. |
+| Integration, stress and chaos | Passed real segment changes, caller and buffer ownership, replacement during flush, failed rotation with zero acknowledgments, then a fresh write, close and reopen. |
+| Load | Ten focused 32-worker race runs took 1.21 to 1.86 seconds. The full race suite passed once in `make check`, with 98.1% aggregate coverage. Ten consecutive suites and HDD qualification remain open. |
+| Mutation | The seven targeted faults and explicit suite passed. All 20 generated changes relative to `c6348e3` were killed with 4 GiB and no swap. All 1,733 unselected sites were outside changed lines. |
