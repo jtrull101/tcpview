@@ -143,7 +143,9 @@ func (l *Live) loop(src gopacket.PacketDataSource, linkType layers.LinkType) {
 	defer close(l.packets)
 	defer close(l.errs)
 
-	packetSrc := gopacket.NewPacketSource(src, linkType)
+	// ReadPacketData returns caller-owned bytes. Keep that allocation for
+	// Raw even after later reads. A zero-copy source would reuse the buffer.
+	packetSrc := gopacket.NewPacketSource(src, linkType, gopacket.WithNoCopy(true))
 	// A saturated producer cannot observe handle closure while blocked on send.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

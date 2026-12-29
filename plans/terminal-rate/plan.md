@@ -3422,3 +3422,45 @@ The Windows cross-build of `make lint` on `fa565dc` reports that the reservation
 Only the Unix build now compiles the 64 MiB limit and the function that totals reservations. The two-file bound and completion channel are unchanged. Windows `make lint` first reported two issues. The unused method is gone. The existing `golang.org/x/sys/windows` dependency in `segment_windows.go` still fails the store import policy. Portable Darwin and Linux lint passed.
 
 Ten 32-worker race runs covered all five retirement tests, simultaneous stalls, replacement and resize, late close errors and recovery. The large write test took at most 2.08 s. Cap stress took at most 0.62 s. Both new source mutations removed one guard and triggered the expected premature unlink assertion. The two generated arithmetic mutations since `1ea26cb` were killed under 4 GiB without swap. Uncached `make check` passed at 97.9% coverage, along with strict docs, read-only mounts, summary, terminal, export, shutdown and pipeline checks. The separate [capture evidence](../indexed-load/plan.md#five-minute-full-retention-with-competing-writes) still rules out a performance pass.
+
+## Ownership of decoded frames under simultaneous load
+
+The fifth uncached 32-worker race run on `24df490` failed `TestLiveCaptureDrops`. The same 10,000 frames took 3.40, 3.74, 3.44, 3.79 and 5.58 seconds against a five-second limit. The capture package in isolation passed in 1.02 seconds for that test. Its allocation profile attributed about 598 MB to the two large descriptor stress tests. Keep every parallel case and deadline. Measure the cost of carrying each live packet from the source to the consumer.
+
+- [x] Record the original deadline failure, profile the capture suite and check the pinned packet source and libpcap buffer contracts.
+- [x] Measure frame allocation for short and 1 KiB payloads and prove whether the decoder copies an already owned frame.
+- [x] Keep a source frame valid across repeated reads, delivery, backpressure, cancellation and handle shutdown. Do not use a reusable libpcap buffer.
+- [ ] Check real private loopback, injected faults, mutation, ten full race runs and the local gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Verify that the frame owned by a successful read reaches the consumer with the expected timestamp and decoding. |
+| Integration | Read real packets on private Linux loopback and compare capture counters. |
+| Positive | Preserve each TCP frame and its independently owned storage after later packets arrive. |
+| Negative | Keep read errors, malformed frames and missing statistics separate from valid capture. |
+| Stress | Saturate the input pipeline and close with blocked senders. |
+| Chaos | Hold the producer, verify previously delivered packets, resume it and verify the entire stream. |
+| Load | Keep the original deadlines including 10,000 frames in five seconds under race detection. Exercise 1 KiB payloads at the live target rate. |
+| Mutation | Restore unnecessary copying or break delivery, counters or cancellation and require the tests to detect it. |
+
+Before the change, the new ownership test failed for both a short TCP packet and a 1 KiB payload. In gopacket v1.8.1 the libpcap handle's `ReadPacketData` makes an independent copy. The packet decoder then made another one. Using the first allocation for `Raw` preserves the original data across subsequent reads and handle close. Do not substitute `ZeroCopyReadPacketData`, whose buffer is only valid until the next read.
+
+Five `make benchmark-live-decode` samples per input on the Ryzen 7 3800X used a source with one independent allocation per frame. Times are medians. The input and receiver still run concurrently.
+
+| TCP payload | Before, ns/frame | After, ns/frame | Before, B/frame | After, B/frame | Allocations before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 11 bytes | 1,239 | 1,190 | 1,594 | 1,514 | 9 / 8 |
+| 1 KiB | 1,697 | 1,561 | 3,738 | 2,586 | 9 / 8 |
+
+The 1,152-byte saving at 100,000 frames/s corresponds to 115.2 MB/s less heap allocation in this benchmark. It has no effect on the archive byte rate. Full capture still needs a separate HDD trial.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive | Passed for both packet sizes. Kept the original data and decoded metadata after another frame arrived and the source closed. |
+| Integration | Passed. Private loopback matched libpcap at zero and at 8,161 kernel drops. The file handle reported unavailable statistics. |
+| Negative | Passed with missing statistics, read failures, malformed frames and finite input. |
+| Stress, chaos | Passed with a held source, a saturated producer, rapid closes and recovery. |
+| Load | Ten focused 32-worker race trials passed. The 10,000-frame test took 0.09 to 0.12 seconds. Two full runs passed this test at 2.74 and 4.60 seconds. The second full run failed on the PCAPNG clock deadline. The ten-suite requirement remains open. |
+| Mutation | Passed all explicit faults, including the three checks for frame ownership, counter refresh and sender cancellation. Gremlins selected no mutations in this option argument. No changed-line mutation was skipped. |
+
+`make check` passed with 98.0% aggregate coverage. Pipeline, shutdown and both Linux lint profiles passed. The separate 30,000-section PCAPNG test missed its ten-second deadline by 15 ms in the second full run. Complete the clock fix, all ten full race trials, full mutation and rotational qualification before assigning a performance score.

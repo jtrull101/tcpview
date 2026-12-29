@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"sync"
@@ -12,6 +13,9 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcap"
+
+	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // fakePacketDataSource is a gopacket.PacketDataSource double standing in
@@ -373,4 +377,109 @@ func TestLiveSaturatedShutdown(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// TestLiveFrameOwnership verifies that owned source bytes survive later reads and handle closure.
+func TestLiveFrameOwnership(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"short", []byte("tcpview")},
+		{"one KiB", bytes.Repeat([]byte{0x5a}, 1<<10)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			first := tcpWithPayload(t, tc.payload)
+			next := tcpWithPayload(t, []byte("next"))
+			source := &countedSource{fakePacketDataSource: &fakePacketDataSource{
+				packets:      [][]byte{bytes.Clone(first), bytes.Clone(next)},
+				blockForever: true, blockRelease: make(chan struct{}),
+			}}
+			var live *Live
+			var saved store.Packet
+			scenario := chaos.Builder{
+				Name: "hold end of input after delivering both buffers",
+				Faults: []chaos.Fault{{
+					Inject: func() {
+						live = newLiveFromSource(source, layers.LinkTypeEthernet, "eth0", nil)
+						t.Cleanup(func() {
+							if err := live.Close(); err != nil {
+								t.Error(err)
+							}
+						})
+					},
+					Remediate: func() { close(source.blockRelease) },
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					saved = <-live.Packets()
+					if saved.Proto != store.ProtoTCP || saved.Time.IsZero() || saved.Length != len(first) || !bytes.Equal(saved.Raw, first) {
+						t.Fatal("first live frame changed")
+					}
+					other := <-live.Packets()
+					if !bytes.Equal(other.Raw, next) {
+						t.Fatal("next live frame changed")
+					}
+					if &saved.Raw[0] != &source.packets[0][0] || &other.Raw[0] != &source.packets[1][0] {
+						t.Fatal("copied an owned live frame")
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if _, ok := <-live.Packets(); ok {
+						t.Fatal("unexpected frame after end of input")
+					}
+					if err := live.Close(); err != nil {
+						t.Fatal(err)
+					}
+					if !bytes.Equal(saved.Raw, first) || source.calls.Load() != 1 {
+						t.Fatal("lost frame or capture statistics at shutdown")
+					}
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}
+
+// benchmarkFrames models libpcap's independent allocation for every successful read.
+type benchmarkFrames struct {
+	frame []byte
+	left  int
+}
+
+// ReadPacketData returns stable, caller-owned bytes until the benchmark finishes.
+func (s *benchmarkFrames) ReadPacketData() ([]byte, gopacket.CaptureInfo, error) {
+	if s.left == 0 {
+		return nil, gopacket.CaptureInfo{}, io.EOF
+	}
+	s.left--
+	return bytes.Clone(s.frame), gopacket.CaptureInfo{Timestamp: time.Now(), Length: len(s.frame), CaptureLength: len(s.frame)}, nil
+}
+
+// BenchmarkLiveDecode measures the path from an allocating packet source to a drained receiver.
+func BenchmarkLiveDecode(b *testing.B) {
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"short", []byte("hello world")},
+		{"one KiB", make([]byte, 1<<10)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			frame := tcpWithPayload(b, tc.payload)
+			src := &benchmarkFrames{frame: frame, left: b.N}
+			b.SetBytes(int64(len(frame)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			live := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
+			got := 0
+			for range live.Packets() {
+				got++
+			}
+			if err := live.Close(); err != nil || got != b.N {
+				b.Fatalf("decoded %d/%d frames: %v", got, b.N, err)
+			}
+		})
+	}
 }

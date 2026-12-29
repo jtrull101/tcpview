@@ -120,6 +120,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"bypass signal drain", "main.go", "model.Shutdown()", "", "TestProgramShutdown", "source closed 0 times"},
 		{"discard interrupt error", "main.go", "errors.Join(err, model.ShutdownError())", "model.ShutdownError()", "TestProgramShutdown", "exit error"},
 		{"repeat keyboard drain", "internal/ui/model.go", "m.closed = true", "m.closed = false", "TestRepeatedShutdown", "repeated drain"},
+		{"live frame second copy", "internal/capture/live.go", "gopacket.WithNoCopy(true)", "gopacket.WithNoCopy(false)", "TestLiveFrameOwnership", "copied an owned live frame"},
+		{"live frame repeated statistics", "internal/capture/live.go", "r.live.requested.Swap(false)", "r.live.requested.Load()", "TestLiveFrameOwnership", "lost frame or capture statistics"},
 		{"strand saturated producer", "internal/capture/live.go", "PacketsCtx(ctx)", "PacketsCtx(context.WithoutCancel(ctx))", "TestLiveSaturatedShutdown", "blocked goroutines remain"},
 		{"trust replacement segment", archive, "!os.SameFile(expected, current)", "!os.SameFile(current, current)", "TestSessionSnapshotReplacement", "substituted segment"},
 		{"inspect unrelated sessions", archive, "!strings.HasSuffix(segmentStem(f.name), r.session.suffix)", "false", "TestSessionRetention", "unrelated segment selected"},

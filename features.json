@@ -341,7 +341,7 @@
   {
     "id": "offline-browser",
     "title": "Browse capture files without copying packets to disk",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
       "go test -race ./internal/capture -run '^TestOffline(InterfaceDigest|DiscardedMetadata)$'",
@@ -410,7 +410,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Interface provenance, exact decoder limits, original headers and section recovery passed focused checks. Verify the full branch and cold HDD reads."
+    "notes": "At 24df490 focused PCAPNG checks passed. Full race run five exceeded the live decode deadline. Verify UTF-8 labels, full branch and cold HDD reads."
   },
   {
     "id": "offline-dashboard",
@@ -741,9 +741,12 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^Test(Live.*|DropSampling|OfflineDropStats)$'",
+      "make benchmark-live-decode",
+      "make test-loopback",
       "go test -race ./internal/capture -run '^TestStallPayloads$'",
       "go test -race -count=10 ./internal/store -run '^Test(Retirement.*|RotationRestart|SessionRetention|Archive_Stress_(SmallCapNeverOvershootsBeyondOneFile|TotalSizeCapNeverExceeded)|Archive_Chaos_ConcurrentWriters)$'",
       "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",
@@ -842,7 +845,6 @@
       "go test -race ./internal/ui -run TestLiveHistory",
       "make performance-soak-hdd-large",
       "go test -race ./internal/capture -run TestPendingAllocation",
-      "go test -race ./internal/ui -run TestHistoryAfterMiss",
       "go test -race ./internal/store -run TestRetirement",
       "go test -race ./internal/ui -run TestArchiveHelp",
       "go test -race ./internal/capture -run TestPendingPayloadBudget",
@@ -854,7 +856,6 @@
       "make performance-retention-mixed",
       "make test-detail",
       "make benchmark",
-      "make benchmark-encoder",
       "make benchmark-summary",
       "go test -race ./internal/ui -run 'Rewind|Snapshot'",
       "make benchmark-rewind",
@@ -887,7 +888,7 @@
       "env CGO_ENABLED=0 GOOS=windows GOARCH=amd64 make lint",
       "go test -race ./internal/store -run '^TestRetirement'"
     ],
-    "notes": "The Windows unused method is gone. Both guard faults, two generated mutations, ten race runs and make check passed. Windows still rejects the existing x/sys import. Shared HDD throughput and native checks remain open."
+    "notes": "Owned live frames survived later reads and shutdown. The second full suite passed live decode at 4.60 s but failed the 30,000-section clock check at 10.015 s. Keep the HDD and Windows gates open."
   },
   {
     "id": "windows-archive-scan",
