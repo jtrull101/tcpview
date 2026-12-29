@@ -913,6 +913,27 @@ func (format classicFormat) secondHeader(snap, captured, wire uint32) []byte {
 	return data[:second+classicRecordHeader]
 }
 
+// TestOfflineMaximumSimpleExport reopens a fully captured untimed payload at the reader's size limit.
+func TestOfflineMaximumSimpleExport(t *testing.T) {
+	t.Parallel()
+	const frameBytes = 16 << 20
+	packet := store.Packet{Iface: "untimed", Raw: make([]byte, frameBytes), Length: frameBytes}
+	packet.Raw[frameBytes-1] = 0x5a
+	path := filepath.Join(t.TempDir(), "maximum.pcapng")
+	if result, err := export.WritePcapNG(path, []store.Packet{packet}); err != nil || result.Packets != 1 {
+		t.Fatalf("maximum simple export %v: %v", result, err)
+	}
+	file, err := OpenOffline(path)
+	if err != nil {
+		t.Fatalf("maximum simple export did not reopen: %v", err)
+	}
+	defer file.Close()
+	got, err := file.Packet(0)
+	if err != nil || file.Len() != 1 || got.HasTime() || got.Length != packet.Length || !bytes.Equal(got.Raw, packet.Raw) {
+		t.Fatalf("maximum simple packet changed: %d records, %d bytes, %v", file.Len(), len(got.Raw), err)
+	}
+}
+
 // TestOfflineMaximumExport verifies the largest classic packet through a real PCAPNG selection.
 func TestOfflineMaximumExport(t *testing.T) {
 	t.Parallel()

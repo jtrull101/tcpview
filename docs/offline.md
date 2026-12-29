@@ -6,7 +6,7 @@ Open one regular, uncompressed PCAP or PCAPNG file per invocation. Repeated `-re
 tcpview -read trace.pcapng
 ```
 
-File mode bypasses live interfaces, remote connections, configuration and automatic archives. Frames and PCAPNG blocks are limited to 16 MiB. To allow a maximum-size frame to reopen after export, an Enhanced Packet Block without options can include an additional 28-byte header and four-byte trailer. The padded frame must still fit within 16 MiB. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
+File mode bypasses live interfaces, remote connections, configuration and automatic archives. tcpview accepts up to 16 MiB of captured data per frame, including alignment padding. PCAPNG blocks normally have the same limit. To reopen a maximum-size export, a Simple Packet Block can include 16 additional bytes of framing. An Enhanced Packet Block without options can include 32. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
 
 tcpview opens the source read-only and checks the file identity, size and modification time before indexing and again at the end. If a check fails, reopen the capture after the writer has finished.
 
@@ -16,7 +16,7 @@ For classic PCAP, tcpview checks the [link-type field](https://datatracker.ietf.
 
 If a PCAPNG file ends partway through a block, tcpview reports the record number and exits before opening the browser or printing a summary. If another tool is still writing the capture, wait for it to finish and reopen the file.
 
-An untimed [Simple Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.4) must contain the original packet up to the first interface's snapshot limit. A zero limit means the full packet. tcpview rejects a shorter body even if the block lengths agree. It excludes alignment padding when displaying or exporting the packet.
+An untimed [Simple Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.4) must contain the original packet up to the first interface's snapshot limit. A zero limit means the full packet. A finite limit allows a short prefix of a packet whose original length exceeds 16 MiB. The summary and export preserve that original length. tcpview rejects a shorter body than the declared lengths require, even if the block lengths agree. It excludes alignment padding when displaying or exporting the packet.
 
 Each [Section Header Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.1) can describe its hardware, operating system and writing application once each. A later section can provide its own values.
 
@@ -64,7 +64,7 @@ You can keep browsing and change filters or flows during the write. These change
 
 tcpview flushes the PCAPNG stream and syncs the temporary file before publishing it under the final name. A failed sync stops publication and triggers cleanup. Existing files keep their names and contents. The application does not sync the directory entry after publication, so a sudden power loss can still affect the final name.
 
-Untimed Simple Packet Blocks stay untimed. An explicit timestamp of `0001-01-01T00:00:00Z` remains a real timestamp in navigation, reports and exports. The exported capture preserves original wire lengths and the count of missing timestamps. Interface names must fit the PCAPNG option limit of 65,535 bytes. Longer names stop export without publishing a file.
+Untimed Simple Packet Blocks stay untimed. An explicit timestamp of `0001-01-01T00:00:00Z` remains a real timestamp in navigation, reports and exports. The exported capture preserves original wire lengths and the count of missing timestamps. Export stops before publication if a length exceeds its 32-bit field or the captured bytes exceed the interface’s nonzero snapshot limit. Interface names must fit the PCAPNG option limit of 65,535 bytes. Longer names stop export without publishing a file.
 
 PCAPNG export keeps packet times to nanosecond precision. It uses a separate clock for each source interface, so two packets on the same interface can stay together even when their timestamps straddle 1970. If the selected times on one interface span about 272 years or more, the export may need multiple interface descriptions. Following a flow after reopening the file then shows only the packets in the selected description.
 

@@ -92,8 +92,47 @@ A temporary observer used directory events at segment creation to sample the tes
 
 The Linux project partition has about 473 GiB free after restarting, up from 268 GiB on the last cold-detail run. Extent placement and other disk work can change throughput. Keep all four normal HDD steps and the separate live export check. Repeat on the same revision as the reader changes. Do not run other tcpview builds during the disk measurements.
 
-- [ ] Measure the unmodified commands, including final file and directory sync, independent history, p95 response and replay.
-- [ ] If capture misses, measure a private sequential file containing just the high-entropy 1 KiB payloads. Verify the actual disk, file size and every original payload after sync. In a separate control, signal one synced 16 MiB write every 75,000 frames, including frame zero.
-- [ ] Compare workload bytes, write stalls and elapsed time. Use these experiments only for diagnosis. Keep the original capture requirements.
+- [x] Measure the unmodified commands, including final file and directory sync, independent history, p95 response and replay.
+- [x] If capture misses, measure a private sequential file containing just the high-entropy 1 KiB payloads. Verify the actual disk, file size and every original payload after sync. In a separate control, signal one synced 16 MiB write every 75,000 frames, including frame zero.
+- [x] Compare workload bytes, write stalls and elapsed time. Use these experiments only for diagnosis. Keep the original capture requirements.
 
 The control omits headers, metadata, packet capture, indexing, UI and archive rotation. It can write as fast as possible with no paced input. Its elapsed time includes returning all competing syncs and the payload file and directory barriers. It cannot qualify tcpview or set a bound on other drives.
+
+### Linux capture results at `55c1a36`
+
+The project HDD had 676 GiB free at the start of the combined run. `make -j8 performance-hdd-check` stopped at its first six-million-frame capture. The standalone 100 file exports took 5.25 seconds. The separate live export workload confirmed 18 of 20 files. A request at snapshot 159 encountered an export still in progress. Neither trial produced a valid snapshot p95.
+
+| Linux rotational ext4 | Full retention | Concurrent exports |
+| --- | ---: | ---: |
+| Received | 6,000,000 | 6,000,000 |
+| Acknowledged | 3,646,149 | 5,720,177 |
+| Queue drops | 2,353,851 | 279,823 |
+| Frames/s including shutdown | 54,089 | 86,780 |
+| Time in final barriers, seconds | 5.539 | 7.929 |
+| Shutdown, seconds | 10.125 | 8.595 |
+| First absent sequence on reopen | 1,354,344 | 3,115,799 |
+| Incomplete snapshots out of 285 | 168 | 16 |
+| Failed disk reads out of 158 | 118 | 21 |
+| Whole disk writes through sync, MB/s | 81.67 | 109.08 |
+
+Both runs reached 125,128 pending records with 133,386,448 bytes of payload buffers. Queue capacity accounted for every drop. Neither run reported a write failure, a payload-limit rejection or a nonzero device or kernel drop count at the last sample. The incomplete history invalidates the latency result even though live rewind completed quickly. Both 30-million-frame capture steps remain open on this revision.
+
+### Payload-only controls on the same Linux HDD
+
+Neither control sustained the required rate. Both replayed every byte after synchronization. These are unpaced diagnostics under the 4 GiB, zero-swap limit. They omit every frame header and archive field. The second job queued one 16 MiB write and sync per 75,000 input frames starting at frame zero. Both ran in private directories on the project filesystem.
+
+| Sequential 1 MiB writes | Payloads only | With additional writer |
+| --- | ---: | ---: |
+| Verified 1 KiB payloads | 6,000,000 | 30,000,000 |
+| Bytes in second file | 0 | 6,710,886,400 |
+| Seconds issuing primary writes | 55.645 | 307.806 |
+| Seconds waiting for the second writer after primary writes | 0 | 56.458 |
+| Final file and directory sync, seconds | 7.635 | 0.059 |
+| Total seconds / target | 63.281 / 60 | 364.323 / 300 |
+| Payload MB/s | 97.091 | 84.321 |
+| Combined MB/s / minimum for these controls | 97.091 / 102.40 | 102.741 / 124.77 |
+| Whole disk write MB/s through sync | 98.84 | 106.28 |
+| Primary write p95, ms | 16.397 | 16.439 |
+| Longest primary write, seconds | 2.088 | 14.351 |
+
+Only 173 of 400 competing syncs had completed when the main writer finished. All 400 finished before replay. An extent sample at the start of replay found 717 extents for the 30.72 GB payload file and 212 for the other file. Their ranges began about 1.3 TiB apart within this partition. These placements and whole-disk rates are observations from this run. They do not isolate a cause or predict other disks. The current archive needs 114.49 MB/s before competition, or 136.86 MB/s with these extra writes. Both acceptance requirements stand.

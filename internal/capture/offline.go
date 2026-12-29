@@ -464,11 +464,12 @@ const (
 	trailerSize         = 4
 )
 
-// ngInterfaceRef keeps the display label, source clock and file position local to one section.
+// ngInterfaceRef keeps the label, clock, snapshot limit and file position local to one section.
 type ngInterfaceRef struct {
 	label      string
 	header     *captureHeader
 	resolution pcapgo.NgResolution
+	snapLength uint32
 }
 
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
@@ -512,18 +513,39 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 	return n, err
 }
 
-// plainPacket checks the prefix before allowing fixed framing above the normal block limit.
-// Only option-free Enhanced Packet Blocks can carry a full-size classic export.
+// simpleLength applies the first interface's snapshot limit to the original packet length.
+func (b *ngBlocks) simpleLength(header []byte) uint32 {
+	const originalOffset = 8
+	wire := b.order.Uint32(header[originalOffset:])
+	if len(b.interfaces) != 0 {
+		if snap := b.interfaces[0].snapLength; snap != 0 {
+			return min(wire, snap)
+		}
+	}
+	return wire
+}
+
+// plainPacket allows extra space only for fixed framing around a bounded, option-free packet.
 func (b *ngBlocks) plainPacket(size uint32) bool {
-	const framing = packetPrefix + trailerSize
-	if size > maxRecordSize+framing {
+	const enhancedFraming = packetPrefix + trailerSize
+	if size > maxRecordSize+enhancedFraming {
 		return false
 	}
 	header, err := b.input.Peek(packetPrefix)
-	if err != nil || b.order.Uint32(header) != enhancedBlock {
+	if err != nil {
 		return false
 	}
-	captured := b.order.Uint32(header[capturedOffset:])
+	framing := enhancedFraming
+	var captured uint32
+	switch b.order.Uint32(header) {
+	case enhancedBlock:
+		captured = b.order.Uint32(header[capturedOffset:])
+	case simpleBlock:
+		framing = blockHeader + trailerSize
+		captured = b.simpleLength(header)
+	default:
+		return false
+	}
 	return captured <= maxRecordSize && paddedSize(int(captured)) == int(size)-framing
 }
 
@@ -578,7 +600,7 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 				b.order.PutUint16(b.block[minorOffset:], currentMinor)
 			}
 		case interfaceBlock:
-			const interfacePrefix = 16
+			const interfacePrefix, snapOffset = 16, 12
 			if size < interfacePrefix+trailerSize {
 				return 0, io.ErrUnexpectedEOF
 			}
@@ -587,7 +609,9 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			if err != nil {
 				return 0, err
 			}
-			b.interfaces = append(b.interfaces, ngInterfaceRef{header: header, resolution: resolution})
+			b.interfaces = append(b.interfaces, ngInterfaceRef{
+				header: header, resolution: resolution, snapLength: b.order.Uint32(b.block[snapOffset:]),
+			})
 		case nameBlock:
 			const recordsOffset = 8
 			if err := b.validateNames(b.block[recordsOffset : len(b.block)-trailerSize]); err != nil {
@@ -624,7 +648,7 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 				return 0, err
 			}
 		case simpleBlock:
-			if size < blockHeader+trailerSize || b.order.Uint32(b.block[8:]) > maxRecordSize {
+			if size < blockHeader+trailerSize || b.simpleLength(b.block) > maxRecordSize {
 				return 0, errors.New("invalid simple packet")
 			}
 		case enhancedBlock, legacyBlock:

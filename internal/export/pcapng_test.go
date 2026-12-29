@@ -659,6 +659,100 @@ func TestExportUntimedOutage(t *testing.T) {
 	run(t)
 }
 
+// TestExportEnhancedBounds checks alignment and field representability without allocating multi-gigabyte slices.
+func TestExportEnhancedBounds(t *testing.T) {
+	t.Parallel()
+	const maxWire = int64(math.MaxUint32)
+	const maxPayload = 4_294_967_260 // Last whole word with room for the 32-byte envelope.
+	for _, tc := range []struct {
+		name           string
+		wire, captured int64
+		snap           uint32
+		valid          bool
+	}{
+		{"first payload byte", 1, 1, 0, true},
+		{"declared limit", maxWire, 7, 7, true},
+		{"over declared limit", maxWire, 8, 7, false},
+		{"largest original", maxWire, 1, 0, true},
+		{"first unrepresentable original", maxWire + 1, 1, 1, false},
+		{"largest aligned packet", maxWire, maxPayload, 0, true},
+		{"three padding bytes", maxWire, maxPayload - 3, 0, true},
+		{"padding crosses block limit", maxWire, maxPayload + 1, 0, false},
+		{"body alone fits", maxWire, maxWire, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := validateEnhancedLengths(tc.wire, tc.captured, tc.snap); (err == nil) != tc.valid {
+				t.Fatalf("wire %d captured %d limit %d validity %t: %v", tc.wire, tc.captured, tc.snap, tc.valid, err)
+			}
+		})
+	}
+}
+
+// TestExportEnhancedRecovery rejects lengths that would wrap or violate the selected interface.
+func TestExportEnhancedRecovery(t *testing.T) {
+	t.Parallel()
+	const data = "word"
+	const snap = uint32(len(data))
+	const largest = int64(math.MaxUint32)
+	for _, tc := range []struct {
+		name        string
+		invalidWire int64
+		invalidSnap uint32
+		want        string
+	}{
+		{"original length one over", largest + 1, snap, "length outside PCAPNG range"},
+		{"wrapped length would look valid", largest + 1 + int64(snap), 0, "length outside PCAPNG range"},
+		{"capture exceeds snapshot", largest, snap - 1, "captured frame exceeds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			frame := exportPacket(time.Unix(1, 0), data)
+			frame.Length = int(largest)
+			frame.SnapLength = snap
+			frames := []store.Packet{exportPacket(time.Unix(0, 0), "first"), frame}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "frames.pcapng")
+			run := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{Inject: func() {
+					frames[1].Length = int(tc.invalidWire)
+					frames[1].SnapLength = tc.invalidSnap
+				}, Remediate: func() { frames[1] = frame }}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if _, err := WritePcapNG(path, frames); err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Errorf("invalid enhanced length returned %v", err)
+					}
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+						t.Fatalf("invalid export left files %v: %v", files, err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if _, err := WritePcapNG(path, frames); err != nil {
+						t.Fatal(err)
+					}
+					file, err := os.Open(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer file.Close()
+					reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, want := range frames {
+						raw, ci, err := reader.ReadPacketData()
+						if err != nil || !bytes.Equal(raw, want.Raw) || ci.Length != want.Length || ci.CaptureLength != len(want.Raw) {
+							t.Fatalf("wrong recovered lengths %d/%d: %v", ci.Length, ci.CaptureLength, err)
+						}
+					}
+				}},
+			}
+			run.Build()(t)
+		})
+	}
+}
+
 // TestExportUntimedMismatch rejects lengths that would make readers consume padding as data.
 func TestExportUntimedMismatch(t *testing.T) {
 	t.Parallel()

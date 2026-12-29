@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -140,6 +141,8 @@ func TestOfflineSimpleLengths(t *testing.T) {
 			{"limit with two padding bytes", 2, 100, 2},
 			{"unlimited with one padding byte", 0, 3, 3},
 			{"limit at block end", 4, 100, 4},
+			{"original over block budget", 4, maxRecordSize + 1, 4},
+			{"largest wire length with three padding bytes", 1, ^uint32(0), 1},
 			{"short without limit", 0, 5, 0},
 			{"short below limit", 6, 5, 0},
 			{"short at limit", 5, 5, 0},
@@ -174,6 +177,152 @@ func TestOfflineSimpleLengths(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestSimpleLength isolates interface zero and the unlimited snapshot rule from the decoder.
+func TestSimpleLength(t *testing.T) {
+	t.Parallel()
+	const largest = ^uint32(0)
+	for _, tc := range []struct {
+		name       string
+		wire       uint32
+		interfaces []ngInterfaceRef
+		want       uint32
+	}{
+		{"missing interface cannot shorten the packet", largest, nil, largest},
+		{"unlimited first ignores later limit", largest, []ngInterfaceRef{{}, {snapLength: 4}}, largest},
+		{"first limit caps the original", largest, []ngInterfaceRef{{snapLength: 3}, {snapLength: 2}}, 3},
+		{"wire shorter than snapshot", 1, []ngInterfaceRef{{snapLength: 7}}, 1},
+		{"wire at snapshot", 4, []ngInterfaceRef{{snapLength: 4}}, 4},
+		{"zero wire", 0, []ngInterfaceRef{{snapLength: 1}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := ngBlocks{order: binary.LittleEndian, interfaces: tc.interfaces}
+			const originalOffset = 8
+			header := binary.LittleEndian.AppendUint32(make([]byte, originalOffset), tc.wire)
+			if got := b.simpleLength(header); got != tc.want {
+				t.Fatalf("simple length %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLargeSimpleFraming checks the first interface's limit before allocating a large untimed block.
+func TestLargeSimpleFraming(t *testing.T) {
+	t.Parallel()
+	const maximum, framing, prefix = 16 << 20, 16, 28
+	const full = maximum + framing
+	const originalOffset = 8
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.BigEndian, binary.LittleEndian} {
+		for _, tc := range []struct {
+			name             string
+			size, wire, snap uint32
+			want             bool
+		}{
+			{"first larger block", maximum + 4, maximum + 4 - framing, 0, true},
+			{"whole frame", full, maximum, 0, true},
+			{"limited frame", full, ^uint32(0), maximum, true},
+			{"wire shorter than limit", full, maximum - 1, maximum + 4, true},
+			{"three padding bytes", full, maximum, maximum - 3, true},
+			{"extra word", full, maximum, maximum - 4, false},
+			{"one byte over", full, maximum + 1, 0, false},
+			{"one word over", full + 4, maximum + 4, 0, false},
+			{"maximum field", full, ^uint32(0), 0, false},
+		} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				const fixturePacket = 20
+				data := simpleSection(order, tc.snap, tc.wire)
+				header := make([]byte, prefix)
+				order.PutUint32(header, simpleBlock)
+				order.PutUint32(header[4:], tc.size)
+				order.PutUint32(header[originalOffset:], tc.wire)
+				data = append(data[:len(data)-fixturePacket], header...)
+				b := ngBlocks{order: order, input: bufio.NewReader(bytes.NewReader(data))}
+				const sectionAndInterfaces = 3
+				for range sectionAndInterfaces {
+					if _, err := b.Read(make([]byte, prefix)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := b.plainPacket(tc.size); got != tc.want {
+					t.Fatalf("simple framing = %t, want %t", got, tc.want)
+				}
+				if !tc.want {
+					before := cap(b.block)
+					if _, err := b.Read(make([]byte, 1)); err == nil || !strings.Contains(err.Error(), "invalid pcapng block size") || cap(b.block) != before {
+						t.Fatalf("bad framing grew block from %d to %d: %v", before, cap(b.block), err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestOfflineSimpleWireRecovery verifies that original lengths remain bound to their short captured prefixes.
+func TestOfflineSimpleWireRecovery(t *testing.T) {
+	t.Parallel()
+	const frames = 4096
+	const snapshot = 3
+	const wire = ^uint32(0)
+	const simpleSize = 20
+	const originalOffset = 8
+	section := simpleSection(binary.BigEndian, snapshot, wire)
+	packet := section[len(section)-simpleSize:]
+	data := append(section, bytes.Repeat(packet, frames-1)...)
+	path := filepath.Join(t.TempDir(), "limited.pcapng")
+	dir := t.TempDir()
+	output := filepath.Join(dir, "selected.pcapng")
+	stamp := time.Unix(1700000000, 0)
+	write := func(length uint32) func() {
+		return func() {
+			binary.BigEndian.PutUint32(data[len(data)-simpleSize+originalOffset:], length)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	restore := write(wire)
+	restore()
+	source, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	matches := make([]int, frames)
+	for i := range matches {
+		matches[i] = i
+	}
+	expected := TrafficTotals{Frames: frames, Truncated: frames, Wire: int64(wire) * frames, Captured: snapshot * frames}
+	if source.Len() != frames || source.Summary(matches).Total != expected {
+		t.Fatal("truncated lengths changed in summary")
+	}
+	run := chaos.Builder{
+		Name:   "original length changed after indexing",
+		Faults: []chaos.Fault{{Inject: write(wire - 1), Remediate: restore}},
+		During: []func(*testing.T){func(t *testing.T) {
+			if p, err := source.Packet(frames - 1); !errors.Is(err, errCaptureChanged) || p.Raw != nil {
+				t.Fatalf("changed frame returned %d bytes: %v", len(p.Raw), err)
+			}
+			if _, err := export.WriteSelection(output, source, matches); !errors.Is(err, errCaptureChanged) {
+				t.Fatalf("wrong export error: %v", err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("partial export %v: %v", files, err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			checkOfflineExport(t, source, matches)
+		}},
+	}
+	run.Build()(t)
 }
 
 // TestOfflineInterfaceRecovery rejects a damaged tail and reopens every section after restoration.

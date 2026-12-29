@@ -1084,3 +1084,40 @@ The reader now detaches the visible prefix before applying its display rules, le
 | Mutation | The first draft with string predicates generated no sites. Explicit byte-position comparisons killed both boundary changes and both condition inversions. Three source faults also failed as expected. |
 
 The comparison to `4fa4903` ran under 4 GiB with swap disabled. All 1,626 skipped sites were outside the diff. Both lint profiles, `make check` at 98.0% aggregate coverage, the guide, export, pipeline, shutdown and terminal regressions passed on Linux.
+
+## Separate captured length from original packet length
+
+A [Simple Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.4) uses interface zero's snapshot length to bound the stored prefix. Its unsigned original length can be much larger. In an [Enhanced Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.3) both fields are unsigned 32-bit values. Check the exporter as well as the reader so an export cannot silently change the reported wire length.
+
+- [x] Reproduce a small valid untimed prefix with a large original length. Check a timed export with an overflowing original length or an inconsistent snapshot limit.
+- [x] Keep the block and captured byte limits, including bad second sections and missing or unlimited interface declarations. Permit framing above 16 MiB only when an untimed payload fits the existing 16 MiB limit and accounts for the entire aligned block body. Preserve exact lengths during summary, inspection, export and reopen.
+- [x] Check the block size including alignment before handing a timed packet to pcapgo. Refuse unrepresentable lengths before publication.
+- [x] Run both byte orders, recovery, high-volume replay and the local checks. Track full-branch verification in the combined checks above.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Zero and finite snapshot limits, padding, largest legal sizes and one byte over. |
+| Integration | Read original and exported files in both byte orders. Compare with an independent decoder. |
+| Positive | Preserve a large wire length on a small timed or untimed frame. |
+| Negative | Reject a short body, a length above the field limit or a captured body above the interface limit. |
+| Stress | Use unsigned limits without allocating from the declared wire length. Reopen a full 16 MiB untimed payload and reject excess blocks before allocation. |
+| Chaos | Change just the original length after indexing. Fail closed and recover after repair. Ensure rejected writes leave no partial output. |
+| Load | Stream many truncated packets through the real export and reader paths. Run the standard synced export workload. |
+| Mutation | Exercise first interface selection, zero and exact length boundaries, padding and output validation. |
+
+At `55c1a36` the reader rejected a valid one-byte prefix of a packet with original length 4,294,967,295 in both byte orders. It also rejected its own 16 MiB untimed export. The timed writer published all three invalid test inputs, including one whose wrapped length looked like a complete four-byte packet. A size-only test then exposed padding that would overflow the block size even though each individual field fit.
+
+The reader applies the current section's first interface limit before checking a Simple Packet Block. Only aligned captures that fit the original byte budget may use the extra framing. The writer checks the original length, aligned block size and interface limit before emitting an Enhanced Packet Block.
+
+| Category | Local result |
+| --- | --- |
+| Unit | Passed first, missing and unlimited interfaces, shorter originals and all padding widths at the size boundary. |
+| Integration | Both byte orders passed browse, export and reopen. pcapgo independently read the repaired timed output. |
+| Positive | Preserved a maximum unsigned original length on short timed and untimed packets. |
+| Negative | Invalid timed lengths returned errors with no output or temporary files. Malformed large blocks failed before growing the input buffer. |
+| Stress | Reopened a 16 MiB untimed frame byte for byte. Checked the last aligned 32-bit block length without allocating a multi-gigabyte fixture. |
+| Chaos | Changing just the last original length with identical file size and time blocked detail and export. Restoring the source recovered all frames. |
+| Load | Passed ten focused 32-worker race runs, a 4,096-frame indexed round trip and 100 synced 1,000-frame exports on the ordinary test filesystem. Rotational storage qualification remains separate. |
+| Mutation | All 24 generated changes and three explicit faults failed as expected under the 4 GiB limit with no swap. The 1,617 skipped sites were outside this diff. |
+
+Both lint profiles passed. The uncached Linux `make check` reported 98.1% aggregate coverage. The guide, read-only mount, compiled terminal and summary checks, export, shutdown and pipeline tests passed. The [separate HDD measurements](../hdd-check/plan.md#linux-capture-results-at-55c1a36) concern the preceding revision.

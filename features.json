@@ -143,7 +143,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "At 4fa4903 the 100 synced exports passed in 2.40 s. 720,057 queue drops stopped the combined gate before the longer trials. Both HDD capture and full mutation must pass on the same build."
+    "notes": "At 55c1a36 the 100 synced HDD exports passed in 5.25 s. Capture dropped 2,353,851 frames. Payload-only controls verified 6M and 30M frames in 63.28 and 364.32 s, missing both deadlines. Require HDD capture and full mutation before publication."
   },
   {
     "id": "headless-summary",
@@ -344,6 +344,9 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestSimpleLength$'",
+      "go test -race ./internal/capture -run '^Test(OfflineSimple|OfflineMaximum|LargeSimple)'",
+      "go test -race ./internal/export -run '^TestExportEnhanced'",
       "go test -race ./internal/capture -run '^TestOffline(DisplayName|SharedLabels)$'",
       "go test -race ./internal/ui -run '^TestOfflineTerminatedExport$'",
       "go test -race ./internal/export -run '^TestExport(NameWidth|InterfaceNameLimit)$'",
@@ -402,7 +405,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "PCAPNG labels now end at the first zero byte. Linux passed 14 terminal cases, 72 summary results and four generated and three explicit faults. Recheck cold details and live throughput after integration."
+    "notes": "PCAPNG now retains full original lengths on small captured prefixes and validates timed exports. Linux passed make check at 98.1%, ten focused race runs and all 24 generated plus three explicit mutations. Branch and rotational trials remain open."
   },
   {
     "id": "offline-dashboard",

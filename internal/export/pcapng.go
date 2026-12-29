@@ -347,6 +347,9 @@ func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 	}
 	ci := gopacket.CaptureInfo{Timestamp: p.Time, CaptureLength: len(p.Raw), Length: max(p.Length, len(p.Raw)), InterfaceIndex: index}
 	if p.HasTime() {
+		if err := validateEnhancedLengths(int64(ci.Length), int64(ci.CaptureLength), p.SnapLength); err != nil {
+			return err
+		}
 		return s.writer.WritePacket(ci, p.Raw)
 	}
 	if index != 0 {
@@ -356,6 +359,23 @@ func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 		return err
 	}
 	return writeSimple(s.output, ci.Length, p.SnapLength, p.Raw)
+}
+
+// validateEnhancedLengths checks packet dimensions before pcapgo narrows them to 32 bits.
+func validateEnhancedLengths(wire, captured int64, snap uint32) error {
+	if _, err := blockLength(wire); err != nil {
+		return err
+	}
+	// The option-free length includes a 28-byte header and the trailing word.
+	const enhancedFraming = 32
+	const maxAlignedBlock = math.MaxUint32 - 3
+	if captured > maxAlignedBlock-enhancedFraming {
+		return fmt.Errorf("enhanced packet exceeds PCAPNG block length: %w", os.ErrInvalid)
+	}
+	if snap != 0 && captured > int64(snap) {
+		return fmt.Errorf("captured frame exceeds declared snapshot length: %w", os.ErrInvalid)
+	}
+	return nil
 }
 
 // writeSimple emits an untimed little-endian block with zero padding to a 32-bit boundary.
