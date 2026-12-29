@@ -337,6 +337,7 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/ui -run '^Test(OfflinePartitionOrder|FlowFilter|FlowRecovery|FlowReuse|ParallelFlow)$'",
       "make benchmark-offline-views",
       "go test -race ./internal/capture ./internal/ui -run '^Test(OfflineViewStorage|OfflineMatchVisits|OfflineExportRecovery)$'",
       "go test -race ./internal/ui -run '^TestOfflineDetail'",
@@ -389,7 +390,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Identical filter views share a worker-local result in full blocks up to 256 distinct views. The larger fallback has a measured cost. Check cold detail, the mixed terminal workload and native jobs."
+    "notes": "Reuse file order after a filter miss or change. All four clock-reset comparisons passed. Sparse filter storage and the complete HDD terminal matrix remain open."
   },
   {
     "id": "offline-dashboard",

@@ -774,7 +774,7 @@ At `87db2f1` a mixed classic capture missed the terminal budget on a query that 
 - [x] Trace memory pressure, page faults and CPU use around the same filter operation.
 - [x] Compare the full scan with a bounded table of the existing immutable packet views. Cover complete matches, no matches, partial matches and more than 256 distinct views.
 - [x] Keep an optimization only if it benefits more than one workload. Compare row order and selection ownership with a serial scan before using the timings.
-- [ ] Run concurrent races, mutation, compiled terminal trials and all eight large model workloads.
+- [x] Run concurrent races, mutation, compiled terminal trials and all eight large model workloads.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -844,7 +844,83 @@ Repeated views saved about 286 to 306 µs per block. After overflow the fallback
 | Negative | Passed. Misses, an empty range and reused byte IDs in adjacent blocks returned only the requested matches. |
 | Stress | Passed. Exercised the 256th and 257th views and compared worker partitions. All 14 focused tests passed ten race runs with 32 workers. |
 | Chaos | Passed. Changing the source during a paused export failed safely. After restoration all 32,770 packets reopened. |
-| Load | Passed the focused lookup benchmark and local selection comparisons. Three-million-frame terminal and model checks pending. |
+| Load | Passed the focused lookup benchmark and local selection comparisons. Two three-million-frame checks failed as detailed below. |
 | Mutation | Passed. Killed all 12 generated mutations and five targeted faults with 4 GiB and no swap. |
 
 Linux `make check` passed at 98.0% aggregate. The documentation, read-only files, summaries, exports, shutdown, pipeline and terminal checks passed.
+
+### Full terminal workloads on e8f7313
+
+On the shared Linux HDD under 4 GiB with no swap, the browser passed 59 of 60 key-to-frame percentiles. Each compiled terminal trial opened three million packets on a read-only mount. The filter previously missed its target on mixed PCAP. The new slow case appeared with a clock reset. The workload remains incomplete.
+
+| Trial | Full restore p95, ms |
+| --- | ---: |
+| PCAP | 33.450 |
+| PCAPNG | 33.450 |
+| Alternating PCAP | 33.479 |
+| Alternating PCAPNG | 33.435 |
+| Clock reset PCAP | **250.110** |
+| Untimed gap PCAPNG | 34.354 |
+
+Both exports survived quit and reopened with all three million timestamps, lengths and frame bodies verified independently. The slower key feedback was 12.40 ms for export and 16.99 ms for quit, rounded up. Navigation during export stayed below 17.21 ms p95. In the held-detail terminal, movement, pending requests and cancel stayed below 17.29 ms p95.
+
+On separate files after cache advice, cold PCAP detail passed at 81.417 ms p95 with a 108.184 ms maximum. Cold PCAPNG detail failed at 106.271 ms p95 with a 123.165 ms maximum. The Linux disk was 99.9% busy during that PCAPNG test. This interval includes file generation and indexing.
+
+On separate three-million-frame files, all eight model trials passed, covering 64 p95 values through the rendered view. The slowest was flow selection on dense PCAP at 38.473 ms. The model results do not include terminal delivery.
+
+## Reuse file order after changing filters
+
+Three million 64-bit row numbers occupy 24,000,000 bytes. After a miss, clearing a filter or selecting the whole file rebuilt those numbers at `e8f7313`. The full-result predicate is still evaluated on every filter change. Do not retain a sparse result after clearing it, keep a nonempty selection after a miss or modify an order list held by an export.
+
+- [x] Reproduce rebuilding the row list after a miss, dense filter and sparse filter.
+- [x] Compare common and diverse views with the same UI model and verify every selected row.
+- [x] Measure the clock-reset terminal workload and scope memory pressure with both implementations.
+- [x] Choose the representation and verify ownership, recovery, load and mutation.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Compare complete, empty and partial match sequences with the serial scan. |
+| Integration | Open real captures and compare rendered output with the expected first row, count and filter. |
+| Positive | A cleared query and a complete nonempty predicate both restore file order. |
+| Negative | Empty output retains no selected rows. A new predicate cannot use a previous match decision. |
+| Stress | Select dense and sparse results across four uneven worker ranges. Check model size and the 4 GiB limit. |
+| Chaos | Interrupt export after changing the selection and restore the source. |
+| Load | Exercise three-million-packet filters and navigation, including nonmonotonic clocks. |
+| Mutation | Replace shared immutable order with the prior selection and inject incorrect match boundaries. |
+
+A temporary comparison used 262,147 UDP frames, two source-port counts and four measurements in reversed order. Each operation applied an absent filter, the requested filter and both table updates. Before timing, each output was checked against a serial scan. Median times are in milliseconds.
+
+| Ports | Restore action | Original | Shared file order |
+| ---: | --- | ---: | ---: |
+| 2 | Clear | 1.808 | 1.494 |
+| 2 | All rows | 2.668 | 2.006 |
+| 2 | One port | 2.338 | 2.182 |
+| 257 | Clear | 2.439 | 1.906 |
+| 257 | All rows | 5.219 | 3.747 |
+| 257 | One port | 3.272 | 3.486 |
+
+Restoring the full list allocated about 0.19 MB per operation compared with 2.30 MB before. A partial result still allocated about 2.30 MB and the sparse 257-port case ran about 7% slower. Keeping file order for the life of the browser costs one integer per indexed record when a partial or empty filter is active. A full result can borrow that list directly.
+
+Matched diagnostic runs alternated the original, shared, shared and original versions on three-million-frame classic PCAPs with a clock reset. Each applied the full predicate 20 times in a read-only terminal after a miss. The 4 GiB scope included the generator, test process and browser. The per-key memory change below is the median difference in anonymous bytes in that scope, not the live heap size or peak memory.
+
+| Version in run order | Median, ms | P95, ms | Median memory change, MB |
+| --- | ---: | ---: | ---: |
+| Original | 33.10 | 33.257 | +23.10 |
+| Shared | 17.02 | 33.243 | 0 |
+| Shared | 16.05 | 17.089 | 0 |
+| Original | 33.13 | 34.203 | +24.03 |
+
+The earlier 250.110 ms p95 was not reproduced in either original run. There were no major page faults during these keys. The reduction in rebuild work is measurable, but the tests do not attribute the earlier stall to one cause.
+
+A second measurement used three million UDP records and 257 source ports. Each heap sample was taken after collection in a separate 4 GiB no-swap run with the live model kept reachable.
+
+| View | Original live heap, MB | Shared file order, MB |
+| --- | ---: | ---: |
+| Empty | 844.69 | 868.70 |
+| 11,674 matches | 868.79 | 892.79 |
+| Clear | 868.79 | 868.79 |
+| Restore | 868.79 | 868.79 |
+
+Keep the file's immutable order, which costs 24 MB here while a filter hides any rows. The empty result has zero length and capacity. The browser still owns a single full ordering and no prior predicate output. Sparse results currently reserve a whole-file buffer and warrant separate measurement.
+
+Unit, integration, positive, negative, stress and chaos checks passed. Twenty UI, export and flow tests passed ten race runs with 32 workers. The load comparison passed for the reset-clock case only. Broader terminal checks remain open. Mutation checks caught all three injected faults. Gremlins generated no mutations for the two assignments. `make check` passed at 98.0% aggregate coverage, along with both lint configurations, the guide, read-only browsing, summary, export, shutdown, pipeline and compiled terminal checks.

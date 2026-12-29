@@ -310,11 +310,22 @@ func TestOfflinePartitionOrder(t *testing.T) {
 				if cap(rows) != 0 {
 					t.Fatalf("empty result retained %d slots", cap(rows))
 				}
+				for _, active := range []filter.Filter{{}, {Proto: store.ProtoOther}} {
+					restored := next
+					restored.filterBar.active = active
+					restored.indexMatches()
+					if got := restored.offline.matches; !slices.Equal(got, complete) || &got[0] != &original.offline.matches[0] {
+						t.Errorf("rebuilt complete file order after a miss for %v", active)
+					}
+				}
 			default:
 				next.filterBar.active = filter.Filter{}
 				next.indexMatches()
 				if !slices.Equal(next.offline.matches, complete) || !slices.Equal(rows, want) {
 					t.Fatal("clearing filter changed the earlier selection")
+				}
+				if &next.offline.matches[0] != &original.offline.matches[0] {
+					t.Fatal("rebuilt complete file order after a partial match")
 				}
 			}
 		})

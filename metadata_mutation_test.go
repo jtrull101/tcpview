@@ -36,6 +36,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"view prefix lost", views, "views[j] = dictionary[prior]", "views[j] = dictionary[prior & 1]", "TestOfflineViewStorage", "wrong view or original timestamp"},
 		{"view stale decision", offline, "if block != current {", "if current == nil {", "TestOfflineMatchVisits", "out-of-order selection"},
 		{"view repeated work", offline, "current = block", "current = nil", "TestOfflineMatchVisits", "tested 65536 views"},
+		{"restore from empty result", browser, "matchingOffsets(o.file, m.filterBar.active, o.order)", "matchingOffsets(o.file, m.filterBar.active, o.matches)", "TestOfflinePartitionOrder", "rebuilt complete file order after a miss"},
+		{"forget file order", browser, "m.offline.order = m.offline.matches", "m.offline.order = nil", "TestOfflinePartitionOrder", "copied the full selection"},
 		{"view first row only", browser, "if matches(i) {", "if matches(start) {", "TestOfflinePartitionOrder", "selection differs from file order"},
 		{"detail wrong selection", browser, "index: o.matches[pos]", "index: o.matches[0]", "TestOfflineDetailQueue", "wrong detail after navigation"},
 		{"detail cancellation ignored", model, "m.offline.wanted = nil\n\t\tswitch msg.String()", "switch msg.String()", "TestOfflineDetailCancel", "cancel lost navigation"},

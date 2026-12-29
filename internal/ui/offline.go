@@ -26,6 +26,7 @@ type offlineBrowser struct {
 	reading   *detailRequest
 	wanted    *detailRequest
 	matches   []int
+	order     []int // Immutable file order shared across filters. No prior predicate results are cached.
 	position  int
 }
 
@@ -34,13 +35,14 @@ func NewOfflineModel(label string, file *capture.Offline) Model {
 	m := NewModelWithSource(label, nil)
 	m.offline.file = file
 	m.indexMatches()
+	m.offline.order = m.offline.matches
 	return m
 }
 
 // indexMatches applies the active filter to every record, including those outside the page.
 func (m *Model) indexMatches() {
 	o := &m.offline
-	o.matches = matchingOffsets(o.file, m.filterBar.active, o.matches)
+	o.matches = matchingOffsets(o.file, m.filterBar.active, o.order)
 	o.flow = nil
 	o.lastFlow = nil
 	o.position = 0
