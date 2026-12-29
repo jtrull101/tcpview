@@ -37,6 +37,7 @@ func TestSyncDeadlineMutations(t *testing.T) {
 		{"trailing export text", exported, "len(tail) > 0 &&", "len(tail) > len(reply) &&", "TestExportBasename", "filename recognition differs"},
 		{"missing export stamp", exported, "!decimalDigits(number)", "len(number) > 0 && !decimalDigits(number)", "TestExportBasename", "filename recognition differs"},
 		{"late export reply", exported, "latency: time.Since(start)", "latency: renderInterval + time.Since(start)", "TestSnapshotExportTrial", "export terminal latency target missed"},
+		{"long export fixture", exported, `return fmt.Sprintf("/proc/self/fd/%d", handle.Fd())`, "return dir", "TestSnapshotExportDirectory", "export filename outside"},
 		{"missed export refusal", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if false {", busy, "invalid feedback accepted or lost"},
 		{"credit previous export", exported, "if bytes.Contains(frame, []byte(exportBusyNotice)) {", "if !bytes.Contains(frame, marker) && bytes.Contains(frame, []byte(exportBusyNotice)) {", busy, "invalid feedback accepted or lost"},
 		{"partial export refusal", exported, "if !terminalFrameEnd(frame) {", "if !terminalFrameEnd(frame) && !bytes.Contains(frame, []byte(exportBusyNotice)) {", busy, "invalid feedback accepted or lost"},

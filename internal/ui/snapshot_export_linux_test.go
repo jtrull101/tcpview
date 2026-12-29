@@ -52,19 +52,73 @@ type snapshotExports struct {
 // snapshotExportDir keeps the generated filename visible on the fixed-width terminal.
 func snapshotExportDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	wd, err := os.Getwd()
+	return snapshotExportPath(t, t.TempDir())
+}
+
+// TestSnapshotExportDirectory keeps the whole confirmation and the original private destination.
+func TestSnapshotExportDirectory(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, child string
+	}{
+		{"short", "H"},
+		{"longer than the terminal", strings.Repeat("H", terminalColumns)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(t.TempDir(), tc.child)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := snapshotExportPath(t, dir)
+			original, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			visible, err := os.Stat(path)
+			if err != nil || !os.SameFile(original, visible) {
+				t.Fatalf("export redirected outside its fixture: %v", err)
+			}
+			m := NewModelWithSource("eth0", nil)
+			m.SetExportDir(path)
+			packet := samplePacket(1)
+			packet.Raw = []byte("original")
+			m.ring.Add(packet)
+			m.refreshRows()
+			pending, write := update(t, m, keyMsg("e"))
+			if write == nil || pending.pendingExport == nil {
+				t.Fatal("export was not scheduled")
+			}
+			name := filepath.Base(pending.pendingExport.path)
+			published, _ := update(t, pending, write())
+			for _, reply := range []string{pending.statusText(), published.statusText()} {
+				if len(reply) > terminalColumns || !strings.HasSuffix(reply, filepath.Join(path, name)) {
+					t.Fatalf("export filename outside %d columns: %q", terminalColumns, reply)
+				}
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != 1 || files[0].Name() != name {
+				t.Fatalf("original destination has %v: %v", files, err)
+			}
+		})
+	}
+}
+
+// snapshotExportPath supplies a short terminal path to the original private directory.
+func snapshotExportPath(t *testing.T, dir string) string {
+	t.Helper()
+	// Even a relative path can fill the PTY before the filename in a nested worker.
+	// Keep the same filesystem and directory alive until shutdown and verification.
+	handle, err := os.OpenInRoot(dir, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	relative, err := filepath.Rel(wd, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(relative) < len(dir) {
-		return relative
-	}
-	return dir
+	t.Cleanup(func() {
+		if err := handle.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return fmt.Sprintf("/proc/self/fd/%d", handle.Fd())
 }
 
 // exportDue spaces 20 exports across the 285 scheduled snapshot and live pairs.

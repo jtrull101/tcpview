@@ -271,9 +271,10 @@
       "make benchmark-export-feedback",
       "internal/ui/export_feedback_linux_test.go",
       "internal/ui/snapshot_export_linux_test.go",
-      "internal/ui/terminal_test.go"
+      "internal/ui/terminal_test.go",
+      "go test -race ./internal/ui -run '^Test(SnapshotExportDirectory|TerminalExportBusy)$'"
     ],
-    "notes": "On e7e77cb ten full race runs and all 1,254 selected mutations passed. The Linux HDD retained all six million frames with 32.28 ms worst p95 but sustained 96,455/s through sync. The separate 100-export load took 182.03 s. Publication and native CI remain blocked."
+    "notes": "Full filenames and directory identity passed ten nested race runs and both mutation stages. Need sustained HDD capture with synced exports and native verification."
   },
   {
     "id": "live-history",

@@ -311,3 +311,24 @@ The drive averaged 120.55 MB/s written and 0.24 MB/s read across all workloads t
 The instrumented capture measured each final sync call. It lost 1,344,859 frames to the full queue and completed only 11 of 20 exports. Libpcap reported no drops. About 621 MiB remained dirty or in writeback at close. Final sync took 6.16 s, including 1.50 s on exported files, 4.21 s on archive files and 0.44 s on directories. Through sync the drive averaged 108.82 MB/s written across all workloads, below the 114.49 MB/s needed for the complete archive alone. An instrumented failure does not replace the unmodified measurement.
 
 At `fa565dc` all 100 synced exports of 1,000 frames completed in 1.95 s on the shared HDD. The capture with 20 exports verified all six million inputs and the 530,780 exported packets. It missed 100,000 frames/s by 0.518 s. The [longer capture trials and disk counters](../indexed-load/plan.md#timed-export-with-sealed-indexes-at-fa565dc) still show losses.
+
+## Keep export confirmations visible inside mutation workers
+
+The bounded run against `bcbe55f` stopped while collecting coverage. The stage and worker each use a private temporary directory. This put the first pending filename beyond column 140. A diagnostic run recorded only the initial `tcpview-export-1798575` before the screen ended. The production command writes to the current directory and displays the basename. Only tests set a custom export directory.
+
+- [x] Reproduce the missing filename in a nested worker and add a deep-path test with directory identity checks.
+- [x] Keep the file in the original fixture by using a short Linux path to the same directory. Keep its handle live through confirmation, refusal, shutdown, file checks and cleanup.
+- [x] Preserve the fixed terminal size, complete selection and filename, the original deadline and refusal checks. Run the real nested coverage command and the bounded mutation gate.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Bound visible feedback with a full timestamp and packet count. |
+| Integration | Use the real PTY and open the resulting capture in the original directory. |
+| Positive | Keep the same destination and confirm exactly one file. |
+| Negative | Require the second key to be refused and reject truncated or stale confirmations. |
+| Stress | Exercise nested private workers and 2,048 queued redraws. |
+| Chaos | Interrupt an export reply before its cursor marker and recover. |
+| Load | Measure all 20 requests with their original deadline. |
+| Mutation | Reintroduce a long directory and check that it fails. Run changed-code coverage under the original limits. |
+
+Unit, integration, positive, negative, stress, chaos and load checks passed in ten nested race runs. Both short and deep paths resolve to the original directory. Twenty requests per trial completed with worst feedback p95 of 5.8 ms. Tests also covered 2,048 stale replies per export and recovery after an interrupted terminal reply. The new explicit mutation restoring the long path was caught. The real nested coverage pass completed under the 4 GiB no-swap limit and all three selected mutations across the startup and terminal changes were killed. The concurrent live index and sustained capture with synced HDD exports remain separate open checks.
