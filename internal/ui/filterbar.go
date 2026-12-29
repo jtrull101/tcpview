@@ -55,7 +55,7 @@ func (f *filterBarState) apply(active filter.Filter) {
 	f.cancelEditing()
 }
 
-// view displays the editor, the active expression or the filter shortcut.
+// view displays the editor or the active expression. Each screen owns its navigation hints.
 func (f filterBarState) view() string {
 	if f.editing {
 		s := fmt.Sprintf("filter: %s\n", f.input.View())
@@ -66,7 +66,18 @@ func (f filterBarState) view() string {
 		return s
 	}
 	if f.text != "" {
-		return fmt.Sprintf("filter: %s  (/ edit, clear with an empty expression)\nq quit\n", f.text)
+		return fmt.Sprintf("filter: %s  (/ edit, clear with an empty expression)\n", f.text)
+	}
+	return ""
+}
+
+// liveView adds the live shortcuts only while the table owns keyboard input.
+func (f filterBarState) liveView() string {
+	if f.editing {
+		return f.view()
+	}
+	if f.text != "" {
+		return f.view() + "q quit\n"
 	}
 	return "/ filter  q quit\n"
 }

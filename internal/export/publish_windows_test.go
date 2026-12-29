@@ -69,3 +69,36 @@ func TestExportWindowsStatus(t *testing.T) {
 		})
 	}
 }
+
+// TestExportWindowsFallback uses native parent and staging handles around an unsupported rename.
+func TestExportWindowsFallback(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const stage, target = "stage", "published"
+	if err := root.WriteFile(stage, []byte(stage), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reject := func(parent, file windows.Handle, name string) error {
+		if parent == file || parent == 0 || file == 0 || name != target {
+			t.Fatal("missing native publication handles or target")
+		}
+		return publicationError(windows.STATUS_NOT_SUPPORTED)
+	}
+	err = renameInRoot(root, stage, target, reject)
+	if err != errors.ErrUnsupported {
+		t.Fatalf("clean native rejection lost its fallback signal: %v", err)
+	}
+	if err := finishPublication(root, stage, target, err, root.Link); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := root.ReadFile(target); err != nil || string(data) != stage {
+		t.Fatalf("fallback capture: %q, %v", data, err)
+	}
+	if _, err := root.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging file survived: %v", err)
+	}
+}

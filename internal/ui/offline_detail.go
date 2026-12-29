@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"errors"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/capture"
@@ -48,7 +50,7 @@ func (m *Model) finishDetail(msg detailResultMsg) tea.Cmd {
 		return o.dispatchDetail()
 	}
 	o.wanted = nil
-	m.err = msg.err
+	m.err = errors.Join(msg.err, m.exportFailure)
 	if msg.err == nil {
 		m.selected = msg.packet
 		m.state = viewDetail

@@ -1348,7 +1348,7 @@ func (m Model) viewLiveTail() string {
 		fmt.Fprintf(&b, "prior capture: %v\n", m.shutdownErr)
 	}
 	b.WriteString(m.timeline.view())
-	b.WriteString(m.filterBar.view())
+	b.WriteString(m.filterBar.liveView())
 	m.writeLiveFeedback(&b)
 	return b.String()
 }

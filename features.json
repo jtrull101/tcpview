@@ -105,6 +105,7 @@
     "status": "blocked",
     "plan": "plans/export-integrity/plan.md",
     "tests": [
+      "go test -race ./internal/export -run '^TestExport(Fallback|RenameClose|RenameResult|UnsupportedRename|UnavailablePublication|Contention|Load)$'",
       "go test -race -count=1 ./internal/store ./internal/capture ./internal/export -run '^Test(SplitCapturePath|CaptureDirectoryPath|OfflineDirectoryPath|OfflineParentTraversal|OfflineBeforeIndex|OfflineInspection|OfflineInspectionErrors|OfflineAccessTimes|ExportDirectoryPath|ExportParentTraversal|ExportPublication|ExportContention|ExportSync)$'",
       "go test -race ./internal/capture -run TestOfflineWholeSeconds",
       "internal/export/pcapng_test.go",
@@ -112,9 +113,11 @@
       "go test -race ./internal/ui -run 'Export|OfflineNavigation'",
       "internal/ui/rewind_test.go",
       "make check",
-      "make mutation"
+      "make mutation",
+      "internal/export/publish_windows_test.go",
+      "publication_windows_test.go"
     ],
-    "notes": "Directory inputs now fail before staging and OS parent traversal is preserved. Linux race, publication, read-only and export checks passed. Verify native Windows publication, durable export timing and full mutation."
+    "notes": "Combined rename and close errors no longer fall back to a link. Linux race, load and change mutation checks passed. Need native handle tests, HDD acceptance and branch checks."
   },
   {
     "id": "guide-navigation",
@@ -436,6 +439,7 @@
     "status": "blocked",
     "plan": "plans/offline-export-response/plan.md",
     "tests": [
+      "go test -race ./internal/ui -run '^TestOfflineDetail(ExportFailure|Hints|Queue|Cancel|Dispatch)$'",
       "make test-offline",
       "make test-offline-readonly",
       "make test-flow",
@@ -443,9 +447,11 @@
       "make performance-offline-export",
       "make mutation-bounded",
       "make docs",
-      "make check"
+      "make check",
+      "internal/ui/offline_detail_test.go",
+      "internal/ui/offline_export_test.go"
     ],
-    "notes": "Linux terminal export and quit feedback stayed below 18 ms. All six million packets matched after exit. Nine generated mutants and six explicit faults detected. Native CI and the wider mutation gate remain pending."
+    "notes": "Detail and export errors survive seven event orders and repeated cancellation. Ten focused race runs, read-only terminal and local mutation passed. Full workload and native CI remain."
   },
   {
     "id": "offline-flow",

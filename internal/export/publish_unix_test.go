@@ -36,6 +36,7 @@ func TestExportRenameResult(t *testing.T) {
 	}{
 		{"success", nil, nil}, {"kernel", unix.ENOSYS, errors.ErrUnsupported}, {"flags", unix.EINVAL, errors.ErrUnsupported},
 		{"filesystem", unix.EOPNOTSUPP, errors.ErrUnsupported}, {"collision", unix.EEXIST, os.ErrExist}, {"permission", unix.EACCES, os.ErrPermission},
+		{"combined failure", errors.Join(unix.EOPNOTSUPP, os.ErrClosed), os.ErrClosed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

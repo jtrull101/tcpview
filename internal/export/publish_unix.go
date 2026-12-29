@@ -21,15 +21,13 @@ func renameInRoot(root *os.Root, stage, target string, move func(int, string, st
 		return err
 	}
 	err = move(int(dir.Fd()), stage, target)
-	if closeErr := dir.Close(); closeErr != nil {
-		return errors.Join(err, closeErr)
-	}
-	return renameResult(err)
+	return finishRename(renameResult(err), dir.Close())
 }
 
 // renameResult recognizes unsupported flags separately from collisions and access errors.
 func renameResult(err error) error {
-	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EOPNOTSUPP) {
+	switch err {
+	case unix.ENOSYS, unix.EINVAL, unix.EOPNOTSUPP:
 		return errors.ErrUnsupported
 	}
 	return err

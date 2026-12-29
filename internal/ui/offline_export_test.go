@@ -505,3 +505,130 @@ func checkOfflineExportRecovery(t *testing.T, copies int) {
 	}.Build()
 	run(t)
 }
+
+// TestOfflineDetailExportFailure keeps a failed write visible across independent detail transitions.
+func TestOfflineDetailExportFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                          string
+		before, after, broken, cancel bool
+	}{
+		{"export fails before Enter", true, false, false, false},
+		{"export fails before detail opens", false, false, false, false},
+		{"export fails after detail opens", false, true, false, false},
+		{"detail fails after export", false, false, true, false},
+		{"export fails after detail error", false, true, true, false},
+		{"cancel a failed read", false, false, true, true},
+		{"cancel before the late export", false, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, src := detailFixture(t)
+			info, err := os.Stat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			move := func(from, to string) {
+				t.Helper()
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			touch := func(at time.Time) {
+				t.Helper()
+				if err := os.Chtimes(src, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m.SetExportDir(dir)
+			var failure exportResultMsg
+			test := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject: func() { move(dir, dir+".moved") },
+				Remediate: func() {
+					move(dir+".moved", dir)
+					touch(info.ModTime())
+				},
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				var write, read tea.Cmd
+				m, write = update(t, m, keyMsg("e"))
+				if write == nil {
+					t.Fatal("missing export command")
+				}
+				failure = write().(exportResultMsg)
+				if !errors.Is(failure.err, os.ErrNotExist) {
+					t.Fatalf("expected an absent destination: %v", failure.err)
+				}
+				if tc.before {
+					m, _ = update(t, m, failure)
+				}
+				m, read = update(t, m, keyMsg("enter"))
+				if read == nil || !strings.Contains(m.View(), "Loading packet") {
+					t.Fatal("missing detail request")
+				}
+				if tc.before && !errors.Is(m.err, failure.err) {
+					t.Error("starting detail erased the export failure")
+				}
+				if !tc.before && !tc.after {
+					m, _ = update(t, m, failure)
+				}
+				if tc.cancel {
+					m, _ = update(t, m, keyMsg("q"))
+				}
+				if tc.broken {
+					touch(info.ModTime().Add(time.Hour))
+				}
+				detail := read().(detailResultMsg)
+				if (detail.err != nil) != tc.broken {
+					t.Fatalf("detail fault: %v", detail.err)
+				}
+				m, _ = update(t, m, detail)
+				if tc.after {
+					m, _ = update(t, m, failure)
+				}
+				if !tc.broken && !tc.cancel {
+					if m.state != viewDetail {
+						t.Fatal("successful detail did not open")
+					}
+					m, _ = update(t, m, keyMsg("esc"))
+				}
+				if m.state != viewLiveTail || m.closed || !errors.Is(m.err, failure.err) || strings.Count(m.View(), failure.err.Error()) != 1 {
+					t.Errorf("returning to table lost or duplicated export failure: %v", m.err)
+				}
+				if detail.err != nil && errors.Is(m.err, detail.err) == tc.cancel {
+					t.Errorf("wrong detail error after cancellation=%t: %v", tc.cancel, m.err)
+				}
+				const cancellations = 128
+				for range cancellations {
+					m, read = update(t, m, keyMsg("enter"))
+					if read == nil {
+						t.Fatal("stale reply retained the reader")
+					}
+					m, _ = update(t, m, keyMsg("q"))
+					m, _ = update(t, m, read())
+					if m.closed || !errors.Is(m.err, failure.err) || strings.Count(m.View(), failure.err.Error()) != 1 {
+						t.Fatal("cancellation changed the export failure")
+					}
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				completeOfflineExport(t, &m)
+				m, _ = update(t, m, failure)
+				if m.err != nil || m.exportFailure != nil || !strings.Contains(m.View(), "exported 2 packet(s)") {
+					t.Fatalf("retry did not replace the old failure: %v", m.err)
+				}
+				files, err := os.ReadDir(dir)
+				if err != nil || len(files) != 1 {
+					t.Fatalf("export retry: %v, %v", files, err)
+				}
+				reopened, err := capture.OpenOffline(filepath.Join(dir, files[0].Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if count, err := reopened.Len(), reopened.Close(); err != nil || count != 2 {
+					t.Fatalf("retry reopened with %d frames: %v", count, err)
+				}
+			}}}.Build()
+			test(t)
+		})
+	}
+}

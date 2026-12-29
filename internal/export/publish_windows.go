@@ -19,19 +19,24 @@ type renameInformation struct {
 }
 
 // renameExclusive resolves both filenames against a live directory handle, never its original path.
-func renameExclusive(root *os.Root, stage, target string) (err error) {
+func renameExclusive(root *os.Root, stage, target string) error {
+	return renameInRoot(root, stage, target, renameStagedCapture)
+}
+
+// renameInRoot closes both Windows handles before reporting whether a fallback is safe.
+func renameInRoot(root *os.Root, stage, target string, move func(windows.Handle, windows.Handle, string) error) (err error) {
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, dir.Close()) }()
+	defer func() { err = finishRename(err, dir.Close()) }()
 	parent := windows.Handle(dir.Fd())
 	file, err := openStagedCapture(parent, stage)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, windows.CloseHandle(file)) }()
-	return renameStagedCapture(parent, file, target)
+	defer func() { err = finishRename(err, windows.CloseHandle(file)) }()
+	return move(parent, file, target)
 }
 
 // openStagedCapture requests synchronous rename access to the existing staging entry.

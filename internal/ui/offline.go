@@ -274,7 +274,7 @@ func (m Model) handleOfflineKey(key string) (tea.Model, tea.Cmd) {
 		m.toggleFlow()
 		return m, nil
 	case "enter":
-		m.err = nil
+		m.err = m.exportFailure
 		o.wanted = &detailRequest{file: o.file, index: o.matches[pos]}
 		cmd := o.dispatchDetail()
 		return m, cmd
@@ -318,11 +318,14 @@ func (m Model) viewOffline() string {
 		b.WriteString(o.flow.summary())
 	}
 	b.WriteString(m.table.View())
-	help := offlineHelp
-	if o.wanted != nil {
-		help = loadingDetailHelp
+	if !m.filterBar.editing {
+		help := offlineHelp
+		if o.wanted != nil {
+			help = loadingDetailHelp
+		}
+		fmt.Fprintf(&b, "\n%s", help)
 	}
-	fmt.Fprintf(&b, "\n%s\n%s%s", help, m.filterBar.view(), m.statusText())
+	fmt.Fprintf(&b, "\n%s%s", m.filterBar.view(), m.statusText())
 	if m.err != nil {
 		fmt.Fprintf(&b, "\n%v", m.err)
 	}

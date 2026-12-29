@@ -34,3 +34,27 @@ In the corrected run feedback for `e` and `q` took under 18 ms in both formats. 
 Six additional three-million-frame terminal trials covered PCAP, PCAPNG, mixed protocols, clock reversal and missing timestamps. All 60 p95 measurements passed. The slowest was 66.72 ms. Initial indexing took up to 25.95 seconds and is outside these response times.
 
 Strict documentation and `make check` passed at 97.7% aggregate and 99.3% UI coverage. Ten consecutive uncached test suites passed all eight packages with 32 workers. The Windows amd64 CLI and both sets of eight test executables cross-compiled. Store, filter and export checks compiled for Intel and Arm macOS. Native execution still needs CI. The equivalent PCAPNG tracker mutant in the wider diff still needs a decision.
+
+## Keep offline export failures visible during packet inspection
+
+During review of `c817c64`, starting a detail request and finishing its read both replaced the table error. Either action could erase a failed export before the terminal displayed it. The filter footer also described `q` as quit while the loading prompt used it for cancel.
+
+- [x] Reproduce every order of detail and export replies, including cancellation, stale replies and two simultaneous failures.
+- [x] Keep the export error until the next accepted export. Clear only the previous detail error when another read starts.
+- [x] Make key hints match the action during loading, editing and ordinary browsing.
+- [x] Verify the table, real output paths, read-only terminal, latency, race and mutation gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Route two independent operations in each event order. |
+| Integration | Start a real selection export, inspect a packet and reopen the successful retry. |
+| Positive | Return to a table showing the export result and clear the error on an accepted retry. |
+| Negative | Preserve both I/O errors, ignore stale replies, and display only the active quit or cancel action. |
+| Stress | Cancel repeated detail selections around one pending export without duplicating errors or reading an old reply. |
+| Chaos | Remove the output directory and restore it. Independently invalidate the source while detail is pending. |
+| Load | Run compiled read-only workflows and sustained model and terminal checks. |
+| Mutation | Erase the early and late export error, or restore the conflicting help text. Require every change to fail a test. |
+
+Three event orders lost an export failure and two showed conflicting key hints before the fix at `95794cf`. Seven orders now cover detail and export outcomes, including simultaneous failures. The Linux unit, integration, positive, negative, stress and injected fault cases passed, including a successful export after restoring its directory. Each scenario also exercised 128 cancelled reads.
+
+Ten focused race runs with 32 workers passed. A stalled detail read allowed 4,095 selections at 0.690 ms p95. All seven compiled Linux capture workflows passed on read-only mounts. Linux `make check` passed with 97.9% aggregate coverage. Explicit mutation checks and all four generated mutations across this batch passed under 4 GiB without swap. Full workload and native CI results are pending.

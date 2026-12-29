@@ -202,12 +202,22 @@ func publishCapture(dir *os.Root, stage, target string, rename func(*os.Root, st
 	return finishPublication(dir, stage, target, rename(dir, stage, target), dir.Link)
 }
 
+// finishRename preserves the exact fallback signal only after a clean handle close.
+func finishRename(err, closeErr error) error {
+	if closeErr == nil {
+		return err
+	}
+	return errors.Join(err, closeErr)
+}
+
 // finishPublication releases staging even if the filesystem cannot link files.
 func finishPublication(dir *os.Root, stage, target string, err error, link func(string, string) error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, errors.ErrUnsupported) {
+	// An adapter returns this sentinel alone for an unsupported operation.
+	// A joined error can include a failed close and must never trigger a second publication.
+	if err == errors.ErrUnsupported {
 		err = link(stage, target)
 	}
 	return errors.Join(err, dir.Remove(stage))

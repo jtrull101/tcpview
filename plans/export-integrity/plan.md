@@ -106,3 +106,26 @@ At f17cad9 all four signed-offset cases produced one missing timestamp and no ti
 - [x] Share the [capture path checks](../offline-browser/plan.md#preserve-the-callers-file-path) and keep exclusive publication inside the directory chosen by the OS.
 - [x] Check the final entry, competing files and stage cleanup on failure and recovery.
 - [ ] Verify load and mutation independently.
+
+## Preserve publication cleanup failures
+
+The Windows implementation joined every close result with the rename error. A combined unsupported rename and failed close still looked eligible for a fallback link. Completing the link could erase the close problem and publish the file.
+
+- [x] Reproduce a hidden error with unsupported rename, alone and with an occupied destination.
+- [x] Normalize only native unsupported results. Allow a fallback only when no additional error accompanied the rejection.
+- [ ] Test both directory and staging handle close failures. Confirm exclusive publication and cleanup still work across supported filesystems.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Distinguish a native rejection from a joined cleanup failure. |
+| Integration | Check original, stage and target entries after real directory operations. |
+| Positive | Link after a clean unsupported rename. Retain direct no-replace behavior. |
+| Negative | Preserve every error and refuse fallback when a close fails. |
+| Stress | Keep one winner among competing publishers and preserve the exact prior contents. |
+| Chaos | Inject close and link errors and restore a working destination. |
+| Load | Run the existing 100 synchronized exports within ten seconds. Include HDD results separately. |
+| Mutation | Restore the broad fallback, drop close errors and check the raw unsupported sentinel. |
+
+On `95794cf`, four publication checks failed before the fix. An unsupported rename joined with a close failure could reach the link operation and a wrapped operating system error could lose its cause.
+
+Linux passed unit, real directory integration, successful fallback, combined failures, competing publication, injected close faults with recovery, and the 100-export load test. The full Linux checks reached 97.9% aggregate coverage. All focused fault injections and four generated mutants across this batch were killed against `95794cf` under 4 GiB without swap. No changed mutation site was skipped. Windows handle tests and mutation cases compile, but require native execution. The separate physical HDD test and full branch mutation run remain open.

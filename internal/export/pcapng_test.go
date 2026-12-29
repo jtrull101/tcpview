@@ -909,6 +909,9 @@ func TestExportFallback(t *testing.T) {
 		want      error
 	}{
 		{"unsupported", errors.ErrUnsupported, false, nil},
+		{"unsupported plus failed file close", errors.Join(errors.ErrUnsupported, io.ErrClosedPipe), false, io.ErrClosedPipe},
+		{"failed close plus collision", errors.Join(errors.ErrUnsupported, io.ErrClosedPipe), true, io.ErrClosedPipe},
+		{"joined close failure first", errors.Join(os.ErrClosed, errors.ErrUnsupported), false, os.ErrClosed},
 		{"link collision", errors.ErrUnsupported, true, os.ErrExist},
 		{"permission denied", os.ErrPermission, false, os.ErrPermission},
 	} {
@@ -1355,6 +1358,68 @@ func TestExportNameWidth(t *testing.T) {
 			if (err != nil) != tc.reject || (err == nil && got.Name != key.name) {
 				t.Fatalf("encoded %d bytes: %v", len(got.Name), err)
 			}
+		})
+	}
+}
+
+// TestExportRenameClose keeps cleanup failures separate from the portable fallback signal.
+func TestExportRenameClose(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                string
+		closeFile, closeDir error
+	}{
+		{"file close", io.ErrClosedPipe, nil},
+		{"directory close", nil, os.ErrClosed},
+		{"both closes", io.ErrClosedPipe, os.ErrClosed},
+		{"unsupported close alone", errors.ErrUnsupported, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			const stage, target = "temporary", "capture"
+			var fileErr, dirErr error
+			attempt := func(t *testing.T) error {
+				t.Helper()
+				if err := dir.WriteFile(stage, []byte(stage), 0600); err != nil {
+					t.Fatal(err)
+				}
+				result := finishRename(finishRename(errors.ErrUnsupported, fileErr), dirErr)
+				if (fileErr == nil && dirErr == nil) != (result == errors.ErrUnsupported) {
+					t.Fatal("incorrect clean fallback signal")
+				}
+				err := finishPublication(dir, stage, target, result, dir.Link)
+				if _, err := dir.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("stage was not removed: %v", err)
+				}
+				return err
+			}
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject:    func() { fileErr, dirErr = tc.closeFile, tc.closeDir },
+				Remediate: func() { fileErr, dirErr = nil, nil },
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				err := attempt(t)
+				for _, cause := range []error{errors.ErrUnsupported, fileErr, dirErr} {
+					if cause != nil && !errors.Is(err, cause) {
+						t.Errorf("lost rename or cleanup failure %v: %v", cause, err)
+					}
+				}
+				if _, err := dir.Stat(target); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("published after failed close: %v", err)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				if err := attempt(t); err != nil {
+					t.Fatal(err)
+				}
+				if data, err := dir.ReadFile(target); err != nil || string(data) != stage {
+					t.Fatalf("clean fallback: %q, %v", data, err)
+				}
+			}}}.Build()
+			run(t)
 		})
 	}
 }

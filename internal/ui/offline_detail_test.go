@@ -262,3 +262,34 @@ func TestOfflineDetailQueue(t *testing.T) {
 	}
 	test.Build()(t)
 }
+
+// TestOfflineDetailHints checks the advertised q action and keeps the active expression visible.
+func TestOfflineDetailHints(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, expression string
+	}{{"all rows", ""}, {"filtered rows", "iface=interface-0"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := detailFixture(t)
+			edit, _ := update(t, m, keyMsg("/"))
+			if view := edit.View(); strings.Contains(view, "q quit") || !strings.Contains(view, "esc cancel") {
+				t.Error("quit advertised during filter editing")
+			}
+			edit.filterBar.input.SetValue(tc.expression)
+			m, _ = update(t, edit, keyMsg("enter"))
+			if m.filterBar.err != nil || len(m.offline.matches) == 0 {
+				t.Fatalf("filter %q: %v", tc.expression, m.filterBar.err)
+			}
+			loading, read := beginOfflineRead(t, m)
+			if view := loading.View(); !strings.Contains(view, "q cancel") || strings.Contains(view, "q quit") || !strings.Contains(view, tc.expression) {
+				t.Error("wrong key hints while loading detail")
+			}
+			m, _ = update(t, loading, keyMsg("q"))
+			m, _ = update(t, m, read())
+			if view := m.View(); m.closed || m.state != viewLiveTail || strings.Contains(view, "q cancel") || strings.Count(view, "q quit") != 1 {
+				t.Error("cancel did not restore the table shortcuts")
+			}
+		})
+	}
+}
