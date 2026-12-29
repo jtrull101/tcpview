@@ -15,6 +15,7 @@ import (
 	"github.com/gopacket/gopacket/pcap"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -70,7 +71,7 @@ func TestLiveFromSource_DecodesAllPackets(t *testing.T) {
 	src := &fakePacketDataSource{packets: [][]byte{frame, frame, frame}}
 
 	l := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
-	defer l.Close()
+	defer testsupport.Cleanup(t, l.Close)
 
 	got := 0
 	deadline := time.After(5 * time.Second)
@@ -97,7 +98,7 @@ func TestLiveFromSource_ErrorsChannelIsAccessible(t *testing.T) {
 	t.Parallel()
 	src := &fakePacketDataSource{}
 	l := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
-	defer l.Close()
+	defer testsupport.Cleanup(t, l.Close)
 	if l.Errors() == nil {
 		t.Fatal("Errors() returned a nil channel")
 	}
@@ -125,7 +126,7 @@ func TestLiveFromSource_CleanEOFClosesChannelsWithoutError(t *testing.T) {
 	t.Parallel()
 	src := &fakePacketDataSource{} // empty, immediate EOF
 	l := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
-	defer l.Close()
+	defer testsupport.Cleanup(t, l.Close)
 
 	select {
 	case _, ok := <-l.Packets():
@@ -147,7 +148,7 @@ func TestLiveFromSource_ReadErrorClosesChannels(t *testing.T) {
 	// the close-on-error path.
 	src := &fakePacketDataSource{afterErr: io.ErrUnexpectedEOF}
 	l := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
-	defer l.Close()
+	defer testsupport.Cleanup(t, l.Close)
 
 	select {
 	case _, ok := <-l.Packets():
@@ -180,7 +181,7 @@ func TestLiveFromSource_Load_ManyPackets(t *testing.T) {
 	}
 	src := &fakePacketDataSource{packets: frames}
 	l := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
-	defer l.Close()
+	defer testsupport.Cleanup(t, l.Close)
 
 	got := 0
 	deadline := time.After(30 * time.Second)
@@ -213,7 +214,7 @@ func TestLiveFromSource_Stress_CloseReturnsPromptlyEvenIfSourceIsBlocked(t *test
 	// Close() shouldn't depend on that to avoid hanging.
 	closeDone := make(chan struct{})
 	go func() {
-		l.Close()
+		testsupport.Cleanup(t, l.Close)
 		close(closeDone)
 	}()
 	select {
@@ -251,7 +252,7 @@ func TestLiveFromSource_Chaos_GarbageDataDoesNotStallDecoding(t *testing.T) {
 	}
 	src := &fakePacketDataSource{packets: packets}
 	l := newLiveFromSource(src, layers.LinkTypeEthernet, "eth0", nil)
-	defer l.Close()
+	defer testsupport.Cleanup(t, l.Close)
 
 	// Garbage frames should never reach Decode as an error (Decode only
 	// errors on a literal nil gopacket.Packet - see decode.go) so every

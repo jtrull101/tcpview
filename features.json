@@ -578,9 +578,11 @@
       "make check",
       "go test -race -count=1 . -run '^TestWorkspaceMutation(Storage|Cleanup)$'",
       "mutation_storage_linux_test.go",
-      "workspace_test.go"
+      "workspace_test.go",
+      "make architecture",
+      "go test -race ./internal/testsupport -run '^TestCleanup$'"
     ],
-    "notes": "All five prior review findings have local regression coverage. The capped mutation runner cleans interrupted scopes. Audit legacy lint exceptions, then repeat whole-branch checks and native CI."
+    "notes": "Removed the errcheck exemption for tests. All 265 Linux findings including optional builds were addressed. Concurrent live indexing and navigation missed deadlines. The gosec test audit and native CI remain open."
   },
   {
     "id": "quality-roadmap",

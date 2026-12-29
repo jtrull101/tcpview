@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestOfflineAccessTimes verifies that owned inputs stay unchanged during browsing, export and rejection.
@@ -58,7 +60,7 @@ func TestOfflineAccessTimes(t *testing.T) {
 					t.Fatal(err)
 				}
 				func() {
-					defer f.Close()
+					defer testsupport.Cleanup(t, f.Close)
 					checkOfflineExport(t, f, []int{1, 0})
 				}()
 			}

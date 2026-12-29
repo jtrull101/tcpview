@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // viaFakeSSH returns a cmdFactory that runs opts' real capture argument
@@ -56,7 +58,7 @@ func runCapture(t *testing.T, opts Options, conn string) {
 	if err != nil {
 		t.Fatalf("New error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 	select {
 	case <-s.Packets():
 	case err := <-s.Errors():

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -40,7 +41,7 @@ func TestRotationTimestamp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			at := time.Unix(1700000000, 123).UTC()
 			for i := range rotations {
 				packet := archivePacket(at, "same clock")
@@ -125,7 +126,7 @@ func TestRotationRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer writer.Close()
+		defer testsupport.Cleanup(t, writer.Close)
 		for range count {
 			if err := writer.Write(archivePacket(at, summary)); err != nil {
 				t.Fatal(err)
@@ -165,7 +166,7 @@ func TestRotationRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer testsupport.Cleanup(t, writer.Close)
 	at := time.Unix(1700000000, 123).UTC()
 	rename := func(from, to string) func() {
 		return func() {
@@ -226,7 +227,7 @@ func TestRotationWorkingDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer testsupport.Cleanup(t, writer.Close)
 	if err := writer.Write(archivePacket(time.Unix(42, 0), "relative")); err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +262,7 @@ func TestRotationClockJump(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			base := time.Unix(1700000000, 0)
 			later := base.Add(time.Second)
 			for _, p := range []Packet{archivePacket(later, "later"), archivePacket(base, "first")} {
@@ -317,7 +318,7 @@ func TestRotationUpperBound(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			base := time.Unix(1700000000, 0)
 			peak := base.Add(10 * time.Second)
 			jump := base.Add(5 * time.Second)
@@ -463,7 +464,7 @@ func TestArchiveBatchFlush(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			frames := blockFrames(true)
 			start := frames[0].Time
 			if err := writer.rotateLocked(start); err != nil {
@@ -537,7 +538,7 @@ func TestRotationDefaultBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			if failed, err := a.WriteBatch([]Packet{first, last}); err != nil || failed != 0 {
 				t.Fatalf("write %d: %v", failed, err)
 			}
@@ -561,7 +562,7 @@ func TestRotationDefaultOversize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	at := time.Unix(1, 0).UTC()
 	if err := a.Write(archivePacket(at, "oversized")); err != nil {
 		t.Fatal(err)
@@ -591,7 +592,7 @@ func TestRotationDefaultRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer testsupport.Cleanup(t, writer.Close)
 	if err := writer.Write(first); err != nil {
 		t.Fatal(err)
 	}
@@ -698,7 +699,7 @@ func TestArchiveDirectoryIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			at := time.Unix(1700000000, 0)
 			rename := func(from, to string) {
 				t.Helper()
@@ -754,7 +755,7 @@ func TestWriterDirectoryLifetime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			for i := range 2 {
 				if err := writer.Write(archivePacket(time.Unix(int64(i), 0), "reused")); err != nil {
 					t.Fatal(err)

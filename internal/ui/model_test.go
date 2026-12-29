@@ -11,6 +11,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // fakeSource is a minimal capture.Source double so the UI's message-driven
@@ -272,7 +273,7 @@ func TestEndpoint_ZeroPortOmitted(t *testing.T) {
 func TestWaitForPacket_ClosedChannelYieldsPacketsClosedMsg(t *testing.T) {
 	t.Parallel()
 	fs := newFakeSource()
-	fs.Close()
+	testsupport.Cleanup(t, fs.Close)
 	msg := unwrapFromSource(t, waitForPacket(fs)(), fs)
 	if _, ok := msg.(packetsClosedMsg); !ok {
 		t.Fatalf("waitForPacket on closed source = %T, want packetsClosedMsg", msg)
@@ -282,7 +283,7 @@ func TestWaitForPacket_ClosedChannelYieldsPacketsClosedMsg(t *testing.T) {
 func TestWaitForSourceErr_ClosedChannelYieldsNil(t *testing.T) {
 	t.Parallel()
 	fs := newFakeSource()
-	fs.Close()
+	testsupport.Cleanup(t, fs.Close)
 	if msg := waitForSourceErr(fs)(); msg != nil {
 		t.Fatalf("waitForSourceErr on closed source = %v, want nil", msg)
 	}
@@ -500,7 +501,9 @@ func TestEndpoint_IPv6WithPortIsBracketed(t *testing.T) {
 	for in, want := range cases {
 		addr, port, _ := strings.Cut(in, "|")
 		var p uint16
-		fmt.Sscan(port, &p)
+		if _, err := fmt.Sscan(port, &p); err != nil {
+			t.Fatalf("invalid test port %q: %v", port, err)
+		}
 		if got := endpoint(netip.MustParseAddr(addr), p); got != want {
 			t.Errorf("endpoint(%s, %d) = %q, want %q", addr, p, got, want)
 		}

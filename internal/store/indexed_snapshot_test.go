@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -19,7 +20,7 @@ func TestIndexedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer testsupport.Cleanup(t, writer.Close)
 	at := time.Unix(1, 0)
 	if err := writer.Write(archivePacket(at, "committed")); err != nil {
 		t.Fatal(err)
@@ -74,7 +75,7 @@ func TestSealedSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			stamp := time.Unix(1, 0).UTC()
 			const groups = 3
 			frames := make([]Packet, (groups-1)*recordsPerGroup+1)
@@ -145,7 +146,7 @@ func TestSnapshotSealRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(t, f.Close)
 			if _, err := f.WriteString("a"); err != nil {
 				t.Fatal(err)
 			}
@@ -168,7 +169,7 @@ func TestSnapshotSealRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				defer other.Close()
+				defer testsupport.Cleanup(t, other.Close)
 			}
 			check := func(sealed bool) func(*testing.T) {
 				return func(t *testing.T) {

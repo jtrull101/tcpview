@@ -16,6 +16,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -157,7 +158,7 @@ func TestFullArchiveSequence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			at := time.Unix(11, 0)
 			live := newRecordDigest()
 			for _, id := range tc.ids {
@@ -196,7 +197,7 @@ func TestFullArchiveFirst(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			packet := store.Packet{Time: time.Unix(1, 0), Raw: []byte("first")}
 			samples := make(chan store.Packet, 1)
 			samples <- packet

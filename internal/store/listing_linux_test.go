@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 	"golang.org/x/sys/unix"
 )
@@ -19,7 +20,7 @@ func BenchmarkRetentionNotifications(b *testing.B) {
 		b.Fatal(err)
 	}
 	listing := directoryListing{events: os.NewFile(uintptr(fd), "empty event queue")}
-	defer listing.close()
+	defer testsupport.Cleanup(b, listing.close)
 	b.ReportAllocs()
 	for b.Loop() {
 		if !listing.unchanged() {
@@ -37,7 +38,7 @@ func TestNotificationBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	listing := directoryListing{events: os.NewFile(uintptr(fd), "notification batches")}
-	defer listing.close()
+	defer testsupport.Cleanup(t, listing.close)
 	if _, err := unix.InotifyAddWatch(fd, dir, unix.IN_CREATE); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestStableRetentionListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	if err := a.Write(archivePacket(time.Unix(42, 0), "first")); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestStableRetentionListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Close(fd)
+	defer testsupport.Cleanup(t, func() error { return unix.Close(fd) })
 	if _, err := unix.InotifyAddWatch(fd, dir, unix.IN_ACCESS|unix.IN_ONLYDIR); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestRetentionListingReplacement(t *testing.T) {
 	t.Parallel()
 	first, second := retentionDirectory(t, 1), retentionDirectory(t, 2)
 	var l directoryListing
-	defer l.close()
+	defer testsupport.Cleanup(t, l.close)
 	check := func(dir string, count int) {
 		t.Helper()
 		names, err := l.names(dir)
@@ -150,7 +151,7 @@ func TestRetentionListingFaults(t *testing.T) {
 			t.Parallel()
 			dir := retentionDirectory(t, 1)
 			var l directoryListing
-			defer l.close()
+			defer testsupport.Cleanup(t, l.close)
 			verify := func(t *testing.T) {
 				t.Helper()
 				names, err := l.names(dir)
@@ -211,7 +212,7 @@ func TestRetentionEventBurst(t *testing.T) {
 	t.Parallel()
 	dir := retentionDirectory(t, 1)
 	var l directoryListing
-	defer l.close()
+	defer testsupport.Cleanup(t, l.close)
 	if _, err := l.names(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +243,7 @@ func TestRetentionEventBurst(t *testing.T) {
 func TestRetentionUnsupportedFilesystem(t *testing.T) {
 	t.Parallel()
 	var l directoryListing
-	defer l.close()
+	defer testsupport.Cleanup(t, l.close)
 	if _, err := l.names("/proc/self"); err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +271,7 @@ func TestWriterRetentionMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			for _, size := range []int64{0, 1024, 7} {
 				if err := os.Truncate(path, size); err != nil {
 					t.Fatal(err)

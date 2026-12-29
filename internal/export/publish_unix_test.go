@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestExportDirectory requires the kernel to reject a nondirectory parent before opening it.
@@ -106,7 +107,7 @@ func TestExportUnsupportedRename(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dir.Close()
+			defer testsupport.Cleanup(t, dir.Close)
 			const stage, target = "private", "capture"
 			if err := dir.WriteFile(stage, []byte(stage), 0600); err != nil {
 				t.Fatal(err)

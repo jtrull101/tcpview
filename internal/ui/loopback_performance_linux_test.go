@@ -14,6 +14,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // measuredLoopback forwards real captured frames after checking fixture identity and order.
@@ -112,13 +113,13 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer testsupport.Cleanup(t, listener.Close)
 	dest := listener.LocalAddr().(*net.UDPAddr)
 	sender, err := net.DialUDP("udp4", nil, dest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sender.Close()
+	defer testsupport.Cleanup(t, sender.Close)
 	live, err := capture.NewLive(capture.Options{Iface: "lo", Promiscuous: true})
 	if err != nil {
 		t.Fatal(err)

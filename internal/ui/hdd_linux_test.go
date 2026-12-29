@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestHDDPipeline keeps the old queue available to a draining source after a switch.
@@ -15,7 +16,7 @@ func TestHDDPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer testsupport.Cleanup(t, writer.Close)
 	m := Model{ring: store.NewRing(1, 0)}
 	m.EnableArchive(writer, session.Reader(dir))
 	m.EnableArchiveBuffering()

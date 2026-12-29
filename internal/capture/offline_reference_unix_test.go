@@ -18,6 +18,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/filter"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestOfflineReference compares indexed filtering and streamed exports against libpcap's BPF reader.
@@ -61,7 +62,7 @@ func TestOfflineReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer indexed.Close()
+			defer testsupport.Cleanup(t, indexed.Close)
 			query, err := filter.ParseExpression(tc.expression)
 			if err != nil {
 				t.Fatal(err)

@@ -23,6 +23,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -105,7 +106,7 @@ func TestOfflineInvalid(t *testing.T) {
 				t.Fatal(err)
 			}
 			if f, err := OpenOffline(path); err == nil {
-				f.Close()
+				testsupport.Cleanup(t, f.Close)
 				t.Fatal("accepted invalid capture")
 			} else if (name == "short" || name == "large" || name == "unaligned") && !strings.Contains(err.Error(), "invalid pcapng block size") {
 				t.Fatalf("expected rejection before allocation: %v", err)
@@ -158,7 +159,7 @@ func TestOfflineSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	if file.Len() != 4 {
 		t.Fatal(file.Len())
 	}
@@ -189,7 +190,7 @@ func TestOfflineSections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer input.Close()
+			defer testsupport.Cleanup(t, input.Close)
 			checkOfflineExport(t, input, tc.indices)
 		})
 	}
@@ -288,7 +289,7 @@ func TestOfflineLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			for i := range frames {
 				p, err := file.Packet(frames - i - 1)
 				if err != nil || !p.Time.Equal(stamp(frames-i-1)) || binary.BigEndian.Uint64(p.Raw) != uint64(frames-i-1) {
@@ -394,7 +395,7 @@ func TestOfflineStaleIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 	info, err := f.Stat()
 	if err != nil {
 		t.Fatal(err)
@@ -444,7 +445,7 @@ func checkOfflineExport(t *testing.T, source *Offline, indices []int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer output.Close()
+	defer testsupport.Cleanup(t, output.Close)
 	if output.Len() != len(indices) {
 		t.Fatal(output.Len())
 	}
@@ -494,7 +495,7 @@ func TestExportUntimedTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	checkOfflineExport(t, file, []int{0})
 }
 
@@ -530,7 +531,7 @@ func TestOfflineClassicSnapLength(t *testing.T) {
 			source, err := OpenOffline(path)
 			if tc.snap != 0 && tc.snap < captured {
 				if err == nil {
-					source.Close()
+					testsupport.Cleanup(t, source.Close)
 					t.Fatal("accepted capture beyond snapshot length")
 				}
 				if !strings.Contains(err.Error(), "exceeds declared snapshot length") {
@@ -541,7 +542,7 @@ func TestOfflineClassicSnapLength(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer source.Close()
+			defer testsupport.Cleanup(t, source.Close)
 			if got := source.Metadata(0).SnapLength; got != tc.snap {
 				t.Fatalf("snapshot length %d want %d", got, tc.snap)
 			}
@@ -580,7 +581,7 @@ func TestOfflineClassicRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer testsupport.Cleanup(t, source.Close)
 	run := chaos.Builder{Name: "truncated classic capture", Faults: []chaos.Fault{{
 		Inject: func() {
 			if err := os.Truncate(path, 0); err != nil {
@@ -601,7 +602,7 @@ func TestOfflineClassicRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer reopened.Close()
+		defer testsupport.Cleanup(t, reopened.Close)
 		if reopened.Len() != frames {
 			t.Fatal(reopened.Len())
 		}
@@ -684,7 +685,7 @@ func TestOfflineBeforeIndex(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer f.Close()
+				defer testsupport.Cleanup(t, f.Close)
 				input := Offline{file: f, initial: initial}
 				scanErr := input.scan()
 				offset, err := f.Seek(0, io.SeekCurrent)
@@ -696,7 +697,7 @@ func TestOfflineBeforeIndex(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer f.Close()
+				defer testsupport.Cleanup(t, f.Close)
 				checkOfflineExport(t, f, []int{0, 1})
 			}}}.Build()
 			run(t)
@@ -751,7 +752,7 @@ func TestOfflineFrameReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer source.Close()
+			defer testsupport.Cleanup(t, source.Close)
 			if pkt, err := source.Packet(1); err != nil || len(pkt.Raw) != captured || cap(pkt.Raw) != captured {
 				t.Fatalf("captured %d, got len %d cap %d: %v", captured, len(pkt.Raw), cap(pkt.Raw), err)
 			}
@@ -850,7 +851,7 @@ func TestOfflineShortRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(t, f.Close)
 			if err := f.Truncate(int64(tc.size + tc.suffix - 1)); err != nil {
 				t.Fatal(err)
 			}
@@ -929,7 +930,7 @@ func TestOfflineMaximumSimpleExport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("maximum simple export did not reopen: %v", err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	got, err := file.Packet(0)
 	if err != nil || file.Len() != 1 || got.HasTime() || got.Length != packet.Length || !bytes.Equal(got.Raw, packet.Raw) {
 		t.Fatalf("maximum simple packet changed: %d records, %d bytes, %v", file.Len(), len(got.Raw), err)
@@ -955,7 +956,7 @@ func TestOfflineMaximumExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer testsupport.Cleanup(t, source.Close)
 	if result, err := export.WriteSelection(output, source, []int{1}); err != nil || result.Packets != 1 {
 		t.Fatal(result, err)
 	}
@@ -982,7 +983,7 @@ func TestOfflineMaximumExport(t *testing.T) {
 		if err != nil {
 			t.Fatalf("maximum export did not reopen: %v", err)
 		}
-		defer reopened.Close()
+		defer testsupport.Cleanup(t, reopened.Close)
 		got, err := reopened.Packet(0)
 		if err != nil || reopened.Len() != 1 || got.Length != frameBytes || got.SnapLength != 0 || !bytes.Equal(got.Raw, data[len(header):]) {
 			t.Fatalf("changed maximum packet: %d records, %d bytes, %v", reopened.Len(), len(got.Raw), err)
@@ -993,7 +994,7 @@ func TestOfflineMaximumExport(t *testing.T) {
 	}}, During: []func(*testing.T){func(t *testing.T) {
 		file, err := OpenOffline(output)
 		if file != nil {
-			file.Close()
+			testsupport.Cleanup(t, file.Close)
 			t.Fatal("accepted oversized block with options")
 		}
 		if err == nil || !strings.Contains(err.Error(), "invalid pcapng block size") {
@@ -1026,7 +1027,7 @@ func TestOfflineClassicUnspecified(t *testing.T) {
 			}}, During: []func(*testing.T){func(t *testing.T) {
 				file, err := OpenOffline(path)
 				if file != nil {
-					file.Close()
+					testsupport.Cleanup(t, file.Close)
 					t.Fatal("published incomplete large frame")
 				}
 				if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "index record 2:") {
@@ -1037,7 +1038,7 @@ func TestOfflineClassicUnspecified(t *testing.T) {
 				if err != nil {
 					t.Fatalf("rejected valid large frame: %v", err)
 				}
-				defer file.Close()
+				defer testsupport.Cleanup(t, file.Close)
 				packet, err := file.Packet(1)
 				if err != nil || file.Len() != 2 || packet.SnapLength != 0 || packet.Length != frameBytes+1 || !bytes.Equal(packet.Raw, payload) {
 					t.Fatalf("unexpected large packet: frames=%d snap=%d wire=%d captured=%d error=%v", file.Len(), packet.SnapLength, packet.Length, len(packet.Raw), err)
@@ -1070,7 +1071,7 @@ func TestOfflineClassicDecoderLimit(t *testing.T) {
 			}
 			file, err := OpenOffline(path)
 			if file != nil {
-				file.Close()
+				testsupport.Cleanup(t, file.Close)
 				t.Fatal("accepted overlong classic declaration")
 			}
 			want := fmt.Sprintf("index record 2: capture length exceeds snap length: %d > %d", tc.claimed, ceiling)
@@ -1102,7 +1103,7 @@ func TestOfflineClassicReservation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer source.Close()
+			defer testsupport.Cleanup(t, source.Close)
 			if source.Len() != frames || cap(source.records) != frames {
 				t.Fatalf("indexed %d frames in %d slots, want %d", source.Len(), cap(source.records), frames)
 			}
@@ -1176,7 +1177,7 @@ func TestOfflineClassicFraction(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer file.Close()
+				defer testsupport.Cleanup(t, file.Close)
 				want := time.Unix(43, -int64(time.Second)/int64(format.limit))
 				if file.Len() != 2 || !file.Metadata(1).Time.Equal(want) {
 					t.Fatalf("last tick: want %v", want)
@@ -1190,7 +1191,7 @@ func TestOfflineClassicFraction(t *testing.T) {
 				}}, During: []func(*testing.T){func(t *testing.T) {
 					file, err := OpenOffline(path)
 					if file != nil {
-						file.Close()
+						testsupport.Cleanup(t, file.Close)
 						t.Fatalf("accepted invalid fraction %d", bad)
 					}
 					if err == nil || !strings.Contains(err.Error(), "index record 2: invalid pcap timestamp fraction") {
@@ -1217,7 +1218,7 @@ func TestOfflineClassicShortHeader(t *testing.T) {
 	}
 	file, err := OpenOffline(path)
 	if file != nil {
-		file.Close()
+		testsupport.Cleanup(t, file.Close)
 		t.Fatal("published partial capture")
 	}
 	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "index record 2:") {
@@ -1501,7 +1502,7 @@ func TestOfflineFullInterfaceTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	w, err := pcapgo.NewNgWriterInterface(file, iface, pcapgo.DefaultNgWriterOptions)
 	if err != nil {
 		t.Fatal(err)
@@ -1526,7 +1527,7 @@ func TestOfflineFullInterfaceTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer testsupport.Cleanup(t, source.Close)
 	if source.Len() != entries || source.Metadata(0).InterfaceOffset == source.Metadata(entries-1).InterfaceOffset {
 		t.Fatal("source did not index every interface")
 	}
@@ -1580,7 +1581,7 @@ func TestOfflineSharedLabels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			if file.Len() != 2*frames {
 				t.Fatalf("indexed %d frames", file.Len())
 			}
@@ -1625,7 +1626,7 @@ func BenchmarkOfflineHeaders(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(b, file.Close)
 			var section *captureHeader
 			if tc.section != 0 {
 				section = indexHeader(0, data[:tc.section], nil)
@@ -1656,7 +1657,7 @@ func TestOfflineHeaderChunks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			const start = 7
 			data := bytes.Repeat([]byte{42}, tc.size)
 			header := indexHeader(start, data, nil)
@@ -1714,7 +1715,7 @@ func BenchmarkOfflinePacketRead(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer source.Close()
+			defer testsupport.Cleanup(b, source.Close)
 			for b.Loop() {
 				frame, err := source.Packet(1)
 				if err != nil || len(frame.Raw) != frameSize || cap(frame.Raw) != frameSize {
@@ -1824,7 +1825,7 @@ func TestOfflineChronological(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			if file.Chronological() != tc.want || file.Len() != len(tc.sections) {
 				t.Fatalf("%d frames, chronological %v want %v", file.Len(), file.Chronological(), tc.want)
 			}
@@ -2002,7 +2003,7 @@ func TestOfflinePacketBounds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			for _, index := range []int{-1, file.Len(), recordsPerBlock} {
 				if p, err := file.Packet(index); !errors.Is(err, os.ErrInvalid) || !reflect.DeepEqual(p, store.Packet{}) {
 					t.Fatalf("index %d returned %+v, %v", index, p, err)
@@ -2041,7 +2042,7 @@ func TestOfflineDirectoryPath(t *testing.T) {
 			parent := dir + string(filepath.Separator)
 			if f, err := OpenOffline(parent); f != nil || !errors.Is(err, os.ErrInvalid) {
 				if f != nil {
-					f.Close()
+					testsupport.Cleanup(t, f.Close)
 				}
 				t.Fatalf("directory selected a child or returned the wrong error: %v", err)
 			}
@@ -2049,7 +2050,7 @@ func TestOfflineDirectoryPath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(t, f.Close)
 			checkOfflineExport(t, f, []int{0, 1})
 		})
 	}
@@ -2086,7 +2087,7 @@ func TestOfflineVerificationSpace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			var h *captureHeader
 			for _, n := range []int{tc.section, tc.header} {
 				if n > 0 {

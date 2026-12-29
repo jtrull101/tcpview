@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -89,7 +90,7 @@ func TestSessionClockJumps(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			for i, second := range []int{10, 0, 40, 20, 30} {
 				p := archivePacket(at.Add(time.Duration(second)*time.Second), "frame")
 				p.Length = i + 1
@@ -142,7 +143,7 @@ func indexedFile(t *testing.T, idx *sessionIndex, path string, size int64) archi
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.Close()
+		defer testsupport.Cleanup(t, f.Close)
 		info, err = f.Stat()
 		if err != nil {
 			t.Fatal(err)
@@ -356,7 +357,7 @@ func TestIndexLiveLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	const batches = 64
 	const count = 1024
 	const deadline = 10 * time.Second
@@ -428,7 +429,7 @@ func checkHistoricalLoad(t *testing.T, session ArchiveSession) {
 		t.Fatal(err)
 	}
 	base := time.Unix(1700000000, 0)
-	defer writer.Close()
+	defer testsupport.Cleanup(t, writer.Close)
 	writeLoadPrefix(t, writer, base)
 	raw := make([]byte, 1024)
 	frames := make([]Packet, count)
@@ -634,7 +635,7 @@ func TestCommittedHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			writeArchiveFile(t, dir, at, packetLine(t, at, "legacy"))
 			reader := writer.HistoricalReader()
 			for i := range 2 {
@@ -679,7 +680,7 @@ func TestCommittedRetention(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			reader := writer.HistoricalReader()
 			base := time.Unix(1700000000, 0).UTC()
 			raw := make([]byte, 1024)
@@ -821,7 +822,7 @@ func TestSessionOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close()
+	defer testsupport.Cleanup(t, other.Close)
 	if err := idx.bind(other); err != nil {
 		t.Fatal(err)
 	}

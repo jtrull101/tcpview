@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -90,7 +91,7 @@ func TestOfflineInterfaceLimits(t *testing.T) {
 				}
 				file, err := OpenOffline(path)
 				if file != nil {
-					defer file.Close()
+					defer testsupport.Cleanup(t, file.Close)
 				}
 				if tc.want != "" {
 					if file != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -158,7 +159,7 @@ func TestOfflineSimpleLengths(t *testing.T) {
 				}
 				file, err := OpenOffline(path)
 				if file != nil {
-					defer file.Close()
+					defer testsupport.Cleanup(t, file.Close)
 				}
 				if tc.want == 0 {
 					if file != nil || err == nil || !strings.Contains(err.Error(), "index record 2: short simple packet data") {
@@ -295,7 +296,7 @@ func TestOfflineSimpleWireRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer testsupport.Cleanup(t, source.Close)
 	matches := make([]int, frames)
 	for i := range matches {
 		matches[i] = i
@@ -356,7 +357,7 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer file.Close()
+		defer testsupport.Cleanup(t, file.Close)
 		if file.Len() != sections || file.CapturedLength(sections-1) != 1 {
 			t.Fatalf("unexpected index of %d records", file.Len())
 		}
@@ -389,7 +390,7 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 		}}, During: []func(*testing.T){func(t *testing.T) {
 			file, err := OpenOffline(path)
 			if file != nil {
-				file.Close()
+				testsupport.Cleanup(t, file.Close)
 				t.Fatal("partial index exposed")
 			}
 			if err == nil || !strings.Contains(err.Error(), fault.want) {
@@ -433,7 +434,7 @@ func TestOfflinePacketOptions(t *testing.T) {
 					}
 					file, err := OpenOffline(path)
 					if file != nil {
-						defer file.Close()
+						defer testsupport.Cleanup(t, file.Close)
 					}
 					if !tc.valid {
 						if err == nil || file != nil {
@@ -522,7 +523,7 @@ func TestOfflineMetadataOptions(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer file.Close()
+					defer testsupport.Cleanup(t, file.Close)
 					if file.Len() != 1 {
 						t.Fatalf("expected one packet, got %d", file.Len())
 					}
@@ -546,7 +547,7 @@ func TestOfflineMetadataOptions(t *testing.T) {
 					}}, During: []func(*testing.T){func(t *testing.T) {
 						file, err := OpenOffline(path)
 						if file != nil {
-							file.Close()
+							testsupport.Cleanup(t, file.Close)
 							t.Fatal("published an index despite malformed metadata options")
 						}
 						if err == nil {
@@ -606,7 +607,7 @@ func checkMetadataRecovery(t *testing.T, name, diagnostic string, corrupt, repai
 		During: []func(*testing.T){func(t *testing.T) {
 			f, err := OpenOffline(path)
 			if f != nil {
-				f.Close()
+				testsupport.Cleanup(t, f.Close)
 				t.Error("published partial index")
 			}
 			if err == nil || !strings.Contains(err.Error(), diagnostic) {
@@ -618,7 +619,7 @@ func checkMetadataRecovery(t *testing.T, name, diagnostic string, corrupt, repai
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(t, f.Close)
 			if f.Len() != 2 {
 				t.Fatal(f.Len())
 			}
@@ -870,7 +871,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer file.Close()
+					defer testsupport.Cleanup(t, file.Close)
 					if file.Len() != 16 {
 						t.Fatalf("records %d", file.Len())
 					}
@@ -927,7 +928,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(original), fault.data...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
 						file, err := OpenOffline(path)
 						if file != nil {
-							file.Close()
+							testsupport.Cleanup(t, file.Close)
 							t.Fatalf("indexed malformed clock: %s", fault.name)
 						}
 						if err == nil {
@@ -946,7 +947,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer file.Close()
+				defer testsupport.Cleanup(t, file.Close)
 				if file.Len() != sections {
 					t.Fatalf("indexed %d sections", file.Len())
 				}
@@ -1070,7 +1071,7 @@ func TestOfflineSectionLength(t *testing.T) {
 					}
 					file, err := OpenOffline(path)
 					if file != nil {
-						defer file.Close()
+						defer testsupport.Cleanup(t, file.Close)
 					}
 					if !tc.valid {
 						if file != nil || err == nil || !strings.Contains(err.Error(), "section length") {
@@ -1228,7 +1229,7 @@ func TestOfflinePartialBlock(t *testing.T) {
 					file, err := OpenOffline(path)
 					if n > 0 && n < size {
 						if file != nil {
-							file.Close()
+							testsupport.Cleanup(t, file.Close)
 							t.Fatalf("accepted %d/%d bytes of the last packet", n, size)
 						}
 						if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "index record 2:") {
@@ -1288,7 +1289,7 @@ func TestOfflineStatistics(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer f.Close()
+				defer testsupport.Cleanup(t, f.Close)
 				if f.Len() != 1 {
 					t.Fatal(f.Len())
 				}
@@ -1326,7 +1327,7 @@ func TestOfflineStatistics(t *testing.T) {
 					During: []func(*testing.T){func(t *testing.T) {
 						f, err := OpenOffline(path)
 						if f != nil {
-							f.Close()
+							testsupport.Cleanup(t, f.Close)
 							t.Errorf("%s: published a partial index", tc.name)
 						}
 						if err == nil || !strings.Contains(err.Error(), "index record 2:") {
@@ -1395,7 +1396,7 @@ func TestOfflineNames(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer f.Close()
+				defer testsupport.Cleanup(t, f.Close)
 				if f.Len() != 2 {
 					t.Fatal(f.Len())
 				}
@@ -1447,7 +1448,7 @@ func TestOfflineNames(t *testing.T) {
 				run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{Inject: write(append(bytes.Clone(prefix), block(tc.body)...)), Remediate: restore}}, During: []func(*testing.T){func(t *testing.T) {
 					f, err := OpenOffline(path)
 					if f != nil {
-						f.Close()
+						testsupport.Cleanup(t, f.Close)
 						t.Errorf("%s published index", tc.name)
 					}
 					if err == nil || !strings.Contains(err.Error(), "index record 2:") {
@@ -1562,7 +1563,7 @@ func TestOfflineLegacyOptions(t *testing.T) {
 				}}, During: []func(*testing.T){func(t *testing.T) {
 					file, err := OpenOffline(path)
 					if file != nil {
-						file.Close()
+						testsupport.Cleanup(t, file.Close)
 						t.Fatal("published malformed legacy packet")
 					}
 					if err == nil || !strings.Contains(err.Error(), "index record 2: "+tc.want) {
@@ -1573,7 +1574,7 @@ func TestOfflineLegacyOptions(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer file.Close()
+					defer testsupport.Cleanup(t, file.Close)
 					if file.Len() != 2 {
 						t.Fatal(file.Len())
 					}
@@ -1630,7 +1631,7 @@ func TestOfflineEnhancedOptions(t *testing.T) {
 					During: []func(*testing.T){func(t *testing.T) {
 						f, err := OpenOffline(path)
 						if f != nil {
-							f.Close()
+							testsupport.Cleanup(t, f.Close)
 							t.Error("published malformed packet index")
 						}
 						if err == nil || !strings.Contains(err.Error(), "index record 2: invalid pcapng enhanced packet option length") {
@@ -1642,7 +1643,7 @@ func TestOfflineEnhancedOptions(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						defer f.Close()
+						defer testsupport.Cleanup(t, f.Close)
 						if f.Len() != 2 {
 							t.Fatal(f.Len())
 						}
@@ -1773,7 +1774,7 @@ func TestOfflineEnhancedMultiplicity(t *testing.T) {
 					During: []func(*testing.T){func(t *testing.T) {
 						f, err := OpenOffline(path)
 						if f != nil {
-							f.Close()
+							testsupport.Cleanup(t, f.Close)
 							t.Error("accepted conflicting options")
 						}
 						if err == nil || !strings.Contains(err.Error(), "index record 2: duplicate pcapng enhanced packet option") {
@@ -1785,7 +1786,7 @@ func TestOfflineEnhancedMultiplicity(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						defer f.Close()
+						defer testsupport.Cleanup(t, f.Close)
 						if f.Len() != 2 {
 							t.Fatal(f.Len())
 						}
@@ -1844,7 +1845,7 @@ func TestOfflineStatisticsMultiplicity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer f.Close()
+				defer testsupport.Cleanup(t, f.Close)
 				if f.Len() != 1 {
 					t.Fatal(f.Len())
 				}
@@ -1858,7 +1859,7 @@ func TestOfflineStatisticsMultiplicity(t *testing.T) {
 						During: []func(*testing.T){func(t *testing.T) {
 							f, err := OpenOffline(path)
 							if f != nil {
-								f.Close()
+								testsupport.Cleanup(t, f.Close)
 								t.Errorf("%s accepted duplicate statistics", name)
 							}
 							if err == nil || !strings.Contains(err.Error(), "duplicate pcapng statistics option") {
@@ -1954,7 +1955,7 @@ func TestOfflineInterfaceOptions(t *testing.T) {
 				During: []func(*testing.T){func(t *testing.T) {
 					f, err := OpenOffline(path)
 					if f != nil {
-						f.Close()
+						testsupport.Cleanup(t, f.Close)
 						t.Error("published partial interface index")
 					}
 					if err == nil || !strings.Contains(err.Error(), "duplicate pcapng interface option") {
@@ -1965,7 +1966,7 @@ func TestOfflineInterfaceOptions(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer f.Close()
+					defer testsupport.Cleanup(t, f.Close)
 					if f.Len() != 1 {
 						t.Fatal(f.Len())
 					}

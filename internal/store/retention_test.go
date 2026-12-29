@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // retentionDirectory creates interleaved formats in reverse order to exercise chronological enumeration.
@@ -117,7 +119,7 @@ func BenchmarkRetentionWriter(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(b, writer.Close)
 			if err := writer.Write(archivePacket(time.Unix(1, 0), "active")); err != nil {
 				b.Fatal(err)
 			}
@@ -178,7 +180,7 @@ func TestRetentionSnapshotStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer testsupport.Cleanup(t, writer.Close)
 	packet := archivePacket(time.Unix(1, 0), "first")
 	if err := writer.Write(packet); err != nil {
 		t.Fatal(err)
@@ -208,7 +210,7 @@ func TestRetentionGrowth(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			if err := writer.Write(archivePacket(time.Unix(1, 0), "active")); err != nil {
 				t.Fatal(err)
 			}

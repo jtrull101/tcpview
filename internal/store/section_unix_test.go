@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -52,12 +53,12 @@ func capturePipe(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { reader.Close() })
+	t.Cleanup(func() { testsupport.Cleanup(t, reader.Close) })
 	peer, err := os.OpenFile(path, os.O_WRONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { peer.Close() })
+	t.Cleanup(func() { testsupport.Cleanup(t, peer.Close) })
 }
 
 // TestCaptureRoot preserves empty-path failures and resolves directory names with one separator.
@@ -85,7 +86,7 @@ func TestCaptureRoot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer root.Close()
+			defer testsupport.Cleanup(t, root.Close)
 			if root.Name() != tc.want {
 				t.Fatalf("root %q, want %q", root.Name(), tc.want)
 			}
@@ -105,7 +106,7 @@ func TestCaptureDirectory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			packet := archivePacket(time.Unix(42, 0), "restored")
 			rename := func(from, to string) {
 				if err := os.Rename(from, to); err != nil {

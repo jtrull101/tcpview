@@ -17,6 +17,7 @@ import (
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -30,7 +31,7 @@ func buildPcapFile(t *testing.T, n int) string {
 	if err != nil {
 		t.Fatalf("create pcap file: %v", err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 
 	w := pcapgo.NewWriter(f)
 	if err := w.WriteFileHeader(65536, layers.LinkTypeEthernet); err != nil {
@@ -122,7 +123,7 @@ func TestSSH_DecodesPacketsFromFakeRemoteCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	n := collectPackets(t, s, 5, 5*time.Second)
 	if n != 5 {
@@ -136,7 +137,7 @@ func TestSSH_RecordsRemoteLinkType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 	select {
 	case p := <-s.Packets():
 		if !p.HasLinkType || p.LinkType != uint16(layers.LinkTypeEthernet) {
@@ -210,7 +211,7 @@ func TestSSH_CommandFailureIncludesRemoteStderr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	select {
 	case e, ok := <-s.Errors():
@@ -234,7 +235,7 @@ func TestSSH_CommandFailureReportsErrorAndRetries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	const initialAndRetry = 2
 	awaitFailures(t, s, initialAndRetry)
@@ -250,7 +251,7 @@ func TestSSH_Load_ManyPacketsStreamed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	got := collectPackets(t, s, n, 30*time.Second)
 	if got != n {
@@ -298,8 +299,8 @@ func TestSSH_Chaos_CloseDuringBlockedReadUnsticksPromptly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
-	defer writer.Close()
+	defer testsupport.Cleanup(t, reader.Close)
+	defer testsupport.Cleanup(t, writer.Close)
 	var stream *SSH
 	run := chaos.Builder{
 		Name: "remote stops producing packets without exiting",
@@ -378,7 +379,7 @@ func TestSSH_Chaos_ReconnectsAfterMidStreamDrop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	// The first (truncated) session won't yield all 10 packets by itself,
 	// but after it ends the loop should reconnect and the second (full)
@@ -494,8 +495,8 @@ func TestStreamGaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
-	defer writer.Close()
+	defer testsupport.Cleanup(t, reader.Close)
+	defer testsupport.Cleanup(t, writer.Close)
 	attempts := 0
 	factory := func() *exec.Cmd {
 		attempts++
@@ -514,7 +515,7 @@ func TestStreamGaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 	if got := collectPackets(t, s, 2, 10*time.Second); got != 2 {
 		t.Fatalf("got %d packets", got)
 	}
@@ -568,8 +569,8 @@ func TestMalformedStreamRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				reader.Close()
-				writer.Close()
+				testsupport.Cleanup(t, reader.Close)
+				testsupport.Cleanup(t, writer.Close)
 			})
 			bad := helperCmd("stream", broken)
 			bad.Stdin = reader

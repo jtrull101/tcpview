@@ -20,6 +20,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -43,7 +44,7 @@ func readBackPcapNG(t *testing.T, path string) [][]byte {
 	if err != nil {
 		t.Fatalf("open %s: %v", path, err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 
 	r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
 	if err != nil {
@@ -105,7 +106,7 @@ func TestWritePcapNG_CreatesValidPcapFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 	if _, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions); err != nil {
 		t.Fatalf("resulting file is not a valid pcapng file: %v", err)
 	}
@@ -267,7 +268,7 @@ func readBackFrames(t *testing.T, path string) []frame {
 	if err != nil {
 		t.Fatalf("open %s: %v", path, err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 	// gopacket's reader (like libpcap) drops frames whose link type
 	// differs from the first interface's unless told otherwise; Wireshark
 	// reads mixed link types, which is what this option mirrors.
@@ -589,7 +590,7 @@ func TestExportUntimedSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 	transitions := 0
 	opts := pcapgo.DefaultNgReaderOptions
 	opts.SectionEndCallback = func([]pcapgo.NgInterface, pcapgo.NgSectionInfo) { transitions++ }
@@ -636,7 +637,7 @@ func TestExportUntimedOutage(t *testing.T) {
 				t.Fatal(err)
 			}
 			sink = w
-			t.Cleanup(func() { w.Close() })
+			t.Cleanup(func() { testsupport.Cleanup(t, w.Close) })
 		},
 		Remediate: func() { sink = io.Discard },
 	}}, During: []func(*testing.T){func(t *testing.T) {
@@ -735,7 +736,7 @@ func TestExportEnhancedRecovery(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer file.Close()
+					defer testsupport.Cleanup(t, file.Close)
 					reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
 					if err != nil {
 						t.Fatal(err)
@@ -921,7 +922,7 @@ func TestExportFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer root.Close()
+			defer testsupport.Cleanup(t, root.Close)
 			if err := root.WriteFile(stage, []byte(stage), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -1021,7 +1022,7 @@ func TestExportUnavailablePublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer testsupport.Cleanup(t, root.Close)
 	const stage, target = "staged", "capture"
 	link := root.Link
 	publish := func(t *testing.T) error {
@@ -1089,7 +1090,7 @@ func TestExportClockRange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
 			if err != nil {
 				t.Fatal(err)
@@ -1173,7 +1174,7 @@ func TestExportIndependentClocks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
 			if err != nil {
 				t.Fatal(err)
@@ -1261,7 +1262,7 @@ func TestExportInterfaceNameLimit(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer file.Close()
+					defer testsupport.Cleanup(t, file.Close)
 					reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
 					if err != nil {
 						t.Fatal(err)
@@ -1323,7 +1324,7 @@ func TestExportInterfaceBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
 			if err != nil {
 				t.Fatal(err)
@@ -1392,7 +1393,7 @@ func TestExportRenameClose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dir.Close()
+			defer testsupport.Cleanup(t, dir.Close)
 			const stage, target = "temporary", "capture"
 			var fileErr, dirErr error
 			attempt := func(t *testing.T) error {

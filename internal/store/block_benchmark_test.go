@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 const (
@@ -31,7 +34,9 @@ func blockFrames(randomBody bool) []Packet {
 		p.HasLinkType = true
 		p.LinkType = 1
 		if randomBody {
-			rng.Read(p.Raw[udpHeaders:])
+			if n, err := rng.Read(p.Raw[udpHeaders:]); err != nil || n != payloadBytes {
+				panic(fmt.Sprintf("test payload %d of %d bytes: %v", n, payloadBytes, err))
+			}
 		}
 		binary.BigEndian.PutUint64(p.Raw[len(p.Raw)-sequenceBytes:], uint64(i))
 		packets[i] = p
@@ -86,7 +91,7 @@ func benchmarkArchiveBatch(b *testing.B, count int) {
 					if err != nil {
 						b.Fatal(err)
 					}
-					defer writer.Close()
+					defer testsupport.Cleanup(b, writer.Close)
 					benchmarkBlock(b, writer, blockFrames(fixture.random)[:count], codec.level)
 				})
 			}

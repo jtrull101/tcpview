@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -38,7 +39,7 @@ func checkStalledSnapshot(t *testing.T, dir string, count int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	reader := session.Reader(dir)
 	at := time.Unix(1, 0)
 	frames := make([]Packet, count)

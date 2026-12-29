@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -423,7 +424,7 @@ func BenchmarkBinaryRewind(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(b, f.Close)
 			for b.Loop() {
 				var rows []Packet
 				var err error

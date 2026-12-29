@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // newEvictionWriter uses the same parent identity and retirement accounting as a capture writer.
@@ -106,7 +108,7 @@ func TestSegmentSharedDescriptor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			at := time.Unix(1700000000, 0)
 			if err := writer.Write(archivePacket(at, "before")); err != nil {
 				t.Fatal(err)
@@ -117,7 +119,7 @@ func TestSegmentSharedDescriptor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer unix.Close(fd)
+			defer testsupport.Cleanup(t, func() error { return unix.Close(fd) })
 			if err := evictSegment(path); !errors.Is(err, segmentBusy) {
 				t.Fatalf("active writer lost protection: %v", err)
 			}
@@ -164,7 +166,7 @@ func TestEvictionSharedDescriptor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer stale.Close()
+			defer testsupport.Cleanup(t, stale.Close)
 			closeFile := a.closeEvicted
 			var inherited *os.File
 			a.closeEvicted = func(file *os.File) error {
@@ -177,7 +179,7 @@ func TestEvictionSharedDescriptor(t *testing.T) {
 			if err := errors.Join(a.evictSegment(stale.Name()), a.Close()); err != nil {
 				t.Fatal(err)
 			}
-			defer inherited.Close()
+			defer testsupport.Cleanup(t, inherited.Close)
 			if name == "replaced" {
 				if err := os.WriteFile(stale.Name(), []byte("replacement"), 0600); err != nil {
 					t.Fatal(err)
@@ -197,7 +199,7 @@ func TestPinBusySegment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Close()
+	defer testsupport.Cleanup(t, holder.Close)
 	if err := pinSegment(holder); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +207,7 @@ func TestPinBusySegment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close()
+	defer testsupport.Cleanup(t, other.Close)
 	if err := pinSegment(other); !errors.Is(err, segmentBusy) {
 		t.Fatalf("active file: %v", err)
 	}

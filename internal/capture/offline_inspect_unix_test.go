@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestOfflineInspection requires the same directory boundary for metadata and capture data.
@@ -39,7 +41,7 @@ func TestOfflineInspection(t *testing.T) {
 					t.Fatalf("inspection followed an escaped target: %v, %v", info, err)
 				}
 				if f, err := OpenOffline(path); err == nil {
-					f.Close()
+					testsupport.Cleanup(t, f.Close)
 					t.Fatal("indexed an escaped target")
 				}
 				return
@@ -52,7 +54,7 @@ func TestOfflineInspection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(t, f.Close)
 			checkOfflineExport(t, f, []int{0, 1})
 		})
 	}
@@ -92,7 +94,7 @@ func TestOfflineParentTraversal(t *testing.T) {
 			}
 			f, err := OpenOffline(path)
 			if f != nil {
-				defer f.Close()
+				defer testsupport.Cleanup(t, f.Close)
 			}
 			if !tc.linked {
 				if f != nil || !errors.Is(err, os.ErrNotExist) {

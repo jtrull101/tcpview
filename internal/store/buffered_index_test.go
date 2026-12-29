@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -42,7 +43,7 @@ func TestBufferedIndex(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer a.Close()
+				defer testsupport.Cleanup(t, a.Close)
 				at := time.Unix(1700000000, 0)
 				packets := make([]Packet, count)
 				for i := range packets {

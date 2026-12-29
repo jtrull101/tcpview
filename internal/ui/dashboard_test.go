@@ -14,6 +14,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -99,7 +100,7 @@ func TestDashboardTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	m := NewOfflineModel("partial", file)
 	info, err := os.Stat(path)
 	if err != nil {
@@ -202,7 +203,7 @@ func TestDNSDashboardExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	m := NewOfflineModel("dns", file)
 	flowPress(&m, "f", "d")
 	for _, want := range []string{"0 truncated •", "UDP DNS • 4 queries • 4 responses • TC 1", "DNS errors • NXDOMAIN 1 • SERVFAIL 1 • other 1"} {

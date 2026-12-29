@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -383,7 +384,7 @@ func TestSyncTiming(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(t, f.Close)
 			events := make(chan struct{}, tc.count)
 			for range tc.count {
 				events <- struct{}{}

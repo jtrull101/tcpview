@@ -26,6 +26,14 @@ const (
 	terminalColumns = 140
 )
 
+// closePTY releases a fixture that may already have been closed to interrupt terminal I/O.
+func closePTY(t *testing.T, file *os.File) {
+	t.Helper()
+	if err := file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		t.Errorf("close terminal: %v", err)
+	}
+}
+
 // terminalPair connects Bubble Tea to a private, fixed-size Linux pseudo-terminal.
 func terminalPair(t *testing.T) (*os.File, *os.File) {
 	t.Helper()
@@ -33,7 +41,7 @@ func terminalPair(t *testing.T) (*os.File, *os.File) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { controller.Close() })
+	t.Cleanup(func() { closePTY(t, controller) })
 	fd := int(controller.Fd())
 	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
 		t.Fatal(err)
@@ -46,7 +54,7 @@ func terminalPair(t *testing.T) (*os.File, *os.File) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { terminal.Close() })
+	t.Cleanup(func() { closePTY(t, terminal) })
 	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: terminalRows, Col: terminalColumns}); err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +368,7 @@ func captureExitFixture(t *testing.T, final terminalResult, delayed bool) (*os.F
 	}
 	done := make(chan terminalResult, 1)
 	t.Cleanup(func() {
-		controller.Close()
+		closePTY(t, controller)
 		for pending := range done {
 			pending.model.Shutdown()
 			t.Error("terminal result left for cleanup")
@@ -433,7 +441,7 @@ func drainAbandonedTerminal(t *testing.T, controller *os.File, done <-chan termi
 	go func() {
 		_, err := io.Copy(io.Discard, controller)
 		// A failed read must unblock any writer still waiting for PTY space.
-		controller.Close()
+		closePTY(t, controller)
 		drained <- err
 	}()
 	for result := range done {
@@ -445,7 +453,7 @@ func drainAbandonedTerminal(t *testing.T, controller *os.File, done <-chan termi
 			t.Errorf("interrupted terminal shutdown: %v", err)
 		}
 	}
-	controller.Close()
+	closePTY(t, controller)
 	if err := <-drained; err != nil && !errors.Is(err, os.ErrClosed) {
 		t.Errorf("drain abandoned terminal: %v", err)
 	}

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestRotatedHistory verifies cold lookups use only finalized writer generations.
@@ -21,7 +23,7 @@ func TestRotatedHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			base := time.Unix(1700000000, 0).UTC()
 			frames := make([]Packet, recordsPerGroup+1)
 			for i := range frames {
@@ -97,7 +99,7 @@ func TestRotatedHistoryFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	path := file.Name()
 	if err := idx.bind(file); err != nil {
 		t.Fatal(err)
@@ -150,7 +152,7 @@ func BenchmarkRotatedHistory(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(b, writer.Close)
 			const count = 16 * recordsPerGroup
 			base := time.Unix(1700000000, 0).UTC()
 			frames := make([]Packet, count)
@@ -196,7 +198,7 @@ func BenchmarkActivePoint(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer writer.Close()
+	defer testsupport.Cleanup(b, writer.Close)
 	const count = 100000
 	packets := make([]Packet, count)
 	base := time.Unix(1700000000, 0)

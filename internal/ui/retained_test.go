@@ -34,7 +34,9 @@ func (pattern udpPattern) fill(payload *[frameBytes]byte, sequence uint64) {
 	if pattern == entropyUDP {
 		var seed [32]byte
 		binary.BigEndian.PutUint64(seed[:], sequence)
-		rand.NewChaCha8(seed).Read(payload[:bodyBytes])
+		if n, err := rand.NewChaCha8(seed).Read(payload[:bodyBytes]); err != nil || n != bodyBytes {
+			panic(fmt.Sprintf("test payload %d of %d bytes: %v", n, bodyBytes, err))
+		}
 	} else {
 		clear(payload[:bodyBytes])
 	}

@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 const (
@@ -79,19 +81,19 @@ func TestPrivateLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer testsupport.Cleanup(t, listener.Close)
 	fd, err := listener.File()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fd.Close()
+	defer testsupport.Cleanup(t, fd.Close)
 	rights := []int{int(fd.Fd())}
 	for _, path := range []string{"/proc/self/ns/user", "/proc/self/ns/net", "/proc/" + pid + "/ns/net"} {
 		ns, err := os.Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer ns.Close()
+		defer testsupport.Cleanup(t, ns.Close)
 		rights = append(rights, int(ns.Fd()))
 	}
 	if err := unix.Sendmsg(linkFD, []byte{1}, unix.UnixRights(rights...), nil, 0); err != nil {
@@ -110,9 +112,9 @@ func openPrivateLink(t *testing.T, ctx context.Context, binaryPath string) (*net
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unix.Close(pair[0])
+	defer testsupport.Cleanup(t, func() error { return unix.Close(pair[0]) })
 	control := os.NewFile(uintptr(pair[1]), "link-control")
-	defer control.Close()
+	defer testsupport.Cleanup(t, control.Close)
 	cmd := exec.CommandContext(ctx, "unshare", "--user", "--map-root-user", "--net", binaryPath, "-test.run=^TestPrivateLink$")
 	cmd.Env = append(os.Environ(), linkHelper+"=1")
 	cmd.ExtraFiles = []*os.File{control}

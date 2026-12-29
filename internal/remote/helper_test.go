@@ -46,7 +46,9 @@ func TestMain(m *testing.M) {
 	case "fail": // exit 1 without output
 		os.Exit(1)
 	case "blocked-list":
-		fmt.Fprintln(os.Stdout, "1.partial")
+		if _, err := fmt.Fprintln(os.Stdout, "1.partial"); err != nil {
+			os.Exit(1)
+		}
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	case "script": // script STDOUT_FILE STDERR_TEXT CODE

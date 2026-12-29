@@ -17,6 +17,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -78,7 +79,7 @@ func TestLivePageOwnership(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			if file.Len() != capacity {
 				t.Fatal(file.Len())
 			}

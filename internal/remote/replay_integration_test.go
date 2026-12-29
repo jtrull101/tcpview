@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // testSSH holds one private host identity and an authenticated client configuration.
@@ -68,7 +70,7 @@ func TestAuthenticatedReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 	deadline := time.After(10 * time.Second)
 	for i := 0; i < 2; i++ {
 		select {

@@ -13,6 +13,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestOfflineNavigation verifies file-wide filtering, seeking and lazy export beyond the live ring.
@@ -31,7 +32,7 @@ func TestOfflineNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	m := NewOfflineModel("test", file)
 	if m.Init() != nil || m.displayed.count() != offlinePageSize || m.displayed.at(0).Raw != nil {
 		t.Fatal("expected bounded metadata page")
@@ -95,7 +96,7 @@ func TestOfflineNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close()
+	defer testsupport.Cleanup(t, out.Close)
 	if out.Len() != count/2+1 {
 		t.Fatal(out.Len())
 	}
@@ -175,7 +176,7 @@ func TestOfflineUntimed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			m := NewOfflineModel("mixed", file)
 			for range tc.from {
 				flowPress(&m, "j")
@@ -218,7 +219,7 @@ func TestOfflineUntimedLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	m := NewOfflineModel("mixed", file)
 	flowPress(&m, "right")
 	if m.offline.position != count/2 {
@@ -447,7 +448,7 @@ func TestOfflineExplicitZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	m := NewOfflineModel("year one", file)
 	flowPress(&m, "right")
 	if m.offline.position != 1 || m.table.Rows()[1][0] != "00:00:00.000" {
@@ -508,7 +509,7 @@ func TestOfflineSeekOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			browser := NewOfflineModel("seek", file).offline
 			if tc.matches != nil {
 				browser.matches = tc.matches

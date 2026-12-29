@@ -24,7 +24,7 @@ func TestPackagePlacement(t *testing.T) {
 		}
 		dir := path.Dir(name)
 		switch dir {
-		case "internal/capture", "internal/export", "internal/filter", "internal/remote", "internal/store", "internal/testsupport/chaos", "internal/ui":
+		case "internal/capture", "internal/export", "internal/filter", "internal/remote", "internal/store", "internal/testsupport", "internal/testsupport/chaos", "internal/ui":
 		default:
 			t.Errorf("%s needs an explicit dependency rule", name)
 		}

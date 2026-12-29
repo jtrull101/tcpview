@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -36,7 +37,7 @@ func TestMetadataPayloadWrites(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			at := time.Unix(42, 0).UTC()
 			meta := pkt(at, "")
 			meta.MetadataOnly = true

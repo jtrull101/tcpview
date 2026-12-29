@@ -14,6 +14,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -125,7 +126,7 @@ func TestOfflineSparseExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +180,7 @@ func TestOfflineSparseExport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reopened.Close()
+			defer testsupport.Cleanup(t, reopened.Close)
 			if reopened.Len() != len(want) {
 				t.Fatal(reopened.Len())
 			}

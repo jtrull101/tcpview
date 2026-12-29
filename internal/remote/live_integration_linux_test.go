@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -41,15 +42,15 @@ func TestPrivateDump(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer target.Close()
+	defer testsupport.Cleanup(t, target.Close)
 	address := target.LocalAddr().(*net.UDPAddr)
 	sender, err := net.DialUDP("udp4", nil, address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sender.Close()
+	defer testsupport.Cleanup(t, sender.Close)
 	stream := os.NewFile(3, "capture")
-	defer stream.Close()
+	defer testsupport.Cleanup(t, stream.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), liveDeadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "tcpdump", "-Z", "root", "-i", "lo", "-B", "8192", "-U", "-w", "-", "udp", "dst", "port", strconv.Itoa(address.Port))
@@ -123,12 +124,12 @@ func acceptSSH(t *testing.T, listener *net.TCPListener, pair testSSH, silent boo
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { testsupport.Cleanup(t, conn.Close) })
 	fd, err := conn.File()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fd.Close()
+	defer testsupport.Cleanup(t, fd.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), liveDeadline)
 	t.Cleanup(cancel)
 	server := exec.CommandContext(ctx, pair.server, "-i", "-e", "-f", pair.config)
@@ -218,7 +219,7 @@ func runSSHInterruption(t *testing.T, fault interruption) {
 			t.Fatal(err)
 		}
 	}
-	defer listener.Close()
+	defer testsupport.Cleanup(t, listener.Close)
 	host := listener.Addr().(*net.TCPAddr).IP.String()
 	deadline, _ := ctx.Deadline()
 	if err := listener.SetDeadline(deadline); err != nil {
@@ -228,8 +229,8 @@ func runSSHInterruption(t *testing.T, fault interruption) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
-	defer hold.Close()
+	defer testsupport.Cleanup(t, input.Close)
+	defer testsupport.Cleanup(t, hold.Close)
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	if fault != halfClose {
 		pair.args = append(pair.args, "-o", "ServerAliveInterval=1", "-o", "ServerAliveCountMax=2")
@@ -250,7 +251,7 @@ func runSSHInterruption(t *testing.T, fault interruption) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 	first := acceptSSH(t, listener, pair, fault == silentReplies)
 	verifyBurst(t, ctx, s, 0)
 	var interrupted time.Time

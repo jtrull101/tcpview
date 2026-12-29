@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -28,7 +29,7 @@ func TestArchiveCanceledSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer w.Close()
+			defer testsupport.Cleanup(t, w.Close)
 			at := time.Unix(1, 0)
 			p := archivePacket(at, "committed")
 			if err := w.Write(p); err != nil {
@@ -100,7 +101,7 @@ func TestCanceledIndexedRange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer w.Close()
+			defer testsupport.Cleanup(t, w.Close)
 			at := time.Unix(1, 0)
 			frames := make([]Packet, tc.rows)
 			for i := range frames {
@@ -163,7 +164,7 @@ func TestArchiveCancelDuringRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer w.Close()
+			defer testsupport.Cleanup(t, w.Close)
 			at := time.Unix(1, 0)
 			p := archivePacket(at, "large")
 			const frameSize = 256 << 10
@@ -175,7 +176,7 @@ func TestArchiveCancelDuringRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer f.Close()
+			defer testsupport.Cleanup(t, f.Close)
 			stalled := &stalledSegment{file: f, entered: make(chan struct{}), release: make(chan struct{})}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()

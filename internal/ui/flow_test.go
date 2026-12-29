@@ -17,6 +17,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -117,7 +118,7 @@ func TestFlowNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer exported.Close()
+	defer testsupport.Cleanup(t, exported.Close)
 	if exported.Len() != 4*copies {
 		t.Fatal(exported.Len())
 	}
@@ -237,7 +238,7 @@ func TestFlowInterfaceIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			m := NewOfflineModel("original", file)
 			destination := filepath.Join(dir, "export.pcapng")
 			if _, err := export.WriteSelection(destination, file, m.offline.matches); err != nil {
@@ -247,7 +248,7 @@ func TestFlowInterfaceIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reopened.Close()
+			defer testsupport.Cleanup(t, reopened.Close)
 			for _, input := range []*capture.Offline{file, reopened} {
 				model := NewOfflineModel("interfaces", input)
 				if input.Len() != tc.sections*tc.interfaces*2 {

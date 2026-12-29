@@ -71,6 +71,11 @@ linters:
             - "github.com/charmbracelet/bubbles/textinput$"
             - "github.com/charmbracelet/bubbles/viewport$"
             - "github.com/charmbracelet/bubbletea$"
+        testsupport:
+          list-mode: strict
+          files: ["**/internal/testsupport/*.go", "!$test"]
+          allow:
+            - "$gostd"
         chaos:
           list-mode: strict
           files: ["**/internal/testsupport/chaos/*.go", "!$test"]
@@ -78,13 +83,6 @@ linters:
             - "$gostd"
   exclusions:
     rules:
-      # Deferred Close() on a test double/fixture in test files is a very
-      # common, intentionally-ignored error in this codebase's test suite
-      # (fakes whose Close() can never meaningfully fail) - checking it
-      # everywhere would be pure noise, not a real finding.
-      - path: _test\.go
-        linters:
-          - errcheck
       # Tests build fixtures in t.TempDir(), so loose file modes (G301/G302/G306) and chmod games are fine;
       # their RNGs are seeded on purpose for reproducibility (G404); and they re-exec the test binary and
       # shell scripts as fake remotes (G204, G304). None of it touches untrusted input.

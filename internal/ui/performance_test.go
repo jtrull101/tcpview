@@ -22,6 +22,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -71,7 +72,7 @@ func measureArchive(t *testing.T, paced bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	m := NewModelWithSource("eth0", newFakeSource())
 	frame := samplePacket(1)
 	frame.Time = time.Unix(1700000000, 0)

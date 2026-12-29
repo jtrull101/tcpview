@@ -14,6 +14,7 @@ import (
 
 	"github.com/gopacket/gopacket/pcap"
 	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestOfflineReferenceWorkflow drives keyboard actions against the pinned module's independent captures.
@@ -46,7 +47,7 @@ func TestOfflineReferenceWorkflow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			m := NewOfflineModel("fixture", file)
 			press := func(key string) { flowPress(&m, key) }
 			press("/")

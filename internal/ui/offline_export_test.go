@@ -19,6 +19,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -82,7 +83,7 @@ func TestOfflineTerminatedExport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			m := NewOfflineModel("test001", file)
 			if label := m.displayed.at(0).Iface; label != visibleInterface {
 				t.Errorf("display label %q", label)

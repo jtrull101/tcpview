@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestLocalTcpdumpDiscovery exercises the actual tcpdump listing without requiring an SSH server.
@@ -45,7 +47,7 @@ func TestSSHDiscoveryDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer testsupport.Cleanup(t, listener.Close)
 	_, port, err := net.SplitHostPort(listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -57,13 +59,12 @@ func TestSSHDiscoveryDeadline(t *testing.T) {
 			banner <- err.Error()
 			return
 		}
-		defer conn.Close()
 		if err := conn.SetReadDeadline(time.Now().Add(watchdog)); err != nil {
-			banner <- err.Error()
+			banner <- errors.Join(err, conn.Close()).Error()
 			return
 		}
 		data, err := io.ReadAll(conn)
-		if err != nil {
+		if err := errors.Join(err, conn.Close()); err != nil {
 			banner <- err.Error()
 			return
 		}

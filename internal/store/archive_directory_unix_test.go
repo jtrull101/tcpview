@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -171,7 +172,7 @@ func TestActiveArchiveReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			at := time.Unix(1700000000, 0)
 			if err := writer.Write(archivePacket(at, "initial")); err != nil {
 				t.Fatal(err)

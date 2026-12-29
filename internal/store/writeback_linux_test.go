@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -108,7 +109,7 @@ func TestHDDPressureAfterFlush(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			small := archivePacket(time.Unix(1, 0), "pressure")
 			encoded, err := encodeBinary(nil, small, false)
 			if err != nil {
@@ -178,7 +179,7 @@ func TestHDDRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			if a.opts.MaxFileBytes != tc.capBytes {
 				t.Fatal(a.opts.MaxFileBytes)
 			}
@@ -275,7 +276,7 @@ func TestArchiveReplacementDuringFlush(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			at := time.Unix(1700000000, 0)
 			large := archivePacket(at, "in progress")
 			const stripe = 8 << 20

@@ -447,3 +447,40 @@ Before the change, both the stage recipe check and the interrupted worker check 
 ShellCheck, `make check` and the guide passed at 97.9% aggregate statement coverage. Killing the outer parent itself can still prevent its cleanup trap from running. The next full branch comparison supplies the sustained test.
 
 A rotation fault expanded the large load fixtures to one segment per frame. After adding early segment checks, the 25 generated mutations against `c781deb` stayed within 2.1 GiB. The subsequent bounded run used the new outer cleanup parent on both explicit suites and the generated checks. No thresholds changed.
+
+## Check fixture failures in tests
+
+The repository-wide test exemption for unchecked errors hid fixture failures across capture, storage, remote sessions, the terminal and exports. The default local scan caught 240 unchecked results. Enabling integration, performance, loopback, hardware, architecture, mutation and soak test sources exposed 25 more. Run the same error checks in tests and production. A deferred release must still run after the assertion that owns it and should not prevent later cleanup on failure.
+
+- [x] Make the architecture fixture fail if an unchecked close is accepted in a test.
+- [x] Record an injected cleanup failure, preserve unwind order and exercise a real fixture.
+- [x] Check existing deferred and direct releases, generated fixture data and test subprocess I/O. Verify that deliberate early releases and expected failures keep their original assertions.
+- [x] Remove the errcheck exemption for tests. Run uncapped lint reporting and verify build-tagged paths.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Successful and failing releases with exact call and error counts. |
+| Integration | Real file on disk, actual capture and archive fixtures, lint in an isolated module. |
+| Positive | Correctly checked test code and clean teardown. |
+| Negative | Unchecked test call rejected, double close and failure diagnostics checked. |
+| Stress | Many deferred operations unwind even after a failed release. |
+| Chaos | A delayed fixture error must leave earlier registrations able to close. |
+| Load | Repeated load and retention suites with checked teardown. |
+| Mutation | Discard a deferred failure or skip release and verify detection. |
+
+With the exemption in place, an isolated module accepted a test with an unchecked file close. A second test unwound 256 failing fixture releases and recorded zero errors. Both failed before the change. The isolated module now checks one rejected test call as well as production calls and all eight package boundaries. The release helper reports each failure at its call site and lets the remaining fixtures close. A completed terminal can already have released its controller to interrupt pending I/O. Only that known second close accepts the closed-file error.
+
+The first full run rejected cleanup of two deliberately closed archive segments. Stronger assertions showed that the supposed flush, rotation and directory scan failures all stopped at initial verification. Keep the three early failures and trigger three additional faults at the intended phases. Check changes to the byte count, buffered data and handle ownership, the returned write and close errors, then a successful write and independent readback. A closed handle's stat and close errors can differ on Windows.
+
+| Coverage | Result |
+| --- | --- |
+| Unit and positive | Passed ten race runs with 256 successful releases in reverse order and a real file closed last. |
+| Negative | Passed ten runs with 256 delayed errors each. The isolated lint module rejected an unchecked test close. |
+| Stress and chaos | Passed ten 32-worker runs of all six failure locations, shutdown and recovery, plus binary rotation and handle replacement. |
+| Mutation | Both full explicit suites caught the changes, including discarded errors and lost causes. Bounded Gremlins killed its only target against `3c1d31b`. All 1,758 skipped locations were outside changed lines. |
+| Integration | Passed private loopback capture, isolated device discovery, authenticated SSH replay and interruption, read-only terminal browsing, exports, backpressure and shutdown. Windows amd64 vet and test builds passed. |
+| Load | Incomplete. Full concurrent runs missed live indexing and untimed navigation budgets. |
+
+The subsequent 32-worker run hit the 10 s limits for live indexing and untimed navigation. Indexing took 12.239 s and the full navigation test took 12.35 s including setup. A separate full profile missed both and the JSONL retention deadline. Another `make check` reached the race suite and failed live indexing at 10.669 s. Keep all deadlines, fixture counts and parallelism. The ten-suite streak has not passed.
+
+A separate audit with both test exemptions removed still found 201 security findings in default tests, 243 with additional Linux build tags. The remaining security exemption needs its own changes.

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestCaptureDirectoryPath rejects empty leaves and directory references before opening a child.
@@ -24,7 +26,7 @@ func TestCaptureDirectoryPath(t *testing.T) {
 			t.Parallel()
 			f, err := OpenCaptureFile(tc.path)
 			if f != nil {
-				f.Close()
+				testsupport.Cleanup(t, f.Close)
 				t.Fatalf("opened a directory path as a file: %q", tc.path)
 			}
 			var detail *os.PathError

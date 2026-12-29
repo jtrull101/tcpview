@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 var offlineReadOnly = flag.Bool("offline-readonly", false, "require a private read-only fixture mount")
@@ -208,7 +210,7 @@ func writeOfflineFixture(t *testing.T, path string, data []byte) {
 		t.Fatal(err)
 	}
 	events := os.NewFile(uintptr(fd), "fixture-close")
-	defer events.Close()
+	defer testsupport.Cleanup(t, events.Close)
 	if _, err := unix.InotifyAddWatch(fd, filepath.Dir(path), unix.IN_CLOSE_WRITE); err != nil {
 		t.Fatal(err)
 	}

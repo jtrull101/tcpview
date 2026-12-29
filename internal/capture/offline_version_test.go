@@ -16,6 +16,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -98,7 +99,7 @@ func TestOfflineVersionIntegrity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer testsupport.Cleanup(t, file.Close)
 			run := chaos.Builder{
 				Name:   "section version changed without changing length or time",
 				Faults: []chaos.Fault{{Inject: write(0), Remediate: restore}},
@@ -150,7 +151,7 @@ func TestOfflineVersionLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer testsupport.Cleanup(t, file.Close)
 	if file.Len() != pairs*2 {
 		t.Fatalf("indexed %d frames", file.Len())
 	}
@@ -168,7 +169,7 @@ func TestOfflineVersionLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close()
+	defer testsupport.Cleanup(t, out.Close)
 	reader, err := pcapgo.NewNgReader(out, pcapgo.NgReaderOptions{WantMixedLinkType: true})
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestBinaryArchive verifies coexistence, exact raw recovery, corruption rejection and size.
@@ -213,7 +215,7 @@ func TestBinaryRetention(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer archive.Close()
+			defer testsupport.Cleanup(t, archive.Close)
 			const count = 100
 			for i := range count {
 				p := archivePacket(at.Add(time.Duration(i+1)*time.Second), "secret")

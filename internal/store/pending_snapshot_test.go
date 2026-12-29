@@ -3,6 +3,8 @@ package store
 import (
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestPendingSnapshot freezes the committed prefix even when pending bytes reach disk.
@@ -20,7 +22,7 @@ func TestPendingSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			at := time.Unix(1, 0)
 			if err := writer.Write(archivePacket(at, "committed")); err != nil {
 				t.Fatal(err)

@@ -59,9 +59,15 @@ func TestDependencyPolicy(t *testing.T) {
 			}
 			report.WriteString("return nil\n}\nfunc main() {}\n")
 			write("main.go", report.String())
+			const testDeclaration = "package main\nimport (\"os\"; \"testing\")\nfunc TestRelease(t *testing.T){ t.Parallel(); f, err := os.Open(\"fixture\"); if err!=nil {t.Fatal(err)}; "
+			testCall := "if err := f.Close(); err != nil { t.Error(err) }"
+			if invalid {
+				testCall = "f.Close()"
+			}
+			write("release_test.go", testDeclaration+testCall+" }\n")
 			write("internal/forbidden/fixture.go", "package forbidden\n")
 			layers := []struct{ dir, allowed, denied string }{
-				{"store", "", "filter"}, {"filter", "store", "capture"}, {"capture", "store", "ui"}, {"export", "store", "remote"}, {"remote", "capture", "ui"}, {"ui", "export", "testsupport/chaos"}, {"testsupport/chaos", "", "forbidden"},
+				{"store", "", "filter"}, {"filter", "store", "capture"}, {"capture", "store", "ui"}, {"export", "store", "remote"}, {"remote", "capture", "ui"}, {"ui", "export", "testsupport/chaos"}, {"testsupport", "", "forbidden"}, {"testsupport/chaos", "", "forbidden"},
 			}
 			for _, layer := range layers {
 				dep := "fmt"
@@ -89,6 +95,9 @@ func TestDependencyPolicy(t *testing.T) {
 				if !strings.Contains(string(output), "fmt."+format+"`") {
 					t.Errorf("unchecked fmt.%s accepted: %s", format, output)
 				}
+			}
+			if !strings.Contains(filepath.ToSlash(string(output)), "release_test.go:3:") || !strings.Contains(string(output), "f.Close`") {
+				t.Errorf("unchecked test close accepted: %s", output)
 			}
 			if !strings.Contains(filepath.ToSlash(string(output)), "internal/ui/packet_table.go:2:") {
 				t.Errorf("unrelated terminal component accepted: %s", output)

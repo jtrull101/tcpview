@@ -264,6 +264,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"raw bytes", archive, "p.Raw = nil", "", storageTest, "10000 failed: store: marshal archived packet: metadata-only packet contains frame bytes"},
 		{"free text", archive, `p.Summary = ""`, "", storageTest, "archive contains sensitive data"},
 		{"missing marker", archive, "p.MetadataOnly = true", "", storageTest, "redaction or ownership failed"},
+		{"lost fixture failure", "internal/testsupport/cleanup.go", "t.Errorf(", "t.Logf(", "TestCleanup", "256 calls, 0 errors"},
+		{"lost fixture cause", "internal/testsupport/cleanup.go", "fixture cleanup: %v\", err", "fixture cleanup: %v\", \"unknown\"", "TestCleanup", "lost release error"},
 		{"unverified config identity", "config.go", " || !os.SameFile(expected, actual)", "", "TestConfigIdentity", "substitute supplied"},
 		{"unchecked config type", "config.go", "if !info.Mode().IsRegular() {", "if info == nil {", "TestLoadConfig_UnreadableFileErrors", "directory supplied configuration"},
 		{"reversed precedence", "config.go", `!explicitFlags["archive-metadata-only"]`, `explicitFlags["archive-metadata-only"]`, cliTest, "unexpected retention"},

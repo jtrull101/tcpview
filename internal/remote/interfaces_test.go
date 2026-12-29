@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -259,8 +260,9 @@ func TestDiscoveryDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
-	defer writer.Close()
+	defer testsupport.Cleanup(t, reader.Close)
+	closeWriter := sync.OnceFunc(func() { testsupport.Cleanup(t, writer.Close) })
+	defer closeWriter()
 	good := listFactory(t, modernTcpdumpD, "", 0)
 	opts := Options{Host: "h", cmdFactory: good}
 	blocked := helperCmd("blocked-list")
@@ -272,7 +274,7 @@ func TestDiscoveryDeadline(t *testing.T) {
 			Remediate: func() { opts.cmdFactory = good },
 		}},
 		During: []func(*testing.T){func(t *testing.T) {
-			guard := time.AfterFunc(watchdog, func() { writer.Close() })
+			guard := time.AfterFunc(watchdog, closeWriter)
 			defer guard.Stop()
 			start := time.Now()
 			got, err := listInterfaces(opts, budget)

@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -289,7 +290,7 @@ func TestRetirementDefaultPair(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			frame := archivePacket(time.Unix(1, 0).UTC(), "default pair")
 			frame.Raw = make([]byte, 4096)
 			encoded, err := a.encode(frame)
@@ -357,7 +358,7 @@ func TestRetentionMoveWhileBlocked(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer a.Close()
+				defer testsupport.Cleanup(t, a.Close)
 				release := make(chan struct{})
 				a.closeEvicted = func(f *os.File) error { <-release; return f.Close() }
 				done := make(chan error, 1)

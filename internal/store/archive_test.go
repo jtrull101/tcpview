@@ -3,7 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
-
+	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -13,6 +13,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 func archivePacket(t time.Time, summary string) Packet {
@@ -35,7 +38,7 @@ func TestArchive_CreatesPrivateDirAndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	if err := a.Write(archivePacket(time.Now().UTC(), "x")); err != nil {
 		t.Fatalf("Write error: %v", err)
 	}
@@ -69,7 +72,7 @@ func TestArchive_WriteAndReadBackRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now().UTC()
 	want := []Packet{
@@ -134,7 +137,7 @@ func TestArchive_RotatesOnFileAge(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer a.Close()
+				defer testsupport.Cleanup(t, a.Close)
 				base := time.Now()
 				if err := a.Write(archivePacket(base, "a")); err != nil {
 					t.Fatal(err)
@@ -198,7 +201,7 @@ func TestArchive_Stress_SmallCapNeverOvershootsBeyondOneFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	payload := make([]byte, 500)
@@ -230,7 +233,7 @@ func TestArchive_RotatesOnFileSize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	for i := 0; i < 20; i++ {
@@ -290,7 +293,7 @@ func TestArchive_RotateFailureSurfacesFromWrite(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil { // r-x, no write
 		t.Fatalf("Chmod error: %v", err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
 
 	if err := a.Write(archivePacket(time.Now(), "a")); err == nil {
 		t.Fatal("Write into a read-only archive dir returned no error")
@@ -446,7 +449,7 @@ func TestArchive_TotalBytes_PropagatesListError(t *testing.T) {
 	if err := os.Chmod(dir, 0o000); err != nil {
 		t.Fatalf("Chmod error: %v", err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
 
 	if _, err := a.TotalBytes(); err == nil {
 		t.Fatal("TotalBytes on an unreadable dir returned no error")
@@ -465,7 +468,7 @@ func TestArchiveReader_Range_PropagatesListError(t *testing.T) {
 	if err := os.Chmod(dir, 0o000); err != nil {
 		t.Fatalf("Chmod error: %v", err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
 
 	r := NewArchiveReader(dir)
 	if _, err := r.Range(time.Time{}, time.Now()); err == nil {
@@ -495,7 +498,7 @@ func TestArchive_Load_ManyWritesStayFunctional(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	writeLoadPrefix(t, a, base.Add(-time.Minute))
@@ -530,7 +533,7 @@ func TestArchive_Stress_TotalSizeCapNeverExceeded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	payload := make([]byte, 200)
@@ -563,7 +566,7 @@ func TestArchive_Stress_CurrentFileNeverDeletedMidWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	for i := 0; i < 50; i++ {
@@ -590,7 +593,7 @@ func TestArchive_Chaos_ConcurrentWriters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	const writers = 8
@@ -661,7 +664,7 @@ func TestArchive_Chaos_RandomPacketsRoundTripWithoutPanicking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	rng := rand.New(rand.NewSource(13))
 	base := time.Now()
@@ -772,7 +775,7 @@ func TestArchiveReader_Load_QueryCostIndependentOfArchiveAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	raw := make([]byte, 200)
 	base := time.Now().Add(-time.Hour)
 	writeLoadPrefix(t, a, base)
@@ -1023,7 +1026,7 @@ func TestArchiveBatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			start := time.Unix(1700000000, 0)
 			bad := archivePacket(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), "bad")
 			packets := []Packet{archivePacket(start, "first"), bad, bad, archivePacket(start.Add(time.Second), "last")}
@@ -1041,44 +1044,121 @@ func TestArchiveBatch(t *testing.T) {
 	}
 }
 
-// TestBatchStorageFaults checks that a flush, rotation or directory failure prevents acknowledgment.
+// flushAction injects a fault after the writer has verified both handles.
+type flushAction func([]byte) (int, error)
+
+// Write runs the fixture's action on the actual buffered flush.
+func (action flushAction) Write(data []byte) (int, error) { return action(data) }
+
+// TestBatchStorageFaults distinguishes preflight failures from flush, rotation and retention errors.
 func TestBatchStorageFaults(t *testing.T) {
 	t.Parallel()
+	closeFile := func(t *testing.T, a *Archive) error {
+		t.Helper()
+		if err := a.cur.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Stat on a closed Windows handle can return a native error distinct from Close.
+		var stat *os.PathError
+		if _, err := a.cur.Stat(); !errors.As(err, &stat) || stat.Path != a.cur.Name() {
+			t.Fatalf("closed segment stat: %v", err)
+		}
+		return stat.Err
+	}
+	type progress struct {
+		advanced, buffered, released bool
+	}
 	for _, tc := range []struct {
-		name   string
-		inject func(*testing.T, *Archive)
+		name     string
+		inject   func(*testing.T, *Archive) error
+		state    progress
+		closeErr error
 	}{
-		{"flush", func(t *testing.T, a *Archive) {
-			if err := a.cur.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"rotation close", func(t *testing.T, a *Archive) {
+		{"closed before append", closeFile, progress{}, os.ErrClosed},
+		{"closed before rotation", func(t *testing.T, a *Archive) error {
 			a.curBytes = a.opts.MaxFileBytes
-			if err := a.cur.Close(); err != nil {
+			return closeFile(t, a)
+		}, progress{}, os.ErrClosed},
+		{"directory replaced before batch", func(_ *testing.T, a *Archive) error {
+			a.opts.Dir = a.cur.Name()
+			return nil
+		}, progress{}, nil},
+		{"flush", func(_ *testing.T, a *Archive) error {
+			a.curBuf.Reset(failedSegment{})
+			return io.ErrShortWrite
+		}, progress{advanced: true, buffered: true}, io.ErrShortWrite},
+		{"rotation close", func(t *testing.T, a *Archive) error {
+			a.curBytes = a.opts.MaxFileBytes
+			a.curBuf.Reset(flushAction(func(data []byte) (int, error) {
+				return len(data), a.cur.Close()
+			}))
+			// The marker triggers the close immediately before rotation releases the handle.
+			if err := a.curBuf.WriteByte('\n'); err != nil {
 				t.Fatal(err)
 			}
-		}},
-		{"directory scan", func(t *testing.T, a *Archive) { a.opts.Dir = a.cur.Name() }},
+			return os.ErrClosed
+		}, progress{released: true}, nil},
+		{"directory scan", func(_ *testing.T, a *Archive) error {
+			a.curBuf.Reset(flushAction(func(data []byte) (int, error) {
+				n, err := a.cur.Write(data)
+				a.opts.Dir = a.cur.Name()
+				return n, err
+			}))
+			return nil
+		}, progress{advanced: true}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir()})
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer testsupport.Cleanup(t, a.Close)
 			p := archivePacket(time.Unix(1700000000, 0), "frame")
 			if err := a.Write(p); err != nil {
 				t.Fatal(err)
 			}
-			tc.inject(t, a)
-			if n, err := a.WriteBatch([]Packet{p}); n != 1 || err == nil {
-				t.Fatalf("failed %d err %v", n, err)
-			}
-			if got := a.Acknowledged(); got != 1 {
-				t.Fatalf("uncertain batch changed acknowledged count to %d", got)
-			}
+			var writeErr error
+			run := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{
+					Inject: func() { writeErr = tc.inject(t, a) },
+					Remediate: func() {
+						a.opts.Dir = dir
+						if err := a.Close(); !errors.Is(err, tc.closeErr) {
+							t.Fatalf("close returned %v, want %v", err, tc.closeErr)
+						}
+					},
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					before := a.curBytes
+					if n, err := a.WriteBatch([]Packet{p}); n != 1 || err == nil || writeErr != nil && !errors.Is(err, writeErr) {
+						t.Fatalf("failed %d err %v, want one failure with %v", n, err, writeErr)
+					}
+					got := progress{advanced: a.curBytes != before, buffered: a.curBuf.Buffered() != 0, released: a.cur == nil}
+					if got != tc.state {
+						t.Fatalf("failed batch reached %+v, want %+v", got, tc.state)
+					}
+					if got := a.Acknowledged(); got != 1 {
+						t.Fatalf("uncertain batch changed acknowledged count to %d", got)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					next := archivePacket(p.Time.Add(time.Second), "recovered")
+					if err := a.Write(next); err != nil {
+						t.Fatal(err)
+					}
+					if err := a.Close(); err != nil {
+						t.Fatal(err)
+					}
+					got, err := NewArchiveReader(dir).Range(next.Time, next.Time)
+					if err != nil || len(got) != 1 || got[0].Summary != next.Summary || a.Acknowledged() != 2 {
+						t.Fatalf("recovery got %d rows, %d acknowledged: %v", len(got), a.Acknowledged(), err)
+					}
+				}},
+			}.Build()
+			run(t)
 		})
 	}
 }
@@ -1104,7 +1184,7 @@ func TestSessionSnapshotEviction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	start := time.Unix(1700000000, 0)
 	end := start.Add(time.Second)
 	if err := a.Write(archivePacket(start, "old")); err != nil {
@@ -1138,7 +1218,7 @@ func TestMetadataArchiveRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	start := time.Unix(1700000000, 0)
 	packets := make([]Packet, count)
 	for i := range packets {
@@ -1223,7 +1303,7 @@ func TestSessionSnapshotReplacement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer a.Close()
+				defer testsupport.Cleanup(t, a.Close)
 				if err := a.Write(archivePacket(at, summary)); err != nil {
 					t.Fatal(err)
 				}

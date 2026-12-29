@@ -15,6 +15,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -33,7 +34,7 @@ func archivedModelWithFormat(t *testing.T, binary bool) (Model, string) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	t.Cleanup(func() { a.Close() })
+	t.Cleanup(func() { testsupport.Cleanup(t, a.Close) })
 	m.EnableArchive(a, store.NewArchiveReader(dir))
 	return m, dir
 }
@@ -160,7 +161,7 @@ func TestModel_ArchiveWriteErrorIsSurfacedNotFatal(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatalf("Chmod error: %v", err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
 
 	for i := 0; i < ringCapacity+1; i++ {
 		func() {
@@ -646,7 +647,7 @@ func TestRewind_CorruptArchiveWarnsButStillShowsGoodPackets(t *testing.T) {
 		t.Fatalf("open archive file: %v", err)
 	}
 	_, _ = f.WriteString("{\"Time\":\"2026-01-01T00:0\n")
-	f.Close()
+	testsupport.Cleanup(t, f.Close)
 
 	m, cmd := update(t, m, keyMsg("left"))
 	m, _ = update(t, m, cmd())
@@ -960,7 +961,7 @@ func TestMetadataShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	reader := store.NewArchiveReader(dir)
 	source := newFakeSource()
 	const count = ringCapacity + 128

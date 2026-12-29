@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -24,7 +25,7 @@ func TestIndependentWindow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			older, blocked, live := pipelineFrame(1), pipelineFrame(2), pipelineFrame(3)
 			if err := writer.Write(older); err != nil {
 				t.Fatal(err)
@@ -232,7 +233,7 @@ func TestPendingWindow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer testsupport.Cleanup(t, writer.Close)
 			older := pipelineFrame(1)
 			if err := writer.Write(older); err != nil {
 				t.Fatal(err)

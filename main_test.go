@@ -15,6 +15,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/remote"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // noopSource is a capture.Source double that never produces anything and
@@ -344,7 +345,7 @@ func TestRun_LocalMode_MissingNpcapFailsWithInstallHint(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateTemp: %v", err)
 		}
-		defer out.Close()
+		defer testsupport.Cleanup(t, out.Close)
 		if code := cli.run(nil, out); code != 1 {
 			t.Fatalf("run() = %d, want 1 without Npcap", code)
 		}
@@ -445,7 +446,7 @@ func TestRun_VersionFlagPrintsAndExitsWithoutTea(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTemp error: %v", err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 
 	code := cli.run([]string{"-version"}, f)
 	if code != 0 {

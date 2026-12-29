@@ -11,6 +11,7 @@ import (
 	"github.com/gopacket/gopacket/pcap"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 const (
@@ -35,13 +36,13 @@ func TestIsolatedLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer testsupport.Cleanup(t, listener.Close)
 	dest := listener.LocalAddr().(*net.UDPAddr)
 	sender, err := net.DialUDP("udp4", nil, dest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sender.Close()
+	defer testsupport.Cleanup(t, sender.Close)
 	const burst = 4096
 	const payloadSize = 1024
 	payload := make([]byte, payloadSize)
@@ -57,7 +58,7 @@ func TestIsolatedLoopback(t *testing.T) {
 		t.Fatalf("expected kernel overflow, got %+v, %v", stats, err)
 	}
 	live := newLiveFromSource(handle, handle.LinkType(), loopbackDevice, handle.Close)
-	defer live.Close()
+	defer testsupport.Cleanup(t, live.Close)
 	checkLoopbackPacket(t, live, dest.Port)
 	kernel, device, available := live.CaptureDrops()
 	if !available || kernel != stats.PacketsDropped || device != stats.PacketsIfDropped {
@@ -71,7 +72,7 @@ func TestIsolatedLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fresh.Close()
+	defer testsupport.Cleanup(t, fresh.Close)
 	if _, err := sender.Write(payload); err != nil {
 		t.Fatal(err)
 	}
