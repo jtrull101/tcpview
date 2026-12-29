@@ -20,6 +20,8 @@ func TestSyncDeadlineMutations(t *testing.T) {
 		{"stale close reservation", "internal/store/retirement.go", "delete(r.pending, result.file)", "", "TestRetirementAccounting", "first completion"},
 		{"wrong close reservation", "internal/store/segment_unix.go", "closeResult{file: detached, err:", "closeResult{file: nil, err:", "TestRetirementDrain", "wrong remaining reservation"},
 		{"missing close reservation", "internal/store/segment_unix.go", "r.pending[file] = size", "", "TestRetirementDrain", "wrong remaining reservation"},
+		{"unbounded close count", "internal/store/segment_unix.go", "len(r.pending) < maxClosingFiles && ", "", "TestRetirementLimits/two_files", "over-budget unlink"},
+		{"unbounded close bytes", "internal/store/segment_unix.go", " && size <= maxClosingBytes-r.reservedBytes()", "", "TestRetirementLimits/exact_bytes", "over-budget unlink"},
 		{"unconfined inspection", "internal/capture/offline.go", "root.Stat(name)", "os.Stat(root.Name() + name)", "TestOfflineInspection", "inspection followed an escaped target"},
 		{"missing export extension", exported, "!ok || !decimalDigits(number)", "!decimalDigits(number)", "TestExportBasename", "filename recognition differs"},
 		{"trailing export text", exported, "len(tail) > 0 &&", "len(tail) > len(reply) &&", "TestExportBasename", "filename recognition differs"},

@@ -854,9 +854,11 @@
       "internal/ui/retained_test.go",
       "internal/ui/pipeline_test.go",
       "make check",
-      "make mutation"
+      "make mutation",
+      "env CGO_ENABLED=0 GOOS=windows GOARCH=amd64 make lint",
+      "go test -race ./internal/store -run '^TestRetirement'"
     ],
-    "notes": "The stall simulation passed 250 cases at 32 workers under 4 GiB. Both standard HDD recovery tests passed. A diagnostic combining two live streams in one 4 GiB scope failed. Verify sustained capture through sync, mutation and native results on the final revision."
+    "notes": "The Windows unused method is gone. Both guard faults, two generated mutations, ten race runs and make check passed. Windows still rejects the existing x/sys import. Shared HDD throughput and native checks remain open."
   },
   {
     "id": "windows-archive-scan",
