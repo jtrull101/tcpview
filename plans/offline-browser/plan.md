@@ -716,3 +716,32 @@ The reader now checks the fixed fields and unsigned length before rounding the d
 The final stress fixture covered 24,576 blocks per byte order. The decoder received only the original 104 bytes of section header, interfaces and packet. Sixteen invalid blocks and two truncated trailers failed in the reader. Recovery reopened and exported both valid packets each time. The compiled summary rejected both malformed files at record five, left the inputs unchanged and emitted no report. The script now requires both CLI results.
 
 Ten 32-worker race runs covered the reader and a further ten covered the new cases after the integer comparison changed. Both targeted faults and all seven generated mutations since `3a34904` were caught under 4 GiB without swap. The uncached `make check` reported 98.0% aggregate coverage. Strict docs, read-only mounts, terminal, summary, shutdown, pipeline and export checks passed. Large workload and native runs are separate.
+
+## Keep the keyboard responsive during a detail read
+
+At `78dad60` the key handler waits for the file read and all integrity checks. [An earlier trace](../rewind-memory/plan.md#cold-file-regression-check) measured a single 247 ms read for one 4 KiB page. The UI should remain usable during a slow read. The existing packet completion budget must also pass.
+
+- [x] Reproduce the synchronous key path and verify that a slow selection can be canceled.
+- [x] Schedule the original verified read through Bubble Tea. Keep at most one active read and one latest selection. Ignore late results including errors after navigation or shutdown.
+- [x] Test normal completion, cancellation, an outstanding export, an altered source, terminal exit and rapid changes of selection.
+- [x] Check the compiled CLI on read-only mounts, race, mutation and the full suite.
+- [ ] Measure from Enter through the full verified packet and rendered detail, including cold reads on three-million-frame files.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Exercise result identity, state transitions and the idle, queued, active and closed cases |
+| Integration | Open real PCAP and PCAPNG captures and compare detail with libpcap and exported packets |
+| Positive | Display the requested packet only after reading and verifying it. Keep the original cursor and filters |
+| Negative | Reject stale success, stale error, duplicate reply, changed source and empty selection |
+| Stress | Replace the queued selection thousands of times with the first read outstanding |
+| Chaos | Hold the command, cancel, change selection and recover. Deliver an old result after shutdown |
+| Load | Preserve the 100 ms completion budget across terminal, model and cold-detail workloads. Measure key handling separately while delivery is held |
+| Mutation | Remove identity, cancellation, deferred dispatch and stale-result checks |
+
+On `78dad60` the first dispatch test opened the packet before returning. The revised model schedules the same verified read as a command. Navigation, filtering, overlays or export withdraw the current selection. Esc, Enter and q also cancel before detail opens. Ctrl+C still exits. The OS can continue an outstanding read. No second read starts until the first reply releases its slot. A queued request retains only the file and packet index. Replies must match the active request by identity, including repeat visits to the same row. Shutdown clears both requests.
+
+The test for a missing terminal trial also failed on `78dad60`. The HDD target now checks for that named result alongside both full cold-read trials. Their original timer starts before Enter and ends after both screens, the read and integrity checks. The held-reply test measures keyboard response separately and quits before releasing the first reply.
+
+Ten focused 32-worker race runs covered detail, reference captures, dashboard, navigation and flow. Ten additional race runs covered the offline export suite. All 40,950 selection changes retained at most one queued request behind the active read. The slowest model p95 was 0.72247 ms. On a Linux pseudo-terminal, the slowest p95 over ten trials was 17.415 ms for movement, 17.397 ms for replacing the request and 17.420 ms for cancellation. A delayed reply after quit never opened a packet. Each terminal trial timed 20 keys of each kind.
+
+All four targeted faults and ten generated mutations since `78dad60` were caught under 4 GiB without swap. Both default and integration plus performance lint passed. Uncached `make check` passed at 98.0% aggregate coverage. Strict docs, command-line summary, read-only mounts, terminal, export, shutdown and pipeline checks passed. The storage and native workloads remain open.

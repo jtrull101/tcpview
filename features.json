@@ -337,6 +337,8 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/ui -run '^TestOfflineDetail'",
+      "go test -race ./internal/ui -run '^Test(OfflineNavigation|OfflineReferenceWorkflow|OfflineUntimed|FlowNavigation|ModelEventSize)$'",
       "go test -race ./internal/capture -run '^TestOfflineSecrets(Blocks|Framing)$'",
       "make performance-offline-hdd",
       "make performance-offline-mixed",
@@ -385,7 +387,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "The reader now validates and skips Decryption Secrets Blocks. All terminal workloads passed at 3a34904. Cold PCAP detail missed 100 ms. Native checks remain open."
+    "notes": "The UI now cancels or replaces pending detail without blocking keyboard input. Ten held-reply terminal trials passed. Verify complete cold reads under 100 ms and native behavior."
   },
   {
     "id": "offline-dashboard",

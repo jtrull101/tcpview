@@ -57,7 +57,12 @@ func measureDiskDetail(t *testing.T, name string, write func(*testing.T, string,
 		m.offline.position = pos
 		m.loadPage()
 		begin := time.Now()
-		m, _ = update(t, m, keyMsg("enter"))
+		pending, read := update(t, m, keyMsg("enter"))
+		if read == nil || !strings.Contains(pending.View(), "Loading packet") {
+			t.Fatalf("missing read for frame %d", pos)
+		}
+		// Charge both renders and the full read to the original Enter deadline.
+		m, _ = update(t, pending, read())
 		view := m.View()
 		samples[i] = time.Since(begin)
 		if m.err != nil || m.state != viewDetail || !strings.Contains(view, "Protocol: TCP") || !m.selected.Time.Equal(expected[i].Time) || !bytes.Equal(m.selected.Raw, expected[i].Raw) {

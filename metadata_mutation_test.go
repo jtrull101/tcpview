@@ -11,6 +11,7 @@ func TestMetadataMutations(t *testing.T) {
 	const jsonLine = "internal/store/json_line.go"
 	const retained = "internal/ui/retained_test.go"
 	const browser = "internal/ui/offline.go"
+	const detail = "internal/ui/offline_detail.go"
 	const navigation = "TestOfflineUntimed"
 	const offline = "internal/capture/offline.go"
 	const archive = "internal/store/archive.go"
@@ -30,6 +31,10 @@ func TestMetadataMutations(t *testing.T) {
 	const stall = "internal/capture/stall_payload_test.go"
 	const payloads = "TestStallPayloads"
 	for _, tc := range []sourceMutation{
+		{"detail wrong selection", browser, "index: o.matches[pos]", "index: o.matches[0]", "TestOfflineDetailQueue", "wrong detail after navigation"},
+		{"detail cancellation ignored", model, "m.offline.wanted = nil\n\t\tswitch msg.String()", "switch msg.String()", "TestOfflineDetailCancel", "cancel lost navigation"},
+		{"detail shutdown lost", model, "m.offline.wanted, m.offline.reading = nil, nil", "", "TestOfflineDetailExit", "late detail changed"},
+		{"detail queue abandoned", detail, "return o.dispatchDetail()", "return nil", "TestOfflineDetailQueue", "latest detail request not dispatched"},
 		{"lost switch confirmation", model, "if !m.statusIsExport {", "if m.statusIsExport {", switching, "missing or repeated export result at while opening"},
 		{"lost switch export error", model, "m.exportFailure = err", "m.exportFailure = nil", switching, "missing or repeated export result at in picker"},
 		{"lost switch open error", model, "m.err = errors.Join(m.err, err)", "m.err = err", switching, "wrong interface outcome"},

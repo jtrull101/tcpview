@@ -641,6 +641,7 @@ func (m *Model) stopCapture() {
 		return
 	}
 	m.closed = true
+	m.offline.wanted, m.offline.reading = nil, nil
 	m.clearRewindRequest()
 	m.shutdownErr = errors.Join(m.shutdownErr, m.opens.stop())
 	m.err = m.drain()
@@ -679,6 +680,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.formatSnapshot()
 		return m, nil
+
+	case detailResultMsg:
+		cmd := m.finishDetail(msg)
+		return m, cmd
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -832,6 +837,14 @@ func (m *Model) refreshProgress() {
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// A completion can arrive before the renderer draws the rejected key.
 	m.exportDeclined = false
+	if m.offline.wanted != nil {
+		// A regular file read may still be blocked in the OS. Only its reply can free the slot.
+		m.offline.wanted = nil
+		switch msg.String() {
+		case "enter", "q":
+			return m, nil
+		}
+	}
 	// ctrl+c always quits, even mid-filter-edit; plain "q" only quits
 	// outside filter-editing, since "q" needs to be typeable there.
 	if msg.String() == "ctrl+c" {
@@ -913,7 +926,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	if m.offline.file != nil {
-		return m.handleOfflineKey(msg.String()), nil
+		return m.handleOfflineKey(msg.String())
 	}
 	switch msg.String() {
 	case "r":

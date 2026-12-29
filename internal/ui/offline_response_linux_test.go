@@ -12,12 +12,65 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
+
+// TestOfflineDetailTerminal holds the first reply through navigation, replacement, cancellation and exit.
+func TestOfflineDetailTerminal(t *testing.T) {
+	t.Parallel()
+	m, _ := detailFixture(t)
+	m, first := beginOfflineRead(t, m)
+	var reply tea.Msg
+	var next tea.Cmd
+	test := chaos.Builder{
+		Name: "late detail reply after terminal exit",
+		Faults: []chaos.Fault{{
+			Inject:    func() { reply = first() },
+			Remediate: func() { m, next = update(t, m, reply) },
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			const loading = "Loading packet"
+			controller, reader, done := startTerminalAt(t, m, terminalTimeout, loading)
+			key := exportKeyTimer(t, controller, reader)
+			const samples = 20
+			var movement, queued, cancel [samples]time.Duration
+			for i := range samples {
+				if i%2 == 0 {
+					movement[i] = key("j", "2 of 2 matches")
+				} else {
+					movement[i] = key("k", "1 of 2 matches")
+				}
+				queued[i] = key("\r", loading)
+				cancel[i] = key("q", "enter detail")
+			}
+			move95, queue95, cancel95 := historyP95(movement[:]), historyP95(queued[:]), historyP95(cancel[:])
+			t.Logf("pending detail p95 movement %v, queued %v, cancel %v", move95, queue95, cancel95)
+			if move95 >= renderInterval || queue95 >= renderInterval || cancel95 >= renderInterval {
+				t.Error("pending detail blocked the terminal")
+			}
+			if _, err := controller.WriteString("q"); err != nil {
+				t.Fatal(err)
+			}
+			result := finishCaptureTerminal(controller, done)
+			if result.err != nil || !result.model.closed {
+				t.Fatalf("terminal did not exit while waiting for detail: %v", result.err)
+			}
+			m = result.model
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if next != nil || !m.closed || m.state != viewLiveTail || m.selected.Raw != nil || m.err != nil {
+				t.Fatal("late detail reopened a closed terminal")
+			}
+		}},
+	}
+	test.Build()(t)
+}
 
 // offlineTerminalTrial selects the file encoding, packet mix and keyboard workload.
 type offlineTerminalTrial struct {

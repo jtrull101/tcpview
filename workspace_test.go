@@ -738,7 +738,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		{"performance-stall", []string{"TestStorageStallBudget", "TestStorageStallRecovery", "TestStorageStallBurst"}},
 		{"performance-stall-live", []string{"TestLiveStallRecovery/JSONL", "TestLiveStallRecovery/binary"}},
 		{"performance-stall-reopen", []string{"TestStalledArchiveReopen/JSONL", "TestStalledArchiveReopen/binary"}},
-		{"performance-offline-hdd", []string{"TestOfflineDiskDetail", "TestClassicOfflineDiskDetail"}},
+		{"performance-offline-hdd", []string{"TestOfflineDiskDetail", "TestClassicOfflineDiskDetail", "TestOfflineDetailTerminal"}},
 		{"performance-offline-clock", []string{"TestOfflineClockJumpResponse/pcap", "TestOfflineClockJumpResponse/pcapng", "TestOfflineClockJumpResponse/partial", "TestOfflineClockJumpResponse/gap"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},
 		{"performance-offline-export", []string{response + "export-pcap", response + "export-pcapng"}},

@@ -40,10 +40,7 @@ func TestOfflineNavigation(t *testing.T) {
 	if moved.table.Cursor() != 1 || m.table.Cursor() != 0 {
 		t.Fatal("offline navigation moved both cursors")
 	}
-	press := func(key string) {
-		next, _ := m.Update(keyMsg(key))
-		m = next.(Model)
-	}
+	press := func(key string) { flowPress(&m, key) }
 	press("f")
 	if m.offline.flow != nil || !strings.Contains(m.View(), "Flow requires") {
 		t.Fatal("unsupported frame entered flow mode")

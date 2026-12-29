@@ -48,6 +48,8 @@ When you inspect or export a frame, tcpview checks its source headers and the co
 
 Filters remain active inside a flow. For example, `dport=443` can hide replies. Use a protocol-only filter to include both directions. Left and right seek ten seconds through matching frames in file order. They skip rows marked `untimed`. From an untimed row they move to the nearest timed match in the requested direction. If none exists, the cursor stays in place. Up and down still reach every row.
 
+Press Enter to read the selected packet. While **Loading packet** is visible, press Esc, Enter or `q` to cancel, or Ctrl+C to quit. Moving away also cancels the selection. If the disk is still busy, tcpview waits for the current read to finish before opening your most recent selection. A canceled read cannot replace the current view or report an error for a different packet.
+
 In packet detail, scroll with ↑/↓ or Page Up/Down. Home and End jump to the first and last lines. Hex offsets start at the beginning of the original frame. Press Esc, Enter or `q` to return.
 
 ### Export a selection

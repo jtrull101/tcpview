@@ -452,10 +452,10 @@ test-guide: ## Check guide build commands, navigation and broken link recovery
 	go test -race -count=1 . -run '^Test(Guide|WorkspaceGuide)'
 
 .PHONY: performance-offline-hdd
-performance-offline-hdd: ## Measure detail reads after cache advice on workspace captures
+performance-offline-hdd: ## Check cold detail completion and PTY input during a delayed reply
 	@test "$$(go env GOOS)" = linux || { echo "performance-offline-hdd requires Linux" >&2; exit 1; }
-	@result=0; for trial in OfflineDiskDetail ClassicOfflineDiskDetail; do \
-		sh scripts/require-pass.sh "Test$$trial" go test -count=1 -tags=performance -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
+	@result=0; for trial in OfflineDiskDetail ClassicOfflineDiskDetail OfflineDetailTerminal; do \
+		sh scripts/require-pass.sh "Test$$trial" go test -count=1 -tags=performance,integration -v -exec '$(WORKSPACE_EXEC)' ./internal/ui -run "^Test$${trial}$$" || result=1; \
 	done; exit $$result
 
 .PHONY: performance-offline-mixed performance-offline-terminal performance-offline-terminal-clock performance-offline-export

@@ -48,7 +48,7 @@ func TestOfflineReferenceWorkflow(t *testing.T) {
 			}
 			defer file.Close()
 			m := NewOfflineModel("fixture", file)
-			press := func(key string) { next, _ := m.Update(keyMsg(key)); m = next.(Model) }
+			press := func(key string) { flowPress(&m, key) }
 			press("/")
 			m.filterBar.input.SetValue(tc.query)
 			press("enter")

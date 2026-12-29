@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
@@ -21,6 +23,8 @@ type offlineBrowser struct {
 	flow      *offlineFlow
 	lastFlow  *offlineFlow
 	file      *capture.Offline
+	reading   *detailRequest
+	wanted    *detailRequest
 	matches   []int
 	position  int
 }
@@ -236,30 +240,27 @@ func (o offlineBrowser) blockEdge(block capture.TimedBlock, forward bool) int {
 }
 
 // handleOfflineKey navigates the filtered file independently of the live ring.
-func (m Model) handleOfflineKey(key string) Model {
+func (m Model) handleOfflineKey(key string) (tea.Model, tea.Cmd) {
 	o := &m.offline
 	if key == "d" {
 		o.dashboard = o.summarize()
 		m.state = viewDashboard
-		return m
+		return m, nil
 	}
 	if len(o.matches) == 0 {
-		return m
+		return m, nil
 	}
 	last := len(o.matches) - 1
 	pos := o.position
 	switch key {
 	case "f":
 		m.toggleFlow()
-		return m
+		return m, nil
 	case "enter":
-		p, err := o.file.Packet(o.matches[pos])
-		m.err = err
-		if err == nil {
-			m.selected = p
-			m.state = viewDetail
-		}
-		return m
+		m.err = nil
+		o.wanted = &detailRequest{file: o.file, index: o.matches[pos]}
+		cmd := o.dispatchDetail()
+		return m, cmd
 	case "up", "k":
 		pos--
 	case "down", "j":
@@ -277,7 +278,7 @@ func (m Model) handleOfflineKey(key string) Model {
 	case "right":
 		pos = o.seek(true)
 	default:
-		return m
+		return m, nil
 	}
 	pos = max(0, min(pos, last))
 	changed := pos/offlinePageSize != o.position/offlinePageSize
@@ -288,7 +289,7 @@ func (m Model) handleOfflineKey(key string) Model {
 		m.table.edit()
 		m.table.SetCursor(pos % offlinePageSize)
 	}
-	return m
+	return m, nil
 }
 
 // viewOffline distinguishes filtered position from the total file size.
@@ -300,7 +301,11 @@ func (m Model) viewOffline() string {
 		b.WriteString(o.flow.summary())
 	}
 	b.WriteString(m.table.View())
-	fmt.Fprintf(&b, "\n%s\n%s%s", offlineHelp, m.filterBar.view(), m.statusText())
+	help := offlineHelp
+	if o.wanted != nil {
+		help = loadingDetailHelp
+	}
+	fmt.Fprintf(&b, "\n%s\n%s%s", help, m.filterBar.view(), m.statusText())
 	if m.err != nil {
 		fmt.Fprintf(&b, "\n%v", m.err)
 	}

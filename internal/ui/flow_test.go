@@ -80,11 +80,15 @@ func flowFixture(t *testing.T, name string, copies int) (Model, string) {
 	return NewOfflineModel(name, file), path
 }
 
-// flowPress exercises the same keyboard routing as an interactive file session.
+// flowPress routes keys and delivers verified detail reads before the next interaction.
 func flowPress(m *Model, keys ...string) {
 	for _, key := range keys {
-		next, _ := m.Update(keyMsg(key))
+		next, cmd := m.Update(keyMsg(key))
 		*m = next.(Model)
+		if cmd != nil && m.offline.wanted != nil {
+			ready, _ := m.Update(cmd())
+			*m = ready.(Model)
+		}
 	}
 }
 
