@@ -174,6 +174,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"undersized verification buffer", offline, "tail = max(tail, h.size)", "tail = h.size", "TestOfflineVerificationSpace", "verification storage"},
 		{"lost capture identity", offline, "!os.SameFile(o.initial, info) || ", "", "TestOfflineBeforeIndex", "replacement indexed"},
 		{"lost capture stat error", offline, "errors.Join(err, root.Close())", "root.Close()", "TestOfflineInspectionErrors", "missing input returned"},
+		{"accept invalid input label", offline, "utf8.ValidString(name)", `utf8.ValidString("")`, "TestOfflineDisplayName", "want \"interface-7\""},
+		{"write invalid export label", "internal/export/pcapng.go", "utf8.ValidString(k.name)", `utf8.ValidString("")`, "TestExportInterfaceNameLimit", "invalid interface name returned"},
 		{"name suffix retained", offline, "name = strings.Clone(name[:end])", "name = name[:end]", "TestOfflineDisplayName", "label retained terminated option storage"},
 		{"name suffix exposed", offline, "name = strings.Clone(name[:end])", "name = strings.Clone(name)", "TestOfflineDisplayName", "?hidden"},
 		{"name terminator written", "internal/export/pcapng.go", `strings.IndexByte(k.name, '\x00')`, `strings.IndexByte(k.name, '\x01')`, "TestExportInterfaceNameLimit", "invalid interface name returned"},

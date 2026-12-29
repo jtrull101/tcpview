@@ -1191,17 +1191,26 @@ func TestExportIndependentClocks(t *testing.T) {
 // TestExportInterfaceNameLimit checks name validation and recovery on each interface creation path.
 func TestExportInterfaceNameLimit(t *testing.T) {
 	t.Parallel()
+	const (
+		terminated = "uplink\x00hidden"
+		malformed  = "uplink\xffhidden"
+		nulError   = "interface name contains a NUL byte"
+		utf8Error  = "interface name is not valid UTF-8"
+	)
 	for _, tc := range []struct {
 		name             string
 		prepend, untimed bool
-		terminated       bool
+		invalid, want    string
 	}{
-		{"first", false, false, false},
-		{"additional", true, false, false},
-		{"reserved", true, true, false},
-		{"first with NUL", false, false, true},
-		{"additional with NUL", true, false, true},
-		{"reserved with NUL", true, true, true},
+		{"first", false, false, "", ""},
+		{"additional", true, false, "", ""},
+		{"reserved", true, true, "", ""},
+		{"first with NUL", false, false, terminated, nulError},
+		{"additional with NUL", true, false, terminated, nulError},
+		{"reserved with NUL", true, true, terminated, nulError},
+		{"first with invalid UTF-8", false, false, malformed, utf8Error},
+		{"additional with invalid UTF-8", true, false, malformed, utf8Error},
+		{"reserved with invalid UTF-8", true, true, malformed, utf8Error},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1224,11 +1233,10 @@ func TestExportInterfaceNameLimit(t *testing.T) {
 				}
 				return WritePcapNG(path, packets)
 			}
-			invalid := frame.Iface + "x"
-			want := "interface name exceeds"
-			if tc.terminated {
-				invalid = "uplink\x00hidden"
-				want = "interface name contains a NUL byte"
+			invalid, want := tc.invalid, tc.want
+			if invalid == "" {
+				invalid = frame.Iface + "x"
+				want = "interface name exceeds"
 			}
 			scenario := chaos.Builder{
 				Name:   tc.name,
@@ -1238,7 +1246,7 @@ func TestExportInterfaceNameLimit(t *testing.T) {
 					if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hidden") {
 						t.Fatalf("invalid interface name returned %v", err)
 					}
-					if tc.terminated && !errors.Is(err, os.ErrInvalid) {
+					if tc.invalid != "" && !errors.Is(err, os.ErrInvalid) {
 						t.Fatalf("missing invalid value error: %v", err)
 					}
 					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
@@ -1347,6 +1355,10 @@ func TestExportNameWidth(t *testing.T) {
 		{"first byte zero", "\x00hidden", true},
 		{"embedded zero", "eth0\x00hidden", true},
 		{"trailing zero", "eth0\x00", true},
+		{"malformed byte", "eth\xff", true},
+		{"UTF-8 surrogate", "\xed\xa0\x80", true},
+		{"truncated glyph", "\xe7\x95", true},
+		{"literal replacement character", "\ufffd", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
@@ -231,6 +232,9 @@ func ngInterface(k ifaceKey) (pcapgo.NgInterface, error) {
 	}
 	if strings.IndexByte(k.name, '\x00') >= 0 {
 		return pcapgo.NgInterface{}, fmt.Errorf("interface name contains a NUL byte: %w", os.ErrInvalid)
+	}
+	if !utf8.ValidString(k.name) {
+		return pcapgo.NgInterface{}, fmt.Errorf("interface name is not valid UTF-8: %w", os.ErrInvalid)
 	}
 	intf := pcapgo.DefaultNgInterface
 	// The section identifies this exporter. A remote or imported interface

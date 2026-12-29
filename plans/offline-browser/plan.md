@@ -1197,3 +1197,27 @@ On `4849527` the reference check failed on both bases. The first wrapped positiv
 The Linux job on `c817c64` killed 1,358 of 1,359 mutants. Adding and subtracting the minimum signed word differ by exactly one full 64-bit wrap. Setting the sign bit expresses the intended conversion and removes that ambiguity. The reference and overflow race tests passed. Three runs of `BenchmarkOfflineClock` took 105.5–113.8 ns per iteration with zero heap allocations, down from six allocations and 248 bytes.
 
 The corrected assignment also passed Linux `make check` with fresh race and coverage runs. Aggregate statement coverage was 98.1%.
+
+## Malformed PCAPNG interface names
+
+An invalid byte can grow into a three-byte replacement character during display sanitization. With a full-length option that can make a selection impossible to export. The [PCAPNG string rules](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-3.6.3) allow discarding malformed input and require valid UTF-8 output.
+
+- [x] Reproduce expansion at the 65,535-byte limit and direct publication of malformed names.
+- [x] Check the visible prefix only. Use the ordinary unnamed interface label when it is invalid and keep the entire header in the integrity check.
+- [x] Reject invalid direct export names without echoing them, clean up and retry with a valid multibyte name.
+- [x] Run read-only tests, load, race and mutation checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check malformed prefixes, incomplete glyphs, NUL boundaries and valid U+FFFD. |
+| Integration | Read two sections, export selected frames, reopen them and compare the input bytes. |
+| Positive | Allow valid names at the byte limit and ignore invalid bytes following a zero byte. |
+| Negative | Reject an invalid writer name on the first, additional and untimed interface paths. |
+| Stress | Share a single label across 512 frames per section even when every input byte is malformed. |
+| Chaos | Replace the invalid writer name after a failed publication and verify clean recovery. |
+| Load | Run the existing 8,192-section, 10,000-frame read and 100-export workloads. |
+| Mutation | Bypass either UTF-8 check and require a failing assertion. |
+
+On `9d7db22`, ten cases failed. Both maximum-width malformed options grew too large for export and the direct writer accepted invalid bytes. The fix passed unit, two-section round trips, valid and invalid boundaries, sharing across 512 frames and all three publication recovery cases. The source remained byte-for-byte identical. The normal test filesystem passed 8,192 sections in 0.60 s, both 10,000-frame reads within 0.53 s apiece and 100 synced exports in 0.37 s.
+
+Ten focused race runs with 32 workers, all seven Linux read-only terminal fixtures, the summary CLI, guide and `make check` passed with 97.9% aggregate coverage. Gremlins generated no site on these new function calls. Both explicit mutations bypassing the UTF-8 guards failed at the expected assertions in the 4 GiB no-swap run. No generated site on a changed line was skipped. Full branch and physical disk checks remain separate.

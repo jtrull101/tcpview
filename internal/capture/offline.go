@@ -1071,14 +1071,17 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 	}
 }
 
-// displayName shares a printable label, stopping at the first zero byte in if_name.
+// displayName shares a printable label for the valid UTF-8 prefix before the first zero byte.
 func (ref *ngInterfaceRef) displayName(name string, index int) string {
 	if ref.label == "" {
 		// A short name must not keep a large suffix alive after indexing.
 		if end := strings.IndexByte(name, '\x00'); end >= 0 {
 			name = strings.Clone(name[:end])
 		}
-		ref.label = strings.Map(printable, name)
+		// Replacing each invalid byte could exceed the PCAPNG option length on re-export.
+		if utf8.ValidString(name) {
+			ref.label = strings.Map(printable, name)
+		}
 		if ref.label == "" {
 			// Interface numbering restarts in each section, often with a single unnamed device.
 			const firstInterface = "interface-0"

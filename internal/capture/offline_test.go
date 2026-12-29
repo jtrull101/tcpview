@@ -1543,6 +1543,10 @@ func TestOfflineSharedLabels(t *testing.T) {
 		{"maximum control name", "\x1b" + suffix, "?" + suffix},
 		{"maximum terminated name", "a\x00" + suffix[1:], "a"},
 		{"empty with suffix", "\x00" + suffix, "interface-0"},
+		{"invalid prefix at maximum", "\xff" + suffix, "interface-0"},
+		{"invalid throughout", strings.Repeat("\xff", maxName), "interface-0"},
+		{"invalid after terminator", "uplink\x00\xff", "uplink"},
+		{"valid replacement character", "uplink\ufffd", "uplink\ufffd"},
 		{"unnamed", "", "interface-0"},
 		{"printable", "uplink", "uplink"},
 	} {
@@ -1579,6 +1583,11 @@ func TestOfflineSharedLabels(t *testing.T) {
 			defer file.Close()
 			if file.Len() != 2*frames {
 				t.Fatalf("indexed %d frames", file.Len())
+			}
+			checkOfflineExport(t, file, []int{0, frames - 1, frames, 2*frames - 1})
+			original, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(original, data.Bytes()) {
+				t.Fatalf("input changed after export: %v", err)
 			}
 			for section, want := range []string{tc.want, next} {
 				first := file.Metadata(section * frames).Iface

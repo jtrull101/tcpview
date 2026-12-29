@@ -416,7 +416,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Sign-bit conversion passed 8,960 exact comparisons, both changes under mutation and Linux make check. Need UTF-8 and export feedback fixes, full mutation, race, HDD and native results."
+    "notes": "Sign, export feedback and UTF-8 regressions passed local tests with explicit mutation coverage. Need full race, mutation, HDD and native results."
   },
   {
     "id": "offline-dashboard",
