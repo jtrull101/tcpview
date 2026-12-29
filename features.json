@@ -81,7 +81,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "OS parent traversal is preserved for archive creation, indexing, reads and eviction. Unix twin-directory tests and both million-frame controls passed. Qualify the combined revision on rotational storage and native CI."
+    "notes": "Archive creation, indexing, reads and eviction now preserve OS parent traversal. At 477af66 the Linux HDD passed 100 synced exports in 5.34 s but lost 799,776 frames in the capture gate. Native checks remain pending."
   },
   {
     "id": "capture-pipeline",

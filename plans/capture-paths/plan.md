@@ -77,3 +77,24 @@ Pass the unmodified directory to the OS. Join only generated or enumerated basen
 | Mutation | Passed all five targeted controls and both generated faults in 4 GiB scopes without swap. |
 
 Linux `make check` passed with 98.0% aggregate coverage. Both lint profiles, strict docs, read-only terminal trials, summaries, exports, shutdown and the pipeline passed. Windows amd64 built the CLI and all eight test packages for each of the default and performance profiles. Darwin amd64 and arm64 built the three portable test packages. Vet passed for these profiles. Native tests and the Windows store policy check are still pending. The Linux source scan and Windows binary scan reported zero reachable vulnerabilities. The scanners also identified 11 and two module-level advisories respectively outside the imported packages.
+
+### Rotational results at 477af66
+
+The integrated HDD command stopped at the first six-million-frame gate. A separate six-million-frame run with exports also failed. Each used the Linux project partition on rotational ext4, private loopback traffic, a 4 GiB memory limit and no swap.
+
+| Check | Capture | Capture with exports |
+| --- | ---: | ---: |
+| Received | 6,000,000 | 6,000,000 |
+| Acknowledged | 5,200,224 | 5,569,601 |
+| Records/s including shutdown | 81,585 | 83,327 |
+| Full-queue losses | 799,776 | 430,399 |
+| Incomplete snapshots out of 285 | 62 | 25 |
+| Failed independent history probes out of 158 | 68 | 20 |
+| First gap at sequence | 1,207,263 | 3,626,098 |
+| Shutdown including final barriers, s | 5.933 | 9.591 |
+| Final file and directory sync, s | 3.666 | 8.961 |
+| Whole drive including other writers, MB/s | 94.15 | 103.66 |
+
+Both queues peaked at 125,128 pending records with 133,386,448 payload bytes. Neither reported a payload limit loss or a write failure. The last libpcap samples reported zero kernel and interface drops. Neither run supplied a complete recent-snapshot percentile. The export case produced 17 files and 17 confirmations for 20 requests.
+
+The independent 100 synced exports of 1,000 frames each passed in 5.34 s against 10 s. The integrated gate did not reach either five-minute workload. The input payloads alone require 102.40 MB/s. The export trial retained 6,376,574,051 archive bytes in 48 files for 5,569,601 acknowledged records. That density requires about 114.49 MB/s at 100,000/s before filesystem overhead and exports. Whole-drive measurements describe these intervals only.
