@@ -36,18 +36,14 @@ func TestPackagePlacement(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if dir == "internal/export" && !strings.HasSuffix(name, "_test.go") {
+		if (dir == "internal/export" || dir == "internal/store") && !strings.HasSuffix(name, "_test.go") {
 			for _, spec := range file.Imports {
 				dep, err := strconv.Unquote(spec.Path.Value)
 				if err != nil {
 					return err
 				}
-				if strings.HasPrefix(dep, "golang.org/x/sys/") {
-					switch path.Base(name) {
-					case "publish_linux.go", "publish_darwin.go", "publish_unix.go", "publish_windows.go":
-					default:
-						t.Errorf("%s uses %s outside a publication adapter", name, dep)
-					}
+				if strings.HasPrefix(dep, "golang.org/x/sys/") && dep != systemDependency(name) {
+					t.Errorf("%s cannot import %s", name, dep)
 				}
 			}
 		}
@@ -59,4 +55,15 @@ func TestPackagePlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// systemDependency restricts native imports even for adapters excluded by the host's build tags.
+func systemDependency(file string) string {
+	switch file {
+	case "internal/store/listing_linux.go", "internal/export/publish_linux.go", "internal/export/publish_darwin.go", "internal/export/publish_unix.go":
+		return "golang.org/x/sys/unix"
+	case "internal/store/segment_windows.go", "internal/export/publish_windows.go":
+		return "golang.org/x/sys/windows"
+	}
+	return ""
 }

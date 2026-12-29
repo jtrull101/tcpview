@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,7 +29,7 @@ func TestExportWindowsRename(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dir.Close()
+			defer testsupport.Cleanup(t, dir.Close)
 			const stage = "stage"
 			if err := dir.WriteFile(stage, []byte(stage), 0600); err != nil {
 				t.Fatal(err)
@@ -77,7 +78,7 @@ func TestExportWindowsFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer testsupport.Cleanup(t, root.Close)
 	const stage, target = "stage", "published"
 	if err := root.WriteFile(stage, []byte(stage), 0600); err != nil {
 		t.Fatal(err)

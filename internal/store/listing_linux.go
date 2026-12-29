@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const notificationBytes = 4 << 10
@@ -93,16 +96,26 @@ func (l *directoryListing) close() error {
 
 // inspectRetention resolves enumerated basenames against one directory without retaining snapshot identities.
 func inspectRetention(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
-	root, err := OpenCaptureRoot(dir)
+	root, err := openArchiveReadOnly(dir, ".")
 	if err != nil {
 		return nil, err
 	}
+	fd := int(root.Fd())
 	files, err := inspectCandidates(dir, entries, reuse, func(_, name string) (archiveFileInfo, bool, error) {
-		info, err := root.Lstat(name)
-		if err != nil {
-			return archiveFileInfo{}, false, err
-		}
-		return archiveFileInfo{size: info.Size()}, info.Mode().IsRegular(), nil
+		return retentionEntry(fd, name)
 	})
 	return files, errors.Join(err, root.Close())
+}
+
+// retentionEntry accepts only a single Linux directory entry. Fstatat follows intermediate links.
+func retentionEntry(fd int, name string) (archiveFileInfo, bool, error) {
+	const op = "fstatat"
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return archiveFileInfo{}, false, &os.PathError{Op: op, Path: name, Err: os.ErrInvalid}
+	}
+	var info unix.Stat_t
+	if err := unix.Fstatat(fd, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return archiveFileInfo{}, false, &os.PathError{Op: op, Path: name, Err: err}
+	}
+	return archiveFileInfo{size: info.Size}, info.Mode&unix.S_IFMT == unix.S_IFREG, nil
 }

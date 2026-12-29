@@ -8,12 +8,31 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
+
+// adapterPolicy identifies one production adapter and the exact system package it may import.
+type adapterPolicy struct{ platform, file, allowed, denied string }
 
 // TestDependencyPolicy verifies package boundaries and checked diagnostics in an isolated module.
 func TestDependencyPolicy(t *testing.T) {
 	t.Parallel()
-	config, err := filepath.Abs(".golangci.yml")
+	for _, adapter := range []adapterPolicy{
+		{"linux", "listing_linux.go", "unix", "windows"},
+		{"windows", "segment_windows.go", "windows", "unix"},
+	} {
+		t.Run(adapter.platform, func(t *testing.T) {
+			t.Parallel()
+			checkPlatformPolicy(t, adapter)
+		})
+	}
+}
+
+// checkPlatformPolicy lints an allowed and a forbidden fixture using the target build constraints.
+func checkPlatformPolicy(t *testing.T, adapter adapterPolicy) {
+	t.Helper()
+	config, err := os.ReadFile(".golangci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,17 +45,33 @@ func TestDependencyPolicy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, root.Close)
 			write := func(name, body string) {
-				file := filepath.Join(dir, name)
-				if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+				t.Helper()
+				if err := root.MkdirAll(filepath.Dir(name), 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(file, []byte(body), 0600); err != nil {
+				if err := root.WriteFile(name, []byte(body), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
+			write(".golangci.yml", string(config))
 			const bubbles = "github.com/charmbracelet/bubbles"
-			write("go.mod", "module "+module+"\n\ngo 1.26\n\nrequire "+bubbles+" v1.0.0\nreplace "+bubbles+" => ./bubbles\n")
+			const system = "golang.org/x/sys"
+			write("go.mod", "module "+module+"\n\ngo 1.26\n\nrequire "+bubbles+" v1.0.1\nreplace "+bubbles+" => ./bubbles\nrequire "+system+" v0.45.0\nreplace "+system+" => ./system\n")
+			write("system/go.mod", "module "+system+"\n\ngo 1.26\n")
+			write("system/unix/unix.go", "package unix\n")
+			write("system/windows/windows.go", "package windows\n")
+			pkg := adapter.allowed
+			if invalid {
+				pkg = adapter.denied
+				write("internal/store/extra.go", "package store\nimport _ \""+system+"/unix\"\nimport _ \""+system+"/windows\"\n")
+			}
+			write("internal/store/"+adapter.file, "package store\nimport _ \""+system+"/"+pkg+"\"\n")
 			write("bubbles/go.mod", "module "+bubbles+"\n\ngo 1.26\n")
 			write("bubbles/viewport/viewport.go", "package viewport\n")
 			write("bubbles/list/list.go", "package list\n")
@@ -79,8 +114,9 @@ func TestDependencyPolicy(t *testing.T) {
 				}
 				write("internal/"+layer.dir+"/fixture.go", "package "+filepath.Base(layer.dir)+"\nimport _ \""+dep+"\"\n")
 			}
-			cmd := exec.CommandContext(t.Context(), "golangci-lint", "run", "--config", config, "--allow-parallel-runners", "--max-same-issues=0", "./...")
+			cmd := exec.CommandContext(t.Context(), "golangci-lint", "run", "--config", ".golangci.yml", "--allow-parallel-runners", "--max-same-issues=0", "./...")
 			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GOOS="+adapter.platform, "GOARCH=amd64", "CGO_ENABLED=0")
 			output, err := cmd.CombinedOutput()
 			if !invalid {
 				if err != nil {
@@ -90,6 +126,11 @@ func TestDependencyPolicy(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatal("forbidden dependencies passed")
+			}
+			for _, site := range []string{adapter.file + ":2:", "extra.go:2:", "extra.go:3:"} {
+				if !strings.Contains(filepath.ToSlash(string(output)), "internal/store/"+site) {
+					t.Errorf("misplaced system package accepted at %s: %s", site, output)
+				}
 			}
 			for _, format := range formats {
 				if !strings.Contains(string(output), "fmt."+format+"`") {

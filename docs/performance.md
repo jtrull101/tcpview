@@ -372,13 +372,25 @@ Both shared trials failed. With reuse, snapshot p95 was 49.99 ms and live p95 wa
 
 A temporary Linux build at `8bf35f7` compared the writer’s `os.Root.Lstat` calls with `Fstatat` on the open archive directory. The prototype checked each basename and used `AT_SYMLINK_NOFOLLOW`. Both builds refreshed sizes on every batch. The table gives medians of three `BenchmarkRetentionWriter` runs per size on the workspace filesystem.
 
-| Entries | Current scan | Prototype scan | Current allocations | Prototype allocations |
+| Entries | Original scan | Prototype scan | Original allocations | Prototype allocations |
 | ---: | ---: | ---: | ---: | ---: |
 | 32 | 80 µs | 53 µs | 111 | 52 |
 | 273 | 572 µs | 303 µs | 834 | 293 |
 | 1,024 | 2,617 µs | 1,889 µs | 4,112 | 2,069 |
 
-At 273 entries, allocated bytes per scan fell from 68,826 to 7,876. The prototype passed the focused archive and retention race tests. Shared full replay failed at 99,597 acknowledged records/s. It dropped 55,903 frames, missed 14 disk reads and completed 385 of 400 competing syncs. Five incomplete snapshots prevented a valid p95 measurement. The first missing sequence was 10,133,502. The repository still uses the standard library for storage.
+At 273 entries, allocated bytes per scan fell from 68,826 to 7,876. The prototype passed the focused archive and retention race tests. Shared full replay failed at 99,597 acknowledged records/s. It dropped 55,903 frames, missed 14 disk reads and completed 385 of 400 competing syncs. Five incomplete snapshots prevented a valid p95 measurement. The first missing sequence was 10,133,502.
+
+The [Linux storage adapter](adr/0004-store-system-imports.md) now checks each candidate by basename on an open directory and reads the current size and type. It never follows a final symlink. Snapshot readers continue to capture file identities.
+
+The following medians compare `8c4f5f0` with the integrated adapter on the same ext4 workspace HDD. Each column comes from three runs of `make benchmark-retention-workspace` with 32 workers. Byte and allocation counts are per writer scan.
+
+| Files | Before | After | Bytes before | Bytes after | Allocations before | Allocations after |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 77 µs | 70 µs | 10,364 | 3,430 | 123 | 64 |
+| 273 | 499 µs | 357 µs | 70,134 | 9,214 | 846 | 305 |
+| 1,024 | 2,252 µs | 2,322 µs | 510,463 | 281,359 | 4,124 | 2,081 |
+
+At 273 files, allocated bytes fell by 87% and the median scan dropped from 499 to 357 µs. At 1,024 files, allocations fell but median time rose 3%. Host activity varied. These checks cover directory inspection alone. Lossless capture still requires the full HDD workload through final sync and replay.
 
 ### Active binary history lookups
 

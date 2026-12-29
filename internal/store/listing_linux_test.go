@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -343,5 +344,73 @@ func TestWriterRetentionFaults(t *testing.T) {
 			}}}.Build()
 			run(t)
 		})
+	}
+}
+
+// TestRetentionBasenames checks the boundary between cached names and the open directory.
+func TestRetentionBasenames(t *testing.T) {
+	t.Parallel()
+	const regular = "tcpview-one.tv1"
+	for _, tc := range []struct {
+		name  string
+		entry string
+		want  error
+	}{
+		{"empty", "", os.ErrInvalid},
+		{"current", ".", os.ErrInvalid},
+		{"parent", "..", os.ErrInvalid},
+		{"absolute", "/" + regular, os.ErrInvalid},
+		{"nested", "sub/" + regular, os.ErrInvalid},
+		{"alias", "./" + regular, os.ErrInvalid},
+		{"escape", "../" + regular, os.ErrInvalid},
+		{"zero byte", regular + "\x00", os.ErrInvalid},
+		{"too long", strings.Repeat("a", 256), unix.ENAMETOOLONG},
+		{"single name", regular, nil},
+		{"literal backslash", "tcpview-dir\\name.tv1", nil},
+		{"raw byte", "tcpview-\xff.tv1", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			check := func(name string) {
+				t.Helper()
+				const payload = "sample"
+				root, err := os.OpenRoot(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testsupport.Cleanup(t, root.Close)
+				if err := root.WriteFile(name, []byte(payload), 0600); err != nil {
+					t.Fatal(err)
+				}
+				files, err := inspectRetention(dir, []string{name}, nil)
+				if err != nil || len(files) != 1 || files[0].name != name || files[0].size != int64(len(payload)) || files[0].info != nil {
+					t.Fatalf("retention size for %q: %+v, %v", name, files, err)
+				}
+			}
+			if tc.want == nil {
+				check(tc.entry)
+				return
+			}
+			check(regular)
+			files, err := inspectRetention(dir, []string{regular, tc.entry}, nil)
+			var pathErr *os.PathError
+			if files != nil || !errors.Is(err, tc.want) || !errors.As(err, &pathErr) || pathErr.Path != tc.entry {
+				t.Fatalf("invalid retention name %q produced %d entries and error %v, want %v", tc.entry, len(files), err, tc.want)
+			}
+			check(regular)
+		})
+	}
+}
+
+// TestRetentionDescriptor distinguishes a bad directory handle from an evicted file.
+func TestRetentionDescriptor(t *testing.T) {
+	t.Parallel()
+	const invalidDescriptor = -1
+	const name = "tcpview-missing.tv1"
+	_, regular, err := retentionEntry(invalidDescriptor, name)
+	var pathErr *os.PathError
+	if regular || !errors.Is(err, unix.EBADF) || !errors.As(err, &pathErr) || pathErr.Path != name {
+		t.Fatalf("bad directory descriptor reported regular=%t, err=%v", regular, err)
 	}
 }

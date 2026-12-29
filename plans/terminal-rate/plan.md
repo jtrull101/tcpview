@@ -2601,7 +2601,7 @@ Keep the existing writer. The queue threshold alone cannot protect against the m
 
 - [x] Profile current allocation sources and compare a temporary Linux adapter on 32, 273 and 1,024 files. See [directory scan measurements](../../docs/performance.md#linux-directory-scan-experiment).
 - [x] Run retention and archive race tests and the shared full replay. The prototype reduced allocations but failed load and integrity checks. Keep the current implementation.
-- [ ] Decide whether to allow the existing pinned x/sys/unix dependency only in a Linux retention adapter. Preserve the standard library boundary elsewhere and add explicit placement and basename checks if approved.
+- [x] The approved store boundary permits the existing x/sys dependency only in the Linux directory adapter and Windows segment lock. Verify [the new placement and basename checks](#refresh-linux-retention-sizes-through-an-open-directory).
 
 ### Full HDD control with live record verification
 
@@ -3503,3 +3503,33 @@ CPU contention varied across runs. The heap reduction at 100,000 frames/s is 100
 | Mutation | Passed seven targeted faults, the explicit suite and all six generated changes relative to `5404d4d` with 4 GiB and no swap. No changed line was among the 1,729 unselected sites. |
 
 The full `make check` run failed the separate live index deadline at 11.208 s. Ten full suites, independent hosts, native CI and rotational acceptance remain open.
+
+## Refresh Linux retention sizes through an open directory
+
+A fresh profile attributed roughly 770 MiB of short-lived allocations to repeated file metadata reads. The full race suite on the busy host missed the live index budget. Windows lint also rejected the existing segment lock import under the standard library rule.
+
+- [x] Reproduce the Windows policy failure and invalid retention names. Measure the existing writer with 32, 273 and 1,024 files.
+- [x] Report failed fixture closes in both Windows publication tests. Preserve the sync counter mutation under the approved identifier while keeping credential scanning enabled.
+- [x] Limit the existing pinned system packages to the Windows segment lock and Linux listing adapter in production store code. Check both platforms and other production files by name.
+- [x] Reject path components before a relative lookup. Read every current file size without following a final symlink. Keep snapshot identities and writer ownership checks.
+- [x] Verify retained sizes, races, architecture, failure recovery, lint and mutation coverage. Compare like-for-like scans.
+- [ ] Verify concurrent live indexing and lossless HDD throughput independently.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check enumerated basenames, the live size and file type. |
+| Integration | Scan mixed JSONL and binary files through the real directory, run strict lint on representative modules and cross-build both adapters. |
+| Positive | Observe growth and shrinkage on every scan. Allow single Linux names with a backslash or a non-UTF-8 byte. |
+| Negative | Reject absolute and relative paths, missing components, invalid descriptors, embedded zero bytes, overlong names and misplaced imports. |
+| Stress | Inspect 1,024 entries, invalidate burst listings and exercise rotating segments under contention. |
+| Chaos | Move or replace the directory, unlink entries during a scan and confirm recovery with a valid directory. |
+| Load | Benchmark retention scans and keep the ten-second live index and physical HDD requirements. |
+| Mutation | Follow a final symlink, trust an invalid name, skip an inspection error or substitute an old size. |
+
+At `8c4f5f0` the Windows lint target rejected the lock import and found two unchecked test closes. The original retention scan failed eight invalid-name cases, including counting an alias twice, and both allowed adapter fixtures failed. The [decision](../../docs/adr/0004-store-system-imports.md) keeps the dependency version unchanged. Windows publication tests report cleanup failures. The sync-counter mutation still catches a late completion. A separate run with the legacy test exclusion removed found no G101 result and 245 other gosec findings to address.
+
+All twelve name cases passed together with descriptor failure, disappearing files, directory replacement and recovery. Ten focused 32-worker race runs covered the index and both retention formats. The 65,536-packet live index workload took 0.89 to 1.94 seconds in this group.
+
+The [three-run scan comparison](../../docs/performance.md#linux-directory-scan-experiment) showed lower allocated bytes for all three sizes. The median time fell by 28% on 273 files and rose by 3% on 1,024. Snapshot readers still check file identities.
+
+Strict documentation and the complete `make check` passed at 98.1% aggregate coverage. Linux and Windows lint passed, as did the Darwin storage, filter and export checks. Cross-compilation does not exercise native locks. The six focused retention and sync mutations passed. Against `189b4f8`, all explicit suites passed and the generated checks killed all eight new storage sites and nine UI sites with no skipped changed lines in the 4 GiB no-swap scopes.

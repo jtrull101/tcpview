@@ -12,6 +12,7 @@ nav = [
         { "Binary rewind segments" = "adr/0001-opt-in-binary-archive.md" },
         { "Linux archive listings" = "adr/0002-linux-archive-listings.md" },
         { "Exact HDD summaries" = "adr/0003-hdd-summaries.md" },
+        { "Storage system calls" = "adr/0004-store-system-imports.md" },
     ] },
 ]
 

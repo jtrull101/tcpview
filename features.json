@@ -930,9 +930,12 @@
       "make mutation",
       "env CGO_ENABLED=0 GOOS=windows GOARCH=amd64 make lint",
       "go test -race ./internal/store -run '^TestRetirement'",
-      "internal/capture/live_decode_test.go"
+      "internal/capture/live_decode_test.go",
+      "make lint-platforms",
+      "go test -race ./internal/store -run '^TestRetentionBasenames$'",
+      "make architecture"
     ],
-    "notes": "Reused typed layers passed 1,398,283 comparisons, ten focused race runs, six generated mutations and all one million loopback frames at 104,159/s. The index took 11.208 s. Need ten full suites, HDD and native CI."
+    "notes": "Linux retention allocated 87% fewer bytes on 273 files. Ten focused race runs, platform lint and 17 mutations passed. Require ten full race suites, lossless HDD runs and native CI."
   },
   {
     "id": "windows-archive-scan",

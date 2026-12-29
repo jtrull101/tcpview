@@ -94,13 +94,19 @@ vet: ## Run go vet
 lint: ## Run golangci-lint (must be installed: https://golangci-lint.run)
 	golangci-lint run ./...
 
+.PHONY: lint-platforms
+lint-platforms: ## Check platform adapters without a local Npcap or macOS SDK
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 golangci-lint run ./...
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 golangci-lint run ./internal/store ./internal/filter ./internal/export
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 golangci-lint run ./internal/store ./internal/filter ./internal/export
+
 .PHONY: security
 security: ## Scan dependencies for known vulnerabilities (govulncheck) and the tree for secrets (gitleaks); gosec runs in `make lint`
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 	go run github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) dir . --no-banner --redact
 
 .PHONY: check
-check: fmt-check vet lint architecture security test-race cover-check ## Run everything CI runs (fmt, vet, lint+gosec, security scans, race tests, coverage gate)
+check: fmt-check vet lint lint-platforms architecture security test-race cover-check ## Run everything CI runs (fmt, vet, lint+gosec, security scans, race tests, coverage gate)
 
 .PHONY: record-demos
 record-demos: ## Re-record the README demo GIFs (needs tmux, asciinema, agg, and a capability-granted ./tcpview-demo)

@@ -16,11 +16,28 @@ linters:
     depguard:
       rules:
         # Production edges only. Integration tests connect layers using real files and decoders.
+        # Store adapters remain strict. Each may use one platform package.
         store:
           list-mode: strict
-          files: ["**/internal/store/*.go", "!$test"]
+          files:
+            - "**/internal/store/*.go"
+            - "!$test"
+            - "!**/internal/store/listing_linux.go"
+            - "!**/internal/store/segment_windows.go"
           allow:
             - "$gostd"
+        retention_linux:
+          list-mode: strict
+          files: ["**/internal/store/listing_linux.go"]
+          allow:
+            - "$gostd"
+            - "golang.org/x/sys/unix$"
+        locking_windows:
+          list-mode: strict
+          files: ["**/internal/store/segment_windows.go"]
+          allow:
+            - "$gostd"
+            - "golang.org/x/sys/windows$"
         filter:
           list-mode: strict
           files: ["**/internal/filter/*.go", "!$test"]

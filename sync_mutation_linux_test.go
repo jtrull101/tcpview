@@ -16,8 +16,13 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const file = "internal/ui/sync_traffic_linux_test.go"
 	const check = "if err := ctx.Err(); err != nil {\n\t\t\treturn err\n\t\t}\n\t\t"
 	const barrier = "started = now()\n\t\terr = file.Sync()"
-	const credit = "s.completed.Add(1)"
+	const completedSyncCall = "s.completed.Add(1)"
+	const listing = "internal/store/listing_linux.go"
 	for _, tc := range []sourceMutation{
+		{"follow retention symlink", listing, "unix.AT_SYMLINK_NOFOLLOW", "0", "TestWriterRetentionMetadata", "files, want"},
+		{"nested retention path", listing, `strings.ContainsAny(name, "/\x00")`, `strings.ContainsAny(name, "\x00")`, "TestRetentionBasenames", "invalid retention name"},
+		{"stale retention size", listing, "size: info.Size", "size: 0", "TestRetentionBasenames", "retention size"},
+		{"lost retention error", listing, `Path: name, Err: err`, `Path: name, Err: os.ErrNotExist`, "TestRetentionBasenames", "invalid retention name"},
 		{"clean archive root", archive, "OpenCaptureRoot(a.opts.Dir)", "OpenCaptureRoot(filepath.Clean(a.opts.Dir))", "TestArchiveParentTraversal", "verify archive directory "},
 		{"clean archive listing", archive, "path = archiveSegmentPath(dir, name)", "path = filepath.Join(dir, name)", "TestArchiveParentTraversal", "verify archive segment "},
 		{"clean archive index", "internal/store/index.go", "archiveSegmentPath(filepath.Split(file.Name()))", "filepath.Clean(file.Name())", "TestArchiveParentTraversal", "session segment replaced"},
@@ -87,7 +92,7 @@ func TestSyncDeadlineMutations(t *testing.T) {
 		{"ignore cancellation", file, "file syncTarget, events <-chan struct{}, block []byte) error {", "file syncTarget, events <-chan struct{}, block []byte) error { ctx = context.WithoutCancel(ctx)", "TestSyncDeadline", "late writes"},
 		{"wait forever for milestone", file, "case <-ctx.Done():\n\t\t\treturn ctx.Err()", "case <-context.Background().Done(): return ctx.Err()", "TestSyncDeadlineIdle", "idle worker did not stop"},
 		{"start late sync", file, check + barrier, barrier, "TestSyncDeadlineInFlight", "late barrier credit"},
-		{"credit late sync", file, check + credit, credit, "TestSyncDeadlineInFlight", "late barrier credit"},
+		{"credit late sync", file, check + completedSyncCall, completedSyncCall, "TestSyncDeadlineInFlight", "late barrier credit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
