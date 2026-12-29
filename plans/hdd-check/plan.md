@@ -179,3 +179,56 @@ The folder was empty at cleanup, the private volume unmounted and a second read-
 In a second private directory on the same USB HDD, an unpaced control wrote one sequential file with 6,144,000,000 bytes of high-entropy payloads. It omitted the capture path, headers, UI, rotations and metadata. Primary 1 MiB writes took 22.296 seconds (p95 9.246 ms, maximum 35.945 ms). File and directory sync took a further 48.173 seconds. Every byte passed replay, but 70.469 seconds through sync gives only 87.187 MB/s. Sustaining 100,000 such payloads a second requires 102.4 MB/s before the first byte of record framing. Fast buffered returns do not establish durable throughput.
 
 The two cold detail tests on `beb6574` both passed. Each read 20 distant frames out of three million after cache advice and checked the selected payload. The p95 and maximum were 13.133 and 25.652 ms for PCAP and 15.052 and 31.345 ms for PCAPNG. The original file digests matched. This predates the asynchronous detail changes in the integrated browser branch. The control directory was removed, the USB drive unmounted and read-only verification again reported a clean filesystem with the original dirty flag.
+
+## Full retention after archive ownership and metadata validation
+
+At `ff7b92c`, run the existing workloads on the Linux workspace HDD. The archive writer now verifies directory and file identity, validates metadata-only flags and preserves the two-file background retirement limit. Keep the 4 GiB no-swap budget and all original deadlines.
+
+- [ ] Verify six million frames and both history reads per sample under load.
+- [x] Require 100 synced exports.
+- [ ] Require full retention of both thirty-million-frame workloads, including 400 competing syncs.
+- [x] Measure the six-million-frame capture with simultaneous PCAPNG exports separately.
+- [x] Measure cold read-only PCAP and PCAPNG detail on the same physical disk.
+
+The workload uses synthetic private loopback traffic. No physical adapter, USB or dual-boot volume is part of this run.
+
+The WDC WD6003FZBX Linux workspace had 1.4 TiB free. `make -j8 performance-hdd-check` stopped at the first workload. Both long runs remain unqualified. Separately, the same workspace completed 100 synced exports of 1,000 frames in 1.93 s. No other tcpview build or workload ran during these measurements.
+
+| Six million received | Full retention | With live exports |
+| --- | ---: | ---: |
+| Acknowledged | 6,000,000 | 5,425,513 |
+| Frames/s through sync | 100,625 | 76,198 |
+| Queue drops | 0 | 574,487 |
+| Peak pending | 111,672 | 125,128 |
+| Failed disk reads out of 158 | 1 | 42 |
+| Incomplete snapshots out of 285 | 0 | 40 |
+| Final file and directory sync, seconds | 0.958 | 9.075 |
+| All disk writes through sync, MB/s | 117.27 | 95.55 |
+
+All six million records reopened from 51 segments in the first trial. Snapshot, live and completed rewind p95 were 33.02, 16.66 and 2.38 ms. Query 64 needed sequence 4,800,000. At its first snapshot, 4,794,532 records had been acknowledged. Another 14,080 completed during the read. The second snapshot succeeded. The missing first read still fails acceptance.
+
+With live exports, 17 of 20 files and confirmations completed. The first absent sequence on reopen was 3,980,814. Incomplete snapshots invalidate the p95 score. All drops were at queue capacity. Neither run showed a nonzero final kernel or interface drop count, a payload rejection or a write failure.
+
+The two separate cold-detail trials each checked 20 distant frames in a three-million-record file after cache advice. PCAPNG detail p95 was 141.17 ms and classic PCAP was 103.63 ms. Both missed 100 ms. During a deliberately blocked detail read the terminal still responded to movement, queued input and cancellation within 17.31 ms p95. The disk was 99.94% busy over the full command including fixture generation and verification.
+
+- [x] Trace individual write, range submission, lock and retention stalls before changing the writer. Keep diagnostic builds separate from acceptance.
+- [ ] Recheck sustained lossless capture, competing writes, live export completion and cold detail latency on an unmodified build.
+
+### Distinguish long stalls from average throughput
+
+A separate build added timing probes around the existing operations at `ff7b92c`. It made no scheduling changes. Over six million arrivals, 450 batches took at least 15 ms and totaled 36.02 s. The slowest flushes occurred in the first MiB after rotation. At 105,000 offered frames/s the 125,128 slots can hold about 1.19 seconds of arrivals when the queue starts empty.
+
+| Phase over 15 ms | Count | Total seconds | Longest seconds |
+| --- | ---: | ---: | ---: |
+| Buffered flush | 311 | 15.83 | 3.543 |
+| Linux range submission | 118 | 19.74 | 2.132 |
+
+No individual lock, identity check, append or retention step hit 15 ms. The highest dirty plus writeback sample at a segment boundary was 811 MB. The writer acknowledged 5,088,678 frames and the queue dropped 911,322. Whole-drive writes through final sync averaged 90.03 MB/s. Moving the range call off the writer alone would leave the long flushes. An earlier [single-request experiment](../../docs/performance.md#full-retention-under-writeback-stalls) also failed.
+
+The next control used one sequential file, 1 MiB writes and six million high-entropy 1 KiB payloads without archive overhead. The writes took 29.92 seconds. File and directory sync took 12.74 seconds. Every byte matched after reopening. Throughput including sync was 144.04 MB/s while the longest write took 2.087 seconds. This faster control ran separately under changing drive traffic. Neither its average nor the traced capture is an acceptance result.
+
+### Five-minute retention on the same revision
+
+The unmodified `performance-soak-hdd-full` ran separately with `REQUIRE_ROTATIONAL=true`. It received all 30 million packets and acknowledged 29,847,130 at 102,699/s including 3.55 s of final barriers. The disk averaged 118.33 MB/s of writes. The first failed read at sequence 27,675,000 preceded any drops. It saw 99,294 pending and 27,649,964 acknowledged. Replay first found a gap at sequence 27,776,116.
+
+The queue dropped 152,870 frames at its slot limit. Twelve of 798 disk reads and 13 of 1,428 snapshots were incomplete. Final kernel and interface drops, write errors and payload rejections were zero. The 253 segments totaled 34,171,647,694 bytes. Throughput alone cannot qualify this result. The separate competing-writer check remains open.

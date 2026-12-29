@@ -148,7 +148,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "USB HDD at beb6574 retained all 12M frames. Cold detail, UI response and 100 synced exports passed. The 70,425/s and 64,059/s rates missed 100,000/s and two historical reads failed. Payload alone took 70.47 s for 6M frames. No long-run pass claimed."
+    "notes": "ff7b92c reopened 6M at 100,625/s with one failed disk read. The 30M run dropped 152,870 at 102,699/s. Live exports confirmed 17/20 and both cold details missed 100 ms. Standalone exports passed. Improve sustained write stalls and recheck full and shared retention."
   },
   {
     "id": "headless-summary",
