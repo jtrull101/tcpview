@@ -725,7 +725,8 @@ At `78dad60` the key handler waits for the file read and all integrity checks. [
 - [x] Schedule the original verified read through Bubble Tea. Keep at most one active read and one latest selection. Ignore late results including errors after navigation or shutdown.
 - [x] Test normal completion, cancellation, an outstanding export, an altered source, terminal exit and rapid changes of selection.
 - [x] Check the compiled CLI on read-only mounts, race, mutation and the full suite.
-- [ ] Measure from Enter through the full verified packet and rendered detail, including cold reads on three-million-frame files.
+- [x] Measure from Enter through the full verified packet and rendered detail, including cold reads on three-million-frame files.
+- [ ] Pass cold verified detail and the complete terminal latency workload on the Linux HDD.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -745,3 +746,105 @@ The test for a missing terminal trial also failed on `78dad60`. The HDD target n
 Ten focused 32-worker race runs covered detail, reference captures, dashboard, navigation and flow. Ten additional race runs covered the offline export suite. All 40,950 selection changes retained at most one queued request behind the active read. The slowest model p95 was 0.72247 ms. On a Linux pseudo-terminal, the slowest p95 over ten trials was 17.415 ms for movement, 17.397 ms for replacing the request and 17.420 ms for cancellation. A delayed reply after quit never opened a packet. Each terminal trial timed 20 keys of each kind.
 
 All four targeted faults and ten generated mutations since `78dad60` were caught under 4 GiB without swap. Both default and integration plus performance lint passed. Uncached `make check` passed at 98.0% aggregate coverage. Strict docs, command-line summary, read-only mounts, terminal, export, shutdown and pipeline checks passed. The storage and native workloads remain open.
+
+### Full offline trials at `87db2f1`
+
+On the shared Linux ext4 HDD, the separate held-reply terminal trial passed. Twenty actions per category took 17.24 ms p95 for movement, 17.28 ms for replacing the request and 17.28 ms for cancellation. The original completion timer below still includes the entire verified read. The fixture requested eviction of its own pages after indexing.
+
+| Three million frames | Classic PCAP | PCAPNG |
+| --- | ---: | ---: |
+| Cold packet detail p95 | **147.63 ms** | 21.53 ms |
+| Cold packet detail maximum | 398.89 ms | 21.61 ms |
+| Regular terminal, worst p95 | 67.59 ms | 66.76 ms |
+| Alternating TCP and UDP terminal, worst p95 | **433.51 ms** | 66.69 ms |
+| Reset clock or untimed gap terminal, worst p95 | 66.71 ms | 66.72 ms |
+| Export key | 15.84 ms | 15.93 ms |
+| Navigation during export, worst p95 | 17.22 ms | 17.22 ms |
+| Quit key during export | 16.96 ms | 16.98 ms |
+| Packets verified after exit | 3,000,000 | 3,000,000 |
+
+The read-only terminal trials exercised 20 actions for each of ten operations in six cases. The alternating classic filter exceeded 100 ms. The harness canceled the child during cleanup after that failure. Both export cases completed independently. The full workload failed on the two bold measurements.
+
+All eight `make performance-offline` cases passed separately under 4 GiB without swap, using the same Linux HDD. All 64 model timings through View had p95 below 100 ms. The largest was 35.62 ms for flow selection in the partial clock-reset case. This does not establish complete terminal or cold-read latency.
+
+## Filtering repeated packet views under memory pressure
+
+At `87db2f1` a mixed classic capture missed the terminal budget on a query that returns every row after a miss. The read-only alternating TCP and UDP trial took 433.514 ms p95 for that step. Its PCAPNG counterpart took 66.689 ms. Each selection must still reflect every matching record, including the last partial block. Do not keep a previous result on an empty selection, change a deadline or move work outside the key timer.
+
+- [x] Trace memory pressure, page faults and CPU use around the same filter operation.
+- [x] Compare the full scan with a bounded table of the existing immutable packet views. Cover complete matches, no matches, partial matches and more than 256 distinct views.
+- [x] Keep an optimization only if it benefits more than one workload. Compare row order and selection ownership with a serial scan before using the timings.
+- [ ] Run concurrent races, mutation, compiled terminal trials and all eight large model workloads.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Verify each indexed match against the original packet and count predicate calls |
+| Integration | Reopen mixed captures on read-only mounts and inspect complete terminal output |
+| Positive | Select every record, one protocol and a sparse endpoint across worker boundaries |
+| Negative | No matches or distinct fields near a block boundary must never select a neighbor |
+| Stress | Compare the view limit, overflow, an unsealed tail and arbitrary partition boundaries |
+| Chaos | Hold an export across selection changes and verify recovery after a changed source |
+| Load | Run alternating TCP and UDP queries on three million frames under 4 GiB without swap |
+| Mutation | Inject an incorrect match, missing row, stale class or wrong range |
+
+A diagnostic on the same source measured CPU and page faults for the compiled CLI and pressure counters for its 4 GiB scope before and after each of the 40 filter actions. The timed interval still began immediately before the key and ended at the complete terminal frame. The original delay did not recur. P95 was 66.50 ms for PCAP and 66.40 ms for PCAPNG. There were no major page faults or measured I/O stalls during these keys. Direct reclaim and about 24 MB of additional anonymous memory coincided with 31 of 40 selections. Median memory pressure during a key was 0.676 ms. These observations identify allocation and repeated matching work but do not explain the original 433.51 ms p95.
+
+### Filter prototypes
+
+Each prototype reopened a real PCAPNG with 262,147 UDP frames and a varying source port. The harness compared selected row indices against a serial full-packet scan before timing. Each method used four workers, 4 GiB memory and no swap. Four timings per result came from two samples in each of two reversed runs. The complete-match test supplied the original row list. The restore test started without that list, as in a filter change after no matches.
+
+| Distinct views | Operation | Original median, ms | Byte table, ms | Uniform block, ms |
+| ---: | --- | ---: | ---: | ---: |
+| 2 | Complete match | 1.524 | 0.469 | 0.292 |
+| 2 | Restore | 3.550 | 1.357 | 0.990 |
+| 2 | One source port | 1.594 | 0.966 | 1.591 |
+| 2 | Absent | 0.467 | 0.121 | 0.004 |
+| 256 | Complete match | 1.542 | 0.440 | 0.267 |
+| 256 | Restore | 2.949 | 1.258 | 0.954 |
+| 256 | One source port | 1.115 | 0.537 | 1.179 |
+| 256 | Absent | 0.499 | 0.136 | 0.025 |
+| 257 | Complete match | 1.476 | 1.716 | 1.588 |
+| 257 | Restore | 3.647 | 3.364 | 3.473 |
+| 4,096 | Complete match | 2.021 | 2.426 | 2.189 |
+| 4,096 | Restore | 3.832 | 4.320 | 3.924 |
+
+The byte table used one index per row into at most 256 distinct views. The uniform block shortcut used a single decision only when the predicate agreed on every view. Both reverted to testing individual rows after an overflow. The first implementation of each had a cost on some diverse inputs. Restoring the whole selection took about 2.1 MB in all three versions.
+
+A second comparison used the same ordered checks with the byte table cached per worker. Each worker keeps the decisions for its most recently tested compact block. A new predicate or worker starts with no result. Only complete blocks with at most 256 distinct identities can use the byte representation. Overflow, a short tail, frame timestamps and raw reads retain their original semantics.
+
+| Views | Whole, ms | Restore, ms | One port, ms | Absent, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 1.570 → 0.431 | 3.402 → 1.108 | 1.566 → 1.018 | 0.430 → 0.396 |
+| 256 | 1.692 → 0.697 | 3.120 → 1.372 | 1.086 → 0.656 | 0.448 → 0.242 |
+| 257 | 1.564 → 1.715 | 2.984 → 3.056 | 1.204 → 1.328 | 0.530 → 0.542 |
+| 4,096 | 2.817 → 1.962 | 3.634 → 4.038 | 1.367 → 1.303 | 0.771 → 0.724 |
+
+Choose the worker-local lookup for testing. It improved complete and partial matches on the two repeated inputs. The full-result shortcut did little for partial matches. On more diverse inputs the fallback cost varied, including slower restores at 4,096 views. Keep the full result list private to a new selection, with no storage on a miss.
+
+### Filter checks against 87db2f1
+
+The original table held 32,768 views for each of the 1, 2 and 256 identity cases. A first matcher still called the predicate 32,768 times on two views. Both failed the new tests before implementing block-local reuse.
+
+Median time in microseconds per 32,768 rows across three samples of `make benchmark-offline-views` on the Linux host. Both methods allocated zero bytes per timed operation. These measure lookup only.
+
+| Distinct views | Direct | Worker-local |
+| ---: | ---: | ---: |
+| 2 | 429.798 | 123.605 |
+| 256 | 413.128 | 126.690 |
+| 257 | 393.031 | 440.314 |
+| 4,096 | 402.798 | 468.988 |
+
+Repeated views saved about 286 to 306 µs per block. After overflow the fallback added about 47 to 66 µs. Each independent worker owns its lookup table. A block with 257 identities pays the expansion cost once during indexing. No field used by a predicate is taken from an unrelated packet.
+
+| Category | Result |
+| --- | --- |
+| Unit | Passed. Compared every selected row against direct metadata and checked the upper bound on predicate calls. |
+| Integration | Passed. Reopened real captures and exports through the reference workflow. |
+| Positive | Passed. Complete blocks, a partial tail and cross-block selections retained order. |
+| Negative | Passed. Misses, an empty range and reused byte IDs in adjacent blocks returned only the requested matches. |
+| Stress | Passed. Exercised the 256th and 257th views and compared worker partitions. All 14 focused tests passed ten race runs with 32 workers. |
+| Chaos | Passed. Changing the source during a paused export failed safely. After restoration all 32,770 packets reopened. |
+| Load | Passed the focused lookup benchmark and local selection comparisons. Three-million-frame terminal and model checks pending. |
+| Mutation | Passed. Killed all 12 generated mutations and five targeted faults with 4 GiB and no swap. |
+
+Linux `make check` passed at 98.0% aggregate. The documentation, read-only files, summaries, exports, shutdown, pipeline and terminal checks passed.

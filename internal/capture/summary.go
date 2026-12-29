@@ -111,10 +111,14 @@ func (s *Summary) merge(other Summary) {
 	}
 }
 
+// A byte covers the complete set of distinct views in a compact block.
+const maxSharedViews = 256
+
 // recordBlock keeps a completed portion of the index and its immutable aggregate.
 type recordBlock struct {
 	records []record
 	views   []store.PacketView
+	classes []uint8 // Per-row view IDs, or nil when views stores one entry per record.
 	summary Summary
 }
 
@@ -129,26 +133,44 @@ func completeBlock(records []record) recordBlock {
 		length   int
 	}
 	var s Summary
-	views := make([]store.PacketView, len(records))
+	var views, dictionary []store.PacketView
+	classes := make([]uint8, len(records))
 	// Bound temporary storage even if every packet belongs to a different conversation.
-	const maxSharedViews = 256
-	seen := make(map[identity]store.PacketView)
+	seen := make(map[identity]uint8)
 	for i := range records {
 		r := &records[i]
 		p := &r.packet
 		key := identity{iface: p.Iface, offset: p.InterfaceOffset, proto: p.Proto, src: netip.AddrPortFrom(p.SrcIP, p.SrcPort), dst: netip.AddrPortFrom(p.DstIP, p.DstPort), length: p.Length}
-		view, ok := seen[key]
-		if !ok {
-			view = p.View()
-			if len(seen) < maxSharedViews {
-				seen[key] = view
+		code, known := seen[key]
+		view := p.View()
+		next := len(dictionary)
+		switch {
+		case known:
+			view = dictionary[code]
+		case next < maxSharedViews:
+			code = uint8(next)
+			seen[key] = code
+			dictionary = append(dictionary, view)
+		case views == nil:
+			// The first overflow expands the prefix once. Keep sharing the first 256 views.
+			views = make([]store.PacketView, len(records))
+			for j, prior := range classes[:i] {
+				views[j] = dictionary[prior]
 			}
+			classes = nil
 		}
-		views[i] = view
+		if views == nil {
+			classes[i] = code
+		} else {
+			views[i] = view
+		}
 		s.Observe(r.packet, r.size)
 		s.Signals.observe(r.signals)
 	}
-	return recordBlock{records: records, views: views, summary: s}
+	if views == nil {
+		views = dictionary
+	}
+	return recordBlock{records: records, views: views, classes: classes, summary: s}
 }
 
 // startsWithBlock checks every selected index so gaps and duplicates cannot expand a filter.

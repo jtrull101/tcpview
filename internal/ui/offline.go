@@ -69,8 +69,9 @@ func matchingOffsets(file *capture.Offline, active filter.Filter, previous []int
 		return offsets
 	}
 	return scanOffsets(count, previous, func(_, start, end int, out *offsetPart) {
+		matches := file.ViewMatcher(active.MatchesView)
 		for i := start; i < end; i++ {
-			if active.MatchesView(file.View(i)) {
+			if matches(i) {
 				out.add(i)
 			}
 		}

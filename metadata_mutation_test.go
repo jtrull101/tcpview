@@ -14,6 +14,7 @@ func TestMetadataMutations(t *testing.T) {
 	const detail = "internal/ui/offline_detail.go"
 	const navigation = "TestOfflineUntimed"
 	const offline = "internal/capture/offline.go"
+	const views = "internal/capture/summary.go"
 	const archive = "internal/store/archive.go"
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
@@ -31,6 +32,11 @@ func TestMetadataMutations(t *testing.T) {
 	const stall = "internal/capture/stall_payload_test.go"
 	const payloads = "TestStallPayloads"
 	for _, tc := range []sourceMutation{
+		{"view class erased", views, "classes[i] = code", "classes[i] = 0", "TestOfflineViewStorage", "wrong view or original timestamp"},
+		{"view prefix lost", views, "views[j] = dictionary[prior]", "views[j] = dictionary[prior & 1]", "TestOfflineViewStorage", "wrong view or original timestamp"},
+		{"view stale decision", offline, "if block != current {", "if current == nil {", "TestOfflineMatchVisits", "out-of-order selection"},
+		{"view repeated work", offline, "current = block", "current = nil", "TestOfflineMatchVisits", "tested 65536 views"},
+		{"view first row only", browser, "if matches(i) {", "if matches(start) {", "TestOfflinePartitionOrder", "selection differs from file order"},
 		{"detail wrong selection", browser, "index: o.matches[pos]", "index: o.matches[0]", "TestOfflineDetailQueue", "wrong detail after navigation"},
 		{"detail cancellation ignored", model, "m.offline.wanted = nil\n\t\tswitch msg.String()", "switch msg.String()", "TestOfflineDetailCancel", "cancel lost navigation"},
 		{"detail shutdown lost", model, "m.offline.wanted, m.offline.reading = nil, nil", "", "TestOfflineDetailExit", "late detail changed"},

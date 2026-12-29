@@ -180,7 +180,36 @@ func (o *Offline) View(i int) store.PacketView {
 	if block == len(o.blocks) {
 		return o.records[i%recordsPerBlock].packet.View()
 	}
-	return o.blocks[block].views[i%recordsPerBlock]
+	b := &o.blocks[block]
+	pos := i % recordsPerBlock
+	if b.classes != nil {
+		pos = int(b.classes[pos])
+	}
+	return b.views[pos]
+}
+
+// ViewMatcher returns a predicate for indices in [0, Len) for use by one worker.
+// The field test must be deterministic because identical views share a result.
+func (o *Offline) ViewMatcher(test func(store.PacketView) bool) func(int) bool {
+	var current *recordBlock
+	var hits [maxSharedViews]bool
+	return func(i int) bool {
+		n, pos := i/recordsPerBlock, i%recordsPerBlock
+		if n == len(o.blocks) {
+			return test(o.records[pos].packet.View())
+		}
+		block := &o.blocks[n]
+		if block.classes == nil {
+			return test(block.views[pos])
+		}
+		if block != current {
+			for j, view := range block.views {
+				hits[j] = test(view)
+			}
+			current = block
+		}
+		return hits[block.classes[pos]]
+	}
 }
 
 // Chronological reports whether every frame is timed and file order is nondecreasing.

@@ -146,6 +146,10 @@ test-pipeline: ## Exercise archive backpressure, rewind ordering and memory boun
 benchmark-offline-headers: ## Measure offline header and packet verification costs
 	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOffline(Headers|PacketRead)$$" -benchmem
 
+.PHONY: benchmark-offline-views
+benchmark-offline-views: ## Compare full and shared offline filter scans across view cardinalities
+	go test -count=3 ./internal/capture -run "^TestOffline(ViewStorage|MatchVisits)$$" -bench "^BenchmarkOfflineViewMatcher$$" -benchmem
+
 .PHONY: benchmark-index-append
 benchmark-index-append: ## Measure session index updates during sequential archive writes
 	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexAppend$$" -benchmem

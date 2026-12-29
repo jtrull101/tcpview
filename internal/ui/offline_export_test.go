@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -254,10 +255,31 @@ func (s stalledSelection) Packet(i int) (store.Packet, error) {
 	return s.Offline.Packet(i)
 }
 
+const ethernetFixtureFrames = 10
+
 // TestOfflineExportRecovery changes the open capture while its selection is being streamed.
 func TestOfflineExportRecovery(t *testing.T) {
 	t.Parallel()
-	m, path := flowFixture(t, "pcap/test_ethernet.pcap", 1)
+	const indexedBlock = 32_768
+	for _, tc := range []struct {
+		name   string
+		copies int
+	}{
+		{"short capture", 1},
+		{"complete view block and tail", indexedBlock/ethernetFixtureFrames + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkOfflineExportRecovery(t, tc.copies)
+		})
+	}
+}
+
+// checkOfflineExportRecovery holds the second packet across a filter change and an interrupted export.
+func checkOfflineExportRecovery(t *testing.T, copies int) {
+	t.Helper()
+	const matchingFlow = 5
+	m, path := flowFixture(t, "pcap/test_ethernet.pcap", copies)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +338,7 @@ func TestOfflineExportRecovery(t *testing.T) {
 			flowPress(&m, "/")
 			m.filterBar.input.SetValue("dport=80")
 			flowPress(&m, "enter", "f")
-			if len(m.offline.matches) != 5 || !slices.Equal(held, before) || m.pendingExport != job {
+			if len(m.offline.matches) != matchingFlow*copies || !slices.Equal(held, before) || m.pendingExport != job {
 				t.Fatal("reselection changed the paused export")
 			}
 			flowPress(&m, "/")
@@ -336,8 +358,17 @@ func TestOfflineExportRecovery(t *testing.T) {
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
 			completeOfflineExport(t, &m)
-			if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || m.err != nil || !strings.Contains(m.View(), "exported 10 packet(s)") {
+			files, err := os.ReadDir(dir)
+			want := ethernetFixtureFrames * copies
+			if err != nil || len(files) != 1 || m.err != nil || !strings.Contains(m.View(), fmt.Sprintf("exported %d packet(s)", want)) {
 				t.Fatalf("recovery %v %v: %s", files, err, m.View())
+			}
+			reopened, err := capture.OpenOffline(filepath.Join(dir, files[0].Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := reopened.Len(), reopened.Close(); n != want || err != nil {
+				t.Fatalf("recovered %d frames, want %d: %v", n, want, err)
 			}
 		}},
 	}.Build()
