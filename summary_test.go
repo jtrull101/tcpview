@@ -413,7 +413,7 @@ func buildSummaryCLI(t *testing.T) string {
 func TestSummaryTrailingMetadata(t *testing.T) {
 	t.Parallel()
 	exe := buildSummaryCLI(t)
-	const legacy, nameBlock, enhanced = 2, 4, 6
+	const legacy, nameBlock, enhanced, secrets = 2, 4, 6, 10
 	for _, tc := range []struct {
 		name, endian string
 		order        binary.AppendByteOrder
@@ -428,6 +428,8 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 		{"duplicate little", "le", binary.LittleEndian, enhanced, []uint16{4, 4}},
 		{"legacy big", "be", binary.BigEndian, legacy, []uint16{4, 4}},
 		{"legacy little", "le", binary.LittleEndian, legacy, []uint16{4, 4}},
+		{"opaque big", "be", binary.BigEndian, secrets, nil},
+		{"opaque little", "le", binary.LittleEndian, secrets, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -435,7 +437,7 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.kind != nameBlock {
+			if tc.kind == enhanced || tc.kind == legacy {
 				const baseSize, flags, optionSize = 36, 2, 8
 				size := uint32(baseSize + optionSize*len(tc.flagWidths))
 				// A zero interface word also encodes interface zero and zero drops in a legacy block.
@@ -466,6 +468,9 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 			err = cmd.Run()
 			if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || out.Len() != 0 || !strings.Contains(diagnostic.String(), "index record 5:") {
 				t.Fatalf("status %v stdout %d bytes diagnostic %q", err, out.Len(), diagnostic.String())
+			}
+			if tc.kind == secrets && !strings.Contains(diagnostic.String(), "index record 5: incomplete pcapng secrets header") {
+				t.Fatalf("wrong opaque block diagnostic %q", diagnostic.String())
 			}
 			if tc.kind == legacy && !strings.Contains(diagnostic.String(), "index record 5: duplicate pcapng legacy packet option") {
 				t.Fatalf("wrong legacy packet diagnostic %q", diagnostic.String())

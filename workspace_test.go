@@ -731,7 +731,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 			executable + "big_endian", executable + "little_endian", executable + "truncated_big_endian", executable + "truncated_little_endian",
 			executable + "short_simple_big", executable + "short_simple_little",
 			metadata + "names_big", metadata + "names_little", metadata + "packet_big", metadata + "packet_little", metadata + "duplicate_big", metadata + "duplicate_little",
-			metadata + "legacy_big", metadata + "legacy_little",
+			metadata + "legacy_big", metadata + "legacy_little", metadata + "opaque_big", metadata + "opaque_little",
 		}},
 		{"fuzz", []string{"FuzzParseExpression", "FuzzFilterMatches", "FuzzDecode", "FuzzOfflineRoundTrip", "FuzzOfflinePCAPNG", "FuzzReadArchiveFile", "FuzzArchiveEncoder", "FuzzArchiveDecoder", "FuzzBinaryClock", "FuzzBinarySummary", "FuzzParseTcpdumpList", "FuzzParseCapEff"}},
 		{"test-offline-terminal", []string{terminal + "PCAP/browse", terminal + "PCAP/truncated", terminal + "PCAPNG_big_endian/browse", terminal + "PCAPNG_big_endian/truncated", terminal + "PCAPNG_little_endian/browse", terminal + "PCAPNG_little_endian/truncated"}},

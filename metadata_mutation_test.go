@@ -147,6 +147,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"undersized verification buffer", offline, "tail = max(tail, h.size)", "tail = h.size", "TestOfflineVerificationSpace", "verification storage"},
 		{"lost capture identity", offline, "!os.SameFile(o.initial, info) || ", "", "TestOfflineBeforeIndex", "replacement indexed"},
 		{"lost capture stat error", offline, "errors.Join(err, root.Close())", "root.Close()", "TestOfflineInspectionErrors", "missing input returned"},
+		{"opaque block passed to decoder", offline, "continue\n\t\tcase copyableCustomBlock, localCustomBlock:", "break\n\t\tcase copyableCustomBlock, localCustomBlock:", "TestOfflineSecretsFraming", "decoder received"},
+		{"opaque block options ignored", offline, "body[paddedSize(int(length)):], secretsBlock", "nil, secretsBlock", "TestOfflineSecretsBlocks", "published partial index"},
 		{"forget legacy flags", offline, "seen[code] = true", "seen[code] = false", "TestOfflineLegacyOptions", "published malformed legacy packet"},
 		{"forget enhanced option", offline, "seen[code] = true", "seen[code] = false", "TestOfflineEnhancedMultiplicity", "accepted conflicting options"},
 		{"forget section or DNS option", offline, "seenMetadata |= mask", "seenMetadata = 0", "TestOfflineOptionMultiplicity", "accepted duplicate"},

@@ -671,3 +671,48 @@ At `6ee61b7` the compiled reader could summarize a 16 MiB frame. Its PCAPNG expo
 Before allocating a larger block the reader now checks its type, captured length and total length from a fixed prefix. The only allowance is for the framing of an Enhanced Packet Block whose entire variable region is consumed by the padded frame. All 28 prefix checks in both byte orders passed, including an incomplete prefix, unknown large lengths, padding of all four sizes and an invalid block with options. Negative cases also check that the reader allocated no block storage.
 
 Ten focused 32-worker race runs passed with a 4 GiB no-swap limit. Both explicit framing faults and all 21 selected mutations since `6ee61b7` were caught. The uncached `make check` reported 98.0% aggregate coverage. The strict guide, read-only mounts, terminal, summary, export, pipeline and shutdown checks passed.
+
+### Read-only HDD workloads at `3a34904`
+
+The model tests on the Linux ext4 rotational drive ran under 4 GiB with no swap. All eight three-million-frame workloads passed. The slowest of 64 interaction p95 values was 33.73 ms. Six additional three-million-frame terminal workloads on read-only mounts passed all 60 p95 checks. Filtering across the classic clock reset was slowest at 83.06 ms.
+
+Both terminal exports matched all three million packets after quit. PCAP and PCAPNG export feedback took 15.85 ms and 15.98 ms. Navigation p95 stayed below 17.25 ms and both quit acknowledgements took less than 17.01 ms.
+
+The separate cold-detail gate failed. With fixture cache eviction requested after indexing, PCAPNG detail p95 was 13.95 ms and the maximum was 64.16 ms. Classic PCAP p95 was 378.32 ms with a 421.50 ms maximum. The original budget remains 100 ms. The Linux disk was busy 94.9% of the time during the classic workload, including fixture generation and verification.
+
+A separate diagnostic build timed file identity, the payload read, digest, headers and rendering. It also sampled process read bytes before and after each Enter. At 38 of 40 positions the process read exactly the one or two pages containing the frame. At the first packet of each file it read 16 KiB. The slowest 4 KiB read took 56.91 ms. For all 40 samples, at most 0.16 ms of the total was outside the payload read. Disabling sequential read-ahead would not reduce the necessary reads for those 38 positions. Keep the normal file access policy and all freshness checks.
+
+| Format | Payload read p95 | Header checks p95 | Render p95 | Complete detail p95 |
+| --- | ---: | ---: | ---: | ---: |
+| PCAP | 56.91 ms | 6 µs | 74 µs | 56.99 ms |
+| PCAPNG | 30.00 ms | 9 µs | 90 µs | 30.12 ms |
+
+These timings cannot establish the cause of the earlier 378.32 ms result. The instrumented measurements do not count toward acceptance.
+
+## Validate opaque Decryption Secrets Blocks
+
+The reader has no reason to interpret these blocks. [PCAPNG section 4.7](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.7) gives their fixed fields, unpadded byte count, alignment and optional fields. Use only synthetic, non-sensitive opaque marker bytes in tests.
+
+- [x] Reproduce invalid metadata in the reader and the compiled summary.
+- [x] Check the framing and options before discarding the entire block. Preserve section lengths, offsets and record counts.
+- [x] Verify both byte orders, source integrity, recovery, concurrency, read-only mounts and mutation.
+- [ ] Check the complete browser workload with the latest reader and verify the native jobs.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Distinguish the two fixed words and alignment padding from options |
+| Integration | Exercise the compiled summary and reopen a packet export |
+| Positive | Empty and word-aligned data, every padding width, repeated comments and multiple blocks |
+| Negative | Short fixed fields, oversized declarations, malformed options and a truncated final block |
+| Stress | Repeated blocks in one section with no packet or count changes |
+| Chaos | Replace a malformed block with a valid block, then verify both packets after reopening |
+| Load | Retain all three-million-frame checks, memory limits and latency thresholds |
+| Mutation | Remove framing, option checks or the discard step |
+
+On `3a34904` the index accepted 16 invalid blocks, including a missing count, a length entering the block trailer, an unsigned maximum and malformed options. In both byte orders the compiled summary reported success and printed 407 bytes for a file with a short final block. A missing named CLI case passed the script. The decoder also received 720,896 bytes of unused metadata in the original stress case.
+
+The reader now checks the fixed fields and unsigned length before rounding the data to a word boundary. It validates the remaining options and skips the block before handing bytes to the decoder. It still counts every block toward section lengths and packet offsets. The first lint run flagged narrowing the buffer size. Compare both lengths as signed 64-bit values instead.
+
+The final stress fixture covered 24,576 blocks per byte order. The decoder received only the original 104 bytes of section header, interfaces and packet. Sixteen invalid blocks and two truncated trailers failed in the reader. Recovery reopened and exported both valid packets each time. The compiled summary rejected both malformed files at record five, left the inputs unchanged and emitted no report. The script now requires both CLI results.
+
+Ten 32-worker race runs covered the reader and a further ten covered the new cases after the integer comparison changed. Both targeted faults and all seven generated mutations since `3a34904` were caught under 4 GiB without swap. The uncached `make check` reported 98.0% aggregate coverage. Strict docs, read-only mounts, terminal, summary, shutdown, pipeline and export checks passed. Large workload and native runs are separate.

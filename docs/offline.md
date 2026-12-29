@@ -20,6 +20,8 @@ An untimed [Simple Packet Block](https://datatracker.ietf.org/doc/html/draft-iet
 
 Each [Section Header Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.1) can describe its hardware, operating system and writing application once each. A later section can provide its own values.
 
+tcpview checks the byte count, alignment and options in each [Decryption Secrets Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.7). It skips the contents without interpreting them. Exports omit these blocks. A malformed block stops browsing and summary output.
+
 PCAPNG [custom blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-4.8) and [custom options](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-3.5.1) can repeat. Each must contain a four-byte Private Enterprise Number. Padding does not count toward that length. tcpview skips the vendor data and omits it from packet exports.
 
 For [Name Resolution Blocks](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.5), tcpview checks the record boundaries, required end record, address and name fields, and DNS server address lengths. Each block can list the DNS server name, IPv4 address and IPv6 address once each. Address-to-name records can repeat. A malformed block stops browsing and summary output even after valid packets. The browser continues to show numeric addresses and does not retain the name mappings.

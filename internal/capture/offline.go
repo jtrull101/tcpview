@@ -424,6 +424,7 @@ const (
 	simpleBlock         = 3
 	nameBlock           = 4
 	statisticsBlock     = 5
+	secretsBlock        = 10
 	enhancedBlock       = 6
 	legacyBlock         = 2
 	copyableCustomBlock = 0x00000bad
@@ -557,6 +558,21 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 				return 0, err
 			}
 			// The browser uses numeric addresses. Keep offsets but do not cache names in pcapgo.
+			continue
+		case secretsBlock:
+			const secretsPrefix, lengthOffset = 16, 12
+			if size < secretsPrefix+trailerSize {
+				return 0, errors.New("incomplete pcapng secrets header")
+			}
+			length := b.order.Uint32(b.block[lengthOffset:])
+			body := b.block[secretsPrefix : len(b.block)-trailerSize]
+			if int64(length) > int64(len(body)) {
+				return 0, errors.New("pcapng secrets data exceeds block")
+			}
+			if _, err := b.validateOptions(body[paddedSize(int(length)):], secretsBlock); err != nil {
+				return 0, err
+			}
+			// Keep the original offsets without passing unused secrets to the decoder.
 			continue
 		case copyableCustomBlock, localCustomBlock:
 			// A bare 12-byte block has no room for the mandatory enterprise number.

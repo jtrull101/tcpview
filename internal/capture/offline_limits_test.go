@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
@@ -475,6 +476,109 @@ func checkMetadataRecovery(t *testing.T, name, diagnostic string, corrupt, repai
 		}},
 	}.Build()
 	run(t)
+}
+
+// opaqueBlock wraps synthetic marker bytes in a PCAPNG Decryption Secrets Block.
+func opaqueBlock(order binary.AppendByteOrder, body []byte) []byte {
+	const kind, framing = 10, 12
+	size := uint32(framing + len(body))
+	block := order.AppendUint32(nil, kind)
+	block = order.AppendUint32(block, size)
+	block = append(block, body...)
+	return order.AppendUint32(block, size)
+}
+
+// TestOfflineSecretsFraming keeps opaque data out of the decoder and counts it in the section extent.
+func TestOfflineSecretsFraming(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			const (
+				header        = 28
+				sectionLength = 16
+				opaque        = 0xdddddddd
+				comment       = 1
+				repeats       = 4096
+			)
+			section := limitSection(order, enhancedBlock, 4, false)
+			blocks := opaqueBlock(order, order.AppendUint32(order.AppendUint32(nil, opaque), 0))
+			for width := range uint32(5) {
+				body := order.AppendUint32(nil, opaque)
+				body = order.AppendUint32(body, width)
+				if width != 0 {
+					body = order.AppendUint32(body, opaque)
+				}
+				for range 2 {
+					body = order.AppendUint16(body, comment)
+					body = order.AppendUint16(body, 0)
+				}
+				body = order.AppendUint32(body, 0)
+				blocks = append(blocks, opaqueBlock(order, body)...)
+			}
+			blocks = bytes.Repeat(blocks, repeats)
+			order.PutUint64(section[sectionLength:], uint64(len(section)-header+len(blocks)))
+			input := bytes.Join([][]byte{section[:header], blocks, section[header:]}, nil)
+			stream := ngBlocks{input: bufio.NewReader(bytes.NewReader(input))}
+			got, err := io.ReadAll(&stream)
+			if err != nil || !bytes.Equal(got, section) {
+				t.Fatalf("decoder received %d bytes, want only %d: %v", len(got), len(section), err)
+			}
+			if err := stream.checkSectionLength(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestOfflineSecretsBlocks rejects malformed opaque blocks between valid packets and recovers after repair.
+func TestOfflineSecretsBlocks(t *testing.T) {
+	t.Parallel()
+	for _, order := range []binary.AppendByteOrder{binary.LittleEndian, binary.BigEndian} {
+		const marker = 0xdddddddd
+		block := func(words ...uint32) []byte {
+			var body []byte
+			for _, word := range words {
+				body = order.AppendUint32(body, word)
+			}
+			return opaqueBlock(order, body)
+		}
+		const short = "incomplete pcapng secrets header"
+		const overrun = "pcapng secrets data exceeds block"
+		section := limitSection(order, enhancedBlock, 4, false)
+		capture := func(extra []byte) []byte {
+			return bytes.Join([][]byte{section, extra, section}, nil)
+		}
+		valid := block(marker, 4, marker)
+		repaired := capture(valid)
+		t.Run(order.String()+"/truncated trailer", func(t *testing.T) {
+			t.Parallel()
+			partial := bytes.Join([][]byte{section, valid[:len(valid)-1]}, nil)
+			checkMetadataRecovery(t, "truncated trailer", "index record 2: incomplete pcapng block", partial, repaired)
+		})
+		for _, tc := range []struct {
+			name string
+			data []byte
+			want string
+		}{
+			{"no fields", block(), short},
+			{"missing count", block(marker), short},
+			{"missing data", block(marker, 1), overrun},
+			{"trailer is not data", block(marker, 5, marker), overrun},
+			{"unsigned count", block(marker, ^uint32(0)), overrun},
+			{"empty body then bad option", block(marker, 0, marker), "pcapng option exceeds block"},
+			{"bad option after padding", block(marker, 1, marker, marker), "pcapng option exceeds block"},
+			{"data after terminator", block(marker, 4, marker, 0, marker), "invalid pcapng option terminator"},
+		} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				checkMetadataRecovery(t, tc.name, "index record 2: "+tc.want, capture(tc.data), repaired)
+			})
+		}
+	}
 }
 
 // TestOfflineCustomBlocks rejects a trailer masquerading as a vendor ID between valid packets.

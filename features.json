@@ -337,6 +337,11 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestOfflineSecrets(Blocks|Framing)$'",
+      "make performance-offline-hdd",
+      "make performance-offline-mixed",
+      "make performance-offline-terminal-clock",
+      "make performance-offline-export",
       "go test -race ./internal/capture -run '^Test(OfflineMaximumExport|LargePacketFraming|OfflineBlockBounds)$'",
       "go test -race ./internal/capture -run '^TestOfflineClassic(Unspecified|SnapLength|DecoderLimit|Recovery)$'",
       "go test -race ./internal/capture -run '^Test(LegacyOptionScope|OfflineLegacyOptions)$'",
@@ -380,7 +385,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "The reader now reopens a maximum-size classic export and still rejects extra options beyond the block budget. Ten race runs and all 21 framing mutations passed. Verify 3M-frame response, complete branch checks and native CI."
+    "notes": "The reader now validates and skips Decryption Secrets Blocks. All terminal workloads passed at 3a34904. Cold PCAP detail missed 100 ms. Native checks remain open."
   },
   {
     "id": "offline-dashboard",
