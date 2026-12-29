@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +84,7 @@ func matchingOffsets(file *capture.Offline, active filter.Filter, previous []int
 // offsetPart borrows a matching prefix until the first gap requires a private result.
 type offsetPart struct {
 	start, end        int
+	sparseLimit       int
 	allocate          func() []int
 	original, matched []int
 }
@@ -93,15 +95,20 @@ func (p *offsetPart) add(index int) {
 		p.matched = p.original[:len(p.matched)+1]
 		return
 	}
-	if p.original != nil || p.matched == nil {
+	if p.original != nil || len(p.matched) == cap(p.matched) {
 		p.detach()
 	}
 	p.matched = append(p.matched, index)
 }
 
-// detach copies only the prefix this worker has already accepted.
+// detach copies a prefix into sparse scratch space or the worker's full range when it fills.
 func (p *offsetPart) detach() {
-	owned := p.allocate()[p.start:p.start:p.end]
+	var owned []int
+	if len(p.matched) < p.sparseLimit {
+		owned = make([]int, 0, p.sparseLimit)
+	} else {
+		owned = p.allocate()[p.start:p.start:p.end]
+	}
 	p.matched = append(owned, p.matched...)
 	p.original = nil
 }
@@ -110,13 +117,15 @@ func (p *offsetPart) detach() {
 // must be the whole input in scan order. It remains immutable for pending exports.
 func scanOffsets(count int, previous []int, scan func(worker, start, end int, out *offsetPart)) []int {
 	workers := filterWorkers(count)
+	// Budget one bit per input row for each worker so a sparse cluster can fit in one range.
+	sparseLimit := count / strconv.IntSize
 	storage := sync.OnceValue(func() []int { return make([]int, count) })
 	var parts [maxFilterWorkers][]int
 	var group sync.WaitGroup
 	for worker := range workers {
 		start, end := worker*count/workers, (worker+1)*count/workers
 		group.Go(func() {
-			p := offsetPart{start: start, end: end, allocate: storage}
+			p := offsetPart{start: start, end: end, sparseLimit: sparseLimit, allocate: storage}
 			if len(previous) == count {
 				p.original = previous[start:end:end]
 			}
@@ -136,7 +145,12 @@ func scanOffsets(count int, previous []int, scan func(worker, start, end int, ou
 		return previous
 	}
 	// Each range contributes at most its length, so compacting cannot overwrite a later range.
-	matches := storage()[:0]
+	var matches []int
+	if total <= sparseLimit {
+		matches = make([]int, 0, total)
+	} else {
+		matches = storage()[:0]
+	}
 	for _, part := range parts[:workers] {
 		matches = append(matches, part...)
 	}

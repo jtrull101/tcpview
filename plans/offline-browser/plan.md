@@ -924,3 +924,43 @@ A second measurement used three million UDP records and 257 source ports. Each h
 Keep the file's immutable order, which costs 24 MB here while a filter hides any rows. The empty result has zero length and capacity. The browser still owns a single full ordering and no prior predicate output. Sparse results currently reserve a whole-file buffer and warrant separate measurement.
 
 Unit, integration, positive, negative, stress and chaos checks passed. Twenty UI, export and flow tests passed ten race runs with 32 workers. The load comparison passed for the reset-clock case only. Broader terminal checks remain open. Mutation checks caught all three injected faults. Gremlins generated no mutations for the two assignments. `make check` passed at 98.0% aggregate coverage, along with both lint configurations, the guide, read-only browsing, summary, export, shutdown, pipeline and compiled terminal checks.
+
+## Bound sparse filter storage
+
+A 257-port diagnostic at three million rows returned 11,674 matches backed by a three-million-element array. Preserve the immutable file order, pending exports, one pass over the input and exact row order.
+
+- [x] Reproduce oversized storage at the first result, the last sparse result and across worker boundaries.
+- [x] Compare temporary worker storage with the existing full allocation. Measure evenly spaced and clustered hits, sparse and dense queries and memory after collection.
+- [x] Check concurrent ownership, spill to dense storage, recovery, timing and mutation.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Exact sparse capacity at one match and at the sparse threshold. |
+| Integration | Filter a real mixed capture and reopen the pending selection after applying another filter. |
+| Positive | Empty, sparse, dense and complete with a previous immutable list. |
+| Negative | A gap or miss cannot return a stale index or overwrite a concurrent export. |
+| Stress | Cross the sparse limit in one worker, then exercise uneven partitions over 200,003 rows. |
+| Chaos | Change the source during export and verify restoration of all selected bytes. |
+| Load | Exercise 257 source ports at three million rows and compare all common and sparse query costs. |
+| Mutation | Vary the threshold and ownership transitions and require detection of every changed mutation. |
+
+At `99414b8`, the new regression reserved all 200,003 offsets after a single late match. It also failed at the sparse boundary for a prefix, a cluster after an initial gap and distributed hits. A second regression showed that a worker allocated its entire range at the first gap. A third observed a three-frame export backed by 257 offsets.
+
+For a sparse selection, each worker now borrows an unchanged prefix and reserves scratch space only if there is a gap. On this 64-bit machine each worker can hold one result for every 64 input rows. This costs one bit per input row per worker. A worker that needs more space switches to its disjoint part of the full buffer. After joining workers, sparse results own exactly the selected rows. Dense queries can require up to four extra bits per input row of temporary storage. Full results can still reuse a complete previous order.
+
+A temporary three-million-row benchmark passed identical ordered offsets to each version. The table reports median time and allocated bytes per operation from four samples, including a second run in reverse order. It isolates collection and joining from the filter predicate and rendering.
+
+| Matches | Prior ms / MB | One bit per worker-local row | One bit per file row per worker |
+| --- | ---: | ---: | ---: |
+| One at end | 3.096 / 24.00 | 0.017 / 0.10 | 0.048 / 0.38 |
+| 46,875 in one range | 3.228 / 24.00 | 3.533 / 24.48 | 0.341 / 0.75 |
+| Every 257th | 3.052 / 24.00 | 0.097 / 0.49 | 0.184 / 1.61 |
+| Every 64th | 3.351 / 24.00 | 3.553 / 24.77 | 0.405 / 1.89 |
+| Half | 7.333 / 24.00 | 6.803 / 24.40 | 7.042 / 25.51 |
+| Complete | 2.981 / 0.001 | 2.889 / 0.001 | 3.167 / 0.001 |
+
+Choose the file-wide threshold. The worker-local threshold forced a full allocation for both a cluster and a single extra match due to partition rounding. The chosen threshold bounds the temporary cost even when one worker receives all sparse matches.
+
+The 262,147-frame PCAPNG comparison included two filter changes and page rendering. Median time to go from a miss to one port among 257 fell from 3.807 to 2.715 ms and allocation fell from 2.30 to 0.33 MB. The same action with two ports rose from 2.700 to 2.829 ms and 2.30 to 2.43 MB. A separate three-million-frame PCAPNG on temporary memory storage returned 11,674 matches. Live heap after collection fell from 892,785,144 to 868,886,912 bytes. Both builds ran in separate 4 GiB no-swap scopes. These observations do not establish disk response times.
+
+Unit, integration, positive, negative, stress and chaos passed across ten runs of 23 tests with 32 workers and the race detector. A failed export of a sparse selection published nothing. After restoring the input, the export preserved every selected frame, timestamp and interface while the active filter changed. The load comparison passed the ordered-result and three-million-frame memory checks above. The larger HDD terminal workload remains separate. Both lint configurations, `make check` at 98.0% aggregate coverage, guide, read-only terminal, summary, export, shutdown and pipeline checks passed. All eight generated mutations and eight targeted source changes failed as expected in the bounded mutation checks.
