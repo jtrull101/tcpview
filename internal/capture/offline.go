@@ -122,9 +122,9 @@ var errCaptureChanged = errors.New("capture changed while browsing, reopen the f
 
 const maxRecordSize = 16 << 20
 
-// inspectOffline captures the file ID before the path can be replaced between
+// InspectInput captures the file ID before the path can be replaced between
 // inspection and open. On Windows os.Stat can defer that lookup until SameFile.
-func inspectOffline(path string) (os.FileInfo, error) {
+func InspectInput(path string) (os.FileInfo, error) {
 	dir, name, err := store.SplitCapturePath(path)
 	if err != nil {
 		return nil, err
@@ -139,7 +139,7 @@ func inspectOffline(path string) (os.FileInfo, error) {
 
 // OpenOffline indexes an uncompressed regular capture and retains a read-only descriptor until Close.
 func OpenOffline(path string) (*Offline, error) {
-	info, err := inspectOffline(path)
+	info, err := InspectInput(path)
 	if err != nil {
 		return nil, err
 	}

@@ -33,7 +33,7 @@ func TestOfflineInspection(t *testing.T) {
 			if err := os.Symlink(tc.target, path); err != nil {
 				t.Fatal(err)
 			}
-			info, err := inspectOffline(path)
+			info, err := InspectInput(path)
 			if !tc.local {
 				if err == nil || info != nil {
 					t.Fatalf("inspection followed an escaped target: %v, %v", info, err)

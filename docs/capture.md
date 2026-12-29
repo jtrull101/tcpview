@@ -24,6 +24,8 @@ A silent connection can stay open without delivering frames. tcpview waits for t
 
 ## Retention
 
+Use a regular JSON file for live capture settings. A missing file leaves the defaults in effect. A symbolic link may point to a regular file in another directory. A pipe, a directory or a file replaced between inspection and opening fails startup. Offline browsing and summaries skip these settings.
+
 | Option | Effect |
 | --- | --- |
 | Default | Retain JSONL history with frame bytes under a shared 1 GiB directory cap |

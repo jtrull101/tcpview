@@ -297,7 +297,7 @@ Flags above can also live in an optional JSON config file, checked by default at
 }
 ```
 
-Precedence: an explicitly-passed CLI flag always wins over the config file, which always wins over the built-in default.
+Use a regular JSON file for live capture settings. A missing file leaves the defaults in effect. A symbolic link may point to a regular file in another directory. A pipe, a directory or a file replaced between inspection and opening fails startup. Offline browsing and summaries skip these settings. An explicit flag overrides the file, which overrides the built-in default.
 
 ## Development
 

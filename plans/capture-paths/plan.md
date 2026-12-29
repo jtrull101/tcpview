@@ -143,3 +143,37 @@ The writer now keeps one directory handle to prevent its identity being reused, 
 Two existing traversal overlays now hit a typed identity failure before the competing file can be changed. The mutation tests require that specific failure. The original file and directory content assertions remain in place.
 
 The Linux repository check passed at 97.9% aggregate statement coverage. Both million-frame TCP retention profiles passed on tmpfs. Fixed and high-entropy payloads reached 104,949 and 104,968 frames/s through drain. Their model p95 values were 4.027 and 4.035 ms rounded up. Both reported zero drops, failures or pending packets and checked the retained sequences. HDD acceptance through final sync remains a distinct requirement.
+
+## Limit configuration reads to regular files
+
+A private named pipe supplied valid settings to the configuration loader. Without a peer the same open can block before capture starts. Inspect the target, open without waiting for a writer and compare the descriptor with the original file before reading. Preserve missing-file defaults, regular-file symlinks and path semantics through parent links. Remove the file-inclusion exemption.
+
+- [x] Prove a FIFO can currently supply settings. Cover unreadable paths, directories and malformed JSON.
+- [x] Exercise native home and XDG selection with independent command environments. Remove process-wide test mutations and skips.
+- [x] Verify the selected regular file on its open handle before reading. Report changes and close errors.
+- [x] Run repeated parses, concurrent replacement and recovery, live and offline command selection, cross-builds, lint and bounded mutation.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Distinguish a missing file from a failed read or a replaced file. |
+| Integration | Open real settings files, symbolic links and pipes. |
+| Positive | Read optional mappings and retain explicit flag precedence. |
+| Negative | Reject an opened substitute, unreadable targets, malformed settings and nonregular files. |
+| Stress | Keep random bytes and all override combinations. |
+| Chaos | Replace a regular target, verify rejection, then restore the original and accept it. |
+| Load | Keep all 50,000 reads of a real configuration. |
+| Mutation | Bypass the regular-file check or identity match and require the tests to reject both. |
+
+Before the change, a named pipe supplied `no_archive` and a same-size replacement with the original modification time supplied a new archive directory. A directory reached the read call. The new checks rejected all three. Ten race-enabled runs with 32 workers passed for configuration paths and capture inspection. After switching fixture opens to confined paths, ten more pipe and replacement cases passed. All 50,000 settings reads completed in 2.61 s under the race detector.
+
+| Coverage | Linux result |
+| --- | --- |
+| Unit and positive | Passed XDG, roaming and home fallbacks, empty paths, ordinary files and explicit overrides. |
+| Integration | Passed the native CLI, static build, summary, terminal and read-only PCAP and PCAPNG workloads. |
+| Negative | Passed missing files, malformed JSON, missing permissions, directories, pipes and separator cases. |
+| Stress | Passed all override combinations and 300 reproducible byte sequences per run. |
+| Chaos | Rejected replacement and removal, then read the restored original. |
+| Load | Passed the 50,000-read workload. |
+| Mutation | Caught six targeted changes, both full explicit suites and all seven generated changes against `5612892`. None of the 1,751 skipped sites touched changed lines. |
+
+The strict guide and `make check` passed with 98.1% aggregate coverage. A separate lint audit with both test exemptions removed reported zero config findings. Windows amd64 vet, application and affected test builds passed. Windows and macOS native runs and the wider HDD gates remain open.

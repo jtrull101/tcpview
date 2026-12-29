@@ -631,7 +631,7 @@ func TestOfflineInspectionErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			path := filepath.Join(t.TempDir(), tc.relative)
-			if info, err := inspectOffline(path); !errors.Is(err, os.ErrNotExist) || info != nil {
+			if info, err := InspectInput(path); !errors.Is(err, os.ErrNotExist) || info != nil {
 				t.Fatalf("missing input returned metadata %v, %v", info, err)
 			}
 			if file, err := OpenOffline(path); !errors.Is(err, os.ErrNotExist) || file != nil {
@@ -661,7 +661,7 @@ func TestOfflineBeforeIndex(t *testing.T) {
 				}
 			}
 			create()
-			initial, err := inspectOffline(path)
+			initial, err := InspectInput(path)
 			if err != nil {
 				t.Fatal(err)
 			}

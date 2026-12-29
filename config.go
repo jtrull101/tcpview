@@ -2,10 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/store"
 )
 
 // Config is the optional JSON config file's shape - every field is
@@ -20,40 +25,58 @@ type Config struct {
 	NoArchive           *bool    `json:"no_archive,omitempty"`
 }
 
+// defaultConfigPath uses the current OS to select the optional settings file.
 func defaultConfigPath() string {
-	return defaultConfigPathFor(runtime.GOOS)
+	return defaultConfigPathFor(runtime.GOOS, configDirectories{
+		xdg: os.Getenv("XDG_CONFIG_HOME"), user: os.UserConfigDir, home: os.UserHomeDir,
+	})
 }
 
-// defaultConfigPathFor is $XDG_CONFIG_HOME/tcpview/config.json if set,
-// else ~/.config/tcpview/config.json - except on Windows, where it's
-// %AppData%\tcpview\config.json, the native per-user config location.
-func defaultConfigPathFor(goos string) string {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "tcpview", "config.json")
+// configDirectories provides one invocation's environment without changing process-wide settings.
+type configDirectories struct {
+	xdg        string
+	user, home func() (string, error)
+}
+
+// defaultConfigPathFor prefers XDG, then Windows roaming settings, then the home directory.
+func defaultConfigPathFor(goos string, dirs configDirectories) string {
+	if dirs.xdg != "" {
+		return filepath.Join(dirs.xdg, "tcpview", "config.json")
 	}
 	if goos == "windows" {
-		if dir, err := os.UserConfigDir(); err == nil {
+		if dir, err := dirs.user(); err == nil {
 			return filepath.Join(dir, "tcpview", "config.json")
 		}
 	}
-	home, err := os.UserHomeDir()
+	home, err := dirs.home()
 	if err != nil {
 		return ""
 	}
 	return filepath.Join(home, ".config", "tcpview", "config.json")
 }
 
-// loadConfig reads and parses the config file at path. A missing file is
-// not an error - it just means "no config file", same as an empty one.
+// loadConfig treats only an initially absent file or an empty path as unspecified settings.
 func loadConfig(path string) (Config, error) {
 	if path == "" {
 		return Config{}, nil
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // G304: the user names their own config file; reading it is the point
+	// Config links may point outside their parent, unlike packet input paths.
+	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Config{}, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return Config{}, nil
-		}
+		return Config{}, fmt.Errorf("config: resolve %s: %w", path, err)
+	}
+	info, err := capture.InspectInput(target)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: inspect %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return Config{}, fmt.Errorf("config: expected a regular file at %s: %w", path, os.ErrInvalid)
+	}
+	data, err := readConfigFile(target, info)
+	if err != nil {
 		return Config{}, fmt.Errorf("config: read %s: %w", path, err)
 	}
 	var c Config
@@ -61,6 +84,23 @@ func loadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("config: parse %s: %w", path, err)
 	}
 	return c, nil
+}
+
+// readConfigFile verifies the opened file before consuming any settings. The Unix open is nonblocking.
+func readConfigFile(path string, expected os.FileInfo) (data []byte, err error) {
+	f, err := store.OpenCaptureFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	actual, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !actual.Mode().IsRegular() || !os.SameFile(expected, actual) {
+		return nil, fmt.Errorf("file changed before open: %w", os.ErrInvalid)
+	}
+	return io.ReadAll(f)
 }
 
 // mergeArchiveConfig resolves the final archiveConfig from three layers,

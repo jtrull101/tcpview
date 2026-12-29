@@ -83,9 +83,10 @@
       "go test -race ./internal/store -run 'TestCapturePipe|TestSegment|TestRetention|TestCommittedRetention'",
       "make performance-retention",
       "make mutation-bounded",
-      "make check"
+      "make check",
+      "go test -race . -run '^Test(LoadConfig|ConfigPipe|ConfigIdentity|ConfigPath)'"
     ],
-    "notes": "Linux ownership regressions, 20 focused source mutations, all 22 generated changes and two million-frame retention trials passed. Windows and macOS store tests built. Native CI and full HDD trials remain open."
+    "notes": "Regular config files, identity checks, link handling and recovery passed on Linux. All seven generated mutants were killed. Native CI and full HDD verification remain open."
   },
   {
     "id": "capture-pipeline",
