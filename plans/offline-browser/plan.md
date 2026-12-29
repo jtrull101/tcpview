@@ -1171,7 +1171,7 @@ The second 32-worker suite after the live allocation change took 10.015 seconds 
 
 - [x] Reproduce the ordering failure and require rejection before publishing a partial index.
 - [x] Compare every resolution with an independent arbitrary-precision result, including negative offsets and discarded fractions of a nanosecond.
-- [ ] Preserve the original clock bytes for later reads. Measure the fixed-width conversion and recheck the original deadline.
+- [x] Preserve the original clock bytes for later reads. Measure the fixed-width conversion and recheck the original deadline in isolation.
 - [ ] Run targeted and full race checks, mutation, read-only mounts, compiled terminal, documentation and repository checks.
 
 | Coverage | Scenario |
@@ -1186,3 +1186,14 @@ The second 32-worker suite after the live allocation change took 10.015 seconds 
 | Mutation | Exercise multiplication, division, shifts, truncation, signs and overflow. |
 
 On `4849527` the reference check failed on both bases. The first wrapped positive second sorted before 1970. All four byte order and packet type pairs accepted the malformed clock. The fixed-width candidate passed 8,960 reference comparisons, the last ordered second and rejection of both wrapped boundary cases. The 30,000-section checks passed in isolation. Concurrent acceptance, the complete branch mutation run and HDD qualification remain open at the Windows checkpoint.
+
+### Negative timestamps after the Windows checkpoint
+
+- [x] Set the sign bit directly for negative seconds and keep 100% mutation coverage and efficacy.
+- [x] Compare results against arbitrary precision and measure allocation costs again.
+- [x] Run the bounded gate relative to `c817c64`. Both inversion and removal of the sign-bit assignment were caught, with 100% efficacy and coverage. The 1,668 other sites were outside this diff.
+- [ ] Verify all mutations on the corrected branch and confirm native CI.
+
+The Linux job on `c817c64` killed 1,358 of 1,359 mutants. Adding and subtracting the minimum signed word differ by exactly one full 64-bit wrap. Setting the sign bit expresses the intended conversion and removes that ambiguity. The reference and overflow race tests passed. Three runs of `BenchmarkOfflineClock` took 105.5–113.8 ns per iteration with zero heap allocations, down from six allocations and 248 bytes.
+
+The corrected assignment also passed Linux `make check` with fresh race and coverage runs. Aggregate statement coverage was 98.1%.

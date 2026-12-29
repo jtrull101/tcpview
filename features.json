@@ -344,7 +344,7 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
-      "go test -race ./internal/capture -run '^TestOffline(ClockRange|ClockReference|FractionalClock|WholeSeconds)$'",
+      "go test -race ./internal/capture -run '^Test(ClockInstant|Offline(ClockRange|ClockReference|FractionalClock|WholeSeconds))$'",
       "go test -race ./internal/capture -run '^TestOffline(InterfaceDigest|DiscardedMetadata)$'",
       "go test -race ./internal/capture -run '^TestOfflineDroppedInterfaces$'",
       "go test -race ./internal/export -run '^TestExportInterfaceBudget$'",
@@ -411,7 +411,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Clock range and 8,960 exact conversions passed in isolation. Check full race timing, mutations, UTF-8 label boundaries, HDD performance and native platforms."
+    "notes": "The approved sign-bit conversion passed 8,960 comparisons and killed both targeted mutants with no allocations in the clock benchmark. Full mutation, race, HDD, UTF-8, export feedback and native checks remain open."
   },
   {
     "id": "offline-dashboard",
@@ -545,7 +545,7 @@
       "make check",
       "go test -race -count=1 . -run '^TestWorkspaceMutation(Storage|Cleanup)$'"
     ],
-    "notes": "At 0ca9be4 the real live export trial passed. The next trial lost 216,970 frames during elevated disk reads. Race run one missed the indexed load deadline at 10.49 s. Mutation, full HDD and native CI checks remain open."
+    "notes": "Windows, guide and static Linux passed at c817c64. macOS did not acquire a runner. One equivalent mutation on Linux, five review findings, full race and HDD acceptance remain open."
   },
   {
     "id": "quality-roadmap",

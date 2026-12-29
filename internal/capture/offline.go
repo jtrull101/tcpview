@@ -1011,7 +1011,7 @@ func clockInstant(offset, seconds, nanos uint64) (time.Time, error) {
 	}
 	unix := int64(biased & math.MaxInt64)
 	if biased < sign {
-		unix += math.MinInt64
+		unix |= math.MinInt64
 	}
 	// time.Time compares seconds since year one. The epoch adjustment
 	// must still fit even when the Unix second itself fits in int64.

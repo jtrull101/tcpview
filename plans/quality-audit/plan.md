@@ -368,7 +368,8 @@ The Linux control used the unmodified 100,000-write archive query test. With res
 
 - [x] Require fresh Go test results throughout CI. Keep compiled dependency caching, the original package and test concurrency, and all race, coverage and timing checks.
 - [x] Exercise the policy and negative controls locally, including uncached CI-equivalent commands.
-- [ ] Check the native jobs and measured Windows time after publication.
+- [x] Check the native jobs and measured Windows time after publication.
+- [ ] Repeat native checks after correcting the clock mutation. Require a macOS job that acquired a runner.
 
 | Category | Scenario |
 | --- | --- |
@@ -415,3 +416,9 @@ Ten race-enabled runs with 32 workers passed the compiler and fixture location c
 At `7a12b6e` the full bounded comparison with `2b61a35` completed in 42m04s. Both explicit suites passed, all 1,231 generated mutations in scope were killed and the 287 skipped sites fell outside the changed lines. No mutation timed out, remained uncovered, errored or survived. No private mutation fixture directories remained after the run.
 
 The 100 synced exports took 1.76 seconds on the rotational workspace. The combined HDD run stopped at the first gate. It reopened all six million frames at 97,774/s through sync with 32.44 ms snapshot and 15.90 ms live p95. A separate live export run lost 128,934 frames. The eighth concurrent race suite exposed a [slow export reply check](../live-export-response/plan.md#export-confirmation-parsing-under-contention). Verify all three gates on the corrected branch.
+
+### Checkpoint c817c64
+
+[Windows](https://github.com/jtrull101/tcpview/actions/runs/52573822478/job/162672592060) finished the test command in about 120 seconds with 104.645 seconds reported for the storage package. Both million-frame TCP retention tests had no losses. They reached 104,944 and 104,935 frames/s through drain with p95 of 3.6688 and 3.2373 ms. The slowest of 64 offline action percentiles was 68.4738 ms. Storage type, live adapter input and final HDD sync are separate checks.
+
+[Linux](https://github.com/jtrull101/tcpview/actions/runs/52573822478/job/162672591534) detected every generated fault except one [equivalent timestamp assignment](../offline-browser/plan.md#negative-timestamps-after-the-windows-checkpoint). The static Linux build and guide passed. The [macOS job](https://github.com/jtrull101/tcpview/actions/runs/52573822478/job/162672592180) was cancelled before starting a step. GitHub reported unavailable hosted runner capacity. The [review record](../capture-lifecycle/reviews.md) lists five findings to address before another ten-pass review.

@@ -1,4 +1,6 @@
-# Draft PR 27 review log
+# Capture review log
+
+## Draft PR 27
 
 Base cc189b0b7124ed53b8055388efe2774b124ff432. The first head was 4eb7f1376bc2995a4defa2a1458bf6920f47fd35.
 
@@ -57,3 +59,22 @@ All ten delegated static reviews are against base cc189b0b7124ed53b8055388efe277
 ## 092bffa8ae3fea8938e462d281a05f7c0d18d12a against cc189b0
 
 Passes 1–2 verified directory type handling and active segment pinning. Pass 3 reproduced silent session history loss after snapshot eviction. TestSessionSnapshotEviction now checks both readers and recovery. Passes 4–10 checked batch failure counts, discovery deadlines, libpcap lifetime, reconnect transitions, installer checksums, export permissions and cap validation. The snapshot change requires a new review sequence.
+
+## Draft PR 28 at c817c64d363dd6ef191ff0618322adc1cf439c11 against 2b61a35e88278b5f2d6ae6cd5984eb6a4cab7d02
+
+The following delegated passes examined the draft branch. Findings reset the review count. The independent Linux mutation job also found equivalent signed arithmetic in the timestamp conversion.
+
+| Pass | Scope | Evidence | Result |
+| --- | --- | --- | --- |
+| 1 | Packet clock order and export | `clockInstant` rejects overflow in biased addition and the epoch shift. `TestOfflineClockReference` compares 8,960 cases against exact arithmetic. | Clean |
+| 2 | Live buffer lifetime | gopacket v1.8.1 allocates a separate buffer in `ReadPacketData`. The source serializes statistics with close and retains the frame through decode. | Clean |
+| 3 | Offline record bounds | Classic and next-generation readers validate snap lengths, block endings and captured versus original lengths before committing an index. | Clean |
+| 4 | Archive directory replacement | `WriteQueued` can append to a detached handle while `enforceTotalCapLocked` lists and evicts in a replacement directory. | Finding |
+| 5 | Concurrent detail and export | Starting detail clears the visible error. A later detail result can overwrite a failed export before redraw. | Finding |
+| 6 | Publication cleanup | On Windows, `renameExclusive` can join a close error with unsupported rename. A successful link fallback can mask that failure. | Finding |
+| 7 | Summary input and privacy | Argument validation precedes capture startup. File summaries use aggregate fields and propagate errors through signal handling. | Clean |
+| 8 | Binary privacy flags | A record can claim metadata-only storage and still supply raw bytes to the reader. | Finding |
+| 9 | SSH recovery after malformed records | After a header succeeds, a failed packet read can reach `cmd.Wait` while the remote sender still holds stdout open. | Finding |
+| 10 | HDD acceptance measurements | The full gate checks rotational storage, includes final file and directory sync, rejects incomplete snapshots, checks p95 and reopens the archive. The separate 100-export check uses small fixtures. | Clean |
+
+The next material change starts a new sequence. Hosted CI and physical hardware tests are separate.
