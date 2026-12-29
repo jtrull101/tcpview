@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
 	"math/rand"
@@ -525,5 +526,108 @@ func TestStreamGaps(t *testing.T) {
 	}
 	if active, gaps := s.StreamStatus(); active || gaps != 1 {
 		t.Fatalf("shutdown: active=%t gaps=%d", active, gaps)
+	}
+}
+
+// TestMalformedStreamRecovery reaps a sender that keeps stdout open after an invalid PCAP record.
+func TestMalformedStreamRecovery(t *testing.T) {
+	t.Parallel()
+	const (
+		// The pinned PCAP reader accepts legacy files up to 256 KiB even with a smaller snapshot.
+		readerFloor    = 256 << 10
+		headerBytes    = 16
+		capturedOffset = 8
+		originalOffset = 12
+		packetDeadline = 10 * time.Second
+		errorDeadline  = 5 * time.Second
+	)
+	for _, tc := range []struct {
+		name               string
+		captured, original uint32
+		reason             string
+	}{
+		{"above snapshot", readerFloor + 1, readerFloor + 1, "capture length exceeds snap length"},
+		{"above original", 2, 1, "capture length exceeds original packet length"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			good := buildPcapFile(t, 1)
+			data, err := os.ReadFile(good)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var header [headerBytes]byte
+			binary.LittleEndian.PutUint32(header[capturedOffset:], tc.captured)
+			binary.LittleEndian.PutUint32(header[originalOffset:], tc.original)
+			broken := filepath.Join(t.TempDir(), "malformed.pcap")
+			if err := os.WriteFile(broken, append(data, header[:]...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				reader.Close()
+				writer.Close()
+			})
+			bad := helperCmd("stream", broken)
+			bad.Stdin = reader
+			restart := make(chan struct{})
+			first := true
+			factory := func() *exec.Cmd {
+				if first {
+					first = false
+					return bad
+				}
+				<-restart
+				cmd := helperCmd("stream", good)
+				cmd.Stdin = reader
+				return cmd
+			}
+			var s *SSH
+			run := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{
+					Inject: func() {
+						s, err = New(Options{Host: "test", Iface: "eth0", Backoff: time.Millisecond, cmdFactory: factory})
+						if err != nil {
+							t.Fatal(err)
+						}
+						t.Cleanup(func() { closeWithin(t, s, packetDeadline) })
+					},
+					Remediate: func() { close(restart) },
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if collectPackets(t, s, 1, packetDeadline) != 1 {
+						t.Fatal("missing packet before malformed record")
+					}
+					select {
+					case err := <-s.Errors():
+						if err == nil || !strings.Contains(err.Error(), "read packet: "+tc.reason) {
+							t.Fatalf("lost packet read error: %v", err)
+						}
+					case <-time.After(errorDeadline):
+						t.Fatal("stalled on malformed stream with sender still open")
+					}
+					if active, gaps := s.StreamStatus(); active || gaps != 1 || bad.ProcessState == nil {
+						t.Fatalf("broken stream active=%t gaps=%d reaped=%t", active, gaps, bad.ProcessState != nil)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if collectPackets(t, s, 1, packetDeadline) != 1 {
+						t.Fatal("missing packet after restart")
+					}
+					if active, gaps := s.StreamStatus(); !active || gaps != 1 {
+						t.Fatalf("restart active=%t gaps=%d", active, gaps)
+					}
+					closeWithin(t, s, packetDeadline)
+					if active, gaps := s.StreamStatus(); active || gaps != 1 {
+						t.Fatalf("shutdown active=%t gaps=%d", active, gaps)
+					}
+				}},
+			}
+			run.Build()(t)
+		})
 	}
 }

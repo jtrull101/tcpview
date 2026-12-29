@@ -559,7 +559,7 @@
       "mutation_storage_linux_test.go",
       "workspace_test.go"
     ],
-    "notes": "Worker scope cleanup survived an interrupted child with status 137. The exact rotation boundary and all 25 archive mutations passed. SSH review, full branch tests and native CI remain."
+    "notes": "All five prior review findings have local regression coverage. The capped mutation runner cleans interrupted scopes. Audit legacy lint exceptions, then repeat whole-branch checks and native CI."
   },
   {
     "id": "quality-roadmap",
@@ -744,14 +744,16 @@
   {
     "id": "ssh-interruption",
     "title": "Verify live SSH recovery across isolated Linux network endpoints",
-    "status": "done",
+    "status": "blocked",
     "plan": "plans/ssh-interruption/plan.md",
     "tests": [
       "make test-ssh-live",
       "make test-ssh-replay",
-      "make check"
+      "make check",
+      "internal/remote/ssh_test.go",
+      "make mutation-bounded"
     ],
-    "notes": "TCP half-close, silent replies and private link loss passed. Three partitions between independent Linux guests recovered with one gap each. Separate physical machines remain unverified."
+    "notes": "Two malformed open streams, authenticated replay and three private link interruptions passed. Native macOS and physical-host evidence remain separate."
   },
   {
     "id": "terminal-rate",

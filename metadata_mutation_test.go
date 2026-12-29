@@ -117,6 +117,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"delayed capture drain", model, "\tm.stopCapture()\n\tif job := m.pendingExport", "\tdefer m.stopCapture()\n\tif job := m.pendingExport", "TestLiveExportDirectExit", "terminal exit waited on export before draining capture"},
 		{"lost prior shutdown error", exportUI, "errors.Join(m.shutdownErr, msg.err)", "errors.Join(msg.err)", "TestLiveExportStall", "missing shutdown error"},
 		{"missed export exit screen", "internal/ui/terminal_test.go", "if marker == exportExitMarker {", "if marker == \"\" {", "TestTerminalExportExitFrame", "expected complete true"},
+		{"stalled malformed stream", remote, "_ = cmd.Process.Kill()\n\t}\n\twaitErr := cmd.Wait()", "}\n\twaitErr := cmd.Wait()", "TestMalformedStreamRecovery", "stalled on malformed stream with sender still open"},
 		{"missing reconnect process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_Stress_RapidReconnectDoesNotHang", "expected empty command output"},
 		{"missing retry process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_CommandFailureReportsErrorAndRetries", "expected empty command output"},
 		{"lost retry", remote, "backoff *= 2", "return", "TestSSH_CommandFailureReportsErrorAndRetries", "stream ended after 1 of 2 failures"},

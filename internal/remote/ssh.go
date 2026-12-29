@@ -271,6 +271,10 @@ func (s *SSH) runOnce() error {
 		s.gaps++
 	}
 	s.statusMu.Unlock()
+	if readErr != nil {
+		// A malformed record can stop the reader while the SSH child is still sending.
+		_ = cmd.Process.Kill()
+	}
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return withStderr(readErr, stderr)

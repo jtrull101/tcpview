@@ -59,3 +59,28 @@ This was a local experiment with a temporary integration-test overlay. The commi
 All three passed. With forwarding left on, zero Ethernet frames were discarded and the outage assertion failed at the 20-second deadline as expected. Guest images and test private keys were discarded. This validates separate guest kernels and client recovery on one physical computer. It does not test physical NICs, separate physical computers, the unrestricted remote command or server process cleanup after a partition.
 
 The existing race-enabled live SSH and authenticated replay targets, strict docs and make check passed at 97.3% aggregate coverage.
+
+## Reconnect after a malformed packet with stdout still open
+
+A valid PCAP global header starts the stream. A malformed record can stop the packet reader before the producer exits. Reap that session before reconnecting so the error channel, status and shutdown reflect the same gap.
+
+- [x] Demonstrate a stalled reconnect after a valid frame and an invalid record header from a child that stays alive.
+- [x] End the broken session when the reader cannot continue. Report the original parse error with bounded stderr.
+- [x] Verify a healthy reconnect, accurate gap accounting, shutdown, authenticated replay and mutation.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Detect a captured length above either the snapshot or the original packet size. |
+| Integration | Start and reap an actual child, then run the disposable SSH replay and capture fixtures. |
+| Positive | Deliver the frame before the fault and one from the healthy replacement. |
+| Negative | Preserve the parse failure and count exactly one gap. |
+| Stress | Check rapid retries and concurrent shutdown with a blocked sender. |
+| Chaos | Hold the malformed stream open until the reader ends the child. Gate the healthy replacement on observed failure. |
+| Load | Stream the existing multi-packet workload and exercise the replay deadline. |
+| Mutation | Leave the child alive after a parse error and check that the failure deadline catches it. |
+
+Both malformed records reproduced a five-second stall at `9fdfed3`. With the fix both recovered in 0.03 s in the focused run. The helper delivered one valid packet before the fault, reported the parse error after reaping the child, recorded one gap, recovered on a fresh stream and shut down without another gap.
+
+The unit, positive, negative, rapid retry, interrupted read, load and authenticated replay cases passed. The half-close, silent reply and disconnected private link tests each verified 2,048 frames per session. Ten focused 32-worker race runs and four explicit source mutations passed. Windows amd64 compiled and passed vet. A local macOS cross-build without cgo failed on missing libpcap bindings. Native CI must verify macOS. The private-link tests use one Linux kernel. Separate physical machines remain unverified.
+
+Linux `make check` reached 97.9% aggregate coverage. The 4 GiB mutation run against `84ba4a5` passed both explicit suites and killed the one generated condition on the new termination path. All 1,696 skipped sites were outside the changed lines.
