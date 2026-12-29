@@ -306,7 +306,9 @@ At `14431a0` the session reader duplicates every record group under the writer's
 - [x] Prove that only finalized groups can be reused. Exercise ownership, byte limits, the open batch and eviction while queries are outstanding.
 - [x] Compare repeated allocation and time measurements and rerun the concurrent load under the original budgets.
 - [x] Run the focused mutation gate and the uncached complete suite.
-- [ ] Verify the full branch comparison, ten full race runs, rotational storage and native CI.
+- [x] Measure the six-million-frame export and capture gates, the 100 synced exports and both five-minute retention modes on the Linux project HDD.
+- [ ] Pass the original combined rotational storage gate with no loss and complete history and snapshots.
+- [ ] Verify the full branch comparison, ten full race runs and native CI.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -332,3 +334,79 @@ Median of three samples from `make benchmark-index-snapshot` on Linux amd64, Ryz
 | 30,000,000 | 254 | 2,934.42 | 23.25 | 10,395,664 | 32,768 | 254 → 1 |
 
 Ten focused race runs at 32 workers passed, including pending and active snapshots, late appends, evictions, wrong and closed handles, recovery, cancellation and history. The 65,536-frame concurrent load took 0.82 to 0.98 s. Both formats passed a further explicit spare-capacity check. The 4 GiB no-swap run caught all four targeted faults and all six generated mutations since `14431a0`. The uncached `make check` passed at 97.9% aggregate coverage. The strict guide, read-only and terminal checks, summary, export, shutdown and pipeline passed. Physical sync and sustained capture still require separate qualification.
+
+## Timed export with sealed indexes at `fa565dc`
+
+A real Linux loopback capture on the shared WDC WD6003FZBX ext4 disk used 1 KiB high-entropy payloads, the 125,000-frame buffered queue plus a 128-frame in-flight batch, the 128 MiB payload limit and a 4 GiB memory limit without swap. A segment directory watcher read only Linux drive counters. It never opened the archive files. The measurement includes shutdown and the final file and directory syncs. The full replay followed the timed interval.
+
+| Metric | Unmodified result |
+| --- | --- |
+| Input and archive | All 6,000,000 frames received, acknowledged and matched on reopen. Last kernel and device drop sample 0. Queue drops, failed and pending writes 0 |
+| Archive data | 6,869,333,900 bytes across 51 segments |
+| Complete exports | 20 files, 530,780 packets verified |
+| Live history | 79 queries, 3.02 ms complete p95 |
+| Terminal | 285 pairs. Snapshot p95 32.93 ms, return to live 16.22 ms, export feedback 16.84 ms |
+| Peak queue | 60,479 frames and 64,470,614 payload bytes |
+| Input and interactions | 57.424 s |
+| Shutdown | 3.093 s, including 1.807 s for final file and directory sync |
+| Entire drive during measurement | 124.10 MB/s written and 0.11 MB/s read |
+| Throughput | **Failed**. 99,145 frames/s, 0.518 s over the 60 s deadline |
+
+A separate instrumented build recorded the quit, source close, queue drain, final ring write, archive close, terminal exit and each file sync. The drive supplied only 95.10 MB/s across all writers, below the 102.40 MB/s for the input payloads alone. The capture lost 1,606,326 frames to a full queue. Of 285 snapshot requests, 131 were incomplete. No p95 is reported for incomplete results. A single flush took 2.286 s. At quit 122,207 frames were pending. The source closed in 12 ms, the queue took 3.778 s to drain, the final ring took 230 ms and the terminal finished 11 ms later. File and directory syncs then took 15.956 s. The data from this slower diagnostic cannot assign a cause to the 1.286 seconds before the final sync in the unmodified run.
+
+The test remains blocked on storage throughput. Keep all existing deadlines and durability checks.
+
+### Full retention without exports
+
+A separate `make -j8 performance-hdd-check` on the same commit stopped at the first gate. The file and directory barriers finished in 4.638 s within a shutdown of 6.976 s. Input and interactions took 58.858 s. The complete 65.834 s gave **91,139 frames/s**. The drive wrote 105.11 MB/s across all workloads. The 51 segments held 6,869,332,312 bytes, requiring 114.49 MB/s over the 60-second budget.
+
+The pipeline acknowledged and replayed every one of the six million frames. No kernel, interface, queue or write losses were reported. Peak queue depth was 105,204 frames, holding 112,147,464 payload bytes. Snapshot and live p95 were 32.47 ms and 15.85 ms across 285 pairs. The UI completed 79 live rewind queries with p95 2.85 ms, using previews on queries 57, 58 and 75.
+
+The independent history probe failed both reads for those same three queries. It requires an exact packet on disk 75,000 frames behind input. Both snapshots were behind the requested sequence each time. Full replay after shutdown is a separate requirement.
+
+| Requested sequence | Acknowledged at first read | Acknowledged at second read |
+| ---: | ---: | ---: |
+| 4,275,000 | 4,245,168 | 4,251,056 |
+| 4,350,000 | 4,326,576 | 4,329,008 |
+| 5,625,000 | 5,608,624 | 5,610,800 |
+
+The standalone `make performance-export-load` used the same Linux HDD and completed 100 consecutive synced exports of 1,000 frames each in 1.95 s against 10 s. It passed separately. The combined gate is still red.
+
+### Five-minute rolling retention with competing writes
+
+The separate `make performance-soak-writeback` run used a 1 GiB rotating archive and requested 400 competing 16 MiB synced writes. The source received all 30 million packets. Libpcap last reported zero kernel and interface drops. The archive acknowledged 28,581,329 at 95,257 records/s including shutdown. The 125,000 waiting slots and 128 in-flight frames filled. The peak was 133,386,448 payload bytes. A full queue rejected 1,418,671 frames. There were no payload-limit rejections or write errors.
+
+Of 798 independent reads, 108 failed. Of 1,428 recent snapshots, 88 were incomplete. The live rewind workload also reported missing rows. No response percentile qualifies when the work is incomplete. The retained suffix from sequence 29,065,164 through 29,999,999 reopened correctly.
+
+Only 234 of 400 competing syncs finished by the deadline. The competing writer spent 35.09 s writing and 257.65 s in returned sync calls. Between the first and last segment creation events the Linux drive was busy 99.8% of the time, writing 118.62 MB/s across all jobs for 285.22 s. This interval omits shutdown. It cannot establish how much the test alone wrote to physical storage. Keep the existing bounds, probes and deadlines.
+
+### Five-minute full retention
+
+The standalone `make REQUIRE_ROTATIONAL=true performance-soak-hdd-full` failed. It received all 30,000,000 frames, with the last kernel and interface samples both zero. The archive acknowledged 29,373,478 records in 291.224 s through sync. The rate of 100,862 recorded frames/s cannot qualify with 626,522 queue drops. The first replay gap followed 7,946,071 matching frames. There were no payload-limit rejections or failed writes. Forty of 1,428 recent snapshots were incomplete and 49 of 798 independent history reads failed. The final sync took 3.934 s.
+
+The 249 segments totaled 33,629,368,106 bytes. The whole drive wrote 116.44 MB/s through sync. The first 128 segment intervals lasted 150.52 s and delivered 16.69 GB across all writers, averaging 110.91 MB/s. Even if all writes went to the archive, the offered rate of 105,000 frames/s at the observed 1,144.89 bytes per frame calls for 120.21 MB/s. The difference over those intervals was about 1.40 GB. This compares scheduled arrival volume to whole-device service, without attributing writes to tcpview or treating the difference as queue occupancy.
+
+### Independent rewind checks
+
+All three rewind targets passed on the Linux project HDD with 4 GiB and no swap. The slowest p95 over the five million-row filter cases was 33.64 ms. The memory trial held 134,217,468 payload bytes, drained 124,507 live packets and verified the original million-frame export. The terminal trial verified another million frames after exit. Export feedback, return to live and quit feedback took 16.24, 17.54 and 16.31 ms.
+
+### Five-minute full retention with competing writes
+
+The remaining standalone `make REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full` failed on the same drive at `fa565dc`. All 30 million frames arrived. The last libpcap sample reported zero kernel and interface drops. Input verification ended at 285.719 s with 94,884 pending frames and 210 competing syncs complete. The queue drained by the 300 s worker deadline. Shutdown took 1.250 s including 1.209 s for the final barriers.
+
+| Check | Observed |
+| --- | ---: |
+| Acknowledged through shutdown | 23,944,161 at 79,483 records/s |
+| Queue drops | 6,055,839, all from a full queue |
+| Longest consecutive loss | 424,162 frames |
+| Peak pending | 125,128 frames and 133,386,448 payload bytes |
+| Write failures | 0 |
+| Incomplete recent snapshots | 409 of 1,428 |
+| Failed independent history reads | 370 of 798 |
+| Competing syncs complete | 248 of 400 |
+| Competing bytes written | 4,177,526,784 of 6,710,886,400 |
+| Whole drive through sync | 117.48 MB/s written and 1.59 MB/s read |
+
+The independent probe first missed sequence 1,200,000 with zero drops and 92,527 pending before the first snapshot. The snapshot had acknowledged 1,181,729 frames. Replay verified 1,355,369 consecutive records before it found sequence 1,361,037 where it expected 1,355,369. The competing calls that returned spent 67.41 s writing and 232.54 s syncing. No complete snapshot percentile is available.
+
+For this input, uncompressed payload bytes and the competing file alone require 124.77 MB/s over 300 s. The measured record size raises that requirement to about 136.86 MB/s before filesystem overhead. Whole-drive counters include unrelated jobs and describe only this interval. Neither the standalone synced-export pass nor any standalone capture can substitute for a green `make performance-hdd-check`.
