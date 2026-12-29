@@ -470,3 +470,47 @@ The ordinary writer used a separate slice even when the segment had sufficient s
 | Integration, stress and chaos | Passed real segment changes, caller and buffer ownership, replacement during flush, failed rotation with zero acknowledgments, then a fresh write, close and reopen. |
 | Load | Ten focused 32-worker race runs took 1.21 to 1.86 seconds. The full race suite passed once in `make check`, with 98.1% aggregate coverage. Ten consecutive suites and HDD qualification remain open. |
 | Mutation | The seven targeted faults and explicit suite passed. All 20 generated changes relative to `c6348e3` were killed with 4 GiB and no swap. All 1,733 unselected sites were outside changed lines. |
+
+## Reduce copies on the active archive writer
+
+On `db1fea8` the full 32-worker check passed once, but the first of ten consecutive suites missed the 65,536-frame live index deadline by 383 ms. Rewind passed at 30.91 ms p95. The isolated race profile showed 3.18 of 10.94 sampled CPU seconds in range access tracking. The buffer can already accept direct assembly. A write still copies the destination onto itself, and the writer passes each packet by value through several functions.
+
+- [x] Compare the existing path with temporary builds that borrow packet metadata or commit directly assembled records without copying. Use identical tests and include ordinary builds.
+- [x] Reproduce the selected cause before any source change. Keep existing timing, memory, integrity and race checks.
+- [x] Release pinned encoder directory handles and verify with 64 file descriptors over ten runs.
+- [x] Keep only measured improvements. Verify failure recovery and rotation and run mutation tests.
+- [ ] Check whole-suite contention and HDD acceptance separately.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Distinguish borrowed data from owned staging and check byte boundaries. |
+| Integration | Real segments, rotation, live indexing, recovery and reopen on JSONL and binary. |
+| Positive | Compare exact bytes and metadata of ordinary and large records. |
+| Negative | Preserve a source after redaction, reject invalid payloads and report short writes. |
+| Stress | Verify 65,536 frames and reads across 64 live batches and the unchanged 100,000-write history. |
+| Chaos | Stop and resume a partial flush, fail a write and preserve the last complete snapshot. |
+| Load | Compare ordinary and race builds, ten full concurrent runs, rotational qualification and real terminal response. |
+| Mutation | Reverse ownership, corrupt buffered boundaries or lose an error. Require 100% efficacy. |
+
+The original test failed all three size checks. Each writer stage took a 192-byte packet value on Linux amd64. The writer now borrows a packet for the duration of the call. Redaction still copies the packet first, and the JSON fallback still clears the writer's staging slot. There are no queue or file format changes.
+
+Six alternating samples per variant on this busy host gave the following medians for 65,536 indexed writes and reads. These timings compare builds. They do not measure sustained disk throughput.
+
+| Temporary build | Ordinary | Race detector |
+| --- | ---: | ---: |
+| `db1fea8` | 102.80 ms | 943.43 ms |
+| Borrow packet metadata | 95.30 ms | 850.55 ms |
+| Custom output buffer | 99.31 ms | 870.35 ms |
+| Both changes | 97.68 ms | 868.29 ms |
+
+Only the metadata change was retained. The standard output buffer remains in place. Ten parallel passes of the JSONL encoder tests with a 64-file process limit exposed 183 open-file errors when fixtures retained the archive directory. Releasing each writer fixed all ten runs under the same limit.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive | Passed. All three writer calls now pass one pointer. Encoding benchmarks reported zero allocations per record for JSONL and binary. |
+| Integration, negative | Passed. An unencodable year between two valid frames left the caller's bytes intact. Two records were acknowledged and reopened from distinct segments, with and without redaction, in both formats. |
+| Stress, chaos | Passed ten race-enabled runs including a failed flush, partial batch, writeback failure, snapshot and retention recovery. |
+| Load | Ten focused 32-worker passes took 2.53–5.47 s for the live index. The 10 s limit is unchanged. Full concurrency and sustained HDD qualification are separate. |
+| Mutation | Five focused changes failed as expected, including mutating the borrowed input directly. All six generated changes since `db1fea8` were killed. All 1,761 unselected sites were outside the changed lines. |
+
+`make docs` and `make check` passed with 98.1% aggregate coverage. Windows test packages and the macOS store, filter and export packages cross-compiled. Native verification is outstanding.

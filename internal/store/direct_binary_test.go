@@ -43,7 +43,7 @@ func TestBinaryReservation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := directFrame(tc.size)
-			frame, err := encodeBinary(nil, p, false)
+			frame, err := encodeBinary(nil, &p, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +58,7 @@ func TestBinaryReservation(t *testing.T) {
 			}
 			writer := Archive{opts: ArchiveOptions{Binary: true}, curBuf: buffer}
 			start := buffer.AvailableBuffer()[:1]
-			data, err := writer.encode(p)
+			data, err := writer.encode(&p)
 			if err != nil || !bytes.Equal(data, frame) {
 				t.Fatalf("changed encoded record: %v", err)
 			}
@@ -97,11 +97,11 @@ func TestBinaryRotationOwnership(t *testing.T) {
 	if err := a.rotateLocked(p.Time); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.appendLocked(p); err != nil {
+	if err := a.appendLocked(&p); err != nil {
 		t.Fatal(err)
 	}
 	available := a.curBuf.AvailableBuffer()
-	want, err := encodeBinary(nil, p, false)
+	want, err := encodeBinary(nil, &p, false)
 	if err != nil {
 		t.Fatal(err)
 	}

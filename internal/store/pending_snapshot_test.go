@@ -57,7 +57,7 @@ func TestPendingSnapshot(t *testing.T) {
 				t.Fatal("truncated or missing prefix accepted")
 			}
 
-			if err := writer.appendLocked(batch[0]); err != nil {
+			if err := writer.appendLocked(&batch[0]); err != nil {
 				t.Fatal(err)
 			}
 			if err := writer.curBuf.Flush(); err != nil {

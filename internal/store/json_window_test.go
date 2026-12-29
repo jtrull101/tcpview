@@ -236,7 +236,8 @@ func TestIndexedBinaryReads(t *testing.T) {
 	w := packetWindow{from: at, to: at}
 	var data []byte
 	for i := range windowReaders {
-		frame, err := encodeBinary(nil, archivePacket(at, fmt.Sprint(i)), false)
+		inputFrame := archivePacket(at, fmt.Sprint(i))
+		frame, err := encodeBinary(nil, &inputFrame, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -364,7 +365,8 @@ func TestBinaryWindowRecovery(t *testing.T) {
 func TestBinaryWindowBoundary(t *testing.T) {
 	t.Parallel()
 	at := time.Unix(123, 0).UTC()
-	frame, err := encodeBinary(nil, archivePacket(at, "tied"), false)
+	inputFrame := archivePacket(at, "tied")
+	frame, err := encodeBinary(nil, &inputFrame, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +492,8 @@ func TestWindowPartialGroups(t *testing.T) {
 				}
 				for j, stamp := range []time.Time{at, last} {
 					label := fmt.Sprintf("%d-%d", i, j)
-					frame, err := encodeBinary(nil, archivePacket(stamp, label), false)
+					inputFrame := archivePacket(stamp, label)
+					frame, err := encodeBinary(nil, &inputFrame, false)
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -293,7 +293,7 @@ func TestRetirementDefaultPair(t *testing.T) {
 			defer testsupport.Cleanup(t, a.Close)
 			frame := archivePacket(time.Unix(1, 0).UTC(), "default pair")
 			frame.Raw = make([]byte, 4096)
-			encoded, err := a.encode(frame)
+			encoded, err := a.encode(&frame)
 			if err != nil || segment%len(encoded) == 0 {
 				t.Fatalf("need a crossing record: %d bytes, %v", len(encoded), err)
 			}

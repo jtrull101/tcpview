@@ -59,8 +59,8 @@ func binaryBufferSpace(p *Packet) int {
 		len(p.Proto) + len(p.Summary) + len(p.Raw)
 }
 
-// encodeBinary writes a bounded CRC32C record. Only HDD writers may elide exact v1 summaries.
-func encodeBinary(dst []byte, p Packet, hdd bool) ([]byte, error) {
+// encodeBinary copies p into a bounded CRC32C record. Only HDD writers may elide exact v1 summaries.
+func encodeBinary(dst []byte, p *Packet, hdd bool) ([]byte, error) {
 	if err := p.ValidatePayload(); err != nil {
 		return nil, err
 	}

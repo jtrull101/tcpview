@@ -110,7 +110,7 @@ func benchmarkBlock(b *testing.B, writer *Archive, frames []Packet, level int) {
 	for b.Loop() {
 		plain.Reset()
 		for _, frame := range frames {
-			data, err := writer.encode(frame)
+			data, err := writer.encode(&frame)
 			if err != nil {
 				b.Fatal(err)
 			}

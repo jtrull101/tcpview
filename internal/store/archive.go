@@ -213,8 +213,8 @@ func (a *Archive) WriteQueued(packets []Packet, pending func() int) (uint64, err
 	}
 	var failed uint64
 	var last error
-	for _, p := range packets {
-		if err := a.appendLocked(p); err != nil {
+	for i := range packets {
+		if err := a.appendLocked(&packets[i]); err != nil {
 			failed++
 			last = err
 		}
@@ -270,10 +270,12 @@ func (a *Archive) Acknowledged() uint64 {
 	return a.acknowledged
 }
 
-// appendLocked buffers one record under the archive writer lock.
-func (a *Archive) appendLocked(p Packet) error {
+// appendLocked borrows one packet under the writer lock and buffers its encoded bytes.
+func (a *Archive) appendLocked(p *Packet) error {
 	// Redact a value copy so the live ring and explicit exports retain their frames.
 	if a.opts.MetadataOnly {
+		redacted := *p
+		p = &redacted
 		p.Raw = nil
 		p.Summary = ""
 		p.MetadataOnly = true
@@ -319,11 +321,11 @@ func (a *Archive) rotateRecord(at time.Time, data []byte) ([]byte, error) {
 	return data, a.rotateLocked(at)
 }
 
-// encode returns storage owned by the writer until the next record.
-func (a *Archive) encode(p Packet) ([]byte, error) {
+// encode reads p without retaining it and returns writer-owned bytes valid until the next record.
+func (a *Archive) encode(p *Packet) ([]byte, error) {
 	if a.opts.Binary {
 		// AvailableBuffer remains uncommitted until Write, so a failed encode leaves prior records intact.
-		if a.curBuf != nil && a.curBuf.Available() >= binaryBufferSpace(&p) {
+		if a.curBuf != nil && a.curBuf.Available() >= binaryBufferSpace(p) {
 			return encodeBinary(a.curBuf.AvailableBuffer(), p, a.opts.HDD)
 		}
 		record, err := encodeBinary(a.scratch, p, a.opts.HDD)
@@ -333,14 +335,14 @@ func (a *Archive) encode(p Packet) ([]byte, error) {
 	if err := p.ValidatePayload(); err != nil {
 		return nil, err
 	}
-	if record := appendLiveLine(a.scratch[:0], &p); record != nil {
+	if record := appendLiveLine(a.scratch[:0], p); record != nil {
 		a.scratch = record
 		return record, nil
 	}
 	a.line.Reset()
 	// Encode takes an interface. Keep its address stable under the writer
 	// lock so a packet copy does not escape on every call.
-	a.jsonInput = p
+	a.jsonInput = *p
 	err := a.encoder.Encode(&a.jsonInput)
 	a.jsonInput = Packet{}
 	if err != nil {

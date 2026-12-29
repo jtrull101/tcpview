@@ -22,7 +22,7 @@ const (
 func binarySample(t *testing.T, p Packet, hdd bool) []byte {
 	t.Helper()
 	a := Archive{opts: ArchiveOptions{Binary: true, HDD: hdd}}
-	out, err := a.encode(p)
+	out, err := a.encode(&p)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ func BenchmarkSnapshotRange(b *testing.B) {
 				frame.Raw = make([]byte, payloadBytes)
 				frame.Length = len(frame.Raw)
 				writer := Archive{opts: ArchiveOptions{Binary: suffix == binarySuffix}}
-				record, err := writer.encode(frame)
+				record, err := writer.encode(&frame)
 				if err != nil {
 					b.Fatal(err)
 				}

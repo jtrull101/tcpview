@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // BenchmarkArchiveEncoder isolates allocations from directory scans, the queue and disk writes.
@@ -24,12 +26,13 @@ func BenchmarkArchiveEncoder(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+			defer testsupport.Cleanup(b, writer.Close)
 			frame := archivePacket(time.Unix(42, 123).UTC(), "packet")
 			frame.Raw = make([]byte, 1024)
 			b.ReportAllocs()
 			b.SetBytes(int64(len(frame.Raw)))
 			for b.Loop() {
-				if _, err := writer.encode(frame); err != nil {
+				if _, err := writer.encode(&frame); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -44,12 +47,13 @@ func TestArchiveEncoder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer testsupport.Cleanup(t, writer.Close)
 	frame := archivePacket(time.Unix(42, 123).UTC(), "quote\"\n<escaped>")
 	invalid := frame
 	invalid.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, packet := range []Packet{frame, invalid, {Time: frame.Time}, frame} {
 		want, marshalErr := json.Marshal(packet)
-		got, encodeErr := writer.encode(packet)
+		got, encodeErr := writer.encode(&packet)
 		if !reflect.DeepEqual(writer.jsonInput, Packet{}) {
 			t.Fatal("retained packet after encoding")
 		}
@@ -111,7 +115,7 @@ func TestArchiveEncoderAddresses(t *testing.T) {
 			t.Parallel()
 			frame := archivePacket(time.Unix(42, 123).UTC(), "address")
 			frame.SrcIP, frame.DstIP = netip.MustParseAddr(tc.src), netip.MustParseAddr(tc.dst)
-			record, err := encodeBinary(nil, frame, false)
+			record, err := encodeBinary(nil, &frame, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,11 +179,12 @@ func TestArchiveEncoderCompatibility(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer testsupport.Cleanup(t, a.Close)
 			p := live
 			tc.change(&p)
 			for _, v := range []Packet{live, p, {}, live} {
 				want, expectedErr := json.Marshal(v)
-				got, err := a.encode(v)
+				got, err := a.encode(&v)
 				if (err != nil) != (expectedErr != nil) || err == nil && !bytes.Equal(got, append(want, '\n')) {
 					t.Fatalf("got %q (%v) want %q (%v)", got, err, want, expectedErr)
 				}
