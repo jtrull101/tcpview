@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -984,12 +985,20 @@ func TestOfflineDisplayName(t *testing.T) {
 		{"missing", "", "interface-7"},
 		{"terminal controls", "a\nb\x1b", "a?b?"},
 		{"printable Unicode", "東京", "東京"},
+		{"ends at first NUL", "東京\x00hidden\x00more", "東京"},
+		{"empty before NUL", "\x00hidden", "interface-7"},
+		{"trailing NUL", "port0\x00", "port0"},
+		{"control before NUL", "a\nb\x00hidden", "a?b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var ref ngInterfaceRef
-			if got := ref.displayName(tc.raw, 7); got != tc.want {
+			got := ref.displayName(tc.raw, 7)
+			if got != tc.want {
 				t.Fatalf("label %q, want %q", got, tc.want)
+			}
+			if strings.Contains(tc.raw, "\x00") && reflect.ValueOf(got).Pointer() == reflect.ValueOf(tc.raw).Pointer() {
+				t.Fatal("label retained terminated option storage")
 			}
 		})
 	}

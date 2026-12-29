@@ -1091,16 +1091,20 @@ func TestExportIndependentClocks(t *testing.T) {
 	}
 }
 
-// TestExportInterfaceNameLimit verifies byte lengths on each interface creation path.
+// TestExportInterfaceNameLimit checks name validation and recovery on each interface creation path.
 func TestExportInterfaceNameLimit(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		prepend, untimed bool
+		terminated       bool
 	}{
-		{"first", false, false},
-		{"additional", true, false},
-		{"reserved", true, true},
+		{"first", false, false, false},
+		{"additional", true, false, false},
+		{"reserved", true, true, false},
+		{"first with NUL", false, false, true},
+		{"additional with NUL", true, false, true},
+		{"reserved with NUL", true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1123,12 +1127,22 @@ func TestExportInterfaceNameLimit(t *testing.T) {
 				}
 				return WritePcapNG(path, packets)
 			}
+			invalid := frame.Iface + "x"
+			want := "interface name exceeds"
+			if tc.terminated {
+				invalid = "uplink\x00hidden"
+				want = "interface name contains a NUL byte"
+			}
 			scenario := chaos.Builder{
-				Name:   "interface name exceeds option width by one byte",
-				Faults: []chaos.Fault{{Inject: func() { last.Iface += "x" }, Remediate: func() { last.Iface = frame.Iface }}},
+				Name:   tc.name,
+				Faults: []chaos.Fault{{Inject: func() { last.Iface = invalid }, Remediate: func() { last.Iface = frame.Iface }}},
 				During: []func(*testing.T){func(t *testing.T) {
-					if _, err := export(); err == nil {
-						t.Fatal("published oversized interface name")
+					_, err := export()
+					if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hidden") {
+						t.Fatalf("invalid interface name returned %v", err)
+					}
+					if tc.terminated && !errors.Is(err, os.ErrInvalid) {
+						t.Fatalf("missing invalid value error: %v", err)
 					}
 					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 						t.Fatalf("export leaked files %v: %v", files, err)
@@ -1164,21 +1178,23 @@ func TestExportInterfaceNameLimit(t *testing.T) {
 	}
 }
 
-// TestExportNameWidth checks the encoder boundary independently of disk publication.
+// TestExportNameWidth checks the option byte limit and terminators before publication.
 func TestExportNameWidth(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		size   int
-		reject bool
+		name, label string
+		reject      bool
 	}{
-		{"empty", 0, false},
-		{"maximum", math.MaxUint16, false},
-		{"overflow", math.MaxUint16 + 1, true},
+		{"empty", "", false},
+		{"maximum", strings.Repeat("x", math.MaxUint16), false},
+		{"overflow", strings.Repeat("x", math.MaxUint16+1), true},
+		{"first byte zero", "\x00hidden", true},
+		{"embedded zero", "eth0\x00hidden", true},
+		{"trailing zero", "eth0\x00", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			key := ifaceKey{name: strings.Repeat("x", tc.size)}
+			key := ifaceKey{name: tc.label}
 			got, err := ngInterface(key)
 			if (err != nil) != tc.reject || (err == nil && got.Name != key.name) {
 				t.Fatalf("encoded %d bytes: %v", len(got.Name), err)

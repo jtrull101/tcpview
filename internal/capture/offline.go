@@ -1005,9 +1005,13 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 	}
 }
 
-// displayName sanitizes a label once so every indexed frame shares its storage.
+// displayName shares a printable label, stopping at the first zero byte in if_name.
 func (ref *ngInterfaceRef) displayName(name string, index int) string {
 	if ref.label == "" {
+		// A short name must not keep a large suffix alive after indexing.
+		if end := strings.IndexByte(name, '\x00'); end >= 0 {
+			name = strings.Clone(name[:end])
+		}
 		ref.label = strings.Map(printable, name)
 		if ref.label == "" {
 			// Interface numbering restarts in each section, often with a single unnamed device.

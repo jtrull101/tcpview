@@ -1260,6 +1260,8 @@ func TestOfflineSharedLabels(t *testing.T) {
 	suffix := strings.Repeat("a", maxName-1)
 	for _, tc := range []struct{ name, raw, want string }{
 		{"maximum control name", "\x1b" + suffix, "?" + suffix},
+		{"maximum terminated name", "a\x00" + suffix[1:], "a"},
+		{"empty with suffix", "\x00" + suffix, "interface-0"},
 		{"unnamed", "", "interface-0"},
 		{"printable", "uplink", "uplink"},
 	} {

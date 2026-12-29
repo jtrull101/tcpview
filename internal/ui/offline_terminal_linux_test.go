@@ -49,12 +49,15 @@ func TestOfflineTerminal(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, query, total, matches string
 		version12                         binary.ByteOrder
+		terminated                        bool
 	}{
-		{"PCAP", "pcap/test_ethernet.pcap", "proto=tcp dport=80", "10", "5", nil},
-		{"PCAPNG big endian", big, udpQuery, "4", "2", nil},
-		{"PCAPNG little endian", little, udpQuery, "4", "2", nil},
-		{"PCAPNG 1.2 big", big, udpQuery, "4", "2", binary.BigEndian},
-		{"PCAPNG 1.2 little", little, udpQuery, "4", "2", binary.LittleEndian},
+		{"PCAP", "pcap/test_ethernet.pcap", "proto=tcp dport=80", "10", "5", nil, false},
+		{"PCAPNG big endian", big, udpQuery, "4", "2", nil, false},
+		{"PCAPNG little endian", little, udpQuery, "4", "2", nil, false},
+		{"PCAPNG 1.2 big", big, udpQuery, "4", "2", binary.BigEndian, false},
+		{"PCAPNG 1.2 little", little, udpQuery, "4", "2", binary.LittleEndian, false},
+		{"PCAPNG terminated big", big, terminatedFilter, "4", "2", nil, true},
+		{"PCAPNG terminated little", little, terminatedFilter, "4", "2", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -65,6 +68,9 @@ func TestOfflineTerminal(t *testing.T) {
 			if tc.version12 != nil {
 				const minorOffset, compatibleMinor = 14, 2
 				tc.version12.PutUint16(original[minorOffset:], compatibleMinor)
+			}
+			if tc.terminated {
+				terminateFixtureName(t, original)
 			}
 			for _, truncated := range []bool{false, true} {
 				name, data := "browse", original

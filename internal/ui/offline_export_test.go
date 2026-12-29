@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/export"
@@ -26,6 +30,133 @@ func completeOfflineExport(t *testing.T, m *Model) {
 		t.Fatal("missing export command")
 	}
 	*m, _ = update(t, next, write())
+}
+
+const (
+	visibleInterface = "silly"
+	hiddenInterface  = "ethernet interface"
+	terminatedFilter = "proto=udp dport=67 iface=" + visibleInterface
+)
+
+// terminateFixtureName replaces the separator in a private copy of test001 and returns the suffix offset.
+func terminateFixtureName(t *testing.T, data []byte) int {
+	t.Helper()
+	label := []byte(visibleInterface + " " + hiddenInterface)
+	if bytes.Count(data, label) != 1 {
+		t.Fatal("expected a single reference interface")
+	}
+	end := bytes.Index(data, label) + len(visibleInterface)
+	data[end] = 0
+	return end + 1
+}
+
+// TestOfflineTerminatedExport checks display, exact filtering and header integrity in both byte orders.
+func TestOfflineTerminatedExport(t *testing.T) {
+	t.Parallel()
+	for _, order := range []string{"be", "le"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+			_, source := flowFixture(t, "pcapgo/tests/"+order+"/test001.pcapng", 1)
+			data, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offset := terminateFixtureName(t, data)
+			changed := bytes.Clone(data)
+			changed[offset] = 'E'
+			path := filepath.Join(t.TempDir(), "input.pcapng")
+			stamp := time.Unix(1700000000, 0)
+			write := func(input []byte) func() {
+				return func() {
+					if err := os.WriteFile(path, input, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chtimes(path, stamp, stamp); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			restore := write(data)
+			restore()
+			file, err := capture.OpenOffline(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			m := NewOfflineModel("test001", file)
+			if label := m.displayed.at(0).Iface; label != visibleInterface {
+				t.Errorf("display label %q", label)
+			}
+			flowPress(&m, "enter")
+			if m.state != viewDetail || m.selected.Iface != visibleInterface || strings.Contains(m.View(), hiddenInterface) {
+				t.Errorf("detail label %q", m.selected.Iface)
+			}
+			flowPress(&m, "x")
+			checkTerminatedSelection(t, &m, 4)
+			flowPress(&m, "/")
+			m.filterBar.input.SetValue(terminatedFilter)
+			flowPress(&m, "enter")
+			if len(m.offline.matches) != 2 {
+				t.Fatalf("visible interface matched %d packets", len(m.offline.matches))
+			}
+			dir := t.TempDir()
+			m.SetExportDir(dir)
+			scenario := chaos.Builder{
+				Name:   "only the bytes after the terminator change",
+				Faults: []chaos.Fault{{Inject: write(changed), Remediate: restore}},
+				During: []func(*testing.T){func(t *testing.T) {
+					completeOfflineExport(t, &m)
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 || !strings.Contains(m.View(), "capture changed") {
+						t.Fatalf("changed header produced %v: %v, %s", files, err, m.View())
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					checkTerminatedSelection(t, &m, 2)
+				}},
+			}
+			scenario.Build()(t)
+		})
+	}
+}
+
+// checkTerminatedSelection inspects raw output and compares every selected packet with an independent reader.
+func checkTerminatedSelection(t *testing.T, m *Model, count int) {
+	t.Helper()
+	dir := t.TempDir()
+	m.SetExportDir(dir)
+	completeOfflineExport(t, m)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 || m.err != nil || len(m.offline.matches) != count {
+		t.Fatalf("export %v: %v, %s", files, err, m.View())
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(hiddenInterface)) {
+		t.Error("export contains bytes after the interface name terminator")
+	}
+	reader, err := pcapgo.NewNgReader(bytes.NewReader(raw), pcapgo.DefaultNgReaderOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, index := range m.offline.matches {
+		want, err := m.offline.file.Packet(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, ci, err := reader.ReadPacketData()
+		if err != nil || !bytes.Equal(data, want.Raw) || !ci.Timestamp.Equal(want.Time) || ci.Length != want.Length {
+			t.Fatalf("packet %d changed: %v", index, err)
+		}
+		iface, err := reader.Interface(ci.InterfaceIndex)
+		if err != nil || iface.Name != visibleInterface || uint16(iface.LinkType) != want.LinkType {
+			t.Errorf("packet %d has interface %q, link %d: %v", index, iface.Name, iface.LinkType, err)
+		}
+	}
+	if _, _, err := reader.ReadPacketData(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected end of selection: %v", err)
+	}
 }
 
 // TestOfflineExportStatus routes replies by request identity even when the output names match.

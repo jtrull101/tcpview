@@ -66,3 +66,34 @@ The first attempt set only `GOTMPDIR=/var/tmp`. Both explicit suites passed, but
 The new directory probe failed before the fix because the compiler and test used the same directory. Its ten race-enabled repetitions now confirm that the test executable lives under the build directory and the test fixture under the Linux system temporary directory. The explicit controls also catch losing either clearance or running a compiler driver with the fixture settings.
 
 With application code at `aca1fc8`, all 19 generated mutations since `a1a9633` were killed. The remaining 1,517 sites were outside the changes. Both explicit fault suites and the strict guide build passed. On rotational ext4 `/dev/sda4`, the standalone export command passed in 8.06 seconds. This diagnostic does not count toward the four-step qualification. Keep the full comparison to `origin/main` and the combined run open.
+
+## Linux disk measurements at `4fa4903`
+
+Both captures used the standard targets on rotational ext4 on the Linux project partition. Each ran under 4 GiB with swap disabled, using synthetic high-entropy datagrams over private loopback. No other tcpview tests ran concurrently. The 100 synced exports ran separately because the first capture stopped the combined target before its export step and both longer soaks.
+
+| Result | Full retention | With 20 concurrent exports |
+| --- | ---: | ---: |
+| Received | 6,000,000 | 6,000,000 |
+| Acknowledged | 5,279,943 | 5,798,357 |
+| Frames/s through shutdown | 81,735 | 90,705 |
+| Queue drops | 720,057 | 201,643 |
+| First missing sequence on replay | 4,128,184 | 4,354,790 |
+| Incomplete snapshots | 60 of 285 | 11 of 285 |
+| Failed history reads | 52 of 158 | 14 of 158 |
+| Final sync, seconds | 4.761 | 3.582 |
+| Total shutdown, seconds | 6.339 | 6.150 |
+| Whole disk read / write, MB/s through sync | 17.83 / 109.91 | 2.49 / 113.44 |
+
+Neither run recorded payload-limit drops, write failures, or kernel or device drops at the last sample. Both hit 125,128 pending frames. The incomplete snapshots prevented a valid p95. The live rewind checks for 79 queries in each trial had completion p95 below 2.98 ms. All 20 concurrent exports reopened, totaling 524,186 frames with export feedback p95 of 17.111 ms. The standalone 100 synced exports of 1,000 frames each took 2.40 seconds. Those passes do not qualify either live capture.
+
+A temporary observer used directory events at segment creation to sample the test scope's dirty and writeback byte counts. The largest sampled sums were 776.09 MB and 796.92 MB respectively. At the last observed rotation they were 592.55 MB and 361.90 MB. Samples exclude later changes and the final sync. These are scope measurements and can include export files. The whole-disk write rates include unrelated work. Both rates were below the measured 114.49 MB/s required just for this archive at target rate. This does not establish a drive maximum.
+
+## Compare live capture to sequential payload writes
+
+The Linux project partition has about 473 GiB free after restarting, up from 268 GiB on the last cold-detail run. Extent placement and other disk work can change throughput. Keep all four normal HDD steps and the separate live export check. Repeat on the same revision as the reader changes. Do not run other tcpview builds during the disk measurements.
+
+- [ ] Measure the unmodified commands, including final file and directory sync, independent history, p95 response and replay.
+- [ ] If capture misses, measure a private sequential file containing just the high-entropy 1 KiB payloads. Verify the actual disk, file size and every original payload after sync. In a separate control, signal one synced 16 MiB write every 75,000 frames, including frame zero.
+- [ ] Compare workload bytes, write stalls and elapsed time. Use these experiments only for diagnosis. Keep the original capture requirements.
+
+The control omits headers, metadata, packet capture, indexing, UI and archive rotation. It can write as fast as possible with no paced input. Its elapsed time includes returning all competing syncs and the payload file and directory barriers. It cannot qualify tcpview or set a bound on other drives.

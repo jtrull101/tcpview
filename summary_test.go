@@ -160,6 +160,7 @@ func TestSummaryExecutable(t *testing.T) {
 		reservedLink
 		shortSimple
 		compatibleVersion
+		terminatedName
 	)
 	const classic = "pcap/test_ethernet.pcap"
 	const big = "pcapgo/tests/be/test001.pcapng"
@@ -186,6 +187,8 @@ func TestSummaryExecutable(t *testing.T) {
 		{"short simple little", little, "proto=udp dport=67", 1, 0, true, shortSimple},
 		{"version 1.2 big", big, "proto=udp dport=67", 0, 2, false, compatibleVersion},
 		{"version 1.2 little", little, "proto=udp dport=67", 0, 2, false, compatibleVersion},
+		{"terminated big", big, "proto=udp dport=67 iface=silly", 0, 2, false, terminatedName},
+		{"terminated little", little, "proto=udp dport=67 iface=silly", 0, 2, false, terminatedName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -204,6 +207,13 @@ func TestSummaryExecutable(t *testing.T) {
 					order = binary.BigEndian
 				}
 				switch tc.edit {
+				case terminatedName:
+					const prefix = "silly"
+					label := []byte(prefix + " ethernet interface")
+					if bytes.Count(input, label) != 1 {
+						t.Fatal("expected a single reference interface")
+					}
+					input[bytes.Index(input, label)+len(prefix)] = 0
 				case compatibleVersion:
 					const minorOffset, compatibleMinor = 14, 2
 					order.PutUint16(input[minorOffset:], compatibleMinor)

@@ -39,6 +39,8 @@ TestSummaryExecutable/truncated_big_endian
 TestSummaryExecutable/truncated_little_endian
 TestSummaryExecutable/version_1.2_big
 TestSummaryExecutable/version_1.2_little
+TestSummaryExecutable/terminated_big
+TestSummaryExecutable/terminated_little
 TestSummaryFailure
 TestSummaryFilterSelection
 TestSummaryFilterSelection/combined

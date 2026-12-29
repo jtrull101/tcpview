@@ -143,7 +143,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "All 19 follow-up mutations were killed. The real directory probe passed ten race runs and 100 synced exports took 8.06 s on the HDD. The full PR comparison and one combined four-step HDD run remain open."
+    "notes": "At 4fa4903 the 100 synced exports passed in 2.40 s. 720,057 queue drops stopped the combined gate before the longer trials. Both HDD capture and full mutation must pass on the same build."
   },
   {
     "id": "headless-summary",
@@ -344,6 +344,9 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestOffline(DisplayName|SharedLabels)$'",
+      "go test -race ./internal/ui -run '^TestOfflineTerminatedExport$'",
+      "go test -race ./internal/export -run '^TestExport(NameWidth|InterfaceNameLimit)$'",
       "go test -race ./internal/capture -run '^TestOfflineVersion'",
       "go test -race ./internal/ui -run '^TestOfflineSparse'",
       "go test -race ./internal/ui -run '^Test(OfflinePartitionOrder|FlowFilter|FlowRecovery|FlowReuse|ParallelFlow)$'",
@@ -399,7 +402,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "At aface18 both three-million-frame 1.2 trials passed. The independent reader verified all exported frames. Combine with beb6574 and verify the complete Linux and portable workload matrix."
+    "notes": "PCAPNG labels now end at the first zero byte. Linux passed 14 terminal cases, 72 summary results and four generated and three explicit faults. Recheck cold details and live throughput after integration."
   },
   {
     "id": "offline-dashboard",

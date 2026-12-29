@@ -1023,3 +1023,64 @@ Keep both sets of Linux fixes together for regression checks. The archive path p
 Carry forward the unit, integration, positive, negative, stress, chaos, load and mutation checks above and the [archive checks](../capture-paths/plan.md). Record each throughput or latency miss separately. The larger browser trials cannot qualify live capture.
 
 The local merge of `aface18` and `beb6574` matched both diffs against `14431a0`. All 45 tracker entries reconciled, including the shared transition of the terminal work to blocked. On Linux both lint profiles, `make check` with 98.0% aggregate coverage, the guide and read-only, summary, export, shutdown, pipeline and compiled terminal tests passed.
+
+### Rotational disk results at `4fa4903`
+
+On the Linux project disk, both three-million-frame cold detail trials missed the 100 ms budget. PCAP p95 was 148.242 ms with a 198.306 ms maximum. PCAPNG p95 was 398.897 ms with a 518.254 ms maximum. With a deliberately held detail request in the running terminal, movement, queueing another request and cancelling passed at 17.231, 17.299 and 17.295 ms p95 respectively. These measure the response to input while data is unavailable.
+
+All 60 response checks in six compiled terminal trials passed under the same 4 GiB limit with swap disabled. Each used its own read-only three-million-frame capture. Filtering took the longest in every case.
+
+| Source | Worst p95, ms |
+| --- | ---: |
+| PCAP | 17.269 |
+| PCAPNG | 33.312 |
+| Mixed PCAP | 17.320 |
+| Mixed PCAPNG | 17.360 |
+| PCAP clock reset | 33.400 |
+| PCAPNG gap | 33.396 |
+
+Both export trials also passed. Each independently verified all three million packets after exit.
+
+| Source | Export feedback, ms | Down p95, ms | Up p95, ms | Quit feedback, ms |
+| --- | ---: | ---: | ---: | ---: |
+| PCAP | 5.927 | 17.140 | 17.182 | 16.996 |
+| PCAPNG | 17.112 | 17.175 | 17.156 | 16.960 |
+
+The [rotational capture measurements](../hdd-check/plan.md#linux-disk-measurements-at-4fa4903) record separate failures under live traffic.
+
+## Terminate PCAPNG interface names at the first zero byte
+
+[PCAPNG section 3.5](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-3.5) defines the first zero byte as the end of a string option. The pinned reader supplies the whole option value. Verify the display, exact interface filtering and output bytes using synthetic suffixes and pinned reference files only.
+
+- [x] Reproduce trailing text visible to a reader, an interface filter and an export. Check direct exports with a NUL in the caller's label.
+- [x] Stop the label at the terminator before making it safe to display. Preserve all original bytes in the header digest. Do not retain a long hidden suffix in the shared string.
+- [x] Refuse ambiguous direct exports with a clear error and verify cleanup and recovery.
+- [x] Check the compiled browser on a private read-only mount, exercise summary filtering and run the local gates.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Leading, embedded and final zero bytes, missing labels, controls and Unicode. |
+| Integration | Read little- and big-endian PCAPNG, inspect packet detail and independently inspect a published capture. |
+| Positive | Match the visible interface label and preserve interface identity, timestamps and payloads on export. |
+| Negative | Hidden bytes must not influence the match or reach display or export. Reject NULs supplied directly to the encoder. |
+| Stress | Use a maximum-width name and keep a single short label across frames. |
+| Chaos | Change only a hidden byte while preserving size and time, then restore it. Fail closed and recover after invalid export input. |
+| Load | Exercise repeated indexed frames, terminal browsing and the 100 synced exports. |
+| Mutation | Remove termination, storage detachment or direct export rejection. |
+
+At `4fa4903`, replacing the space in the reference interface name with a zero byte yielded `silly?ethernet interface` in both the displayed packet and the exported file. Filtering by `silly` matched zero of the two expected datagrams. Both the interactive and headless commands reproduced it. The old writer also published a caller's label containing a zero byte on each of the three interface creation paths.
+
+The reader now detaches the visible prefix before applying its display rules, leaving the digest of the original interface block intact. An empty prefix follows the existing unnamed-interface rule. The writer refuses a direct label that cannot be represented faithfully.
+
+| Category | Result |
+| --- | --- |
+| Unit | Passed leading, middle, repeated and final terminators, empty labels, control characters and Unicode. |
+| Integration | Passed all 14 compiled read-only terminal cases and 72 required summary results. Tests also caught omission of the new results from the command gates. |
+| Positive | Both byte orders selected the two expected datagrams. pcapgo verified the exported interface, link type, timestamp, length and body in order. |
+| Negative | No suffix in the raw output. The writer returned an invalid argument error without including the hidden text or leaving a staged file. |
+| Stress | Passed 65,535-byte options across 512 packets followed by a fresh section. Labels share storage without retaining a hidden suffix. |
+| Chaos | Changing a suffix byte at the original size and modification time blocked publication. Restoration succeeded. The writer recovered on the first, additional and reserved untimed interfaces. |
+| Load | Passed ten focused race repetitions at 32 workers. The rotational export and capture measurements remain separate. |
+| Mutation | The first draft with string predicates generated no sites. Explicit byte-position comparisons killed both boundary changes and both condition inversions. Three source faults also failed as expected. |
+
+The comparison to `4fa4903` ran under 4 GiB with swap disabled. All 1,626 skipped sites were outside the diff. Both lint profiles, `make check` at 98.0% aggregate coverage, the guide, export, pipeline, shutdown and terminal regressions passed on Linux.

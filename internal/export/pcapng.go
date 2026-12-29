@@ -15,6 +15,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gopacket/gopacket"
@@ -212,11 +213,14 @@ func finishPublication(dir *os.Root, stage, target string, err error, link func(
 	return errors.Join(err, dir.Remove(stage))
 }
 
-// ngInterface encodes link metadata and the signed timestamp origin for one clock window.
+// ngInterface rejects unrepresentable names and encodes link metadata for one clock window.
 func ngInterface(k ifaceKey) (pcapgo.NgInterface, error) {
 	// pcapgo narrows the option length to uint16 but writes the entire string.
 	if len(k.name) > math.MaxUint16 {
 		return pcapgo.NgInterface{}, fmt.Errorf("interface name exceeds %d bytes", math.MaxUint16)
+	}
+	if strings.IndexByte(k.name, '\x00') >= 0 {
+		return pcapgo.NgInterface{}, fmt.Errorf("interface name contains a NUL byte: %w", os.ErrInvalid)
 	}
 	intf := pcapgo.DefaultNgInterface
 	intf.Name = k.name
