@@ -161,9 +161,11 @@
       "make performance-hdd-check",
       "make mutation-bounded",
       "make docs",
-      "make check"
+      "make check",
+      "make performance-offline-hdd",
+      "make REQUIRE_ROTATIONAL=true performance-hdd-export"
     ],
-    "notes": "At 07cb232 all 30M frames arrived, but 1,864,303 queue drops and 296 of 400 syncs failed the shared HDD trial. Earlier full, live export and cold detail acceptance also remain open."
+    "notes": "At 89a48e4 cold detail and 100 synced exports passed separately. The 6M HDD trials dropped 374,993 frames alone and 1,359,423 with exports. Both 30M gates still need lossless verification."
   },
   {
     "id": "headless-summary",

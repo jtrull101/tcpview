@@ -253,3 +253,41 @@ The standalone `make REQUIRE_ROTATIONAL=true performance-soak-hdd-shared-full` t
 The first disk miss requested sequence 1,275,000 with 82,160 still pending and zero drops. That snapshot covered 1,273,086 records. Reopening verified 2,644,166 consecutive frames before finding sequence 2,750,015. The 239 segments occupied 32,212,244,586 bytes. The competing file reached 4,982,833,152 bytes. A 297th block was present, but only 296 syncs completed within the deadline. The incomplete views invalidate the snapshot p95.
 
 Over 300 seconds, 30 million 1 KiB payloads plus 400 writes of 16 MiB need 124.77 MB/s before headers or filesystem overhead. At 1,144.89 bytes per recorded frame, the workload needs 136.86 MB/s. The device sample includes other jobs and shutdown, and cannot establish a hardware ceiling. This failed result cannot qualify a capture even if another run on the drive passes.
+
+### Direct binary assembly at `89a48e4`
+
+On the Linux workspace HDD, `make -j8 performance-hdd-check` stopped at the first six-million-frame run. The writer now encodes directly in free space in the segment buffer when a record fits. Queue capacity, writeback thresholds and sync requirements stayed unchanged. The capture ran under 4 GiB without swap, with no competing tcpview job.
+
+| Check | Result |
+| --- | ---: |
+| Frames received | 6,000,000 |
+| Final kernel and interface drops | 0 |
+| Acknowledged through shutdown | 5,625,007 at 86,931/s |
+| Queue drops, all at the slot limit | 374,993 |
+| Longest run of drops | 142,791 |
+| Peak pending frames and payload bytes | 125,128 and 133,386,448 |
+| Failed writes | 0 |
+| Incomplete snapshots | 29 of 285 |
+| Failed history reads | 24 of 158 |
+| Input and interactions | 57.283 s |
+| Shutdown including 4.611 s of final syncs | 7.424 s |
+| Device read and write rates through sync, all jobs | 0.09 and 103.44 MB/s |
+
+The first failed query needed sequence 4,350,000. The archive snapshot covered 4,326,880 records. Independent replay found sequence 4,587,375 where it expected 4,444,584. The 48 segments occupied 6,440,006,485 bytes. No snapshot p95 qualifies with incomplete samples. The ordered command did not reach its export or five-minute stages.
+
+A separate unpaced single-file control wrote six million high-entropy 1 KiB payloads in 1 MiB chunks in the same memory budget. Every byte matched on reread. Writes took 35.058 s plus 5.984 s for file and directory sync, giving 149.70 MB/s. The p95 write took 13.17 ms, but three individual writes took over 4.15 s each. The control omitted capture, record framing, indexing, rotation and historical reads. It does not measure how fast those operations can run together.
+
+A second instrumented capture sampled process I/O, disk counters and cgroup memory at rotation and after any batch lasting 125 ms or more. Of 258 batches above 15 ms, 179 spent at least 15 ms on a writeback request (26.83 s total, 490 ms maximum). Another 69 flushes crossed 15 ms (6.83 s total). No individual lock, identity or retention check reached 15 ms.
+
+| Flush duration | Position in file | Dirty plus writeback at preceding rotation | Pending at return |
+| --- | ---: | ---: | ---: |
+| 2.083 s | 125.5 MiB | 727 MiB | 125,128 |
+| 1.664 s | 0.4 MiB | 775 MiB | 125,128 |
+
+All six million frames reached the pipeline, but this diagnostic lost 438,869 queue entries. It missed 22 of 158 disk reads and 32 of 285 snapshots. The first missing point query needed sequence 5,100,000 and saw 5,077,243 acknowledged before any queue drop. Replay expected 5,202,115 and got 5,359,206. The drive averaged 97.79 MB/s of writes through shutdown including other jobs. The two stalls confirm that a long flush can occur well past the start of a segment. The sample at the preceding rotation cannot identify the exact dirty balance at the start of the write.
+
+Two separate unmodified commands passed on the same HDD under 4 GiB with swap disabled. `make performance-export-load` completed all 100 synced exports of 1,000 frames in 8.11 s. `make performance-offline-hdd` verified 20 distant details per format after cache advice on three-million-frame files. PCAPNG detail p95 was 45.61 ms with a 49.44 ms maximum. PCAP detail p95 was 91.23 ms with a 114.87 ms maximum. With a read blocked, movement, queued input and cancellation stayed below 17.29 ms p95. Earlier cold runs on this device exceeded 100 ms.
+
+The unmodified `performance-hdd-export` trial with `REQUIRE_ROTATIONAL=true` completed 13 of 20 exports and confirmations. All six million packets arrived. The queue rejected 1,359,423 at its slot limit, including one run of 394,428. The writer acknowledged 4,640,577 at 70,266/s. Payload limit rejections, failed writes and final kernel and interface drops were zero. Of 285 snapshots, 94 were incomplete. Of 158 reads, 79 failed. The first failed request needed sequence 150,000 when 140,323 records were acknowledged and none had been dropped. Replay expected 564,459 and got 628,805.
+
+Final file and directory sync took 7.779 s. Whole-drive throughput through shutdown was 8.96 MB/s read and 87.13 MB/s written, including exports and other jobs. This is below the 102.4 MB/s needed for payloads alone. The workload remains unqualified.
