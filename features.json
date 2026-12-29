@@ -439,9 +439,11 @@
       "make test-offline-readonly",
       "make performance-offline-terminal",
       "make check",
-      "make mutation"
+      "make mutation",
+      "go test -race ./internal/ui -run '^TestOffline(VisibleSelection|UntimedLoad)$'",
+      "go test -race ./internal/ui -run '^Test(CompactPacketTable|ModelTableCopies|SnapshotVisibleRows)$'"
     ],
-    "notes": "Sign, export feedback and UTF-8 regressions passed local tests with explicit mutation coverage. Need full race, mutation, HDD and native results."
+    "notes": "Visible selections passed 20 new cases, ten focused race runs and nine generated mutations. Full-suite timing, branch mutation, HDD trials and native CI remain open."
   },
   {
     "id": "offline-dashboard",

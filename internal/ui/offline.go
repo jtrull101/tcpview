@@ -168,7 +168,6 @@ func (m *Model) loadPage() {
 		page[i] = o.file.Metadata(index)
 	}
 	m.setRows(page)
-	m.table.SetCursor(o.position - start)
 }
 
 // seek skips untimed matches and falls back to the last timed match in file order.
@@ -298,13 +297,16 @@ func (m Model) handleOfflineKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	pos = max(0, min(pos, last))
+	if pos == o.position {
+		return m, nil
+	}
 	changed := pos/offlinePageSize != o.position/offlinePageSize
 	o.position = pos
 	if changed {
 		m.loadPage()
 	} else {
 		m.table.edit()
-		m.table.SetCursor(pos % offlinePageSize)
+		m.table.showPage(m.table.Rows(), pos%offlinePageSize)
 	}
 	return m, nil
 }

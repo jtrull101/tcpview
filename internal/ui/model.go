@@ -664,18 +664,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		previousWidth := m.width
 		m.width, m.height = msg.Width, msg.Height
 		m.table.edit()
+		const reservedLines = 8
+		const headerAndRow = 2
+		height := max(headerAndRow, msg.Height-reservedLines)
 		if !m.showingSnapshot() {
-			m.table.SetColumns(tableColumns(addrWidthFor(msg.Width)))
-		} else if previousWidth != m.width {
+			m.table.resizePage(msg.Width, height)
+			return m, nil
+		}
+		if previousWidth != m.width {
 			// Height-only changes can keep all previously formatted cells.
 			m.table.fixed = slices.Clone(m.table.fixed)
 			m.resizeSnapshot()
 		}
 		m.table.SetWidth(msg.Width)
-		if h := msg.Height - 8; h > 0 {
-			m.table.SetHeight(h)
-		}
-		if m.showingSnapshot() && len(m.table.Rows()) != m.snapshotSize() {
+		m.table.SetHeight(height)
+		if len(m.table.Rows()) != m.snapshotSize() {
 			m.placeSnapshot(m.snapshotStart + m.table.Cursor())
 		}
 		m.formatSnapshot()
@@ -1021,6 +1024,10 @@ func (m *Model) setRows(pkts []store.Packet) {
 	rows := make([]table.Row, displayed.count())
 	for i := range rows {
 		rows[i] = packetRow(*displayed.at(i))
+	}
+	if m.offline.file != nil {
+		m.table.showPage(rows, m.offline.position%offlinePageSize)
+		return
 	}
 	m.table.SetRows(rows)
 }

@@ -1221,3 +1221,35 @@ An invalid byte can grow into a three-byte replacement character during display 
 On `9d7db22`, ten cases failed. Both maximum-width malformed options grew too large for export and the direct writer accepted invalid bytes. The fix passed unit, two-section round trips, valid and invalid boundaries, sharing across 512 frames and all three publication recovery cases. The source remained byte-for-byte identical. The normal test filesystem passed 8,192 sections in 0.60 s, both 10,000-frame reads within 0.53 s apiece and 100 synced exports in 0.37 s.
 
 Ten focused race runs with 32 workers, all seven Linux read-only terminal fixtures, the summary CLI, guide and `make check` passed with 97.9% aggregate coverage. Gremlins generated no site on these new function calls. Both explicit mutations bypassing the UTF-8 guards failed at the expected assertions in the 4 GiB no-swap run. No generated site on a changed line was skipped. Full branch and physical disk checks remain separate.
+
+## Keep the selected packet visible when navigating offline
+
+The 32-worker race run exceeded the ten-second navigation budget. A profile of the 4,096-frame untimed workload attributed 880 ms of 1 s sampled CPU time to table viewport updates. The page switch rendered rows at the old cursor and again at the new one. Setting the cursor did not scroll the selection into view.
+
+- [x] Check the actual table contents, file selection and opened packet across filters, time seeks and page boundaries. Include shrinking to one visible row.
+- [x] Apply the page and cursor together, clearing stale scroll state. Keep a stationary table unchanged.
+- [x] Check table ownership across model copies, hints during delayed reads and correct selection after resize.
+- [x] Run the existing load test, compiled terminal cases, mutation testing and concurrent checks with the same budgets.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check the cursor, selected time, viewport height and previous model. |
+| Integration | Render a PCAPNG file, open the original packet and run both formats in a real terminal. |
+| Positive | Navigate, seek, filter, resize and reopen the selected row. |
+| Negative | Stay at the boundary, preserve empty selections and avoid stale rows. |
+| Stress | Move over thousands of rows while detail completion is blocked. |
+| Chaos | Keep navigation and cancellation available during a stalled file read. |
+| Load | Keep the ten-second untimed workload and the 100 ms interaction budget. |
+| Mutation | Lose scrolling, ignore resize, break shared model ownership or remove stationary reuse. |
+
+On `189b4f8`, nine of twelve offline cases failed before the change. A page jump or time seek could leave the selected packet below the displayed rows. The first generated mutation run also exposed an untested height boundary outside the offline branch. Six of eight compact live and rewind cases failed on the original layout.
+
+All three views now reserve space for a header and at least one packet. Live and offline tables position the cursor after replacing the page. A resize of a new empty table preserves its initial selection. The existing model-copy test caught an early attempt that moved that cursor to −1.
+
+All twenty new cases passed. Ten focused race runs with 32 workers checked visible rows, Enter, empty results, old model copies, blocked detail reads, cancellation and recovery. The 4,096-frame untimed workload took 0.63 to 1.02 seconds. During 4,095 selections with a read blocked, the largest p95 was 0.740 ms. Compiled terminal tests, read-only mounts, Windows cross-builds and the guide passed.
+
+The 32-worker `make check` remained incomplete. The first checks missed the live index limit at 10.045 and 10.456 seconds. The final run missed PCAPNG section recovery at 11.313 seconds, live indexing at 12.306 seconds, JSONL retention at 10.637 seconds and rewind p95 at 107.66 ms. Keep all four limits.
+
+The first explicit compact-height mutation matched two constants. Targeting the resize expression made the edit specific. All seven focused mutations and all nine generated mutations passed under the 4 GiB no-swap limit. No changed line was skipped. The combined mutation run still needs verification.
+
+- [ ] Pass the combined timing and mutation gates, HDD interactions and native CI.

@@ -45,6 +45,26 @@ func (t *packetTable) SetRows(rows []table.Row) {
 	t.Model.SetRows(rows)
 }
 
+// showPage discards the previous scroll offset before moving to a page-relative row.
+// WithRows installs the cells without drawing at the old cursor. MoveDown scrolls
+// the viewport to reveal the selection, which SetCursor alone does not do.
+func (t *packetTable) showPage(rows []table.Row, cursor int) {
+	t.SetRows(nil)
+	table.WithRows(rows)(t.Model)
+	t.MoveDown(cursor - t.Cursor())
+}
+
+// resizePage sets the live or offline dimensions before redrawing the selection.
+func (t *packetTable) resizePage(width, height int) {
+	table.WithColumns(tableColumns(addrWidthFor(width)))(t.Model)
+	table.WithWidth(width)(t.Model)
+	table.WithHeight(height)(t.Model)
+	// Clearing an empty table would move its initial cursor from zero to -1.
+	if len(t.Rows()) != 0 {
+		t.showPage(t.Rows(), t.Cursor())
+	}
+}
+
 // Rows exposes the prepared cells of the active view.
 func (t packetTable) Rows() []table.Row {
 	if t.fixed != nil {

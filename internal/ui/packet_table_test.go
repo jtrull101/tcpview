@@ -225,3 +225,41 @@ func TestSnapshotClipping(t *testing.T) {
 		})
 	}
 }
+
+// TestCompactPacketTable keeps a selected row visible when the header alone fills the table budget.
+func TestCompactPacketTable(t *testing.T) {
+	t.Parallel()
+	const width = 100
+	frames := []store.Packet{samplePacket(1), samplePacket(2), samplePacket(3)}
+	for _, tc := range []struct {
+		name     string
+		snapshot bool
+	}{
+		{"live", false}, {"rewind", true},
+	} {
+		for _, height := range []int{8, 9, 10, 11} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, height), func(t *testing.T) {
+				t.Parallel()
+				m, _ := update(t, NewModelWithSource("eth0", nil), tea.WindowSizeMsg{Width: width, Height: 14})
+				if tc.snapshot {
+					m.timeline = timelineState{active: true, at: frames[0].Time}
+					m.snapshot, m.rewindArchiveAt = true, m.timeline.at
+				}
+				m.setRows(frames)
+				m, _ = update(t, m, keyMsg("G"))
+				oldView := m.table.View()
+				small, _ := update(t, m, tea.WindowSizeMsg{Width: width, Height: height})
+				const nonPacketLines = 9
+				last := frames[len(frames)-1]
+				want := fmt.Sprintf("10.0.0.1:%d", last.SrcPort)
+				if small.table.Height() != max(1, height-nonPacketLines) || !strings.Contains(small.table.View(), want) || m.table.View() != oldView {
+					t.Fatalf("compact viewport has %d rows, want %s visible\n%s", small.table.Height(), want, small.table.View())
+				}
+				detail, _ := update(t, small, keyMsg("enter"))
+				if detail.selected.SrcPort != last.SrcPort {
+					t.Fatal("detail lost the compact selection")
+				}
+			})
+		}
+	}
+}
