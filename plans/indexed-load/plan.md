@@ -297,3 +297,38 @@ At `683be61` both readers allocated 65,536 bytes for sections as small as 79 byt
 In four alternating samples with 1 KiB payloads, a single binary read went from 65,880 to 1,496 bytes allocated and 11.90 to 1.58 µs at the median. Single-line JSONL went from 68,317 to 4,371 bytes and 19.49 to 8.28 µs. At 256 records the median JSONL time rose from 1.625 to 1.686 ms with the same storage. At 1,024 records binary used 1.60 MB instead of 1.65 MB. These comparisons use an in-memory source and include decoding, verification and the returned payloads.
 
 Ten focused race runs passed unit, integration, positive, negative, stress and chaos checks. The 65,536-frame live load took 1.10 to 1.35 s in that set. It must also pass in the full concurrent suite. All three explicit faults and nine generated mutations were caught under the 4 GiB no-swap policy. The expanded `make benchmark-history` ran all eight section sizes and formats. Uncached `make check` passed the 97.9% aggregate gate measurement. The strict guide, real terminal, read-only, shutdown, summary, export and pipeline checks passed. The next checks cover full concurrency, sustained physical storage and native CI.
+
+## Live reader snapshots after rotation
+
+At `14431a0` the session reader duplicates every record group under the writer's index lock for each snapshot. Only the segment still accepting writes can change. The historical reader already reuses sealed groups after checking identity and extent. Measure this cost separately from directory scans, decoding and physical storage throughput.
+
+- [x] Establish the cost of the current snapshot over the segment counts and index sizes of a one-minute capture and a five-minute soak.
+- [x] Prove that only finalized groups can be reused. Exercise ownership, byte limits, the open batch and eviction while queries are outstanding.
+- [x] Compare repeated allocation and time measurements and rerun the concurrent load under the original budgets.
+- [x] Run the focused mutation gate and the uncached complete suite.
+- [ ] Verify the full branch comparison, ten full race runs, rotational storage and native CI.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare frozen group ownership for exact, short and unregistered file generations |
+| Integration | Write and rotate JSONL and binary archives and verify the selected rows against capture order |
+| Positive | Share finalized records without exposing spare capacity. Freeze the active tail before appending |
+| Negative | Retain the existing fallback for incomplete coverage and reject a replaced file |
+| Stress | Deferred reads across pruning, segment rollover and a large session index |
+| Chaos | Break final file inspection, then restore the owner and verify a fresh snapshot |
+| Load | Record allocation and elapsed time, the 65,536-frame load and full capture response through synchronization |
+| Mutation | Exercise missing or premature sealing, incorrect aliasing and lost record bounds |
+
+The regression tests on `14431a0` found both formats copying sealed groups. A separate fault test bound a nonempty test handle whose length already matched the last record. The historical reader then reused groups after a failed final inspection. The writer normally creates a new empty file exclusively. File size alone cannot certify that a segment is immutable.
+
+Record successful finalization on the file owner after flush and a successful matching handle check. Keep the flag when pruning. The session reader shares only the exact, capacity-limited slice for a sealed segment. Active data and the saved batch boundary retain private copies. The historical reader also requires the flag before considering its file generation checks.
+
+Median of three samples from `make benchmark-index-snapshot` on Linux amd64, Ryzen 7 3800X. The benchmark uses real temporary file identities with synthetic groups, sizing segments for 1,145 bytes per frame and storing one byte per frame. These figures exclude directory scans, decoding, file writes, sync and rendering.
+
+| Frames | Segments | Time before, µs | Time after, µs | Bytes before | Bytes after | Allocations before → after |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 1 | 4.72 | 4.82 | 28,672 | 28,672 | 1 → 1 |
+| 6,000,000 | 51 | 459.98 | 8.34 | 2,075,267 | 27,264 | 51 → 1 |
+| 30,000,000 | 254 | 2,934.42 | 23.25 | 10,395,664 | 32,768 | 254 → 1 |
+
+Ten focused race runs at 32 workers passed, including pending and active snapshots, late appends, evictions, wrong and closed handles, recovery, cancellation and history. The 65,536-frame concurrent load took 0.82 to 0.98 s. Both formats passed a further explicit spare-capacity check. The 4 GiB no-swap run caught all four targeted faults and all six generated mutations since `14431a0`. The uncached `make check` passed at 97.9% aggregate coverage. The strict guide, read-only and terminal checks, summary, export, shutdown and pipeline passed. Physical sync and sustained capture still require separate qualification.

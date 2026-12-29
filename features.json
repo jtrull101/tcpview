@@ -191,9 +191,11 @@
   {
     "id": "indexed-load",
     "title": "Stabilize concurrent indexed reads under the race detector",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/indexed-load/plan.md",
     "tests": [
+      "make benchmark-index-snapshot",
+      "go test -race ./internal/store -run '^Test(SealedSnapshot|SnapshotSealRecovery|IndexSnapshotIsolation|IndexLiveLoad)$'",
       "internal/store/index_test.go",
       "internal/store/record_reader_test.go",
       "internal/store/listing_linux_test.go",
@@ -222,7 +224,7 @@
       "internal/store/snapshot_buffer_test.go",
       "make benchmark-history"
     ],
-    "notes": "All ten 32-worker live index runs passed on e7e77cb in 6.45 to 9.16 s. The full branch mutation gate passed. Platform lint, sustained HDD and native checks remain open."
+    "notes": "Freezing 30 million indexed frames dropped from 10.4 MB to 32 KiB. Both readers require confirmed rotation. Ten focused race runs, all six mutations and make check passed. Verify full comparison, repeated suites, HDD and native CI."
   },
   {
     "id": "installer-verification",
@@ -707,7 +709,7 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/capture -run '^TestStallPayloads$'",

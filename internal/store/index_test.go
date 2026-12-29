@@ -122,7 +122,7 @@ func TestSessionClockJumps(t *testing.T) {
 // indexedFile assigns a real file identity to a synthetic range without changing its byte bounds.
 func indexedFile(t *testing.T, idx *sessionIndex, path string, size int64) archiveFileInfo {
 	t.Helper()
-	info := idx.owners[path]
+	info := idx.owners[path].info
 	if info == nil {
 		f, err := os.CreateTemp(t.TempDir(), "owner")
 		if err != nil {
@@ -133,7 +133,7 @@ func indexedFile(t *testing.T, idx *sessionIndex, path string, size int64) archi
 		if err != nil {
 			t.Fatal(err)
 		}
-		idx.owners[path] = info
+		idx.owners[path] = segmentOwner{info: info}
 	}
 	return archiveFileInfo{path: path, size: size, info: info}
 }

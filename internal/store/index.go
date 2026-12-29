@@ -27,11 +27,17 @@ type batchBoundary struct {
 	last   recordGroup
 }
 
+// segmentOwner identifies the writer's handle and records when its groups became immutable.
+type segmentOwner struct {
+	info   os.FileInfo
+	sealed bool
+}
+
 // sessionIndex is shared by a session's writer and readers, never persisted alongside captures.
 type sessionIndex struct {
 	mu       sync.Mutex
 	files    map[string][]recordGroup
-	owners   map[string]os.FileInfo
+	owners   map[string]segmentOwner
 	rotated  bool
 	boundary batchBoundary
 }
@@ -49,7 +55,7 @@ func (idx *sessionIndex) bind(file *os.File) error {
 	defer idx.mu.Unlock()
 	path := filepath.Clean(file.Name())
 	idx.boundary.batch = nil // Rotation may expose another segment in the same write.
-	idx.owners[path] = info
+	idx.owners[path] = segmentOwner{info: info}
 	delete(idx.files, path)
 	idx.rotated = true
 	return nil
@@ -106,10 +112,10 @@ func (idx *sessionIndex) prune(files []archiveFileInfo) {
 		return
 	}
 	retained := make(map[string][]recordGroup, len(files))
-	owners := make(map[string]os.FileInfo, len(files))
+	owners := make(map[string]segmentOwner, len(files))
 	for _, f := range files {
-		if info, ok := idx.owners[f.path]; ok {
-			owners[f.path] = info
+		if owner, ok := idx.owners[f.path]; ok {
+			owners[f.path] = owner
 		}
 		if groups, ok := idx.files[f.path]; ok {
 			retained[f.path] = groups
@@ -127,7 +133,7 @@ func (idx *sessionIndex) beginBatch(path string, batch []Packet) {
 	groups := idx.files[path]
 	if len(groups) != 0 {
 		last := len(groups) - 1
-		idx.boundary = batchBoundary{batch: batch, owner: idx.owners[path], prefix: groups[:last], last: groups[last]}
+		idx.boundary = batchBoundary{batch: batch, owner: idx.owners[path].info, prefix: groups[:last], last: groups[last]}
 	}
 }
 
@@ -146,16 +152,21 @@ func (idx *sessionIndex) snapshot(files []archiveFileInfo) error {
 	return idx.snapshotLocked(files)
 }
 
-// snapshotLocked copies record groups under the same lock that selected the byte boundary.
+// snapshotLocked shares sealed groups and copies active bounds before releasing the writer.
 func (idx *sessionIndex) snapshotLocked(files []archiveFileInfo) error {
 	for i, f := range files {
-		if !os.SameFile(idx.owners[f.path], f.info) {
+		owner := idx.owners[f.path]
+		if !os.SameFile(owner.info, f.info) {
 			return fmt.Errorf("store: session segment replaced: %s", f.path)
 		}
 		files[i].expected = f.info
 		groups := idx.files[f.path]
 		if len(groups) != 0 && groups[len(groups)-1].end == f.size {
-			files[i].groups = slices.Clone(groups)
+			if owner.sealed {
+				files[i].groups = slices.Clip(groups)
+			} else {
+				files[i].groups = slices.Clone(groups)
+			}
 		} else if saved := idx.boundary; saved.last.end == f.size && os.SameFile(saved.owner, f.info) {
 			files[i].groups = append(slices.Clone(saved.prefix), saved.last)
 		}
@@ -193,21 +204,21 @@ func (idx *sessionIndex) seal(path string, file *os.File) {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if os.SameFile(idx.owners[path], info) {
-		idx.owners[path] = info
+	if os.SameFile(idx.owners[path].info, info) {
+		idx.owners[path] = segmentOwner{info: info, sealed: true}
 	}
 }
 
 // seedHistory shares immutable groups only when the sealed generation covers the entire file.
-// An active file's owner still has its initial zero size, so it cannot match a populated index.
 func (idx *sessionIndex) seedHistory(entry *historicalFile) {
 	if idx == nil {
 		return
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	owner := idx.owners[entry.path]
 	groups := idx.files[entry.path]
-	if len(groups) != 0 && groups[len(groups)-1].end == entry.info.Size() && entry.matches(idx.owners[entry.path]) {
+	if owner.sealed && len(groups) != 0 && groups[len(groups)-1].end == entry.info.Size() && entry.matches(owner.info) {
 		entry.groups.Store(&groups)
 	}
 }

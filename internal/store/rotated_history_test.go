@@ -115,14 +115,14 @@ func TestRotatedHistoryFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx.seal(path, other)
-	if !os.SameFile(idx.owners[path], info) {
+	if !os.SameFile(idx.owners[path].info, info) {
 		t.Fatal("owner changed")
 	}
 	if err := other.Close(); err != nil {
 		t.Fatal(err)
 	}
 	idx.seal(path, other)
-	if !os.SameFile(idx.owners[path], info) {
+	if !os.SameFile(idx.owners[path].info, info) {
 		t.Fatal("lost owner after failed stat")
 	}
 	idx.seal(path, file)

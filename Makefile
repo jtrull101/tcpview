@@ -150,6 +150,10 @@ benchmark-offline-headers: ## Measure offline header and packet verification cos
 benchmark-index-append: ## Measure session index updates during sequential archive writes
 	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexAppend$$" -benchmem
 
+.PHONY: benchmark-index-snapshot
+benchmark-index-snapshot: ## Measure the cost of freezing the session index for live rewind
+	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexSnapshot$$" -benchmem
+
 .PHONY: benchmark-history
 benchmark-history: ## Measure active, cold, rotated and bounded archive reads
 	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory|ActivePoint|BinaryRewind|SnapshotRange)$$" -benchmem

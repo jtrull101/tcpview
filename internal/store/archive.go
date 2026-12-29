@@ -29,7 +29,9 @@ type ArchiveSession struct {
 
 // NewArchiveSession generates an opaque ID without recording SSH usernames or hostnames.
 func NewArchiveSession() ArchiveSession {
-	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{files: make(map[string][]recordGroup), owners: make(map[string]os.FileInfo)}}
+	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{
+		files: make(map[string][]recordGroup), owners: make(map[string]segmentOwner),
+	}}
 }
 
 // Reader limits history to files belonging to this session before time-based pruning.
