@@ -964,3 +964,40 @@ Choose the file-wide threshold. The worker-local threshold forced a full allocat
 The 262,147-frame PCAPNG comparison included two filter changes and page rendering. Median time to go from a miss to one port among 257 fell from 3.807 to 2.715 ms and allocation fell from 2.30 to 0.33 MB. The same action with two ports rose from 2.700 to 2.829 ms and 2.30 to 2.43 MB. A separate three-million-frame PCAPNG on temporary memory storage returned 11,674 matches. Live heap after collection fell from 892,785,144 to 868,886,912 bytes. Both builds ran in separate 4 GiB no-swap scopes. These observations do not establish disk response times.
 
 Unit, integration, positive, negative, stress and chaos passed across ten runs of 23 tests with 32 workers and the race detector. A failed export of a sparse selection published nothing. After restoring the input, the export preserved every selected frame, timestamp and interface while the active filter changed. The load comparison passed the ordered-result and three-million-frame memory checks above. The larger HDD terminal workload remains separate. Both lint configurations, `make check` at 98.0% aggregate coverage, guide, read-only terminal, summary, export, shutdown and pipeline checks passed. All eight generated mutations and eight targeted source changes failed as expected in the bounded mutation checks.
+
+## Read compatible PCAPNG sections with version 1.2
+
+[The PCAPNG draft, section 4.1](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.1) recognizes files whose writers used 1.2 for the 1.0 layout. It specifies 1.0 for new output. The pinned pcapgo v1.8.1 reader compares both parts of the version with 1.0.
+
+- [x] Reproduce rejection in both byte orders and in a later section.
+- [x] Recognize only the compatible pair. Preserve original header bytes for change detection, offsets, lengths, byte order and all packet checks.
+- [x] Verify read-only browsing, truncation errors, mutation coverage and 1.0 output.
+- [ ] Measure full-size 1.2 inputs on the Linux HDD, including terminal export after quit.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Check decoder-facing version bytes for both orders and neighboring unsupported versions. |
+| Integration | Browse and filter compiled CLI fixtures on read-only mounts, then independently reopen exported data. |
+| Positive | Combine modern and compatible headers across multiple sections. |
+| Negative | Reject unknown major and minor versions and malformed trailing blocks without publishing part of the selection. |
+| Stress | Alternate clock and byte order across thousands of sections. |
+| Chaos | Change the compatible minor version in place while preserving size and modification time. Restore and verify the original packet. |
+| Load | Exercise repeated mixed sections, the existing three-million-frame browser budgets and a complete export. |
+| Mutation | Check that changing version handling or hashing the adapted header fails the regression tests. |
+
+At `305419d`, the reader and executable summary rejected a valid 1.2 header at record one. With an earlier 1.0 section, the reader rejected the same layout at record two. This reproduced in both byte orders and all ten PCAPNG round-trip seeds. The terminal could neither start a valid 1.2 file nor identify the damaged final packet in a truncated file. The old trial scripts also accepted missing 1.2 results.
+
+Only the bytes being sent to pcapgo change. The private decoder block already contains the full bounded header when the original digest is taken. Adapt the minor version immediately afterwards if the pair is exactly 1.2, independently for each section.
+
+| Category | Result |
+| --- | --- |
+| Unit | Passed all twelve combinations of byte order and version. |
+| Integration | Passed all ten read-only terminal cases and 70 named native Linux CLI summary results. Both commands rejected missing result lines. |
+| Positive | Passed the filter in both byte orders with two UDP matches each. |
+| Negative | Passed rejection of 1.1, 1.3 and 2.2 after a valid section. Neither truncation case published a partial selection. |
+| Stress | Passed 8,192 sections alternating version, byte order and timestamp. pcapgo independently read the 1.0 output in order, comparing every packet number, time and wire length. The original file remained byte-identical. |
+| Chaos | Passed a same-size 1.2 to 1.0 replacement with the original modification time. Detail and export rejected the change. Restoring the original header recovered the export. |
+| Load | Passed the 8,192-section round trip in ten race runs. Larger terminal trials remain open. |
+| Mutation | Caught all three generated changes and both explicit faults in the version adapter, including hashing the modified header. |
+
+The focused capture tests, PCAPNG fuzz seeds and executable result checks passed ten uncached race runs at 32 workers. Both lint profiles, `make check` at 98.0% aggregate coverage, the guide and the export, shutdown, pipeline and terminal regressions passed on Linux.

@@ -570,6 +570,13 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			b.interfaces = b.interfaces[:0]
 			b.section = indexHeader(b.offset, b.block, nil)
 			b.sectionLength = b.order.Uint64(b.block[lengthOffset:])
+			// PCAPNG 1.2 uses the 1.0 layout. Adapt only pcapgo's input after
+			// fingerprinting the original bytes for detail and export checks.
+			const majorOffset, minorOffset = 12, 14
+			const currentMajor, currentMinor, compatibleMinor = 1, 0, 2
+			if b.order.Uint16(b.block[majorOffset:]) == currentMajor && b.order.Uint16(b.block[minorOffset:]) == compatibleMinor {
+				b.order.PutUint16(b.block[minorOffset:], currentMinor)
+			}
 		case interfaceBlock:
 			const interfacePrefix = 16
 			if size < interfacePrefix+trailerSize {

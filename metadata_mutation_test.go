@@ -163,6 +163,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"undersized verification buffer", offline, "tail = max(tail, h.size)", "tail = h.size", "TestOfflineVerificationSpace", "verification storage"},
 		{"lost capture identity", offline, "!os.SameFile(o.initial, info) || ", "", "TestOfflineBeforeIndex", "replacement indexed"},
 		{"lost capture stat error", offline, "errors.Join(err, root.Close())", "root.Close()", "TestOfflineInspectionErrors", "missing input returned"},
+		{"version adaptation lost", offline, "b.order.PutUint16(b.block[minorOffset:], currentMinor)", "b.order.PutUint16(b.block[minorOffset:], compatibleMinor)", "TestOfflineVersionAdapter", "wrong section bytes for decoder"},
+		{"version fingerprint replaced", offline, "b.order.PutUint16(b.block[minorOffset:], currentMinor)", "b.order.PutUint16(b.block[minorOffset:], currentMinor); b.section = indexHeader(b.offset, b.block, nil)", "TestOfflineVersionAdapter", "lost original section fingerprint"},
 		{"opaque block passed to decoder", offline, "continue\n\t\tcase copyableCustomBlock, localCustomBlock:", "break\n\t\tcase copyableCustomBlock, localCustomBlock:", "TestOfflineSecretsFraming", "decoder received"},
 		{"opaque block options ignored", offline, "body[paddedSize(int(length)):], secretsBlock", "nil, secretsBlock", "TestOfflineSecretsBlocks", "published partial index"},
 		{"forget legacy flags", offline, "seen[code] = true", "seen[code] = false", "TestOfflineLegacyOptions", "published malformed legacy packet"},

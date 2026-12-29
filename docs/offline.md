@@ -20,6 +20,8 @@ An untimed [Simple Packet Block](https://datatracker.ietf.org/doc/html/draft-iet
 
 Each [Section Header Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.1) can describe its hardware, operating system and writing application once each. A later section can provide its own values.
 
+The reader accepts PCAPNG 1.0 and older files marked 1.2 in either byte order, including a mix of both versions in one file. Other versions stop indexing. Detail and export checks compare the original section header with the file. Exports always use version 1.0.
+
 tcpview checks the byte count, alignment and options in each [Decryption Secrets Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.7). It skips the contents without interpreting them. Exports omit these blocks. A malformed block stops browsing and summary output.
 
 PCAPNG [custom blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-4.8) and [custom options](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-3.5.1) can repeat. Each must contain a four-byte Private Enterprise Number. Padding does not count toward that length. tcpview skips the vendor data and omits it from packet exports.

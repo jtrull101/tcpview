@@ -66,21 +66,24 @@ func FuzzOfflinePCAPNG(f *testing.F) {
 		captured := uint32(max(size, 1))
 		wire := captured + uint32(omitted)
 		bodies := [][]byte{bytes.Repeat([]byte{1}, int(captured)), bytes.Repeat([]byte{2}, int(captured))}
-		var data []byte
-		for _, body := range bodies {
-			var order binary.AppendByteOrder = binary.LittleEndian
-			if big {
-				order = binary.BigEndian
+		for _, minor := range []uint16{0, 2} {
+			var data []byte
+			bigEndian := big
+			for _, body := range bodies {
+				var order binary.AppendByteOrder = binary.LittleEndian
+				if bigEndian {
+					order = binary.BigEndian
+				}
+				data = appendOfflineSection(data, order, minor, ticks, wire, body)
+				bigEndian = !bigEndian
 			}
-			data = appendOfflineSection(data, order, ticks, wire, body)
-			big = !big
+			checkOfflineRoundTrip(t, ".pcapng", data, bodies, time.UnixMicro(int64(ticks)), captured, wire)
 		}
-		checkOfflineRoundTrip(t, ".pcapng", data, bodies, time.UnixMicro(int64(ticks)), captured, wire)
 	})
 }
 
 // appendOfflineSection builds a single-interface Ethernet fixture independently of the exporter.
-func appendOfflineSection(data []byte, order binary.AppendByteOrder, ticks uint64, wire uint32, body []byte) []byte {
+func appendOfflineSection(data []byte, order binary.AppendByteOrder, minor uint16, ticks uint64, wire uint32, body []byte) []byte {
 	const (
 		section        = 0x0a0d0d0a
 		byteOrderMagic = 0x1a2b3c4d
@@ -96,7 +99,7 @@ func appendOfflineSection(data []byte, order binary.AppendByteOrder, ticks uint6
 	data = order.AppendUint32(data, sectionBytes)
 	data = order.AppendUint32(data, byteOrderMagic)
 	data = order.AppendUint16(data, 1)
-	data = order.AppendUint16(data, 0)
+	data = order.AppendUint16(data, minor)
 	data = order.AppendUint64(data, unknownLength)
 	data = order.AppendUint32(data, sectionBytes)
 	data = order.AppendUint32(data, interfaceBlock)

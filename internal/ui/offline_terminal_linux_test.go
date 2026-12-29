@@ -38,21 +38,33 @@ func offlineBinary(t *testing.T) string {
 // TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
 func TestOfflineTerminal(t *testing.T) {
 	t.Parallel()
-	binary := offlineBinary(t)
+	executable := offlineBinary(t)
 	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ name, path, query, total, matches string }{
-		{"PCAP", "pcap/test_ethernet.pcap", "proto=tcp dport=80", "10", "5"},
-		{"PCAPNG big endian", "pcapgo/tests/be/test001.pcapng", "proto=udp dport=67", "4", "2"},
-		{"PCAPNG little endian", "pcapgo/tests/le/test001.pcapng", "proto=udp dport=67", "4", "2"},
+	const big = "pcapgo/tests/be/test001.pcapng"
+	const little = "pcapgo/tests/le/test001.pcapng"
+	const udpQuery = "proto=udp dport=67"
+	for _, tc := range []struct {
+		name, path, query, total, matches string
+		version12                         binary.ByteOrder
+	}{
+		{"PCAP", "pcap/test_ethernet.pcap", "proto=tcp dport=80", "10", "5", nil},
+		{"PCAPNG big endian", big, udpQuery, "4", "2", nil},
+		{"PCAPNG little endian", little, udpQuery, "4", "2", nil},
+		{"PCAPNG 1.2 big", big, udpQuery, "4", "2", binary.BigEndian},
+		{"PCAPNG 1.2 little", little, udpQuery, "4", "2", binary.LittleEndian},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			original, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), tc.path))
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.version12 != nil {
+				const minorOffset, compatibleMinor = 14, 2
+				tc.version12.PutUint16(original[minorOffset:], compatibleMinor)
 			}
 			for _, truncated := range []bool{false, true} {
 				name, data := "browse", original
@@ -66,9 +78,9 @@ func TestOfflineTerminal(t *testing.T) {
 					writeOfflineFixture(t, path, data)
 					watchReadOnlyDirectory(t, dir)
 					if truncated {
-						rejectOfflineInput(t, binary, path, tc.total)
+						rejectOfflineInput(t, executable, path, tc.total)
 					} else {
-						driveOfflineTerminal(t, binary, path, tc.query, tc.total, tc.matches)
+						driveOfflineTerminal(t, executable, path, tc.query, tc.total, tc.matches)
 					}
 					after, err := os.ReadFile(path)
 					if err != nil || !bytes.Equal(after, data) {

@@ -153,12 +153,13 @@ func TestSummaryLoad(t *testing.T) {
 func TestSummaryExecutable(t *testing.T) {
 	t.Parallel()
 	exe := buildSummaryCLI(t)
-	type damage uint8
+	type fixtureEdit uint8
 	const (
-		unchanged damage = iota
+		unchanged fixtureEdit = iota
 		cutTrailer
 		reservedLink
 		shortSimple
+		compatibleVersion
 	)
 	const classic = "pcap/test_ethernet.pcap"
 	const big = "pcapgo/tests/be/test001.pcapng"
@@ -167,7 +168,7 @@ func TestSummaryExecutable(t *testing.T) {
 		name, fixture, filter string
 		code, frames          int
 		archive               bool
-		fault                 damage
+		edit                  fixtureEdit
 	}{
 		{"classic outbound", classic, "proto=tcp dport=80", 0, 5, false, unchanged},
 		{"explicit archive ignored", classic, "proto=tcp dport=80", 0, 5, true, unchanged},
@@ -183,6 +184,8 @@ func TestSummaryExecutable(t *testing.T) {
 		{"truncated little endian", little, "proto=udp dport=67", 1, 0, true, cutTrailer},
 		{"short simple big", big, "proto=udp dport=67", 1, 0, true, shortSimple},
 		{"short simple little", little, "proto=udp dport=67", 1, 0, true, shortSimple},
+		{"version 1.2 big", big, "proto=udp dport=67", 0, 2, false, compatibleVersion},
+		{"version 1.2 little", little, "proto=udp dport=67", 0, 2, false, compatibleVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -193,15 +196,21 @@ func TestSummaryExecutable(t *testing.T) {
 					t.Fatal(err)
 				}
 				input = data
-				switch tc.fault {
+				var order interface {
+					binary.ByteOrder
+					binary.AppendByteOrder
+				} = binary.LittleEndian
+				if tc.fixture == big {
+					order = binary.BigEndian
+				}
+				switch tc.edit {
+				case compatibleVersion:
+					const minorOffset, compatibleMinor = 14, 2
+					order.PutUint16(input[minorOffset:], compatibleMinor)
 				case cutTrailer:
 					input = data[:len(data)-1]
 				case shortSimple:
 					const simple, size, original, payload = 3, 20, 5, 0x01020304
-					var order binary.AppendByteOrder = binary.LittleEndian
-					if tc.fixture == big {
-						order = binary.BigEndian
-					}
 					for _, word := range []uint32{simple, size, original, payload, size} {
 						input = order.AppendUint32(input, word)
 					}
@@ -262,13 +271,13 @@ func TestSummaryExecutable(t *testing.T) {
 				t.Fatalf("unexpected summary directory contents %v: %v", entries, err)
 			}
 			if tc.code != 0 {
-				if tc.fault == shortSimple && !strings.Contains(diagnostic.String(), "index record 5: short simple packet data") {
+				if tc.edit == shortSimple && !strings.Contains(diagnostic.String(), "index record 5: short simple packet data") {
 					t.Fatalf("missing simple packet diagnostic: %q", diagnostic.String())
 				}
-				if tc.fault == reservedLink && !strings.Contains(diagnostic.String(), "index record 1: reserved pcap link-type bits") {
+				if tc.edit == reservedLink && !strings.Contains(diagnostic.String(), "index record 1: reserved pcap link-type bits") {
 					t.Fatalf("missing link-type diagnostic: %q", diagnostic.String())
 				}
-				if tc.fault == cutTrailer && !strings.Contains(diagnostic.String(), "index record 4: incomplete pcapng block") {
+				if tc.edit == cutTrailer && !strings.Contains(diagnostic.String(), "index record 4: incomplete pcapng block") {
 					t.Fatalf("missing final record diagnostic: %q", diagnostic.String())
 				}
 				if out.Len() != 0 || diagnostic.Len() == 0 {

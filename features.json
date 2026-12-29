@@ -337,6 +337,7 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestOfflineVersion'",
       "go test -race ./internal/ui -run '^TestOfflineSparse'",
       "go test -race ./internal/ui -run '^Test(OfflinePartitionOrder|FlowFilter|FlowRecovery|FlowReuse|ParallelFlow)$'",
       "make benchmark-offline-views",
@@ -391,7 +392,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Sparse filters used 23.9 MB less live heap at three million frames. Ten race runs and all eight generated mutations passed. Repeat the HDD browser matrix with all changes."
+    "notes": "Linux read-only browsing and summaries accept PCAPNG 1.2 in either byte order. All mutation and race checks for the adapter passed. Large HDD trials and platform CI remain open."
   },
   {
     "id": "offline-dashboard",
