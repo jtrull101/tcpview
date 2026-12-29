@@ -285,15 +285,15 @@ performance-terminal: ## Measure keyboard-to-PTY latency under indexed binary ca
 
 .PHONY: performance-stall-live
 performance-stall-live: ## Keep offering traffic during recovery from a blocked HDD writer
-	go test -v -tags=performance -count=1 -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestLiveStallRecovery$$'
+	sh scripts/require-pass.sh "TestLiveStallRecovery/JSONL TestLiveStallRecovery/binary" go test -v -tags=performance -count=1 -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestLiveStallRecovery$$'
 
 .PHONY: performance-stall-reopen
 performance-stall-reopen: ## Reopen every frame after a blocked archive writer drains on the workspace drive
-	go test -v -tags=performance -count=1 -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestStalledArchiveReopen$$'
+	sh scripts/require-pass.sh "TestStalledArchiveReopen/JSONL TestStalledArchiveReopen/binary" go test -v -tags=performance -count=1 -exec '$(WORKSPACE_EXEC)' ./internal/ui -run '^TestStalledArchiveReopen$$'
 
 .PHONY: performance-stall
 performance-stall: ## Verify single and clustered archive stalls at the offered rate without wall-clock delays
-	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStall(Budget|Recovery|Burst)$$'
+	sh scripts/require-pass.sh "TestStorageStallBudget TestStorageStallRecovery TestStorageStallBurst" go test -v -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStall(Budget|Recovery|Burst)$$'
 
 .PHONY: performance-detail
 performance-detail: ## Measure live packet inspection and return to the table in a private Linux network namespace

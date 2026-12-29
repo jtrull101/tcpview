@@ -37,12 +37,16 @@ func TestStorageStallBudget(t *testing.T) {
 			t.Parallel()
 			frames := tc.frames
 			const frameBytes = 1078
+			payload := stallPayloads(frames + 1)
 			ring := store.NewRing(1, 0)
 			written := 0
 			write := func(batch []store.Packet) (uint64, error) {
 				for _, packet := range batch {
 					if packet.Length != written {
 						t.Errorf("record %d out of sequence at %d", packet.Length, written)
+					}
+					if len(packet.Raw) != frameBytes || cap(packet.Raw) != allocation || &packet.Raw[0] != &payload(written)[0] {
+						t.Errorf("unexpected payload for record %d", written)
 					}
 					written++
 				}
@@ -57,7 +61,7 @@ func TestStorageStallBudget(t *testing.T) {
 			start := time.Unix(0, 0)
 			const interval = time.Second / rate
 			for i := range frames + 1 {
-				p.accept(store.Packet{Time: start.Add(time.Duration(i) * interval), Length: i, Raw: make([]byte, frameBytes, allocation)})
+				p.accept(store.Packet{Time: start.Add(time.Duration(i) * interval), Length: i, Raw: payload(i)})
 			}
 			before := p.Progress()
 			const lookback = 75000
@@ -106,8 +110,10 @@ func TestStorageStallRecovery(t *testing.T) {
 			t.Parallel()
 			const frameBytes, allocation = 1078, 1152
 			arrivals := int(time.Duration(tc.micros) * time.Microsecond * rate / time.Second)
+			recovered := arrivals + 1
+			payload := stallPayloads(recovered + 2)
 			frame := func(i int) store.Packet {
-				return store.Packet{Length: i, Time: time.Unix(0, int64(i)*int64(time.Second)/rate), Raw: make([]byte, frameBytes, allocation)}
+				return store.Packet{Length: i, Time: time.Unix(0, int64(i)*int64(time.Second)/rate), Raw: payload(i)}
 			}
 			dir := t.TempDir()
 			archive, err := store.NewArchive(store.ArchiveOptions{Dir: dir, Binary: true})
@@ -116,7 +122,6 @@ func TestStorageStallRecovery(t *testing.T) {
 			}
 			blocked, release, resumed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			written := 0
-			recovered := arrivals + 1
 			accepted := recovered - tc.dropped
 			write := func(batch []store.Packet) (uint64, error) {
 				switch written {
@@ -133,6 +138,9 @@ func TestStorageStallRecovery(t *testing.T) {
 					}
 					if packet.Length != want {
 						t.Errorf("frame %d got %d want %d", written, packet.Length, want)
+					}
+					if len(packet.Raw) != frameBytes || cap(packet.Raw) != allocation || &packet.Raw[0] != &payload(want)[0] {
+						t.Errorf("unexpected recovery payload for frame %d", want)
 					}
 					written++
 				}
@@ -230,10 +238,9 @@ func TestStorageStallBurst(t *testing.T) {
 			arrivals := tc.inFlight + waiting + tc.burst
 			accepted := arrivals - tc.drops
 			stamp := func(i int) time.Time { return time.Unix(0, int64(i)) }
+			payload := burstPayloads()
 			frame := func(i int) store.Packet {
-				raw := make([]byte, frameBytes)
-				raw[0] = byte(i % markerRange)
-				return store.Packet{Time: stamp(i), Raw: raw, Length: frameBytes}
+				return store.Packet{Time: stamp(i), Raw: payload(i), Length: frameBytes}
 			}
 			p := new(ArchiveGaps).Pipeline(store.NewRing(1, 0), func(batch []store.Packet) (uint64, error) {
 				for _, pkt := range batch {
@@ -241,7 +248,7 @@ func TestStorageStallBurst(t *testing.T) {
 					if written == accepted {
 						want = arrivals
 					}
-					if !pkt.Time.Equal(stamp(want)) || len(pkt.Raw) != frameBytes || pkt.Raw[0] != byte(want%markerRange) {
+					if !pkt.Time.Equal(stamp(want)) || len(pkt.Raw) != frameBytes || cap(pkt.Raw) != frameBytes || pkt.Raw[0] != byte(want%markerRange) {
 						t.Errorf("record %d out of order at %v", want, pkt.Time)
 						break
 					}
@@ -274,7 +281,7 @@ func TestStorageStallBurst(t *testing.T) {
 			}},
 				During: []func(*testing.T){func(t *testing.T) {
 					stats := p.Progress()
-					if stats.Pending != accepted || stats.PeakPayloadBytes != accepted*frameBytes || stats.Dropped != uint64(tc.drops) || stats.longestDropRun != uint64(tc.drops) || stats.payloadDrops != 0 {
+					if stats.Pending != accepted || stats.PendingPayloadBytes != accepted*frameBytes || stats.PeakPayloadBytes != accepted*frameBytes || stats.Dropped != uint64(tc.drops) || stats.longestDropRun != uint64(tc.drops) || stats.payloadDrops != 0 {
 						t.Fatalf("burst accounting %+v", stats)
 					}
 					at := stamp(arrivals - lookback)
@@ -291,6 +298,13 @@ func TestStorageStallBurst(t *testing.T) {
 					stats := p.Progress()
 					if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != uint64(tc.drops) || stats.PendingPayloadBytes != 0 || written != accepted+1 {
 						t.Fatalf("drained %+v written %d", stats, written)
+					}
+					for i := range markerRange {
+						var want [frameBytes]byte
+						want[0] = byte(i)
+						if [frameBytes]byte(payload(i)) != want {
+							t.Fatalf("burst mutated payload %d", i)
+						}
 					}
 					for _, i := range []int{accepted - 1, tc.inFlight + waiting, arrivals - 1, arrivals} {
 						at := stamp(i)

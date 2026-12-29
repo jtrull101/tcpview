@@ -222,7 +222,7 @@
       "internal/store/snapshot_buffer_test.go",
       "make benchmark-history"
     ],
-    "notes": "Ten focused race runs, 12 faults and make check passed. Five full 32-worker index trials passed in 6.78–9.10 s. Export backlog stopped the series on run five. Verify the full suite, HDD, mutation and native jobs after that fix."
+    "notes": "All ten 32-worker live index runs passed on e7e77cb in 6.45 to 9.16 s. The full branch mutation gate passed. Platform lint, sustained HDD and native checks remain open."
   },
   {
     "id": "installer-verification",
@@ -239,7 +239,7 @@
   {
     "id": "live-export-response",
     "title": "Keep live and rewound capture responsive while writing PCAPNG exports",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/live-export-response/plan.md",
     "tests": [
       "go test -race -count=1 ./internal/export -run '^TestExport(Stage|Sync)'",
@@ -261,7 +261,7 @@
       "internal/ui/snapshot_export_linux_test.go",
       "internal/ui/terminal_test.go"
     ],
-    "notes": "Identical redraws and fragmented replies passed ten focused race runs, six new mutation controls and make check. Verify ten complete 32-worker runs, uncached full mutation, HDD export and native CI before publication."
+    "notes": "On e7e77cb ten full race runs and all 1,254 selected mutations passed. The Linux HDD retained all six million frames with 32.28 ms worst p95 but sustained 96,455/s through sync. The separate 100-export load took 182.03 s. Publication and native CI remain blocked."
   },
   {
     "id": "live-history",
@@ -707,9 +707,10 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestStallPayloads$'",
       "go test -race -count=10 ./internal/store -run '^Test(Retirement.*|RotationRestart|SessionRetention|Archive_Stress_(SmallCapNeverOvershootsBeyondOneFile|TotalSizeCapNeverExceeded)|Archive_Chaos_ConcurrentWriters)$'",
       "go test -race ./internal/store -run 'TestIndexLiveLoad|TestCommittedRetention|TestArchiveMissingAddresses'",
       "go test -race ./internal/ui -run 'TestSnapshot|TestRewindBlockedWriter|TestRewindRefresh'",
@@ -850,7 +851,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "The counter reversal on a1a9633 blocked seven tests. Per-handle reservations passed ten race runs, three fault checks, make check and both Windows builds. Full mutation, HDD throughput and native tests remain open."
+    "notes": "The stall simulation passed 250 cases at 32 workers under 4 GiB. Both standard HDD recovery tests passed. A diagnostic combining two live streams in one 4 GiB scope failed. Verify sustained capture through sync, mutation and native results on the final revision."
   },
   {
     "id": "windows-archive-scan",

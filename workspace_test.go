@@ -15,7 +15,7 @@ import (
 
 const ciWorkflow = ".github/workflows/ci.yml"
 
-// TestWorkspaceFreshCI keeps Go test results fresh across all native jobs without disabling build caching.
+// TestWorkspaceFreshCI requires uncached native tests and the full Linux stall simulation.
 func TestWorkspaceFreshCI(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile(ciWorkflow)
@@ -25,6 +25,11 @@ func TestWorkspaceFreshCI(t *testing.T) {
 	header, jobs, ok := strings.Cut(string(data), "\njobs:\n")
 	if !ok || !strings.Contains(header, "\nenv:\n  GOFLAGS: -count=1\n") || strings.Contains(jobs, "GOFLAGS:") {
 		t.Fatal("missing or overridden CI test count")
+	}
+	_, tests, found := strings.Cut(jobs, "\n  test:\n")
+	linux, _, _ := strings.Cut(tests, "\n  test-macos:\n")
+	if !found || !strings.Contains(linux, "\n        run: make performance-stall\n") {
+		t.Fatal("missing archive stall checks in Linux CI")
 	}
 }
 
@@ -36,6 +41,7 @@ func TestWorkspaceFixtures(t *testing.T) {
 		"performance-rewind", "performance-rewind-export", "performance-rewind-filter", "performance-rewind-memory",
 		"performance-hdd-full", "performance-hdd-export", "performance-export-load", "performance-offline-hdd",
 		"performance-terminal", "performance-detail", "performance-detail-binary",
+		"performance-stall-reopen", "performance-stall-live",
 		"performance-default", "performance-loopback", "performance-sustained",
 		"performance-soak-defaults", "performance-soak-defaults-buffered", "performance-soak-compact",
 		"performance-soak-recent", "performance-soak-recent-compact", "performance-soak-dedicated",
@@ -277,6 +283,7 @@ func TestWorkspaceMutations(t *testing.T) {
 	const navigation = "^TestGuideNavigation$"
 	const fresh = "^TestWorkspaceFreshCI$"
 	for _, tc := range []struct{ name, before, after, want, run string }{
+		{"missing archive stall simulation", "run: make performance-stall", "run: make performance-stall-live", "missing archive stall checks", fresh},
 		{"cached native results", "  GOFLAGS: -count=1", "", "missing or overridden CI test count", fresh},
 		{"duplicate native execution", "  GOFLAGS: -count=1", "  GOFLAGS: -count=2", "missing or overridden CI test count", fresh},
 		{"shadowed test count", "  test-windows:", "  test-windows:\n    env:\n      GOFLAGS: -p=2", "missing or overridden CI test count", fresh},
@@ -726,6 +733,9 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 		}},
 		{"fuzz", []string{"FuzzParseExpression", "FuzzFilterMatches", "FuzzDecode", "FuzzOfflineRoundTrip", "FuzzOfflinePCAPNG", "FuzzReadArchiveFile", "FuzzArchiveEncoder", "FuzzArchiveDecoder", "FuzzBinaryClock", "FuzzBinarySummary", "FuzzParseTcpdumpList", "FuzzParseCapEff"}},
 		{"test-offline-terminal", []string{terminal + "PCAP/browse", terminal + "PCAP/truncated", terminal + "PCAPNG_big_endian/browse", terminal + "PCAPNG_big_endian/truncated", terminal + "PCAPNG_little_endian/browse", terminal + "PCAPNG_little_endian/truncated"}},
+		{"performance-stall", []string{"TestStorageStallBudget", "TestStorageStallRecovery", "TestStorageStallBurst"}},
+		{"performance-stall-live", []string{"TestLiveStallRecovery/JSONL", "TestLiveStallRecovery/binary"}},
+		{"performance-stall-reopen", []string{"TestStalledArchiveReopen/JSONL", "TestStalledArchiveReopen/binary"}},
 		{"performance-offline-hdd", []string{"TestOfflineDiskDetail", "TestClassicOfflineDiskDetail"}},
 		{"performance-offline-clock", []string{"TestOfflineClockJumpResponse/pcap", "TestOfflineClockJumpResponse/pcapng", "TestOfflineClockJumpResponse/partial", "TestOfflineClockJumpResponse/gap"}},
 		{"performance-offline-terminal", []string{response + "pcap", response + "pcapng"}},

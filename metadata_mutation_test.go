@@ -27,6 +27,8 @@ func TestMetadataMutations(t *testing.T) {
 	const editor = "TestModelEditorRecovery"
 	const rewind = "internal/ui/rewind.go"
 	const selection = "internal/ui/selection.go"
+	const stall = "internal/capture/stall_payload_test.go"
+	const payloads = "TestStallPayloads"
 	for _, tc := range []sourceMutation{
 		{"lost switch confirmation", model, "if !m.statusIsExport {", "if m.statusIsExport {", switching, "missing or repeated export result at while opening"},
 		{"lost switch export error", model, "m.exportFailure = err", "m.exportFailure = nil", switching, "missing or repeated export result at in picker"},
@@ -49,6 +51,10 @@ func TestMetadataMutations(t *testing.T) {
 		{"unbounded snapshot", archive, "int(min(max(section.N, 0), int64(limit)))", "int(max(section.N, 0))", "TestReadAhead", "reserved"},
 		{"full short line buffer", archive, "readAhead(input, archiveReadBlock-1)", "archiveReadBlock-1", "TestShortSnapshotSpace", "allocated"},
 		{"full truncated body", "internal/store/binary.go", "buffered+readAhead(r.input, limit)", "buffered+limit", "TestSnapshotReadSpace", "reserved"},
+		{"reuse a queued payload", stall, "buffers[i][:frameBytes]", "buffers[0][:frameBytes]", payloads, "lost ownership"},
+		{"uncharge spare capacity", stall, "buffers[i][:frameBytes]", "buffers[i][:frameBytes:frameBytes]", payloads, "length 1078 capacity 1078"},
+		{"shift burst marker", stall, "markers[i][0] = byte(i)", "markers[i][0] = byte(i+1)", payloads, "incorrect repeated marker"},
+		{"wrap burst early", stall, "markers[i%len(markers)]", "markers[i%(len(markers)-1)]", payloads, "incorrect repeated marker"},
 		{"shared offline cursor", browser, "m.table.edit()", "", "TestOfflineNavigation", "offline navigation moved both cursors"},
 		{"shared opening focus", filterBar, "input.CursorEnd()\n\tf.input = &input", "input.CursorEnd()\n\t*f.input = input", editor, "invalid input lost focus"},
 		{"shared closing focus", filterBar, "input.Blur()\n\tf.input = &input", "input.Blur()\n\t*f.input = input", editor, "closing the editor changed"},

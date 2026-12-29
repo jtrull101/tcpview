@@ -248,7 +248,7 @@ On `e6ba48d` the first four 32-worker runs passed. The fifth failed `TestSnapsho
 - [x] Profile queued responses under the race detector, with repeated and differing old names. Locate work performed once per redraw.
 - [x] Reproduce the issue in a focused test, then improve the reader while keeping frame boundaries, refusals, timing and file validation intact.
 - [x] Verify fragmented responses, failure recovery, mutation controls and focused race runs.
-- [ ] Verify all eight packages in ten consecutive 32-worker race runs.
+- [x] Verify all eight packages in ten consecutive 32-worker race runs.
 - [ ] Verify the real terminal with simultaneous capture, sync and reopening every exported file.
 
 | Coverage | Scenario |
@@ -273,3 +273,39 @@ The reader now compares borrowed names first and copies only a fresh match. It c
 | Allocations per backlog in both cases | 2,052 | 4 |
 
 The original full-suite delay also included scheduling and competing work. The isolated comparison does not establish how much of that delay came from the reader. Ten focused, 32-worker race runs passed, with the slowest backlog p95 at 1.43 ms rounded up. All 20 files were reopened per trial. Tests checked the first differing byte, a frame one byte over the limit, a truncated cursor, the next command and the restored reader after interruption. Six additional explicit mutations were caught. The bounded comparison from `683be61` also killed all nine selected production mutations in the archive reader. Gremlins does not generate mutations for Go test files. Uncached `make check` reported 97.9% aggregate coverage at the gate. Strict guide, read-only browsing, terminal, summary, pipeline, export and shutdown tests passed.
+
+## Full checks at `e7e77cb`
+
+The uncached 32-worker suite passed ten consecutive runs with test files in the normal Linux test directory. Each included the 100 synced exports, 65,536 live indexed records and a 50,000-row rewind. Rewind includes rendering. Backlog includes reading and recognizing the confirmation. Timings below round up to the displayed precision. Other programs consumed 0.63 to 3.60 logical CPUs on average during individual runs. Host load varies.
+
+| Run | Live index, s | Rewind p95, ms | Export backlog p95, ms | Export test, s | Packages |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.449 | 9.48 | 4.61 | 2.17 | 8/8 |
+| 2 | 7.161 | 12.69 | 19.29 | 2.66 | 8/8 |
+| 3 | 7.386 | 22.91 | 7.21 | 2.25 | 8/8 |
+| 4 | 7.202 | 35.86 | 1.01 | 1.98 | 8/8 |
+| 5 | 7.131 | 24.54 | 13.78 | 2.01 | 8/8 |
+| 6 | 7.211 | 30.35 | 0.82 | 2.06 | 8/8 |
+| 7 | 9.151 | 49.23 | 12.59 | 4.16 | 8/8 |
+| 8 | 7.347 | 54.25 | 21.92 | 2.66 | 8/8 |
+| 9 | 7.278 | 24.74 | 5.95 | 2.85 | 8/8 |
+| 10 | 7.147 | 15.69 | 7.86 | 2.7 | 8/8 |
+
+The full bounded mutation gate against `origin/main` at `2b61a35` ran for 43 minutes 33 seconds. Both explicit suites passed. All 1,254 selected mutations were killed with no timeouts or errors. The 286 skipped sites were outside the changed lines. Each stage had 4 GiB and no swap. This includes the file retirement change that replaced a counter whose mutation timed out on Linux CI.
+
+### Separate Linux HDD acceptance
+
+`e7e77cb` failed two independent rotational storage requirements on the WDC WD6003FZBX with ext4. The test used a private Linux loopback network and synthetic high-entropy UDP frames. The 125,000 waiting slots, 128 MiB payload limit, 4 GiB scope and every durability operation were in effect.
+
+| Check | Result |
+| --- | --- |
+| Capture with exports | Failed throughput. All six million packets acknowledged and reopened, 96,455/s including sync |
+| Replay and interaction | Passed. 79 live queries, 285 snapshot and live pairs, 20 exports with 521,137 verified packets |
+| Response p95 | 32.28 ms for the snapshot, 15.66 ms to live and 16.77 ms for the export |
+| Loss | Zero kernel, device, archive and write failures. Peak pending 42,405 frames |
+| Timing | 57.54 s through input and interactions and 4.67 s for shutdown including 4.51 s of final sync |
+| Standalone HDD export load | Failed. The 100 synced files took 182.03 s against 10 s |
+
+The drive averaged 120.55 MB/s written and 0.24 MB/s read across all workloads through capture sync. The archive alone used 6,869,334,014 bytes. A separate diagnostic timed the export steps on the same drive. That run took 65.68 s. The file sync calls accounted for 65.60 s. The other stages took 76 ms combined. The whole device was busy during the 69.71 s command, including the build. Its counters include other jobs. The measurement describes the diagnostic only. It cannot establish how much of the original 182.03 s was spent in file sync. Keep the deadline, every sync and both independent gates.
+
+The instrumented capture measured each final sync call. It lost 1,344,859 frames to the full queue and completed only 11 of 20 exports. Libpcap reported no drops. About 621 MiB remained dirty or in writeback at close. Final sync took 6.16 s, including 1.50 s on exported files, 4.21 s on archive files and 0.44 s on directories. Through sync the drive averaged 108.82 MB/s written across all workloads, below the 114.49 MB/s needed for the complete archive alone. An instrumented failure does not replace the unmodified measurement.

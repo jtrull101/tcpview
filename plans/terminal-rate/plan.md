@@ -3358,3 +3358,43 @@ All ten consecutive uncached `make test-race` runs passed at 32 workers across e
 | Mutation | Retain a completed reservation, remove the wrong one or lose admission. Run the bounded gate with both thresholds at 100% |
 
 The new empty and nonempty cases both reported three outstanding files under the original counter fault. The pending set passed ten race-enabled runs across drain, delayed errors, rotation, retention and concurrent writers. Independent overlays for a stale entry, a missing entry and a completion with the wrong identity each triggered the intended assertion. `make check` passed at 97.9% aggregate coverage. The strict guide, Windows CLI, vet and both eight-package Windows test builds passed.
+
+## Memory use of concurrent stall tests
+
+At `e7e77cb` the kernel stopped `make performance-stall` in a 4 GiB no-swap scope on a 16-thread host. The three simulations normally run together with the race detector. Budget and recovery separately peaked at 2.28 and 2.05 GiB. Burst exceeded 4 GiB alone. All three checks must still run together. This is separate from the [live HDD failures](../live-export-response/plan.md#separate-linux-hdd-acceptance).
+
+- [x] Reproduce the failure and identify which cases consume memory. Keep cleanup outside the measured scope so interruptions also release synthetic data.
+- [x] Compare storage for simulated payloads. Keep the per-test cases, data sizes, markers, arrival counts and production limits intact.
+- [x] Recheck admission, preview and gaps, full-batch and partial-batch recovery, real file writes, fresh readers and mutation controls.
+- [x] Require Linux CI to run the three simulations and reject an omitted or skipped trial in the simulations and both on-disk tests.
+- [x] Verify the full concurrent set and the separate workload with independent real payloads.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Payload content, exact length and capacity and test-local ownership |
+| Integration | Reopen the recovered archive on disk and check live and pending records |
+| Positive | Admit all recoverable records in order across each stall |
+| Negative | Preserve byte and slot overflow results, exact missing timestamps and refusal counts |
+| Stress | Concurrent 50,000, 125,000 and million-slot queue simulations |
+| Chaos | Hold, release and drain a write after multiple drop intervals |
+| Load | Repeat the full parallel suite under 4 GiB with the race detector. Reopen independently allocated payloads |
+| Mutation | Alter expected payload markers, capacities and recovery boundaries |
+
+The previous commands reported success with a skipped test and another name sharing its prefix. All three now require exact pass lines, including both formats for each on-disk target. The Linux workflow check caught the missing step and a substitution of the live workload for the simulation. Actionlint passed.
+
+Each budget and recovery arrival has its own 1,078-byte region with capacity 1,152. A single allocation per case eliminates most of the race detector's per-object overhead. Verify the original backing address, length and capacity on delivery, including the first frame after a gap. A burst case uses all 256 repeating read-only patterns, each with capacity 1,066. Each arrival still carries its own timestamp. Check the charge for all admitted arrivals at the stall, all 256 payloads after recovery, exact gap endpoints and the release of all charges.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed. Disjoint buffers, per-case isolation, exact lengths, capacities and marker wrap |
+| Integration | Passed. Fresh readers on rotational ext4 verified both formats after shutdown and during live recovery |
+| Positive | Passed. Check ordered delivery and the first post-stall frame |
+| Negative | Passed. Verify exact overflow and refusal counts, omitted trials, skipped tests and failing subprocesses |
+| Stress | Passed. All 25 cases in each of ten 32-worker runs under 4 GiB with zero swap. Peak 1.73 to 1.85 GiB with zero kills |
+| Chaos | Passed. Block writes, preview queued and missing records, release and drain. Independently reopen 201,168 records per format |
+| Load | Passed at the documented settings. Both live runs reopened 500,000 records each. Binary sustained 105,022/s and JSONL 105,019/s through close. The initial backlog took 142.51 and 200.46 ms to acknowledge |
+| Mutation | Passed. Four injected payload faults and the missing CI step were caught. Substituting the previous payload on recovery failed at frame 75,034. The bounded run also killed all nine generated mutations since `683be61` |
+
+The standard live target runs both formats together and includes close and fresh-reader verification. It does not require a disk sync. An extra experiment limiting **both simultaneous captures together** to 4 GiB without swap failed. All records were acknowledged but both snapshot deadlines failed. Binary reached 58,972/s and JSONL 55,143/s. A separate instrumented run during mutation reached the payload cap on both queues. At the 420,000 handoff each writer had acknowledged only 277,129 records, short of the requested record 345,000. JSONL dropped 67,186 and binary dropped 71,675. These results do not establish two-stream recovery within 4 GiB. Keep the original memory and sync requirements for the separate sustained single-capture HDD trials.
+
+`make check` passed at 97.9% aggregate coverage. The strict guide, read-only and ordinary terminal runs, summaries, exports, shutdown and pipeline checks passed. The full branch comparison and native CI remain open on this revision.

@@ -393,7 +393,9 @@ A temporary build based on `af6b878` issued 16 MiB requests only below 3,072 pen
 
 The first missing sequence was 661,307, exactly 536,179 plus the 125,000 waiting slots and 128 in-flight records. The next stored sequence was 668,194. This 6,887-frame gap and the longest rejection run of 117,721 frames account for every drop. At the offered 105,000 frames/s, the flush interval alone spans roughly 218,000 arrivals. Even an empty buffered queue cannot absorb that interval.
 
-Run `make performance-stall` to reproduce each burst independently with a blocked full batch. The test uses the observed rejection counts, without relying on elapsed time to reproduce scheduling. It checks previews 75,000 frames back, the exact gap endpoints, ordering after recovery and released payload memory. The large test queue absorbed both isolated bursts. Sustained disk throughput and immediate disk history availability remain separate requirements.
+Run `make performance-stall` to reproduce individual and clustered stalls with the race detector. Linux CI requires all three groups to pass. They use the measured arrival and rejection counts, with full and partial batches held until the test releases them. Checks include a preview 75,000 frames back, exact gap boundaries, ordering after recovery and full release of queued bytes.
+
+The budget and recovery cases give each arrival independent storage. In the burst simulation each case reuses its own 256 read-only payloads, one per repeating marker. Each arrival still has its own timestamp and incurs the full queue charge. To measure retention with independently filled payloads, use `make performance-stall-reopen` and `make performance-stall-live`. Sustained disk throughput and immediate disk history availability remain separate requirements.
 
 ### Limiting deferred HDD writeback
 

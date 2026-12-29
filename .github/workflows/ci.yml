@@ -88,6 +88,9 @@ jobs:
       - name: Verify TCP retention under load
         run: make performance-retention
 
+      - name: Verify archive stall recovery under the race detector
+        run: make performance-stall
+
       - name: Verify offline PCAP and PCAPNG response
         run: make performance-offline
 
