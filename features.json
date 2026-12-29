@@ -555,9 +555,11 @@
       "env GOFLAGS=-count=1 make test-static",
       "make mutation-bounded",
       "make check",
-      "go test -race -count=1 . -run '^TestWorkspaceMutation(Storage|Cleanup)$'"
+      "go test -race -count=1 . -run '^TestWorkspaceMutation(Storage|Cleanup)$'",
+      "mutation_storage_linux_test.go",
+      "workspace_test.go"
     ],
-    "notes": "Windows, guide and static Linux passed at c817c64. macOS did not acquire a runner. One equivalent mutation on Linux, five review findings, full race and HDD acceptance remain open."
+    "notes": "Worker scope cleanup survived an interrupted child with status 137. The exact rotation boundary and all 25 archive mutations passed. SSH review, full branch tests and native CI remain."
   },
   {
     "id": "quality-roadmap",

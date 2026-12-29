@@ -324,7 +324,8 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"unbounded mutation packages", " -p=2$(if", " -p=16$(if", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
 		{"discard inherited mutation options", "$${GOFLAGS} -p=2", "-p=2", "mutation package budget", "^TestWorkspaceBoundedMutation$"},
 		{"cached workspace mutation", "-count=1 . -run \"^Test(Installer", ". -run \"^Test(Installer", "uncached mutation", "^TestWorkspaceBoundedMutation$"},
-		{"missing mutation wrapper", "scripts/mutation-test.sh", "scripts/other.sh", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
+		{"missing mutation stage", "sh scripts/mutation-test.sh --stage systemd-run", "systemd-run", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
+		{"missing mutation wrapper", "$(CURDIR)/scripts/mutation-test.sh", "scripts/other.sh", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"redirected mutation fixtures", "env -u GOTMPDIR -u TMPDIR", "env -u GOTMPDIR", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"inherited worker scratch", "env -u GOTMPDIR -u TMPDIR", "env -u TMPDIR", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
 		{"compiler without disk scratch", "MUTATION_DRIVER := -exec env", "MUTATION_DRIVER :=", "missing mutation limits", "^TestWorkspaceBoundedMutation$"},
@@ -502,7 +503,7 @@ func TestWorkspaceBoundedMutation(t *testing.T) {
 		}
 		return strings.Join(strings.Fields(string(out)), " ")
 	}
-	const prefix = "systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=/var/tmp "
+	const prefix = "env -u TMPDIR -u TCPVIEW_MUTATION_STAGE sh scripts/mutation-test.sh --stage systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 env -u GOTMPDIR TMPDIR=/var/tmp "
 	regular, bounded := recipe("mutation"), recipe("mutation-bounded")
 	if strings.Count(regular, "go test -race -count=1 ") != 2 {
 		t.Errorf("expected two uncached mutation stages: %s", regular)

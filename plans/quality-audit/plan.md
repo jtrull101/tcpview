@@ -422,3 +422,26 @@ The 100 synced exports took 1.76 seconds on the rotational workspace. The combin
 [Windows](https://github.com/jtrull101/tcpview/actions/runs/52573822478/job/162672592060) finished the test command in about 120 seconds with 104.645 seconds reported for the storage package. Both million-frame TCP retention tests had no losses. They reached 104,944 and 104,935 frames/s through drain with p95 of 3.6688 and 3.2373 ms. The slowest of 64 offline action percentiles was 68.4738 ms. Storage type, live adapter input and final HDD sync are separate checks.
 
 [Linux](https://github.com/jtrull101/tcpview/actions/runs/52573822478/job/162672591534) detected every generated fault except one [equivalent timestamp assignment](../offline-browser/plan.md#negative-timestamps-after-the-windows-checkpoint). The static Linux build and guide passed. The [macOS job](https://github.com/jtrull101/tcpview/actions/runs/52573822478/job/162672592180) was cancelled before starting a step. GitHub reported unavailable hosted runner capacity. The [review record](../capture-lifecycle/reviews.md) lists five findings to address before another ten-pass review.
+
+## Reclaim files after a whole mutation scope stops
+
+A rotation mutation caused the kernel to stop a 4 GiB worker scope. The per-executable exit traps could no longer run. Keep those traps for fast reuse and add one owner outside each memory-limited stage. Only the test fixtures live under its private directory. Builds stay on disk.
+
+- [x] Exercise failure after a stage worker leaves files behind and stops without running an exit trap.
+- [x] Preserve the 4 GiB, no-swap, package and worker limits, normal test directory and unchanged failure status.
+- [x] Reclaim only the failed stage directory, leave its siblings intact, and verify the next worker succeeds.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Validate all three expanded mutation commands and nested temporary paths. |
+| Integration | Run a real shell child and Go compiler, then the complete Linux scope. |
+| Positive | Remove a successful stage after all workers finish. |
+| Negative | Propagate nonzero exit status and preserve unrelated data. |
+| Stress | Repeat in concurrent temporary roots with spaces in their names. |
+| Chaos | Kill a test child holding unfinished data and recover in the same parent. |
+| Load | Run the whole change comparison under the original resource caps. |
+| Mutation | Omit the stage, omit the worker wrapper, retain abandoned files or mask failure. |
+
+Before the change, both the stage recipe check and the interrupted worker check failed. Ten 32-worker race runs passed the new command, path, cleanup and recovery checks, including controls for a missing parent, a missing per-test wrapper, abandoned files and discarded failures. A separate run inside the actual 4 GiB no-swap user scope passed the same checks. The interrupted test worker returned status 137. Its parent removed the private stage directory and preserved its sibling. The compiler used disk-backed scratch and the nested tests used distinct directories under the stage.
+
+ShellCheck, `make check` and the guide passed at 97.9% aggregate statement coverage. Killing the outer parent itself can still prevent its cleanup trap from running. The next full branch comparison supplies the sustained test.

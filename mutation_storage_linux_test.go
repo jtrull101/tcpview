@@ -14,6 +14,19 @@ import (
 
 const mutationBuildRoot = "TCPVIEW_MUTATION_BUILD"
 
+// mutationFixtureParent requires bounded workers to stay under their own stage in /tmp.
+func mutationFixtureParent(t *testing.T) string {
+	t.Helper()
+	stage := os.Getenv("TCPVIEW_MUTATION_STAGE")
+	if stage == "" {
+		return "/tmp"
+	}
+	if filepath.Dir(stage) != "/tmp" || !strings.HasPrefix(filepath.Base(stage), "tcpview-mutation.") {
+		t.Fatalf("unexpected mutation stage %q", stage)
+	}
+	return stage
+}
+
 // TestWorkspaceMutationStorage checks actual compiler and fixture paths under the bounded coverage settings.
 func TestWorkspaceMutationStorage(t *testing.T) {
 	t.Parallel()
@@ -26,7 +39,7 @@ func TestWorkspaceMutationStorage(t *testing.T) {
 			t.Fatalf("compiler wrote %s outside %s", binary, build)
 		}
 		root := filepath.Dir(filepath.Dir(t.TempDir()))
-		if filepath.Dir(root) != "/tmp" || !strings.HasPrefix(filepath.Base(root), "tcpview-mutation.") ||
+		if filepath.Dir(root) != mutationFixtureParent(t) || !strings.HasPrefix(filepath.Base(root), "tcpview-mutation.") ||
 			root != os.TempDir() || os.Getenv("GOTMPDIR") != "" {
 			t.Fatalf("fixture used %s instead of a private system test directory", root)
 		}
@@ -101,7 +114,7 @@ func TestWorkspaceMutationCleanup(t *testing.T) {
 		_, tail, ok := strings.Cut(string(out), marker)
 		orphan, _, _ := strings.Cut(tail, "\n")
 		private := filepath.Dir(orphan)
-		if !ok || filepath.Dir(private) != "/tmp" || !strings.HasPrefix(filepath.Base(private), "tcpview-mutation.") ||
+		if !ok || filepath.Dir(private) != mutationFixtureParent(t) || !strings.HasPrefix(filepath.Base(private), "tcpview-mutation.") ||
 			!strings.HasPrefix(filepath.Base(orphan), "tcpview-unclaimed-") {
 			t.Fatalf("missing fixture location: %s", out)
 		}
@@ -114,4 +127,56 @@ func TestWorkspaceMutationCleanup(t *testing.T) {
 		During: []func(*testing.T){check}, After: []func(*testing.T){check},
 	}.Build()
 	run(t)
+}
+
+// TestWorkspaceMutationStage ensures an interrupted worker cannot leave files outside its stage.
+func TestWorkspaceMutationStage(t *testing.T) {
+	t.Parallel()
+	const (
+		abort   = "interrupt"
+		success = "finish"
+		killed  = 137 // A POSIX shell reports 128 plus SIGKILL.
+		child   = `set -eu
+dir=${TCPVIEW_MUTATION_STAGE:?}
+case "$TMPDIR" in "$dir"/tcpview-mutation.*) ;; *) exit 1 ;; esac
+printf '%s' "$dir"
+mkdir "$dir/unfinished"
+if [ "$1" = interrupt ]; then kill -KILL "$$"; fi`
+	)
+	parent := filepath.Join(t.TempDir(), "stage scratch")
+	sibling := filepath.Join(parent, "unrelated")
+	if err := os.MkdirAll(sibling, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mode := success
+	check := func(t *testing.T) {
+		t.Helper()
+		const wrapper = "scripts/mutation-test.sh"
+		cmd := exec.CommandContext(t.Context(), "sh", wrapper, "--stage", "env", "-u", "TMPDIR", "sh", wrapper, "sh", "-ec", child, "child", mode)
+		cmd.Env = append(os.Environ(), "TMPDIR="+parent, "TCPVIEW_MUTATION_STAGE=")
+		out, err := cmd.Output()
+		if mode == abort {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != killed {
+				t.Fatalf("lost interruption status: %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		stage := string(out)
+		if filepath.Dir(stage) != parent || !strings.HasPrefix(filepath.Base(stage), "tcpview-mutation.") {
+			t.Fatalf("stage path %q outside %s", stage, parent)
+		}
+		if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("stage persisted after %s: %v", mode, err)
+		}
+		if _, err := os.Stat(sibling); err != nil {
+			t.Fatalf("unrelated directory changed: %v", err)
+		}
+	}
+	run := chaos.Builder{Name: "stopped mutation scope",
+		Faults: []chaos.Fault{{Inject: func() { mode = abort }, Remediate: func() { mode = success }}},
+		During: []func(*testing.T){check}, After: []func(*testing.T){check},
+	}
+	run.Build()(t)
 }
