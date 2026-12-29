@@ -363,6 +363,11 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 	if iface.SnapLength != 0 && int64(len(data)) > int64(iface.SnapLength) {
 		return errors.New("captured frame exceeds declared snapshot length")
 	}
+	// Only a Simple Packet Block has this prefix and no explicit captured length.
+	// pcapgo can clamp a short body at the trailer. It must reach one of the two limits above.
+	if len(prefix) == blockHeader && len(data) != ci.Length && int64(len(data)) != int64(iface.SnapLength) {
+		return errors.New("short simple packet data")
+	}
 	packet := store.Packet{Time: ci.Timestamp, Length: ci.Length, Iface: iface.Name, Proto: store.ProtoOther}
 	var signals frameSignals
 	if !shortEthernet(iface.LinkType, len(data)) {

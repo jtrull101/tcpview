@@ -16,6 +16,8 @@ For classic PCAP, tcpview checks the [link-type field](https://datatracker.ietf.
 
 If a PCAPNG file ends partway through a block, tcpview reports the record number and exits before opening the browser or printing a summary. If another tool is still writing the capture, wait for it to finish and reopen the file.
 
+An untimed [Simple Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.4) must contain the original packet up to the first interface's snapshot limit. A zero limit means the full packet. tcpview rejects a shorter body even if the block lengths agree. It excludes alignment padding when displaying or exporting the packet.
+
 Each [Section Header Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.1) can describe its hardware, operating system and writing application once each. A later section can provide its own values.
 
 PCAPNG [custom blocks](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-4.8) and [custom options](https://www.ietf.org/archive/id/draft-ietf-opsawg-pcapng-06.html#section-3.5.1) can repeat. Each must contain a four-byte Private Enterprise Number. Padding does not count toward that length. tcpview skips the vendor data and omits it from packet exports.

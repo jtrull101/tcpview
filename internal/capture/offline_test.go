@@ -217,6 +217,35 @@ func TestOfflineRecordLimits(t *testing.T) {
 	}
 }
 
+// TestOfflineImplicitLength distinguishes the Simple Packet Block from records with explicit sizes.
+func TestOfflineImplicitLength(t *testing.T) {
+	t.Parallel()
+	const captured = 4
+	for _, tc := range []struct {
+		name         string
+		prefix, wire int
+		snap         uint32
+		valid        bool
+	}{
+		{"simple full", blockHeader, captured, 0, true},
+		{"simple at limit", blockHeader, 5, captured, true},
+		{"simple short", blockHeader, 5, 6, false},
+		{"classic short", classicRecordHeader, 5, 6, true},
+		{"timestamped short", packetPrefix, 5, 6, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var file Offline
+			iface := pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, SnapLength: tc.snap}
+			info := gopacket.CaptureInfo{Length: tc.wire, CaptureLength: captured}
+			err := file.add(make([]byte, tc.prefix), make([]byte, captured), nil, info, iface, 0, &captureHeader{})
+			if (err == nil) != tc.valid || (file.Len() == 1) != tc.valid {
+				t.Fatalf("indexed %d frames, error %v", file.Len(), err)
+			}
+		})
+	}
+}
+
 // TestOfflineLoad checks sustained random reads without retaining earlier frames.
 func TestOfflineLoad(t *testing.T) {
 	t.Parallel()

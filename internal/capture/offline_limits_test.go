@@ -107,6 +107,73 @@ func TestOfflineInterfaceLimits(t *testing.T) {
 	}
 }
 
+// simpleSection changes the first interface limit and the original length of a one-word packet.
+// The second interface deliberately permits exactly one word, even if the first does not.
+func simpleSection(order interface {
+	binary.ByteOrder
+	binary.AppendByteOrder
+}, snap, wire uint32) []byte {
+	const sectionSize, snapOffset = 28, 12
+	const packetSize, originalOffset = 20, 8
+	data := limitSection(order, simpleBlock, 4, false)
+	order.PutUint32(data[sectionSize+snapOffset:], snap)
+	order.PutUint32(data[len(data)-packetSize+originalOffset:], wire)
+	return data
+}
+
+// TestOfflineSimpleLengths rejects a short body even when both block length fields agree.
+func TestOfflineSimpleLengths(t *testing.T) {
+	t.Parallel()
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		for _, tc := range []struct {
+			name       string
+			snap, wire uint32
+			want       int
+		}{
+			{"unlimited exact", 0, 4, 4},
+			{"wire with three padding bytes", 100, 1, 1},
+			{"limit with two padding bytes", 2, 100, 2},
+			{"unlimited with one padding byte", 0, 3, 3},
+			{"limit at block end", 4, 100, 4},
+			{"short without limit", 0, 5, 0},
+			{"short below limit", 6, 5, 0},
+			{"short at limit", 5, 5, 0},
+			{"short above limit", 5, 100, 0},
+		} {
+			t.Run(fmt.Sprintf("%v/%s", order, tc.name), func(t *testing.T) {
+				t.Parallel()
+				data := limitSection(binary.LittleEndian, enhancedBlock, 4, false)
+				data = append(data, simpleSection(order, tc.snap, tc.wire)...)
+				path := filepath.Join(t.TempDir(), "simple.pcapng")
+				if err := os.WriteFile(path, data, 0400); err != nil {
+					t.Fatal(err)
+				}
+				file, err := OpenOffline(path)
+				if file != nil {
+					defer file.Close()
+				}
+				if tc.want == 0 {
+					if file != nil || err == nil || !strings.Contains(err.Error(), "index record 2: short simple packet data") {
+						t.Fatalf("expected short simple packet rejection, got %v", err)
+					}
+					return
+				}
+				if err != nil || file.Len() != 2 {
+					t.Fatalf("missing valid simple packet: %v", err)
+				}
+				frame, err := file.Packet(1)
+				if err != nil || frame.HasTime() || frame.SnapLength != tc.snap || int64(frame.Length) != int64(tc.wire) || !bytes.Equal(frame.Raw, bytes.Repeat([]byte{0xab}, tc.want)) {
+					t.Fatalf("wrong simple packet %+v: %v", frame, err)
+				}
+				checkOfflineExport(t, file, []int{0, 1})
+			})
+		}
+	}
+}
+
 // TestOfflineInterfaceRecovery rejects a damaged tail and reopens every section after restoration.
 func TestOfflineInterfaceRecovery(t *testing.T) {
 	t.Parallel()
@@ -158,6 +225,12 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 		inject     func()
 	}{
 		{"oversized final simple packet", "excess simple packet data", write(true, false)},
+		{"short final simple packet", "short simple packet data", func() {
+			tail := simpleSection(binary.BigEndian, 5, 100)
+			if err := os.WriteFile(path, append(prefix, tail...), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{"missing final section body", "section length", write(false, true)},
 	} {
 		run := chaos.Builder{Name: fault.name, Faults: []chaos.Fault{{

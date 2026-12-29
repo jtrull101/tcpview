@@ -568,3 +568,30 @@ The second 32-worker run on `a1a9633` missed the ten-second interface recovery d
 The first trial allocated at least 64 bytes and grew from a 56-byte interface header to a 68-byte section header. Sizing the buffer once from indexed lengths cut a plain PCAPNG packet read from 8,496 to 384 bytes with the same three allocations. Race-enabled samples measured 19.66 and 9.62 µs per read respectively. Classic headers took 24 bytes and the one MiB option case stayed at 8,512 bytes per packet.
 
 All eight three-million-frame loads passed with a worst p95 of 43.27 ms across 64 measurements. The Linux read-only terminal, compiled summary, damaged section recovery, substitution and three injected buffer faults passed. The source is still verified at each read. No header or packet bytes are cached across requests.
+
+## Validate the implicit length of untimed PCAPNG packets
+
+The [PCAPNG draft, section 4.4](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.4) derives the captured length of a Simple Packet Block from the original length and the first interface's snapshot limit. A zero limit allows the full packet. The dependency caps a short body at the block boundary. Check this before publishing any index, preserving valid captures shorter than their wire length and avoiding reads past the trailer.
+
+- [x] Check both byte orders and the compiled summary executable on a short block whose header and trailer agree.
+- [x] Cross-check the decoded length against both known bounds, including the unlimited case. Preserve enhanced and legacy blocks with explicit lengths.
+- [ ] Reopen valid combinations and verify exports, partial-input recovery, sustained navigation and mutation checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Exact wire length or first interface limit, including a zero limit |
+| Integration | Real PCAPNG in both byte orders, streamed export and compiled summary |
+| Positive | Full packet, one to three padding bytes, snapshot truncation and original interface identity |
+| Negative | Aligned short body in a later section, no partial index or JSON |
+| Stress | Reject the last malformed block after thousands of valid sections |
+| Chaos | Restore the valid final section and reopen the source |
+| Load | Verify the large timed and untimed histories, original deadlines and memory limits |
+| Mutation | Drop each length check and reject false positives on other block types |
+
+On `14431a0` all eight short packets produced an index. Five valid cases per byte order exported and reopened, including one to three padding bytes. The compiled summary returned success for both damaged files. The last of 10,000 sections exposed a partial result on the damaged input.
+
+Check the decoded length before adding the packet. Only a Simple Packet Block uses the twelve-byte prefix. The general checks already enforce both upper bounds, so the body must reach the wire length or the nonzero snapshot limit. Classic, legacy and enhanced records retain their explicit captured lengths.
+
+The corrected reader passed the unit and round-trip cases. The compiled summary exited with status 1, no output and the fifth record identified in both byte orders. A separate test on private read-only Linux mounts verified the compiled browser rejected both short packets before opening the terminal. Each source remained unchanged and no additional files appeared. Ten focused race runs with 32 workers passed, including the 10,000-section damage and recovery scenarios. All five selected mutations since `14431a0` were killed in the 4 GiB no-swap scope. The strict guide, summaries, terminal, pipeline, shutdown, export and uncached `make check` passed. Aggregate coverage was 97.9%.
+
+The preceding `14431a0` build passed both cold detail trials on the Linux HDD at 27.80 and 29.51 ms p95. The six three-million-frame read-only terminal trials passed all 60 navigation budgets, worst p95 66.72 ms. Both exports matched all three million packets each, with 15.89 and 15.96 ms initial feedback. Navigation during export stayed below 17.24 ms p95. Verify the three-million-frame workloads again on the updated reader.

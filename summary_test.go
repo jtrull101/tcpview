@@ -158,6 +158,7 @@ func TestSummaryExecutable(t *testing.T) {
 		unchanged damage = iota
 		cutTrailer
 		reservedLink
+		shortSimple
 	)
 	const classic = "pcap/test_ethernet.pcap"
 	const big = "pcapgo/tests/be/test001.pcapng"
@@ -180,6 +181,8 @@ func TestSummaryExecutable(t *testing.T) {
 		{"little endian", little, "proto=udp dport=67", 0, 2, false, unchanged},
 		{"truncated big endian", big, "proto=udp dport=67", 1, 0, true, cutTrailer},
 		{"truncated little endian", little, "proto=udp dport=67", 1, 0, true, cutTrailer},
+		{"short simple big", big, "proto=udp dport=67", 1, 0, true, shortSimple},
+		{"short simple little", little, "proto=udp dport=67", 1, 0, true, shortSimple},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -193,6 +196,15 @@ func TestSummaryExecutable(t *testing.T) {
 				switch tc.fault {
 				case cutTrailer:
 					input = data[:len(data)-1]
+				case shortSimple:
+					const simple, size, original, payload = 3, 20, 5, 0x01020304
+					var order binary.AppendByteOrder = binary.LittleEndian
+					if tc.fixture == big {
+						order = binary.BigEndian
+					}
+					for _, word := range []uint32{simple, size, original, payload, size} {
+						input = order.AppendUint32(input, word)
+					}
 				case reservedLink:
 					const linkOffset, reservedBit = 20, 1 << 27
 					word := binary.LittleEndian.Uint32(input[linkOffset:])
@@ -250,6 +262,9 @@ func TestSummaryExecutable(t *testing.T) {
 				t.Fatalf("unexpected summary directory contents %v: %v", entries, err)
 			}
 			if tc.code != 0 {
+				if tc.fault == shortSimple && !strings.Contains(diagnostic.String(), "index record 5: short simple packet data") {
+					t.Fatalf("missing simple packet diagnostic: %q", diagnostic.String())
+				}
 				if tc.fault == reservedLink && !strings.Contains(diagnostic.String(), "index record 1: reserved pcap link-type bits") {
 					t.Fatalf("missing link-type diagnostic: %q", diagnostic.String())
 				}
