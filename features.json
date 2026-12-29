@@ -339,9 +339,13 @@
       "make check",
       "make mutation",
       "metadata_mutation_test.go",
-      "make performance-rate"
+      "make performance-rate",
+      "internal/store/metadata_payload_test.go",
+      "internal/store/binary_test.go",
+      "internal/export/pcapng_test.go",
+      "make mutation-bounded"
     ],
-    "notes": "Raw history remains the default. Enable archive_metadata_only for future writes without raw bytes or summaries."
+    "notes": "Opt-in redaction remains on a copy. JSONL and binary readers skip contradictory raw bytes and report corruption. Archive and export writers reject them. Ten race runs and all 25 generated mutations passed."
   },
   {
     "id": "offline-browser",

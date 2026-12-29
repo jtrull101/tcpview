@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -109,35 +110,49 @@ func TestArchive_WriteAndReadBackRoundTrip(t *testing.T) {
 	}
 }
 
-// TestArchive_RotatesOnFileAge expires the first segment independently of packet timestamps.
+// TestArchive_RotatesOnFileAge checks expiry at the exact clock and size boundaries.
 func TestArchive_RotatesOnFileAge(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
 	const age = 10 * time.Millisecond
-	a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileAge: age, MaxFileBytes: 1 << 30, MaxTotalBytes: 1 << 30})
-	if err != nil {
-		t.Fatalf("NewArchive error: %v", err)
-	}
-	defer a.Close()
-
-	base := time.Now()
-	if err := a.Write(archivePacket(base, "a")); err != nil {
-		t.Fatalf("Write error: %v", err)
-	}
-	if a.curOpenedAt.IsZero() {
-		t.Fatal("missing first segment open time")
-	}
-	a.curOpenedAt = a.curOpenedAt.Add(-age)
-	if err := a.Write(archivePacket(base.Add(time.Second), "b")); err != nil {
-		t.Fatalf("Write error: %v", err)
-	}
-
-	files, err := listArchiveFiles(dir)
-	if err != nil {
-		t.Fatalf("listArchiveFiles error: %v", err)
-	}
-	if len(files) != 2 {
-		t.Fatalf("len(files) = %d, want 2 (one rotation due to age)", len(files))
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		spare   int64
+		want    int
+	}{
+		{"one nanosecond early", age - time.Nanosecond, 1, 1},
+		{"exact age", age, 1, 2},
+		{"one nanosecond late", age + time.Nanosecond, 1, 2},
+		{"exact size", 0, 0, 2},
+		{"one byte over", 0, -1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileAge: age, MaxFileBytes: 1 << 30, MaxTotalBytes: 1 << 30})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer a.Close()
+				base := time.Now()
+				if err := a.Write(archivePacket(base, "a")); err != nil {
+					t.Fatal(err)
+				}
+				if a.curOpenedAt.IsZero() {
+					t.Fatal("missing first segment open time")
+				}
+				a.curOpenedAt = a.curOpenedAt.Add(-tc.elapsed)
+				a.opts.MaxFileBytes = a.curBytes + tc.spare
+				if err := a.Write(archivePacket(base.Add(time.Second), "b")); err != nil {
+					t.Fatal(err)
+				}
+				files, err := listArchiveFiles(dir)
+				if err != nil || len(files) != tc.want {
+					t.Fatalf("rotation produced %d segments, want %d: %v", len(files), tc.want, err)
+				}
+			})
+		})
 	}
 }
 
@@ -460,6 +475,19 @@ func TestArchiveReader_Range_PropagatesListError(t *testing.T) {
 
 // --- load ---
 
+// writeLoadPrefix checks segment reuse before bulk writes and puts two records just outside the query.
+func writeLoadPrefix(t *testing.T, a *Archive, from time.Time) {
+	t.Helper()
+	p := archivePacket(from.Add(-time.Second), "outside window")
+	if failed, err := a.WriteBatch([]Packet{p, p}); err != nil || failed != 0 {
+		t.Fatalf("load prefix failed %d: %v", failed, err)
+	}
+	if files, err := listArchiveFiles(a.opts.Dir); err != nil || len(files) != 1 {
+		t.Fatalf("two small frames produced %d segments: %v", len(files), err)
+	}
+}
+
+// TestArchive_Load_ManyWritesStayFunctional verifies the full selection after sustained appends.
 func TestArchive_Load_ManyWritesStayFunctional(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -470,6 +498,7 @@ func TestArchive_Load_ManyWritesStayFunctional(t *testing.T) {
 	defer a.Close()
 
 	base := time.Now()
+	writeLoadPrefix(t, a, base.Add(-time.Minute))
 	const n = 20_000
 	for i := 0; i < n; i++ {
 		p := archivePacket(base.Add(time.Duration(i)*time.Microsecond), "x")
@@ -743,8 +772,10 @@ func TestArchiveReader_Load_QueryCostIndependentOfArchiveAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
+	defer a.Close()
 	raw := make([]byte, 200)
 	base := time.Now().Add(-time.Hour)
+	writeLoadPrefix(t, a, base)
 	const n = 100000
 	for i := 0; i < n; i++ {
 		p := archivePacket(base.Add(time.Duration(i)*time.Millisecond), "p")

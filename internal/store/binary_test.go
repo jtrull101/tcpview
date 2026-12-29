@@ -154,6 +154,14 @@ func TestBinaryRecordLimits(t *testing.T) {
 	if _, err := encodeBinary(nil, p, false); err == nil {
 		t.Fatal("invalid timestamp accepted")
 	}
+	p.Time = time.Unix(42, 0).UTC()
+	p.MetadataOnly = true
+	p.Raw = []byte{0}
+	for _, hdd := range []bool{false, true} {
+		if data, err := encodeBinary(nil, p, hdd); !errors.Is(err, os.ErrInvalid) || data != nil {
+			t.Fatalf("accepted metadata payload in binary mode HDD=%v: %v", hdd, err)
+		}
+	}
 }
 
 // TestBinaryFieldBounds exercises malformed fields with and without complete varints.
@@ -274,6 +282,7 @@ func TestBinaryTrailer(t *testing.T) {
 		valid bool
 	}{
 		{"zero", []byte{0, linkKnown}, true},
+		{"metadata with a zero byte", []byte{0, linkKnown | metadataRecord, 0}, false},
 		{"missing flags", []byte{0}, false},
 		{"unterminated", []byte{0x80}, false},
 		{"overflow", bytes.Repeat([]byte{0xff}, binary.MaxVarintLen64+1), false},

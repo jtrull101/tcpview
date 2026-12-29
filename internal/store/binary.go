@@ -49,6 +49,9 @@ func (f *binaryFields) summaryFits() bool {
 
 // encodeBinary writes a bounded CRC32C record. Only HDD writers may elide exact v1 summaries.
 func encodeBinary(dst []byte, p Packet, hdd bool) ([]byte, error) {
+	if err := p.ValidatePayload(); err != nil {
+		return nil, err
+	}
 	out := dst[:0]
 	out = append(out, make([]byte, binaryHeaderSize)...)
 	var text [summaryCapacity]byte
@@ -185,8 +188,16 @@ func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, b
 		return Packet{}, false, io.ErrUnexpectedEOF
 	}
 	flags := data[n]
+	p.HasLinkType, p.MetadataOnly = flags&linkKnown != 0, flags&metadataRecord != 0
+	raw := data[n+1:]
+	if len(raw) != 0 {
+		p.Raw = raw
+	}
+	if err := p.ValidatePayload(); err != nil {
+		return Packet{}, false, err
+	}
 	derived := flags&derivedSummary != 0
-	if derived && (flags&metadataRecord != 0 || len(values[5]) != 0 || !values.summaryFits()) {
+	if derived && (p.MetadataOnly || len(values[5]) != 0 || !values.summaryFits()) {
 		return Packet{}, false, errors.New("invalid derived summary")
 	}
 	if !window.contains(p.Time) {
@@ -198,11 +209,6 @@ func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, b
 		// Parsing can normalize +00:00 to Z. Copy the exact prefix before appending into it.
 		var text [summaryCapacity]byte
 		p.Summary = string(p.appendSummaryV1(append(text[:0], values[0]...)))
-	}
-	p.HasLinkType, p.MetadataOnly = flags&linkKnown != 0, flags&metadataRecord != 0
-	raw := data[n+1:]
-	if len(raw) != 0 {
-		p.Raw = raw
 	}
 	return p, true, nil
 }

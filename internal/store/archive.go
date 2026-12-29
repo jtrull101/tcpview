@@ -272,12 +272,6 @@ func (a *Archive) Acknowledged() uint64 {
 
 // appendLocked buffers one record under the archive writer lock.
 func (a *Archive) appendLocked(p Packet) error {
-	if a.cur == nil || time.Since(a.curOpenedAt) >= a.opts.MaxFileAge || a.curBytes >= a.opts.MaxFileBytes {
-		if err := a.rotateLocked(p.Time); err != nil {
-			return err
-		}
-	}
-
 	// Redact a value copy so the live ring and explicit exports retain their frames.
 	if a.opts.MetadataOnly {
 		p.Raw = nil
@@ -287,6 +281,11 @@ func (a *Archive) appendLocked(p Packet) error {
 	data, err := a.encode(p)
 	if err != nil {
 		return fmt.Errorf("store: marshal archived packet: %w", err)
+	}
+	if a.cur == nil || time.Since(a.curOpenedAt) >= a.opts.MaxFileAge || a.curBytes >= a.opts.MaxFileBytes {
+		if err := a.rotateLocked(p.Time); err != nil {
+			return err
+		}
 	}
 	// Keep two default segments within the 64 MiB retirement budget. An
 	// indivisible oversized record still gets one segment of its own.
@@ -317,6 +316,9 @@ func (a *Archive) encode(p Packet) ([]byte, error) {
 		record, err := encodeBinary(a.scratch, p, a.opts.HDD)
 		a.scratch = record
 		return record, err
+	}
+	if err := p.ValidatePayload(); err != nil {
+		return nil, err
 	}
 	if record := appendLiveLine(a.scratch[:0], &p); record != nil {
 		a.scratch = record
@@ -1051,7 +1053,7 @@ func decodeSection(path string, input io.Reader, idx *sessionIndex, window *pack
 			continue
 		}
 		p, decodeErr := buffer.decode(line)
-		if decodeErr != nil {
+		if decodeErr != nil || p.ValidatePayload() != nil {
 			skipped++
 			continue
 		}

@@ -172,6 +172,9 @@ func writeFrames(path string, syncStage func(*os.File) error, count int,
 		if err != nil {
 			return res, fmt.Errorf("export: read frame %d: %w", i, err)
 		}
+		if err := p.ValidatePayload(); err != nil {
+			return res, fmt.Errorf("export: frame %d: %w", i, err)
+		}
 		if len(p.Raw) == 0 {
 			continue
 		}

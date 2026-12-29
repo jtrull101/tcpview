@@ -350,6 +350,7 @@ func TestIndexLiveLoad(t *testing.T) {
 	raw := make([]byte, 1024)
 	reader := session.Reader(dir)
 	start := time.Now()
+	writeLoadPrefix(t, a, base)
 	var previous <-chan error
 	for batch := range batches {
 		frames := make([]Packet, count)
@@ -413,6 +414,8 @@ func checkHistoricalLoad(t *testing.T, session ArchiveSession) {
 		t.Fatal(err)
 	}
 	base := time.Unix(1700000000, 0)
+	defer writer.Close()
+	writeLoadPrefix(t, writer, base)
 	raw := make([]byte, 1024)
 	frames := make([]Packet, count)
 	for i := range frames {

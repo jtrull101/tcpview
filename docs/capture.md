@@ -54,6 +54,8 @@ Keep the archive directory private and in place until capture stops. Each writer
 
 By default, a record that would take a segment past 32 MiB starts a new segment. A smaller directory cap also lowers this threshold. A record larger than the threshold stays intact in its own segment. Rotation can therefore change which older records expire together. On Linux, up to two removed segments totaling at most 64 MiB can still occupy disk space while closing.
 
+If a record marked metadata-only contains frame bytes, tcpview skips it and reports it as corrupt. Valid records remain available. This applies to JSONL and binary history, including records with a valid checksum. The archive and PCAPNG writers reject the same inconsistency.
+
 Metadata can still reveal addresses and ports. Explicit exports can include raw frames from memory. Concurrent writers skip open segments during eviction, so disk usage can temporarily exceed the cap.
 
 Press Left to rewind, Right to move forward and `L` to return to live traffic. Rewind covers interfaces visited in this run. While history loads, you can browse and filter a preview of frames in memory, including frames waiting for storage. Export stays disabled until the complete window loads successfully.

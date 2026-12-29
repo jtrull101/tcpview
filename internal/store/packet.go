@@ -5,7 +5,9 @@
 package store
 
 import (
+	"fmt"
 	"net/netip"
+	"os"
 	"strconv"
 	"time"
 )
@@ -63,6 +65,14 @@ type Packet struct {
 	MetadataOnly bool `json:",omitempty"`
 	// ExplicitTime preserves a PCAPNG timestamp even when its value equals Go's zero instant.
 	ExplicitTime bool `json:"-"`
+}
+
+// ValidatePayload rejects frame bytes on a record that promises metadata only.
+func (p *Packet) ValidatePayload() error {
+	if p.MetadataOnly && len(p.Raw) != 0 {
+		return fmt.Errorf("metadata-only packet contains frame bytes: %w", os.ErrInvalid)
+	}
+	return nil
 }
 
 // HasTime distinguishes a timed packet at the zero instant from a missing timestamp.

@@ -1435,3 +1435,51 @@ func TestExportRenameClose(t *testing.T) {
 		})
 	}
 }
+
+// TestExportMetadataPayload prevents inconsistent frame providers from publishing a partial capture.
+func TestExportMetadataPayload(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		indexed bool
+	}{{"snapshot", false}, {"indexed selection", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "out.pcapng")
+			at := time.Unix(42, 0)
+			frames := []store.Packet{exportPacket(at, "first"), exportPacket(at, "hidden")}
+			write := func() (Result, error) {
+				if tc.indexed {
+					return WriteSelection(path, selectionFixture{packets: frames}, []int{0, 1})
+				}
+				return WritePcapNG(path, frames)
+			}
+			run := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{
+					Inject:    func() { frames[1].MetadataOnly = true },
+					Remediate: func() { frames[1].MetadataOnly = false },
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if _, err := write(); !errors.Is(err, os.ErrInvalid) || strings.Contains(err.Error(), "hidden") {
+						t.Fatalf("inconsistent export returned %v", err)
+					}
+					if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+						t.Fatalf("inconsistent export left files: %v %v", files, err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if result, err := write(); err != nil || result.Packets != len(frames) {
+						t.Fatalf("restored export returned %+v: %v", result, err)
+					}
+					got := readBackPcapNG(t, path)
+					if len(got) != len(frames) || !bytes.Equal(got[0], frames[0].Raw) || !bytes.Equal(got[1], frames[1].Raw) {
+						t.Fatal("restored export lost frame bytes")
+					}
+				}},
+			}
+			run.Build()(t)
+		})
+	}
+}
