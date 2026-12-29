@@ -121,6 +121,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"missing reconnect process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_Stress_RapidReconnectDoesNotHang", "expected empty command output"},
 		{"missing retry process", remote, "return o.cmdFactory()", `return exec.Command("")`, "TestSSH_CommandFailureReportsErrorAndRetries", "expected empty command output"},
 		{"lost retry", remote, "backoff *= 2", "return", "TestSSH_CommandFailureReportsErrorAndRetries", "stream ended after 1 of 2 failures"},
+		{"abandon source on startup", "main.go", "m.Shutdown()", "", "TestArchiveStartupCleanup", "source closed 0 times"},
+		{"discard startup close error", "main.go", "errors.Join(err, m.ShutdownError())", "err", "TestArchiveStartupCleanup", "lost startup failure"},
 		{"bypass signal drain", "main.go", "model.Shutdown()", "", "TestProgramShutdown", "source closed 0 times"},
 		{"discard interrupt error", "main.go", "errors.Join(err, model.ShutdownError())", "model.ShutdownError()", "TestProgramShutdown", "exit error"},
 		{"repeat keyboard drain", "internal/ui/model.go", "m.closed = true", "m.closed = false", "TestRepeatedShutdown", "repeated drain"},

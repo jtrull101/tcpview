@@ -24,16 +24,16 @@ func TestHDDOptions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			withStubs(t, nil, nil, func(captured *tea.Model) {
-				open := newArchiveFn
-				newArchiveFn = func(opts store.ArchiveOptions) (*store.Archive, error) {
+			withStubs(t, nil, nil, func(cli command, captured *tea.Model) {
+				open := cli.newArchive
+				cli.newArchive = func(opts store.ArchiveOptions) (*store.Archive, error) {
 					if !opts.HDD {
 						t.Error("missing HDD option")
 					}
 					return open(opts)
 				}
 				args := append([]string{"-config", filepath.Join(t.TempDir(), "missing"), "-archive-hdd"}, tc.flags...)
-				if code := run(args, devNull(t)); code != tc.code || (*captured != nil) != (tc.code == 0) {
+				if code := cli.run(args, devNull(t)); code != tc.code || (*captured != nil) != (tc.code == 0) {
 					t.Fatalf("exit %d, want %d", code, tc.code)
 				}
 			})

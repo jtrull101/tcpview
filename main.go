@@ -21,12 +21,30 @@ import (
 	"github.com/jtrull101/tcpview/internal/ui"
 )
 
-// runTeaProgram is a seam over actually launching the TUI against a real
-// terminal, swapped out in tests so flag validation and model wiring are
-// testable without a TTY (tea.NewProgram.Run needs a real terminal and
-// would hang or misbehave under `go test`).
-var runTeaProgram = func(m tea.Model) error {
-	return runProgram(tea.NewProgram(m, tea.WithAltScreen()))
+// command owns the terminal, capture and storage operations used by one invocation.
+type command struct {
+	runTerminal          func(tea.Model) error
+	checkPrivileges      func() error
+	newRemoteSource      func(remote.Options) (capture.Source, error)
+	listRemoteInterfaces func(remote.Options) ([]capture.Interface, error)
+	listLocalInterfaces  func() ([]capture.Interface, error)
+	newArchive           func(store.ArchiveOptions) (*store.Archive, error)
+}
+
+// newCommand connects the CLI to the native terminal, interfaces and archive.
+func newCommand() command {
+	return command{
+		runTerminal: func(m tea.Model) error {
+			return runProgram(tea.NewProgram(m, tea.WithAltScreen()))
+		},
+		checkPrivileges: checkCapturePrivileges,
+		newRemoteSource: func(opts remote.Options) (capture.Source, error) {
+			return remote.New(opts)
+		},
+		listRemoteInterfaces: remote.ListInterfaces,
+		listLocalInterfaces:  capture.ListInterfaces,
+		newArchive:           store.NewArchive,
+	}
 }
 
 // runProgram collects terminal and capture failures from the final model.
@@ -40,47 +58,19 @@ func runProgram(program *tea.Program) error {
 	return err
 }
 
-// checkCapturePrivilegesFn is a seam over checkCapturePrivileges (see
-// privileges.go), swapped out in tests so the rest of runLocal's wiring is
-// testable regardless of the privilege level `go test` happens to run
-// under.
-var checkCapturePrivilegesFn = checkCapturePrivileges
-
-// newRemoteSource is a seam over remote.New, swapped out in tests so
-// runRemote's wiring is testable without actually spawning a real ssh
-// subprocess and leaving its background reconnect loop running after the
-// test returns.
-var newRemoteSource = func(opts remote.Options) (capture.Source, error) {
-	return remote.New(opts)
-}
-
-// listRemoteInterfaces is a seam over remote.ListInterfaces, swapped out
-// in tests so runRemote's wiring is testable without a real ssh round
-// trip.
-var listRemoteInterfaces = remote.ListInterfaces
-
-// listLocalInterfaces is a seam over capture.ListInterfaces, swapped out
-// in tests so runLocal's wiring doesn't depend on the machine running
-// them having libpcap (or, on Windows, Npcap) installed.
-var listLocalInterfaces = capture.ListInterfaces
-
-// newArchiveFn is a seam over store.NewArchive, swapped out in tests so
-// archive wiring is testable without touching the real filesystem default
-// location.
-var newArchiveFn = store.NewArchive
-
 // version is overridden at release-build time via
 // `-ldflags "-X main.version=vX.Y.Z"` (see .github/workflows/release.yml).
 // Left as "dev" for ordinary `go build`/`go run` invocations.
 var version = "dev"
 
+// main passes the command exit status to the operating system.
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	os.Exit(newCommand().run(os.Args[1:], os.Stderr))
 }
 
 // run routes command results to standard output and diagnostics to stderr.
-func run(args []string, stderr *os.File) int {
-	return runWithOutput(args, os.Stdout, stderr)
+func (cli command) run(args []string, stderr io.Writer) int {
+	return cli.runWithOutput(args, os.Stdout, stderr)
 }
 
 // singleInputFlag rejects duplicate source and filter arguments even when the first value was empty.
@@ -99,7 +89,7 @@ func singleInputFlag(fs *flag.FlagSet, name, usage string) *string {
 }
 
 // runWithOutput keeps machine-readable output separate from diagnostics.
-func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
+func (cli command) runWithOutput(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tcpview", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	summary := fs.Bool("summary", false, "print a JSON summary of -read and exit")
@@ -145,7 +135,7 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 		if *summary {
 			return runSummary(*readPath, *expression, stdout, stderr)
 		}
-		return runOffline(*readPath, stderr)
+		return cli.runOffline(*readPath, stderr)
 	}
 	if remoteRequested && *remoteHost == "" {
 		fmt.Fprintln(stderr, "tcpview: remote capture requires a nonempty -remote host")
@@ -173,9 +163,9 @@ func runWithOutput(args []string, stdout io.Writer, stderr *os.File) int {
 	}
 
 	if *remoteHost != "" {
-		return runRemote(remote.Options{Host: *remoteHost, Iface: *remoteIface, TcpdumpPath: *remoteTcpdump}, ac, stderr)
+		return cli.runRemote(remote.Options{Host: *remoteHost, Iface: *remoteIface, TcpdumpPath: *remoteTcpdump}, ac, stderr)
 	}
-	return runLocal(ac, stderr)
+	return cli.runLocal(ac, stderr)
 }
 
 // archiveConfig bundles the CLI-configurable rewind-archive settings so
@@ -209,12 +199,12 @@ func defaultArchiveDir() string {
 // setupArchive opens the on-disk archive per ac, or returns (nil, nil, nil)
 // if archiving is disabled. Callers should defer closing the returned
 // Archive (if non-nil) once the TUI exits.
-func setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error) {
+func (cli command) setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error) {
 	if ac.disabled {
 		return nil, nil, nil
 	}
 	session := store.NewArchiveSession()
-	a, err := newArchiveFn(store.ArchiveOptions{
+	a, err := cli.newArchive(store.ArchiveOptions{
 		HDD:           ac.hdd,
 		Binary:        ac.binary,
 		MetadataOnly:  ac.metadataOnly,
@@ -230,17 +220,17 @@ func setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error
 
 // runRemote captures on opts.Host; opts.Iface, if set, is the interface
 // to start on.
-func runRemote(opts remote.Options, ac archiveConfig, stderr *os.File) int {
+func (cli command) runRemote(opts remote.Options, ac archiveConfig, stderr io.Writer) int {
 	host, iface := opts.Host, opts.Iface
 	open := func(name string) (capture.Source, error) {
 		o := opts
 		o.Iface = name
-		return newRemoteSource(o)
+		return cli.newRemoteSource(o)
 	}
 
 	// The remote's interface list feeds the picker (no -remote-iface) or
 	// tab switching (with one). Only the former can't do without it.
-	ifaces, listErr := listRemoteInterfaces(opts)
+	ifaces, listErr := cli.listRemoteInterfaces(opts)
 
 	var m ui.Model
 	if iface == "" {
@@ -265,17 +255,17 @@ func runRemote(opts remote.Options, ac archiveConfig, stderr *os.File) int {
 		}
 	}
 
-	return runLive(m, ac, stderr)
+	return cli.runLive(m, ac, stderr)
 }
 
 // runLocal starts the interface picker after checking capture access.
-func runLocal(ac archiveConfig, stderr *os.File) int {
-	if err := checkCapturePrivilegesFn(); err != nil {
+func (cli command) runLocal(ac archiveConfig, stderr io.Writer) int {
+	if err := cli.checkPrivileges(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 
-	ifaces, err := listLocalInterfaces()
+	ifaces, err := cli.listLocalInterfaces()
 	if err != nil {
 		fmt.Fprintf(stderr, "tcpview: %v\n", err)
 		return 1
@@ -285,13 +275,15 @@ func runLocal(ac archiveConfig, stderr *os.File) int {
 		return capture.NewLive(capture.Options{Iface: name, Promiscuous: true})
 	}
 
-	return runLive(ui.NewModel(ifaces, open), ac, stderr)
+	return cli.runLive(ui.NewModel(ifaces, open), ac, stderr)
 }
 
 // runLive applies the same retention and queue policy to local and SSH capture.
-func runLive(m ui.Model, ac archiveConfig, stderr *os.File) int {
-	if a, r, err := setupArchive(ac); err != nil {
-		fmt.Fprintf(stderr, "tcpview: archive: %v\n", err)
+func (cli command) runLive(m ui.Model, ac archiveConfig, stderr io.Writer) int {
+	if a, r, err := cli.setupArchive(ac); err != nil {
+		// An explicitly selected remote interface may already be streaming.
+		m.Shutdown()
+		fmt.Fprintf(stderr, "tcpview: archive: %v\n", errors.Join(err, m.ShutdownError()))
 		return 1
 	} else if a != nil {
 		defer func() {
@@ -305,7 +297,7 @@ func runLive(m ui.Model, ac archiveConfig, stderr *os.File) int {
 		}
 	}
 
-	if err := runTeaProgram(m); err != nil {
+	if err := cli.runTerminal(m); err != nil {
 		fmt.Fprintf(stderr, "tcpview: %v\n", err)
 		return 1
 	}
@@ -313,11 +305,11 @@ func runLive(m ui.Model, ac archiveConfig, stderr *os.File) int {
 }
 
 // runOffline keeps the input open only for the lifetime of the browser.
-func runOffline(path string, stderr *os.File) int {
+func (cli command) runOffline(path string, stderr io.Writer) int {
 	file, err := capture.OpenOffline(path)
 	if err == nil {
 		model := ui.NewOfflineModel(fmt.Sprintf("%q", filepath.Base(path)), file)
-		err = errors.Join(runTeaProgram(model), file.Close())
+		err = errors.Join(cli.runTerminal(model), file.Close())
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "tcpview: %v\n", err)

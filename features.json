@@ -57,15 +57,17 @@
   {
     "id": "capture-lifecycle",
     "title": "Protect pending opens and active capture history",
-    "status": "done",
+    "status": "blocked",
     "plan": "plans/capture-lifecycle/plan.md",
     "tests": [
       "internal/ui/pipeline_test.go",
       "internal/store/archive_test.go",
       "make check",
-      "make mutation"
+      "make mutation",
+      "go test -race . -run '^Test(ArchiveStartupCleanup|IdleSourceShutdown|ProgramShutdown)$'",
+      "make test-ssh-replay test-ssh-live"
     ],
-    "notes": "Go 1.27.5 local checks passed, 54 changed-code mutants killed. Active writer locks verified on Linux."
+    "notes": "Startup rollback drained full sources and kept both errors. Ten focused runs, authenticated SSH recovery, make check and the bounded change gate passed. Full branch and native checks are open."
   },
   {
     "id": "capture-paths",

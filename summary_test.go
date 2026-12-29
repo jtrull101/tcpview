@@ -48,7 +48,7 @@ func TestSummaryCLI(t *testing.T) {
 				args = append(args, "-filter", tc.filter)
 			}
 			var out bytes.Buffer
-			if code := runWithOutput(args, &out, devNull(t)); code != 0 {
+			if code := newCommand().runWithOutput(args, &out, devNull(t)); code != 0 {
 				t.Fatal(code)
 			}
 			var s capture.Summary
@@ -90,7 +90,7 @@ func TestSummaryInvalid(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			if code := runWithOutput(tc.args, &out, devNull(t)); code != tc.code || out.Len() != 0 {
+			if code := newCommand().runWithOutput(tc.args, &out, devNull(t)); code != tc.code || out.Len() != 0 {
 				t.Fatalf("code %d output %q", code, out.String())
 			}
 		})
@@ -394,7 +394,7 @@ func TestSummaryFilterSelection(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			args := append([]string{"-read", path, "-summary"}, tc.flags...)
-			code := runWithOutput(args, &out, devNull(t))
+			code := newCommand().runWithOutput(args, &out, devNull(t))
 			if code != tc.code || code != 0 && out.Len() != 0 {
 				t.Fatalf("exit %d, stdout %d bytes, want exit %d", code, out.Len(), tc.code)
 			}
@@ -536,7 +536,7 @@ func TestCaptureSourceArguments(t *testing.T) {
 func checkSourceUsage(t *testing.T, exe string, args []string, want string) {
 	t.Helper()
 	var out, diagnostic bytes.Buffer
-	if code := runWithOutput(args, &out, devNull(t)); code != 2 || out.Len() != 0 {
+	if code := newCommand().runWithOutput(args, &out, devNull(t)); code != 2 || out.Len() != 0 {
 		t.Fatalf("source selection returned %d with %d bytes", code, out.Len())
 	}
 	cmd := exec.CommandContext(t.Context(), exe, args...)

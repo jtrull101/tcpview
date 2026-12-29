@@ -15,6 +15,8 @@ Specify `-remote` and `-remote-iface` at most once each. Both `-remote-iface` an
 
 The remote account needs permission to run tcpdump. Without an interface argument, tcpview asks the remote host to list its interfaces. Discovery has a 30-second deadline. An established SSH stream ending unexpectedly increments the gap counter. If a malformed PCAP record stops the reader, tcpview ends that SSH process and reports the read error before reconnecting. Reconnection attempts continue until shutdown. A stream gap identifies an interruption but cannot tell how many packets were missed.
 
+With `-remote-iface`, SSH capture can start before the archive opens. If the archive cannot open, tcpview stops the source, reports any shutdown error alongside the archive failure and exits with status 1. Packets received during that failed startup are lost. Check the archive path and permissions before restarting.
+
 A silent connection can stay open without delivering frames. tcpview waits for the SSH process to report failure. For faster detection, configure OpenSSH keepalives for the capture host. The Linux test uses `ServerAliveInterval 1` and `ServerAliveCountMax 2` to trigger a timeout while replies are withheld. These aggressive test values can cause unnecessary reconnects on slow networks. tcpview leaves your client settings unchanged.
 
 ## Retention
