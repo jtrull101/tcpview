@@ -921,9 +921,10 @@
       "make check",
       "make mutation",
       "env CGO_ENABLED=0 GOOS=windows GOARCH=amd64 make lint",
-      "go test -race ./internal/store -run '^TestRetirement'"
+      "go test -race ./internal/store -run '^TestRetirement'",
+      "internal/capture/live_decode_test.go"
     ],
-    "notes": "Owned live frames survived later reads and shutdown. The second full suite passed live decode at 4.60 s but failed the 30,000-section clock check at 10.015 s. Keep the HDD and Windows gates open."
+    "notes": "Reused typed layers passed 1,398,283 comparisons, ten focused race runs, six generated mutations and all one million loopback frames at 104,159/s. The index took 11.208 s. Need ten full suites, HDD and native CI."
   },
   {
     "id": "windows-archive-scan",

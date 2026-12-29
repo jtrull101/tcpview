@@ -3464,3 +3464,42 @@ The 1,152-byte saving at 100,000 frames/s corresponds to 115.2 MB/s less heap al
 | Mutation | Passed all explicit faults, including the three checks for frame ownership, counter refresh and sender cancellation. Gremlins selected no mutations in this option argument. No changed-line mutation was skipped. |
 
 `make check` passed with 98.0% aggregate coverage. Pipeline, shutdown and both Linux lint profiles passed. The separate 30,000-section PCAPNG test missed its ten-second deadline by 15 ms in the second full run. Complete the clock fix, all ten full race trials, full mutation and rotational qualification before assigning a performance score.
+
+## Reduce live decode work under simultaneous load
+
+At `b01cf95` with the CLI diagnostics patch, `make check` at 32 workers took 5.094 seconds to decode 10,000 live frames and 10.736 seconds for the indexed read/write trial. Both failed. Do not change either deadline, reduce traffic or serialize the load. The detailed trace reproduced 2.79 and 8.11 seconds respectively. Eight isolated race samples of live decode took 60–110 ms. Over those 80,000 packets the general packet decoder allocated about 56 MiB in TCP objects and another 30 MiB constructing packets.
+
+- [x] Prove whether the normal live Ethernet path constructs a second set of decoded layers for each frame. Check non-Ethernet inputs separately.
+- [x] Compare reuse of typed gopacket layers against the original decoder. Keep raw frame ownership, packet order, metadata, link types and capture loss reporting unchanged.
+- [x] Test rapid switching, truncated data, fallback to full decoding, shutdown and cancellation, including differential fuzzing.
+- [x] Compare repeated benchmarks, the race detector, isolated loopback, queue load and bounded mutations. Keep both original deadlines.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare packet fields, borrowed bytes and decode calls to the general decoder. |
+| Integration | Run the real capture path over an isolated libpcap device. |
+| Positive | Check ordinary TCP and UDP, link type, capture time and wire length. |
+| Negative | Verify short, malformed, fragmented, nested and unsupported inputs. |
+| Stress | Alternate packet types and reuse after malformed data. Test cancellation with a saturated reader. |
+| Chaos | Keep a blocked handle, late read errors and recovery with an independent source. |
+| Load | Keep the 10,000-frame deadline and compare short and 1 KiB frames. |
+| Mutation | Force duplicate decoding, change dispatch and corrupt endpoint fields. |
+
+At `5404d4d` the new test saw one eager general decode for every input. TCP and UDP on unassigned ports now reuse the consumer's layer objects. The general decoder still supplies partial layers, other link types and nested protocols. The capture source keeps one owned copy of each raw frame.
+
+| Five Linux samples per input | Previous median | New median | Heap bytes/frame before and after | Allocations before and after |
+| --- | ---: | ---: | ---: | ---: |
+| Short TCP | 5,563 ns | 952 ns | 1,514 to 512 | 8 to 3 |
+| TCP with 1 KiB payload | 3,135 ns | 1,179 ns | 2,586 to 1,584 | 8 to 3 |
+
+CPU contention varied across runs. The heap reduction at 100,000 frames/s is 100.2 MB/s. The disk format and rate are unchanged.
+
+| Coverage | Result on Linux |
+| --- | --- |
+| Unit, positive and negative | Passed. TCP, UDP, DNS, fragments, ICMP, IPv6, ARP, IP in IP, VXLAN, link mismatch and every prefix of four frames matched the general decoder. |
+| Stress and chaos | Passed ten 32-worker race runs, including saturation, read failure, held input, reuse and shutdown. Differential fuzzing passed 1,398,283 cases. |
+| Integration | Passed. Libpcap and the source counted 8,161 deliberate loopback drops. Windows vet and compilation passed. |
+| Load | Passed the private loopback million at 104,159/s through shutdown. Zero drops or write failures. Help and live p95 were 16.71 and 16.12 ms. The 10,000-frame race trial took 0.10 to 0.18 s in isolation and passed in the full suite. |
+| Mutation | Passed seven targeted faults, the explicit suite and all six generated changes relative to `5404d4d` with 4 GiB and no swap. No changed line was among the 1,729 unselected sites. |
+
+The full `make check` run failed the separate live index deadline at 11.208 s. Ten full suites, independent hosts, native CI and rotational acceptance remain open.

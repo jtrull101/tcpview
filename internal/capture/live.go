@@ -129,23 +129,21 @@ func (l *Live) CaptureDrops() (kernel, device int, available bool) {
 	return stats.PacketsDropped, stats.PacketsIfDropped, true
 }
 
-// loop reads decoded packets until done fires or the underlying source ends.
-//
-// Note: gopacket's own internal read loop (driven by NewPacketSource below)
-// only stops retrying on a specific allowlist of "unrecoverable" errors
-// (io.EOF, io.ErrUnexpectedEOF, a closed-file error, etc - see
-// packetsToChannel in gopacket/packet.go); an error type it doesn't
-// recognize gets retried in a tight loop indefinitely instead of surfacing.
-// In practice real pcap errors (interface removed, etc) tend to match one
-// of the recognized patterns, but this is a gopacket characteristic worth
-// knowing about, not something this package papers over.
+// livePacketSource uses the source's independently owned bytes for each captured frame.
+func livePacketSource(src gopacket.PacketDataSource, first gopacket.Decoder) *gopacket.PacketSource {
+	return gopacket.NewPacketSource(src, first, gopacket.WithNoCopy(true), gopacket.WithLazy(true))
+}
+
+// loop is the only consumer of the lazy packets and owns the reusable layers.
+// The packet source handles retries until a terminal read error or cancellation.
 func (l *Live) loop(src gopacket.PacketDataSource, linkType layers.LinkType) {
 	defer close(l.packets)
 	defer close(l.errs)
 
 	// ReadPacketData returns caller-owned bytes. Keep that allocation for
 	// Raw even after later reads. A zero-copy source would reuse the buffer.
-	packetSrc := gopacket.NewPacketSource(src, linkType, gopacket.WithNoCopy(true))
+	packetSrc := livePacketSource(src, linkType)
+	decoder := newLiveDecoder(linkType)
 	// A saturated producer cannot observe handle closure while blocked on send.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -158,7 +156,7 @@ func (l *Live) loop(src gopacket.PacketDataSource, linkType layers.LinkType) {
 			if !ok {
 				return
 			}
-			p, err := Decode(raw, l.iface)
+			p, err := decodePacket(raw, l.iface, decoder)
 			if err != nil {
 				select {
 				case l.errs <- err:
