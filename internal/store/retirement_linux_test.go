@@ -34,7 +34,8 @@ func TestRetirementLimits(t *testing.T) {
 			dir := t.TempDir()
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				a := &Archive{retired: newRetirement(), closeEvicted: func(f *os.File) error { <-release; return f.Close() }}
+				a := newEvictionWriter(t, dir)
+				a.closeEvicted = func(f *os.File) error { <-release; return f.Close() }
 				start := func(size int64) (string, <-chan error) {
 					f, err := os.CreateTemp(dir, "segment")
 					if err != nil {
@@ -143,7 +144,7 @@ func TestRetirementDrain(t *testing.T) {
 			}
 			first, second := segment(tc.first), segment(7)
 			synctest.Test(t, func(t *testing.T) {
-				a := &Archive{retired: newRetirement()}
+				a := newEvictionWriter(t, dir)
 				release := make(chan struct{})
 				run := chaos.Builder{
 					Name: "second file finishes with an error while the first is blocked",
@@ -308,7 +309,7 @@ func TestRetirementDefaultPair(t *testing.T) {
 			}
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				a := &Archive{retired: newRetirement()}
+				a := newEvictionWriter(t, dir)
 				a.closeEvicted = func(f *os.File) error { <-release; return f.Close() }
 				for i, f := range files[:2] {
 					done := make(chan error, 1)
@@ -336,6 +337,63 @@ func TestRetirementDefaultPair(t *testing.T) {
 				if err := a.retired.report(); err != nil {
 					t.Fatal(err)
 				}
+			})
+		})
+	}
+}
+
+// TestRetentionMoveWhileBlocked detaches a path while a third eviction waits for closing capacity.
+func TestRetentionMoveWhileBlocked(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		parent bool
+	}{{"detached parent", true}, {"detached active file", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := retentionDirectory(t, 3)
+			synctest.Test(t, func(t *testing.T) {
+				a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileBytes: 1 << 20, MaxTotalBytes: 1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer a.Close()
+				release := make(chan struct{})
+				a.closeEvicted = func(f *os.File) error { <-release; return f.Close() }
+				done := make(chan error, 1)
+				at := time.Unix(1700000000, 0)
+				go func() { done <- a.Write(archivePacket(at, "interrupted")) }()
+				synctest.Wait()
+				if len(a.retired.pending) != 2 {
+					close(release)
+					t.Fatal("third eviction did not wait for two pending closes")
+				}
+				target := a.curPath
+				if tc.parent {
+					target = dir
+				}
+				run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+					Inject: func() {
+						defer close(release)
+						if err := os.Rename(target, target+".saved"); err != nil {
+							t.Fatal(err)
+						}
+					},
+					Remediate: func() {
+						if err := os.Rename(target+".saved", target); err != nil {
+							t.Fatal(err)
+						}
+					},
+				}}, During: []func(*testing.T){func(t *testing.T) {
+					if err := <-done; !errors.Is(err, os.ErrNotExist) || a.Acknowledged() != 0 {
+						t.Errorf("acknowledged detached batch after eviction: %v", err)
+					}
+				}}, After: []func(*testing.T){func(t *testing.T) {
+					if err := a.Write(archivePacket(at, "after")); err != nil || a.Acknowledged() != 1 {
+						t.Errorf("resuming after blocked eviction: %v", err)
+					}
+				}}}.Build()
+				run(t)
 			})
 		})
 	}

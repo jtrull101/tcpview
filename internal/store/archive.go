@@ -112,6 +112,8 @@ type Archive struct {
 	// Only the writer reuses scan storage. Snapshots own their file lists.
 	retention      []archiveFileInfo
 	listing        directoryListing
+	directory      *os.File
+	directoryInfo  os.FileInfo
 	retired        retirement
 	closeEvicted   func(*os.File) error
 	mu             sync.Mutex
@@ -152,9 +154,19 @@ func NewArchive(opts ArchiveOptions) (*Archive, error) {
 	if err := os.MkdirAll(opts.Dir, 0o750); err != nil {
 		return nil, fmt.Errorf("store: create archive dir: %w", err)
 	}
-	files, err := listArchiveFiles(opts.Dir)
+	// Keep the directory open to prevent file ID reuse even before the first rotation.
+	dir, err := openArchiveReadOnly(opts.Dir, ".")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("store: open archive directory: %w", err)
+	}
+	a.directory = dir
+	a.directoryInfo, err = dir.Stat()
+	if err != nil {
+		return nil, errors.Join(err, dir.Close())
+	}
+	files, err := a.listFilesLocked(nil)
+	if err != nil {
+		return nil, errors.Join(err, dir.Close())
 	}
 	a.retired, a.closeEvicted, a.rotation = newRetirement(), (*os.File).Close, lastRotation(files)
 	a.filenameSuffix = opts.Session.suffix
@@ -190,6 +202,9 @@ func (a *Archive) WriteQueued(packets []Packet, pending func() int) (uint64, err
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.retired.report(); err != nil {
+		return uint64(len(packets)), err
+	}
+	if err := a.verifyWriter(); err != nil {
 		return uint64(len(packets)), err
 	}
 	if idx := a.opts.Session.index; idx != nil {
@@ -319,6 +334,63 @@ func (a *Archive) encode(p Packet) ([]byte, error) {
 	return a.line.Bytes(), nil
 }
 
+// writerRoot checks the directory handle used for creation and removal, even before the first write.
+func (a *Archive) writerRoot() (*os.Root, error) {
+	dir, err := OpenCaptureRoot(a.opts.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("store: open archive directory: %w", err)
+	}
+	info, err := dir.Stat(".")
+	if err == nil && !os.SameFile(a.directoryInfo, info) {
+		err = &os.PathError{Op: "verify archive directory", Path: a.opts.Dir, Err: os.ErrInvalid}
+	}
+	if err != nil {
+		return nil, errors.Join(err, dir.Close())
+	}
+	return dir, nil
+}
+
+// verifyWriter rejects a detached writer before appending or using a new listing for retention.
+func (a *Archive) verifyWriter() error {
+	dir, err := a.writerRoot()
+	if err != nil {
+		return err
+	}
+	if a.cur != nil {
+		err = verifySegment(dir, a.cur)
+	}
+	return errors.Join(err, dir.Close())
+}
+
+// verifySegment binds the open file to the actual directory entry, including on Windows.
+func verifySegment(dir *os.Root, file *os.File) error {
+	held, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	named, err := dir.Lstat(filepath.Base(file.Name()))
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(held, named) {
+		return &os.PathError{Op: "verify archive segment", Path: file.Name(), Err: os.ErrInvalid}
+	}
+	return nil
+}
+
+// removeSegment resolves the locked file against the original parent after any wait for closing capacity.
+func (a *Archive) removeSegment(file *os.File) (err error) {
+	dir, err := a.writerRoot()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	if err := verifySegment(dir, file); err != nil {
+		return err
+	}
+	return dir.Remove(filepath.Base(file.Name()))
+}
+
 // rotateLocked commits the previous segment before opening the next one.
 func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.cur != nil {
@@ -337,9 +409,16 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.opts.Binary {
 		suffix = binarySuffix
 	}
-	dir, err := OpenCaptureRoot(a.opts.Dir)
+	dir, err := a.writerRoot()
 	if err != nil {
-		return fmt.Errorf("store: open archive directory: %w", err)
+		return err
+	}
+	// A writer can be reused after Close. Reacquire its pin from the verified parent.
+	if a.directory == nil {
+		a.directory, err = dir.Open(".")
+		if err != nil {
+			return errors.Join(err, dir.Close())
+		}
 	}
 	// Keep the writer’s filename upper bound for older readers.
 	if a.hasLatest && a.latest.After(startTime) {
@@ -431,6 +510,10 @@ func (a *Archive) enforceTotalCapLocked() error {
 			continue
 		}
 		err := a.evictSegment(f.path)
+		// A close can stall. A missing candidate is benign only if the writer is still attached.
+		if ownerErr := a.verifyWriter(); ownerErr != nil {
+			return errors.Join(ownerErr, err)
+		}
 		if errors.Is(err, segmentBusy) {
 			continue
 		}
@@ -460,13 +543,16 @@ func (a *Archive) listFilesLocked(reuse []archiveFileInfo) ([]archiveFileInfo, e
 		names = a.listing.names
 	}
 	files, err := listWithNames(a.opts.Dir, names, reuse)
+	if err := errors.Join(err, a.verifyWriter()); err != nil {
+		return nil, err
+	}
 	// Windows directory metadata can lag writes until the file handle closes.
 	for i, f := range files {
 		if f.path == a.curPath {
 			files[i].size = max(f.size, a.curBytes)
 		}
 	}
-	return files, err
+	return files, nil
 }
 
 // listArchiveFiles accepts absent history but rejects a file in place of a directory.
@@ -601,6 +687,10 @@ func (a *Archive) Close() (err error) {
 	defer func() {
 		a.retired.collect(len(a.retired.pending))
 		err = errors.Join(err, a.retired.report(), a.listing.close())
+		if a.directory != nil {
+			err = errors.Join(err, a.directory.Close())
+			a.directory = nil
+		}
 	}()
 	if a.cur == nil {
 		return nil

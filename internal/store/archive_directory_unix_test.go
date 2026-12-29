@@ -132,3 +132,155 @@ func TestArchiveParentTraversal(t *testing.T) {
 		})
 	}
 }
+
+// TestActiveArchiveReplacement restores the original segment after each rejected batch.
+func TestActiveArchiveReplacement(t *testing.T) {
+	t.Parallel()
+	const (
+		missing  = "missing directory"
+		replaced = "different directory"
+		relinked = "hard-linked segment in different directory"
+		swapped  = "same-size replacement segment"
+		alias    = "symlink to original segment"
+	)
+	for _, tc := range []struct {
+		name           string
+		fault          string
+		binary, rotate bool
+		want           error
+	}{
+		{"absent JSONL directory", missing, false, false, os.ErrNotExist},
+		{"absent binary directory", missing, true, false, os.ErrNotExist},
+		{"different JSONL directory", replaced, false, false, os.ErrInvalid},
+		{"different binary directory on rotation", replaced, true, true, os.ErrInvalid},
+		{"active inode under another parent", relinked, false, false, os.ErrInvalid},
+		{"equal-size binary", swapped, true, false, os.ErrInvalid},
+		{"equal-size JSONL on rotation", swapped, false, true, os.ErrInvalid},
+		{"symbolic alias", alias, true, false, os.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := t.TempDir()
+			dir := filepath.Join(base, "archive")
+			session := NewArchiveSession()
+			opts := ArchiveOptions{Dir: dir, Binary: tc.binary, Session: session, MaxTotalBytes: 1, MaxFileBytes: 1 << 20}
+			if tc.rotate {
+				opts.MaxFileBytes = 1
+			}
+			writer, err := NewArchive(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			at := time.Unix(1700000000, 0)
+			if err := writer.Write(archivePacket(at, "initial")); err != nil {
+				t.Fatal(err)
+			}
+			active := writer.curPath
+			original, err := os.ReadFile(active)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, backup := dir, filepath.Join(base, "original")
+			other := filepath.Join(base, "other")
+			var candidate string
+			switch tc.fault {
+			case swapped, alias:
+				target = active
+			case replaced, relinked:
+				candidate = seedArchiveDirectory(t, other, tc.binary, at.Add(-time.Second), "unrelated")
+			}
+			rename := func(src, dst string) {
+				t.Helper()
+				if err := os.Rename(src, dst); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := chaos.Builder{Name: tc.fault, Faults: []chaos.Fault{{
+				Inject: func() {
+					rename(target, backup)
+					switch tc.fault {
+					case replaced, relinked:
+						rename(other, dir)
+						if tc.fault == relinked {
+							if err := os.Link(filepath.Join(backup, filepath.Base(active)), active); err != nil {
+								t.Fatal(err)
+							}
+						}
+					case swapped:
+						if err := os.WriteFile(active, original, 0600); err != nil {
+							t.Fatal(err)
+						}
+					case alias:
+						if err := os.Symlink(backup, active); err != nil {
+							t.Fatal(err)
+						}
+					}
+				},
+				Remediate: func() {
+					if tc.fault != missing {
+						rename(target, other)
+					}
+					rename(backup, target)
+				},
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				if tc.fault == missing {
+					if got, err := NewArchiveReader(dir).Range(at, at); err != nil || len(got) != 0 {
+						t.Errorf("absent independent history returned %d rows: %v", len(got), err)
+					}
+				}
+				for range 3 {
+					batch := []Packet{archivePacket(at, "reject"), archivePacket(at, "also reject")}
+					if failed, err := writer.WriteBatch(batch); !errors.Is(err, tc.want) || failed != uint64(len(batch)) {
+						t.Errorf("replacement batch failed=%d: %v, want %v", failed, err, tc.want)
+					}
+				}
+				if count := writer.Acknowledged(); count != 1 {
+					t.Errorf("acknowledged %d frames while detached", count)
+				}
+				if _, err := writer.TotalBytes(); !errors.Is(err, tc.want) {
+					t.Errorf("untrusted directory size returned %v", err)
+				}
+				if got, err := writer.HistoricalReader().Range(at, at); !errors.Is(err, tc.want) || len(got) != 0 {
+					t.Errorf("historical read returned %d rows: %v", len(got), err)
+				}
+				if candidate != "" {
+					checkUnrelatedArchive(t, dir, at.Add(-time.Second), candidate)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				if after, err := os.ReadFile(active); err != nil || !bytes.Equal(after, original) {
+					t.Errorf("appended while detached: %v", err)
+				}
+				if err := writer.Write(archivePacket(at, "recovered")); err != nil || writer.Acknowledged() != 2 {
+					t.Errorf("recovery count %d: %v", writer.Acknowledged(), err)
+				}
+				want := 2
+				if tc.rotate {
+					want = 1
+				}
+				reader := session.Reader(dir)
+				for _, read := range []func(time.Time, time.Time) ([]Packet, error){NewArchiveReader(dir).Range, writer.HistoricalReader().Range, reader.IndexedSnapshot()} {
+					if read == nil {
+						t.Fatal("missing index after recovery")
+					}
+					if rows, err := read(at, at); err != nil || len(rows) != want || rows[len(rows)-1].Summary != "recovered" {
+						t.Errorf("after restoration: %v, %v", rows, err)
+					}
+				}
+			}}}.Build()
+			run(t)
+		})
+	}
+}
+
+// checkUnrelatedArchive verifies retention left the other writer's segment readable by its original name.
+func checkUnrelatedArchive(t *testing.T, dir string, at time.Time, name string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		t.Errorf("unrelated segment removed: %v", err)
+	}
+	rows, err := NewArchiveReader(dir).Range(at, at)
+	if err != nil || len(rows) != 1 || rows[0].Summary != "unrelated" {
+		t.Errorf("unrelated history changed: %v, %v", rows, err)
+	}
+}

@@ -79,7 +79,7 @@ func (a *Archive) evictSegment(path string) (err error) {
 		return err
 	}
 	if runtime.GOOS != "linux" {
-		return os.Remove(path)
+		return a.removeSegment(file)
 	}
 	r := &a.retired
 	// Wait before unlink so the directory still accounts for a blocked eviction.
@@ -94,7 +94,7 @@ func (a *Archive) evictSegment(path string) (err error) {
 			return err
 		}
 	}
-	if err := os.Remove(path); err != nil || size > maxClosingBytes {
+	if err := a.removeSegment(file); err != nil || size > maxClosingBytes {
 		return err
 	}
 	r.pending[file] = size

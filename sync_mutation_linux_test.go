@@ -18,10 +18,15 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
-		{"clean archive root", archive, "OpenCaptureRoot(a.opts.Dir)", "OpenCaptureRoot(filepath.Clean(a.opts.Dir))", "TestArchiveParentTraversal", "unrelated directory contains"},
-		{"clean archive listing", archive, "path = archiveSegmentPath(dir, name)", "path = filepath.Join(dir, name)", "TestArchiveParentTraversal", "unrelated segment changed"},
+		{"clean archive root", archive, "OpenCaptureRoot(a.opts.Dir)", "OpenCaptureRoot(filepath.Clean(a.opts.Dir))", "TestArchiveParentTraversal", "verify archive directory "},
+		{"clean archive listing", archive, "path = archiveSegmentPath(dir, name)", "path = filepath.Join(dir, name)", "TestArchiveParentTraversal", "verify archive segment "},
 		{"clean archive index", "internal/store/index.go", "archiveSegmentPath(filepath.Split(file.Name()))", "filepath.Clean(file.Name())", "TestArchiveParentTraversal", "session segment replaced"},
 		{"clean active segment", archive, "archiveSegmentPath(filepath.Split(f.Name()))", "filepath.Clean(f.Name())", "TestArchiveParentTraversal", "missing active index"},
+		{"detached append", archive, "if err := a.verifyWriter(); err != nil {", "if err := a.verifyWriter(); false {", "TestActiveArchiveReplacement", "appended while detached"},
+		{"detached acknowledgment", archive, "errors.Join(err, a.verifyWriter())", "err", "TestArchiveReplacementDuringFlush", "detached batch acknowledged"},
+		{"detached after close wait", archive, "if ownerErr := a.verifyWriter(); ownerErr != nil {", "if ownerErr := a.verifyWriter(); false {", "TestRetentionMoveWhileBlocked", "acknowledged detached batch after eviction"},
+		{"unverified rotation", archive, "dir, err := a.writerRoot()\n\tif err != nil {\n\t\treturn err\n\t}\n\t// A writer", "dir, err := OpenCaptureRoot(a.opts.Dir)\n\tif err != nil {\n\t\treturn err\n\t}\n\t// A writer", "TestArchiveDirectoryIdentity", "created segment under replacement"},
+		{"foreign unlink", archive, "dir.Remove(filepath.Base(file.Name()))", "os.Remove(file.Name())", "TestRetirementRootBinding", "removed the foreign entry"},
 		{"stale close reservation", "internal/store/retirement.go", "delete(r.pending, result.file)", "", "TestRetirementAccounting", "first completion"},
 		{"wrong close reservation", "internal/store/segment_unix.go", "closeResult{file: detached, err:", "closeResult{file: nil, err:", "TestRetirementDrain", "wrong remaining reservation"},
 		{"missing close reservation", "internal/store/segment_unix.go", "r.pending[file] = size", "", "TestRetirementDrain", "wrong remaining reservation"},

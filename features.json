@@ -73,6 +73,8 @@
     "status": "blocked",
     "plan": "plans/capture-paths/plan.md",
     "tests": [
+      "go test -race ./internal/store -run '^Test(ArchiveDirectoryIdentity|ActiveArchiveReplacement|ArchiveReplacementDuringFlush|WriterDirectoryLifetime|RetentionMoveWhileBlocked|RetirementRootBinding)$'",
+      "make benchmark-retention",
       "go test -race ./internal/store -run '^Test(ArchiveSegmentPath|ArchiveParentTraversal|RotationWorkingDirectory|RetentionMetadataRace|SessionSnapshotReplacement)$'",
       "make performance-hdd-check",
       "go test -race ./internal/store ./internal/export -run 'TestCaptureDirectory|TestEvictionTarget|TestExportDirectory'",
@@ -81,7 +83,7 @@
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "Archive creation, indexing, reads and eviction now preserve OS parent traversal. At 477af66 the Linux HDD passed 100 synced exports in 5.34 s but lost 799,776 frames in the capture gate. Native checks remain pending."
+    "notes": "Linux ownership regressions, 20 focused source mutations, all 22 generated changes and two million-frame retention trials passed. Windows and macOS store tests built. Native CI and full HDD trials remain open."
   },
   {
     "id": "capture-pipeline",
@@ -341,7 +343,7 @@
   {
     "id": "offline-browser",
     "title": "Browse capture files without copying packets to disk",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
       "go test -race ./internal/capture -run '^Test(ClockInstant|Offline(ClockRange|ClockReference|FractionalClock|WholeSeconds))$'",
@@ -411,7 +413,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "The approved sign-bit conversion passed 8,960 comparisons and killed both targeted mutants with no allocations in the clock benchmark. Full mutation, race, HDD, UTF-8, export feedback and native checks remain open."
+    "notes": "Sign-bit conversion passed 8,960 exact comparisons, both changes under mutation and Linux make check. Need UTF-8 and export feedback fixes, full mutation, race, HDD and native results."
   },
   {
     "id": "offline-dashboard",

@@ -677,3 +677,110 @@ func TestRotationOrder(t *testing.T) {
 		})
 	}
 }
+
+// TestArchiveDirectoryIdentity rejects a new directory at the configured path before creating a segment.
+func TestArchiveDirectoryIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{
+		{"JSONL", false},
+		{"binary", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := t.TempDir()
+			dir, moved := filepath.Join(base, "archive"), filepath.Join(base, "original")
+			other := retentionDirectory(t, 1)
+			const candidate = "tcpview-000001.jsonl"
+			writer, err := NewArchive(ArchiveOptions{Dir: dir, Binary: tc.binary, MaxTotalBytes: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			at := time.Unix(1700000000, 0)
+			rename := func(from, to string) {
+				t.Helper()
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := chaos.Builder{Name: "different archive before rotation", Faults: []chaos.Fault{{
+				Inject:    func() { rename(dir, moved); rename(other, dir) },
+				Remediate: func() { rename(dir, other); rename(moved, dir) },
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				if err := writer.Write(archivePacket(at, "refuse")); !errors.Is(err, os.ErrInvalid) || writer.Acknowledged() != 0 {
+					t.Errorf("accepted replacement before first write: %v", err)
+				}
+				if err := writer.rotateLocked(at); !errors.Is(err, os.ErrInvalid) || writer.cur != nil {
+					t.Errorf("created segment under replacement: %v", err)
+				}
+				if err := writer.evictSegment(filepath.Join(dir, candidate)); !errors.Is(err, os.ErrInvalid) {
+					t.Errorf("stale eviction on replacement: %v", err)
+				}
+				if size, err := writer.TotalBytes(); size != 0 || !errors.Is(err, os.ErrInvalid) {
+					t.Errorf("counted replacement bytes: %d, %v", size, err)
+				}
+				if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != candidate {
+					t.Errorf("replacement directory contents changed: %v, %v", entries, err)
+				}
+				if data, err := os.ReadFile(filepath.Join(dir, candidate)); err != nil || string(data) != "record" {
+					t.Errorf("replacement file changed: %q, %v", data, err)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				if err := writer.Write(archivePacket(at, "recovered")); err != nil || writer.Acknowledged() != 1 {
+					t.Errorf("restored directory: %v", err)
+				}
+				if got, err := writer.HistoricalReader().Range(at, at); err != nil || len(got) != 1 || got[0].Summary != "recovered" {
+					t.Errorf("after recovery: %v, %v", got, err)
+				}
+			}}}.Build()
+			run(t)
+		})
+	}
+}
+
+// TestWriterDirectoryLifetime requires one pinned directory until each close, even on writer reuse.
+func TestWriterDirectoryLifetime(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		fault bool
+	}{{"ordinary close", false}, {"failed directory close", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			writer, err := NewArchive(ArchiveOptions{Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			for i := range 2 {
+				if err := writer.Write(archivePacket(time.Unix(int64(i), 0), "reused")); err != nil {
+					t.Fatal(err)
+				}
+				pin := writer.directory
+				if pin == nil {
+					t.Fatal("unprotected archive after reuse")
+				}
+				if tc.fault {
+					if err := pin.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := writer.Close(); (err != nil) != tc.fault || (tc.fault && !errors.Is(err, os.ErrClosed)) {
+					t.Fatalf("close: %v", err)
+				}
+				if _, err := pin.Stat(); !errors.Is(err, os.ErrClosed) || writer.directory != nil {
+					t.Fatalf("directory retained after closing writer: %v", err)
+				}
+				if err := writer.Close(); err != nil {
+					t.Fatalf("second close: %v", err)
+				}
+				if bytes, err := writer.TotalBytes(); err != nil || bytes == 0 || writer.directory != nil {
+					t.Fatalf("reading a closed archive left a handle: %d bytes, %v", bytes, err)
+				}
+			}
+		})
+	}
+}

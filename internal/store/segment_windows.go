@@ -25,7 +25,7 @@ func (a *Archive) evictSegment(path string) (err error) {
 	if err := pinSegment(file); err != nil {
 		return err
 	}
-	if err := os.Remove(path); errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+	if err := a.removeSegment(file); errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 		return segmentBusy
 	} else {
 		return err

@@ -50,6 +50,8 @@ The kernel can block a writeback request. Writeback errors mark the batch as fai
 
 Press `?` to check the active option and drop counters. Buffering can absorb temporary stalls but cannot guarantee lossless operation. Pending frames can be available in live rewind before they reach disk.
 
+Keep the archive directory private and in place until capture stops. Each writer holds one directory handle and checks the active segment before writing and after each scan. If the directory or active file moves, the writer reports a storage failure. Restore the original path to resume or restart capture in a new directory. A move during a flush can leave an unconfirmed batch in the original file. Check the failure counters before relying on that history.
+
 By default, a record that would take a segment past 32 MiB starts a new segment. A smaller directory cap also lowers this threshold. A record larger than the threshold stays intact in its own segment. Rotation can therefore change which older records expire together. On Linux, up to two removed segments totaling at most 64 MiB can still occupy disk space while closing.
 
 Metadata can still reveal addresses and ports. Explicit exports can include raw frames from memory. Concurrent writers skip open segments during eviction, so disk usage can temporarily exceed the cap.

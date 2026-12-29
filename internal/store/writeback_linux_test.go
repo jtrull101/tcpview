@@ -257,3 +257,62 @@ func TestHDDFormat(t *testing.T) {
 		t.Fatal("accepted text archive")
 	}
 }
+
+// TestArchiveReplacementDuringFlush moves the active path after the batch reaches its handle.
+func TestArchiveReplacementDuringFlush(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		parent bool
+	}{
+		{"parent moved before retention", true},
+		{"segment moved before retention", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writer, err := NewArchive(ArchiveOptions{Dir: dir, Binary: true, HDD: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			at := time.Unix(1700000000, 0)
+			large := archivePacket(at, "in progress")
+			const stripe = 8 << 20
+			large.Raw = make([]byte, stripe)
+			large.Length = stripe
+			var moved string
+			send := writer.request
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject: func() {
+					writer.request = func(f *os.File, _, _ int64) error {
+						moved = f.Name()
+						if tc.parent {
+							moved = dir
+						}
+						return os.Rename(moved, moved+".saved")
+					}
+				},
+				Remediate: func() {
+					writer.request = send
+					if err := os.Rename(moved+".saved", moved); err != nil {
+						t.Fatal(err)
+					}
+				},
+			}}, During: []func(*testing.T){func(t *testing.T) {
+				if err := writer.Write(large); !errors.Is(err, os.ErrNotExist) || writer.Acknowledged() != 0 || moved == "" {
+					t.Errorf("detached batch acknowledged: %v", err)
+				}
+			}}, After: []func(*testing.T){func(t *testing.T) {
+				if err := writer.Write(archivePacket(at, "next")); err != nil || writer.Acknowledged() != 1 {
+					t.Errorf("recovered write: %v", err)
+				}
+				got, err := writer.HistoricalReader().Range(at, at)
+				if err != nil || len(got) != 2 || got[0].Summary != "in progress" || got[1].Summary != "next" {
+					t.Errorf("flushed and recovered records: %d, %v", len(got), err)
+				}
+			}}}.Build()
+			run(t)
+		})
+	}
+}

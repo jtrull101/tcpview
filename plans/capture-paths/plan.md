@@ -98,3 +98,48 @@ The integrated HDD command stopped at the first six-million-frame gate. A separa
 Both queues peaked at 125,128 pending records with 133,386,448 payload bytes. Neither reported a payload limit loss or a write failure. The last libpcap samples reported zero kernel and interface drops. Neither run supplied a complete recent-snapshot percentile. The export case produced 17 files and 17 confirmations for 20 requests.
 
 The independent 100 synced exports of 1,000 frames each passed in 5.34 s against 10 s. The integrated gate did not reach either five-minute workload. The input payloads alone require 102.40 MB/s. The export trial retained 6,376,574,051 archive bytes in 48 files for 5,569,601 acknowledged records. That density requires about 114.49 MB/s at 100,000/s before filesystem overhead and exports. Whole-drive measurements describe these intervals only.
+
+## Retain only in the writer's directory
+
+The review of `c817c64` found that checking the directory type alone allows a writer to adopt a different archive at the same path. A moved active segment may still accept appends through its old descriptor. A standalone history reader must continue treating an absent directory as empty.
+
+- [x] Reproduce the problem before the first write, between batches, during rotation and before eviction. Include a same-size segment replacement.
+- [x] Record the identity of the directory selected at initialization. Validate it and the active segment before appending, before acknowledging a scan and against the directory handles used for creation or eviction.
+- [x] Check both encodings, restored session indexes, symlink traversal, concurrent owners and bounded retirements.
+- [x] Run focused and package race checks, mutation, repository checks and the retention workload.
+- [x] Compile the store tests and run vet for Windows amd64 and macOS amd64 and arm64.
+- [ ] Check full HDD trials and native CI.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare the active descriptor and the directory entry without following a replacement symlink. |
+| Integration | Rotate, read and retire real JSONL and binary segments through the same archive writer. |
+| Positive | Restore the original directory and resume writing. Verify both independent reads and indexed queries. |
+| Negative | Refuse missing or different parents and stale active names. Preserve every byte in the replacement. |
+| Stress | Keep rejecting batches beyond one rotation and respect two pending closes and 64 MiB. |
+| Chaos | Move a directory or segment, insert a same-name replacement and restore it. Verify counts before and after recovery. |
+| Load | Measure retention scans, sustained capture with replay and synchronized exports. |
+| Mutation | Remove identity checks and bypass directory-relative operations. Require full coverage and efficacy. |
+
+A failed batch is never acknowledged. A storage change that occurs during a flush can leave bytes in the original file. The writer cannot undo a completed filesystem write. Keep the private archive directory stable until capture has stopped.
+
+### Directory replacement results against 870f61d
+
+The initial 12 cases all failed before the correction. A writer that had acknowledged one record accepted six more after the directory moved. The original descriptor was still open. Three cases also removed another writer's closed segment. Moving the parent or active file during writeback produced a successful reply with the new data detached. A first correction still acknowledged two batches when the path moved during a stalled retirement. It also failed to hold an open directory when the same writer resumed after closing.
+
+The writer now keeps one directory handle to prevent its identity being reused, releases it at close and reopens the verified parent on reuse. It checks the active handle before appending, after listing and after an eviction can block. Rotation and removal use verified directory handles. The final removal checks the locked segment relative to the same handle. This still assumes control over the private archive directory. An arbitrary simultaneous change to an entry between its last check and removal is outside the cooperating writer lock.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed directory and file identity, same-size replacement, symbolic alias and close-error cases. |
+| Integration | Both formats passed first-write, active, rotation, recovery and root-relative removal on Linux. |
+| Positive | Recovery restored historical, independent and indexed reads. An independent reader still returns empty history for a missing folder. |
+| Negative | The new directory and original bytes remained intact. No detached batch was acknowledged. |
+| Stress | All focused race tests passed ten times at 32 workers. Admission still required room for the file count and byte reservation. |
+| Chaos | Moving paths before append, at writeback and during a blocked eviction now fails the batch. Each scenario restored service on the same writer. |
+| Load | On this busy host the 32-file writer scan measured 86.0 µs before and 103.3 µs in the first candidate. At 273 files the measurements were 515.9 and 542.3 µs. The separate scan benchmark also varied with load. |
+| Mutation | All 20 focused overlays and both full explicit suites passed. Bounded Gremlins killed all 22 selected faults. None of the 1,666 skipped sites was on a changed line. |
+
+Two existing traversal overlays now hit a typed identity failure before the competing file can be changed. The mutation tests require that specific failure. The original file and directory content assertions remain in place.
+
+The Linux repository check passed at 97.9% aggregate statement coverage. Both million-frame TCP retention profiles passed on tmpfs. Fixed and high-entropy payloads reached 104,949 and 104,968 frames/s through drain. Their model p95 values were 4.027 and 4.035 ms rounded up. Both reported zero drops, failures or pending packets and checked the retained sequences. HDD acceptance through final sync remains a distinct requirement.

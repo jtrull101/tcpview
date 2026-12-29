@@ -12,6 +12,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// newEvictionWriter uses the same parent identity and retirement accounting as a capture writer.
+func newEvictionWriter(t *testing.T, dir string) *Archive {
+	t.Helper()
+	a, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return a
+}
+
 // TestEvictionTarget leaves nonregular replacements intact even if a prior listing selected the name.
 func TestEvictionTarget(t *testing.T) {
 	t.Parallel()
@@ -28,13 +43,14 @@ func TestEvictionTarget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a := &Archive{retired: newRetirement(), closeEvicted: func(file *os.File) error {
+			a := newEvictionWriter(t, filepath.Dir(path))
+			a.closeEvicted = func(file *os.File) error {
 				flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFL, 0)
 				if err != nil || flags&unix.O_NONBLOCK == 0 {
 					t.Errorf("blocking eviction open %#x: %v", flags, err)
 				}
 				return file.Close()
-			}}
+			}
 			if err := errors.Join(a.evictSegment(path), a.Close()); !errors.Is(err, os.ErrInvalid) {
 				t.Errorf("evicted %s: %v", kind, err)
 			}
@@ -126,7 +142,10 @@ func TestSegmentSharedDescriptor(t *testing.T) {
 
 // evictSegment waits for all handles so lock tests observe a completed eviction.
 func evictSegment(path string) error {
-	a := &Archive{retired: newRetirement(), closeEvicted: (*os.File).Close}
+	a, err := NewArchive(ArchiveOptions{Dir: filepath.Dir(path)})
+	if err != nil {
+		return err
+	}
 	return errors.Join(a.evictSegment(path), a.Close())
 }
 
@@ -189,5 +208,43 @@ func TestPinBusySegment(t *testing.T) {
 	defer other.Close()
 	if err := pinSegment(other); !errors.Is(err, segmentBusy) {
 		t.Fatalf("active file: %v", err)
+	}
+}
+
+// TestRetirementRootBinding checks the locked inode and removes only the writer's directory entry.
+func TestRetirementRootBinding(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		linked bool
+	}{{"same inode under another name", true}, {"same size and different inode", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := retentionDirectory(t, 1)
+			writer := newEvictionWriter(t, dir)
+			const name = "tcpview-000001.jsonl"
+			local, other := filepath.Join(dir, name), filepath.Join(t.TempDir(), name)
+			if tc.linked {
+				if err := os.Link(local, other); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(other, []byte("second"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Lstat(other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = writer.evictSegment(other)
+			if (tc.linked && err != nil) || (!tc.linked && !errors.Is(err, os.ErrInvalid)) {
+				t.Errorf("retirement: %v", err)
+			}
+			if now, err := os.Lstat(other); err != nil || !os.SameFile(before, now) {
+				t.Errorf("removed the foreign entry: %v", err)
+			}
+			if _, err := os.Lstat(local); (tc.linked && !errors.Is(err, os.ErrNotExist)) || (!tc.linked && err != nil) {
+				t.Errorf("unexpected status under writer's parent: %v", err)
+			}
+		})
 	}
 }
