@@ -972,7 +972,7 @@ Unit, integration, positive, negative, stress and chaos passed across ten runs o
 - [x] Reproduce rejection in both byte orders and in a later section.
 - [x] Recognize only the compatible pair. Preserve original header bytes for change detection, offsets, lengths, byte order and all packet checks.
 - [x] Verify read-only browsing, truncation errors, mutation coverage and 1.0 output.
-- [ ] Measure full-size 1.2 inputs on the Linux HDD, including terminal export after quit.
+- [x] Measure full-size 1.2 inputs on the Linux HDD, including terminal export after quit.
 
 | Category | Scenario |
 | --- | --- |
@@ -1001,3 +1001,25 @@ Only the bytes being sent to pcapgo change. The private decoder block already co
 | Mutation | Caught all three generated changes and both explicit faults in the version adapter, including hashing the modified header. |
 
 The focused capture tests, PCAPNG fuzz seeds and executable result checks passed ten uncached race runs at 32 workers. Both lint profiles, `make check` at 98.0% aggregate coverage, the guide and the export, shutdown, pipeline and terminal regressions passed on Linux.
+
+On `aface18`, two additional three-million-frame Linux terminal trials passed under 4 GiB with swap disabled on rotational ext4. A temporary fixture writer checked the ordinary 1.0 version, changed only the minor field of the synthetic file, synced it and checked the resulting 1.2 header before hashing and mounting it read-only. The executable and timing checks were unchanged. The source digest and directory checks passed.
+
+| Workload | Startup | Result |
+| --- | ---: | --- |
+| Alternating TCP and UDP | 7.54 s | All ten p95 values passed. The slowest was filter at 17.404 ms. |
+| Export during navigation | 16.19 s | Export feedback took 15.953 ms, navigation p95 reached 17.158 ms and quit feedback took 16.986 ms. The independent 1.0 reader checked all three million timestamps, wire lengths and bodies after the process exited. |
+
+Startup includes indexing. It is separate from the response measurements. The export trial took 191.62 seconds including file generation, source verification and replay.
+
+## Test the combined reader and archive changes
+
+Keep both sets of Linux fixes together for regression checks. The archive path protections and immutable snapshot groups also affect offline fixtures and published selections. The archive branch remains available for its separate publication checks.
+
+- [x] Compare the merged files with the two previously tested changesets and run the repository gates.
+- [ ] Verify the complete model and terminal matrix, including cold packet detail after cache advice.
+- [ ] Verify the real rotational archive and 100 synced exports under their original budgets.
+- [ ] Exercise the static release binary, fuzz targets, ten uncached 32-worker suites and all mutations since the remote main branch.
+
+Carry forward the unit, integration, positive, negative, stress, chaos, load and mutation checks above and the [archive checks](../capture-paths/plan.md). Record each throughput or latency miss separately. The larger browser trials cannot qualify live capture.
+
+The local merge of `aface18` and `beb6574` matched both diffs against `14431a0`. All 45 tracker entries reconciled, including the shared transition of the terminal work to blocked. On Linux both lint profiles, `make check` with 98.0% aggregate coverage, the guide and read-only, summary, export, shutdown, pipeline and compiled terminal tests passed.

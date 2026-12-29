@@ -7,6 +7,7 @@ import "testing"
 // TestSyncDeadlineMutations checks Linux close accounting, input confinement and benchmark controls.
 func TestSyncDeadlineMutations(t *testing.T) {
 	t.Parallel()
+	const archive = "internal/store/archive.go"
 	const full = "internal/ui/full_archive_linux_test.go"
 	const device = "internal/ui/hdd_device_linux_test.go"
 	const terminal = "internal/ui/terminal_linux_test.go"
@@ -17,9 +18,15 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const barrier = "started = now()\n\t\terr = file.Sync()"
 	const credit = "s.completed.Add(1)"
 	for _, tc := range []sourceMutation{
+		{"clean archive root", archive, "OpenCaptureRoot(a.opts.Dir)", "OpenCaptureRoot(filepath.Clean(a.opts.Dir))", "TestArchiveParentTraversal", "unrelated directory contains"},
+		{"clean archive listing", archive, "path = archiveSegmentPath(dir, name)", "path = filepath.Join(dir, name)", "TestArchiveParentTraversal", "unrelated segment changed"},
+		{"clean archive index", "internal/store/index.go", "archiveSegmentPath(filepath.Split(file.Name()))", "filepath.Clean(file.Name())", "TestArchiveParentTraversal", "session segment replaced"},
+		{"clean active segment", archive, "archiveSegmentPath(filepath.Split(f.Name()))", "filepath.Clean(f.Name())", "TestArchiveParentTraversal", "missing active index"},
 		{"stale close reservation", "internal/store/retirement.go", "delete(r.pending, result.file)", "", "TestRetirementAccounting", "first completion"},
 		{"wrong close reservation", "internal/store/segment_unix.go", "closeResult{file: detached, err:", "closeResult{file: nil, err:", "TestRetirementDrain", "wrong remaining reservation"},
 		{"missing close reservation", "internal/store/segment_unix.go", "r.pending[file] = size", "", "TestRetirementDrain", "wrong remaining reservation"},
+		{"unbounded close count", "internal/store/segment_unix.go", "len(r.pending) < maxClosingFiles && ", "", "TestRetirementLimits/two_files", "over-budget unlink"},
+		{"unbounded close bytes", "internal/store/segment_unix.go", " && size <= maxClosingBytes-r.reservedBytes()", "", "TestRetirementLimits/exact_bytes", "over-budget unlink"},
 		{"unconfined inspection", "internal/capture/offline.go", "root.Stat(name)", "os.Stat(root.Name() + name)", "TestOfflineInspection", "inspection followed an escaped target"},
 		{"missing export extension", exported, "!ok || !decimalDigits(number)", "!decimalDigits(number)", "TestExportBasename", "filename recognition differs"},
 		{"trailing export text", exported, "len(tail) > 0 &&", "len(tail) > len(reply) &&", "TestExportBasename", "filename recognition differs"},

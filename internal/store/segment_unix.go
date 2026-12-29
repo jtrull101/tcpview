@@ -44,6 +44,17 @@ func pinnedSize(file *os.File) (int64, error) {
 	return held.Size(), nil
 }
 
+const maxClosingBytes = 64 << 20
+
+// reservedBytes sums at most two reservations under the writer lock.
+func (r *retirement) reservedBytes() int64 {
+	var total int64
+	for _, size := range r.pending {
+		total += size
+	}
+	return total
+}
+
 // evictSegment holds the same lock while unlinking, so a live writer keeps its directory entry.
 func (a *Archive) evictSegment(path string) (err error) {
 	file, err := OpenCaptureFile(path)

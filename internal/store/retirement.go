@@ -5,10 +5,7 @@ import (
 	"os"
 )
 
-const (
-	maxClosingFiles = 2
-	maxClosingBytes = 64 << 20
-)
+const maxClosingFiles = 2
 
 // closeResult releases a segment's logical byte reservation after final close.
 type closeResult struct {
@@ -21,15 +18,6 @@ type retirement struct {
 	done    chan closeResult
 	pending map[*os.File]int64 // One reservation per detached handle, including empty files.
 	late    error
-}
-
-// reservedBytes sums at most two reservations under the writer lock.
-func (r *retirement) reservedBytes() int64 {
-	var total int64
-	for _, size := range r.pending {
-		total += size
-	}
-	return total
 }
 
 // collect waits for exactly n completions, preserving errors until the writer reports them.

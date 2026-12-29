@@ -16,6 +16,8 @@ func TestMetadataMutations(t *testing.T) {
 	const offline = "internal/capture/offline.go"
 	const views = "internal/capture/summary.go"
 	const archive = "internal/store/archive.go"
+	const index = "internal/store/index.go"
+	const sealed = "TestSealedSnapshot"
 	const storageTest = "TestMetadataArchiveRotation"
 	const cliTest = "TestArchiveRetentionModes"
 	const remote = "internal/remote/ssh.go"
@@ -121,7 +123,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"strand saturated producer", "internal/capture/live.go", "PacketsCtx(ctx)", "PacketsCtx(context.WithoutCancel(ctx))", "TestLiveSaturatedShutdown", "blocked goroutines remain"},
 		{"trust replacement segment", archive, "!os.SameFile(expected, current)", "!os.SameFile(current, current)", "TestSessionSnapshotReplacement", "substituted segment"},
 		{"inspect unrelated sessions", archive, "!strings.HasSuffix(segmentStem(f.name), r.session.suffix)", "false", "TestSessionRetention", "unrelated segment selected"},
-		{"unmatched relative segment", archive, "filepath.Clean(f.Name())", "f.Name()", "TestRotationWorkingDirectory", "working directory segment missing"},
+		{"unmatched relative segment", archive, "archiveSegmentPath(filepath.Split(f.Name()))", "f.Name()", "TestRotationWorkingDirectory", "working directory segment missing"},
 		{"append to prior segment", archive, "os.O_EXCL", "os.O_APPEND", "TestRotationExistingFile", "original segment changed"},
 		{"forget retained ordinal", archive, "lastRotation(files)", "lastRotation(files[:0])", "TestRotationRestart", "restart reordered"},
 		{"variable width rotation", archive, "%020d", "%d", "TestRotationTimestamp", "rotation "},
@@ -139,8 +141,12 @@ func TestMetadataMutations(t *testing.T) {
 		{"discard eviction buffer", ring, "if r.count == r.cap {", "if r.count == r.cap { dst = dst[:len(dst):len(dst)]", "TestRingAppendEvictions", "capacity eviction allocated"},
 		{"forget drop peak", "internal/capture/pipeline.go", "max(p.progress.longestDropRun, p.dropRun)", "p.dropRun", "TestArchiveDropRuns", "drop run:"},
 		{"join drop runs", "internal/capture/pipeline.go", "p.dropRun = 0", "", "TestArchiveDropRuns", "drop run:"},
-		{"unpublished index group", "internal/store/index.go", "idx.files[path] = groups", "", "TestIndexGroupPublication", "published 0 groups"},
-		{"omit last index group", "internal/store/index.go", "idx.files[path] = groups", "idx.files[path] = groups[:len(groups)-1]", "TestIndexGroupPublication", "published 0 groups"},
+		{"share before rotation", index, "segmentOwner{info: info}", "segmentOwner{info: info, sealed: true}", sealed, "shared active index"},
+		{"lose rotation seal", index, "sealed: true", "sealed: false", sealed, "copied sealed index"},
+		{"expose sealed capacity", index, "slices.Clip(groups)", "groups", sealed, "exposed spare index capacity"},
+		{"seed active history", index, "owner.sealed && ", "", "TestSnapshotSealRecovery", "wrong history storage for sealed=false"},
+		{"unpublished index group", index, "idx.files[path] = groups", "", "TestIndexGroupPublication", "published 0 groups"},
+		{"omit last index group", index, "idx.files[path] = groups", "idx.files[path] = groups[:len(groups)-1]", "TestIndexGroupPublication", "published 0 groups"},
 		{"forget frame peak", "internal/capture/pipeline.go", "max(p.progress.PeakPending, p.progress.Pending)", "p.progress.Pending", "TestPendingPeaks", "unexpected peaks"},
 		{"forget payload peak", "internal/capture/pipeline.go", "max(p.progress.PeakPayloadBytes, p.progress.PendingPayloadBytes)", "p.progress.PendingPayloadBytes", "TestPendingPeaks", "unexpected peaks"},
 		{"spurious eviction", "internal/capture/pipeline.go", "scratch[:0]", "scratch[:1]", "TestPendingWrap", "window"},

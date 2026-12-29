@@ -29,7 +29,9 @@ type ArchiveSession struct {
 
 // NewArchiveSession generates an opaque ID without recording SSH usernames or hostnames.
 func NewArchiveSession() ArchiveSession {
-	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{files: make(map[string][]recordGroup), owners: make(map[string]os.FileInfo)}}
+	return ArchiveSession{suffix: "-" + rand.Text(), index: &sessionIndex{
+		files: make(map[string][]recordGroup), owners: make(map[string]segmentOwner),
+	}}
 }
 
 // Reader limits history to files belonging to this session before time-based pruning.
@@ -335,7 +337,7 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.opts.Binary {
 		suffix = binarySuffix
 	}
-	dir, err := OpenCaptureRoot(filepath.Clean(a.opts.Dir))
+	dir, err := OpenCaptureRoot(a.opts.Dir)
 	if err != nil {
 		return fmt.Errorf("store: open archive directory: %w", err)
 	}
@@ -354,8 +356,8 @@ func (a *Archive) rotateLocked(startTime time.Time) error {
 		return errors.Join(err, closeSegment(f))
 	}
 	a.cur = f
-	// Root.OpenFile preserves a leading "./" while directory scans use filepath.Join.
-	a.curPath = filepath.Clean(f.Name())
+	// Match the directory scan even when Root.OpenFile retains a leading "./".
+	a.curPath = archiveSegmentPath(filepath.Split(f.Name()))
 	// Keep a typical 128-frame batch of 1 KiB payloads in one write, including JSONL expansion.
 	const bufferSize = 256 << 10
 	if a.curBuf == nil {
@@ -531,6 +533,21 @@ func inspectArchiveEntries(dir string, entries []string, reuse []archiveFileInfo
 	})
 }
 
+// archiveSegmentPath appends an enumerated or generated basename. A parent
+// component can cross a symlink, so leave those directories for the OS to resolve.
+func archiveSegmentPath(dir, name string) string {
+	for part := range strings.SplitSeq(filepath.ToSlash(dir), "/") {
+		if part != ".." {
+			continue
+		}
+		if os.IsPathSeparator(dir[len(dir)-1]) {
+			return dir + name
+		}
+		return dir + string(filepath.Separator) + name
+	}
+	return filepath.Join(dir, name)
+}
+
 // inspectCandidates refreshes every size and skips nonregular and concurrently removed entries.
 func inspectCandidates(dir string, entries []string, reuse []archiveFileInfo, inspect func(path, name string) (archiveFileInfo, bool, error)) ([]archiveFileInfo, error) {
 	out := reuse[:0]
@@ -542,7 +559,7 @@ func inspectCandidates(dir string, entries []string, reuse []archiveFileInfo, in
 		if i < len(reuse) && reuse[i].name == name {
 			path = reuse[i].path
 		} else {
-			path = filepath.Join(dir, name)
+			path = archiveSegmentPath(dir, name)
 		}
 		entry, regular, err := inspect(path, name)
 		if err != nil {

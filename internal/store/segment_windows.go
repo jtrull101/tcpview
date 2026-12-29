@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/windows"
 )
@@ -18,7 +17,7 @@ func pinSegment(file *os.File) error {
 
 // evictSegment holds the writer lock through deletion and respects legacy handles.
 func (a *Archive) evictSegment(path string) (err error) {
-	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	file, err := OpenCaptureFile(path)
 	if err != nil {
 		return err
 	}
@@ -43,7 +42,7 @@ func closeSegment(file *os.File) error { return file.Close() }
 func snapshotMetadata(files []archiveFileInfo) ([]archiveFileInfo, error) {
 	out := files[:0]
 	for _, entry := range files {
-		f, err := os.OpenInRoot(filepath.Dir(entry.path), entry.name)
+		f, err := OpenCaptureFile(entry.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

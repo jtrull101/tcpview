@@ -70,16 +70,18 @@
   {
     "id": "capture-paths",
     "title": "Reject substituted capture directories and nonregular eviction targets",
-    "status": "done",
+    "status": "blocked",
     "plan": "plans/capture-paths/plan.md",
     "tests": [
+      "go test -race ./internal/store -run '^Test(ArchiveSegmentPath|ArchiveParentTraversal|RotationWorkingDirectory|RetentionMetadataRace|SessionSnapshotReplacement)$'",
+      "make performance-hdd-check",
       "go test -race ./internal/store ./internal/export -run 'TestCaptureDirectory|TestEvictionTarget|TestExportDirectory'",
       "go test -race ./internal/store -run 'TestCapturePipe|TestSegment|TestRetention|TestCommittedRetention'",
       "make performance-retention",
       "make mutation-bounded",
       "make check"
     ],
-    "notes": "Five blocked Linux opens now reject pipes without a peer. Eviction preserves substituted directories and pipes. Race, load, static Linux and 12 mutation checks passed. Native Windows and macOS execution awaits CI."
+    "notes": "Archive creation, indexing, reads and eviction now preserve OS parent traversal. At 477af66 the Linux HDD passed 100 synced exports in 5.34 s but lost 799,776 frames in the capture gate. Native checks remain pending."
   },
   {
     "id": "capture-pipeline",
@@ -194,6 +196,8 @@
     "status": "blocked",
     "plan": "plans/indexed-load/plan.md",
     "tests": [
+      "make benchmark-index-snapshot",
+      "go test -race ./internal/store -run '^Test(SealedSnapshot|SnapshotSealRecovery|IndexSnapshotIsolation|IndexLiveLoad)$'",
       "internal/store/index_test.go",
       "internal/store/record_reader_test.go",
       "internal/store/listing_linux_test.go",
@@ -220,9 +224,12 @@
       "internal/ui/flow_test.go",
       "internal/ui/offline_export_test.go",
       "internal/store/snapshot_buffer_test.go",
-      "make benchmark-history"
+      "make benchmark-history",
+      "make performance-hdd-check",
+      "make performance-soak-writeback",
+      "make REQUIRE_ROTATIONAL=true performance-hdd-export"
     ],
-    "notes": "All ten 32-worker live index runs passed on e7e77cb in 6.45 to 9.16 s. The full branch mutation gate passed. Platform lint, sustained HDD and native checks remain open."
+    "notes": "At fa565dc the snapshot benchmark used 32 KiB for 30 million frames. The 100 synced exports passed in 1.95 s. Sustained capture on the shared HDD failed, including 6,055,839 queue drops with competing syncs. Full verification and native CI remain open."
   },
   {
     "id": "installer-verification",
@@ -392,7 +399,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "Linux read-only browsing and summaries accept PCAPNG 1.2 in either byte order. All mutation and race checks for the adapter passed. Large HDD trials and platform CI remain open."
+    "notes": "At aface18 both three-million-frame 1.2 trials passed. The independent reader verified all exported frames. Combine with beb6574 and verify the complete Linux and portable workload matrix."
   },
   {
     "id": "offline-dashboard",
@@ -865,9 +872,11 @@
       "internal/ui/retained_test.go",
       "internal/ui/pipeline_test.go",
       "make check",
-      "make mutation"
+      "make mutation",
+      "env CGO_ENABLED=0 GOOS=windows GOARCH=amd64 make lint",
+      "go test -race ./internal/store -run '^TestRetirement'"
     ],
-    "notes": "The stall simulation passed 250 cases at 32 workers under 4 GiB. Both standard HDD recovery tests passed. A diagnostic combining two live streams in one 4 GiB scope failed. Verify sustained capture through sync, mutation and native results on the final revision."
+    "notes": "The Windows unused method is gone. Both guard faults, two generated mutations, ten race runs and make check passed. Windows still rejects the existing x/sys import. Shared HDD throughput and native checks remain open."
   },
   {
     "id": "windows-archive-scan",

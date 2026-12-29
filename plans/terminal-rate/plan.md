@@ -3398,3 +3398,27 @@ Each budget and recovery arrival has its own 1,078-byte region with capacity 1,1
 The standard live target runs both formats together and includes close and fresh-reader verification. It does not require a disk sync. An extra experiment limiting **both simultaneous captures together** to 4 GiB without swap failed. All records were acknowledged but both snapshot deadlines failed. Binary reached 58,972/s and JSONL 55,143/s. A separate instrumented run during mutation reached the payload cap on both queues. At the 420,000 handoff each writer had acknowledged only 277,129 records, short of the requested record 345,000. JSONL dropped 67,186 and binary dropped 71,675. These results do not establish two-stream recovery within 4 GiB. Keep the original memory and sync requirements for the separate sustained single-capture HDD trials.
 
 `make check` passed at 97.9% aggregate coverage. The strict guide, read-only and ordinary terminal runs, summaries, exports, shutdown and pipeline checks passed. The full branch comparison and native CI remain open on this revision.
+
+## Compile the detached byte budget with its only caller
+
+The Windows cross-build of `make lint` on `fa565dc` reports that the reservation total has no caller. Windows holds its own byte lock and closes synchronously. The only use of the byte budget is in the Unix eviction path, where Linux can close a detached handle in the background. Keep both limits and the existing cross-platform completion protocol.
+
+- [x] Reproduce the unused method with the complete Windows linter. Also record the independent Windows lock dependency violation.
+- [x] Move the byte total and its 64 MiB limit alongside the Unix eviction code.
+- [x] Verify Linux accounting and release, portable macOS lint, bounded mutation and the repository checks.
+- [ ] Resolve the independent Windows import rule and verify native Windows and macOS jobs.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Sum held reservations and release by handle |
+| Integration | Lock, unlink and close real Linux segments, compile the native file adapters |
+| Positive | Permit two handles whose combined size reaches the exact limit |
+| Negative | Preserve synchronous close above the size limit and report late failures |
+| Stress | Block at file and byte pressure while segments change size |
+| Chaos | Fail a close and recover without losing the retained reservation |
+| Load | Retain and rotate at the original test limits while releasing pending files |
+| Mutation | Detect changing addition into subtraction or dropping either guard |
+
+Only the Unix build now compiles the 64 MiB limit and the function that totals reservations. The two-file bound and completion channel are unchanged. Windows `make lint` first reported two issues. The unused method is gone. The existing `golang.org/x/sys/windows` dependency in `segment_windows.go` still fails the store import policy. Portable Darwin and Linux lint passed.
+
+Ten 32-worker race runs covered all five retirement tests, simultaneous stalls, replacement and resize, late close errors and recovery. The large write test took at most 2.08 s. Cap stress took at most 0.62 s. Both new source mutations removed one guard and triggered the expected premature unlink assertion. The two generated arithmetic mutations since `1ea26cb` were killed under 4 GiB without swap. Uncached `make check` passed at 97.9% coverage, along with strict docs, read-only mounts, summary, terminal, export, shutdown and pipeline checks. The separate [capture evidence](../indexed-load/plan.md#five-minute-full-retention-with-competing-writes) still rules out a performance pass.
