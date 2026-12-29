@@ -645,3 +645,29 @@ At `fb5dca7` all four variants rejected a valid 262,145-byte second frame as exc
 Ten focused race runs at 32 workers passed. Truncation now fails at the second frame and a restored capture reopens and exports byte for byte. A header without payload claiming either 16 MiB plus one or the maximum 32-bit length was rejected at the decoder ceiling. Both explicit faults and the generated conditional mutation since `fb5dca7` were killed under the 4 GiB no-swap cap.
 
 A compiled CLI experiment on private Linux read-only mounts exercised all four variants at 262,145 bytes and 16 MiB, truncation and excess lengths, plus duplicate legacy flags in each PCAPNG byte order. All 18 checks passed, with matching source bytes and no directory writes. The strict guide, summary, terminal, read-only, export, shutdown, pipeline and uncached `make check` passed at 98.0% aggregate coverage. A separate export at the exact 16 MiB ceiling exposed a PCAPNG framing issue. The maximum export still needs a separate check.
+
+## Reopen maximum classic frames exported as PCAPNG
+
+A selection containing one maximum-size frame produces an [Enhanced Packet Block](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.3) of 16,777,248 bytes. Its 28-byte prefix and four-byte trailer push a valid frame beyond the reader's general block limit. The new allowance must cover only fixed framing. Keep the packet maximum at 16 MiB. Preserve the 16 MiB block bound for metadata, options and other block types.
+
+- [x] Reproduce the failed round trip in a bounded regression test using real files.
+- [x] Check the fixed prefix before allocating an oversized block. Require an exact padded payload with no options.
+- [x] Verify the advertised limits, restoration after malformed input, ten focused race runs and changed-line mutations.
+- [ ] Verify the large workloads, full comparison and native jobs on the integrated reader.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Validate the header and padded data size in both byte orders |
+| Integration | Write a selection, reopen it and check the entire maximum packet |
+| Positive | Accept exactly the packet bytes and zero to three bytes of padding |
+| Negative | Reject unsupported block types, surplus options, short headers and impossible captured lengths |
+| Stress | Exercise the exact maximum, the next aligned word and large unsigned lengths |
+| Chaos | Corrupt the final length field, then restore the export and verify the payload |
+| Load | Retain the 4 GiB memory budget and navigation deadlines in large capture tests |
+| Mutation | Remove the block type, size, payload or alignment check |
+
+At `6ee61b7` the compiled reader could summarize a 16 MiB frame. Its PCAPNG export failed to reopen at record one. The regression test reproduces this with two classic records, exports only the large one and checks the whole payload after restoring the correct captured length. Declaring the final word as an option instead of data must keep the ordinary block limit in force.
+
+Before allocating a larger block the reader now checks its type, captured length and total length from a fixed prefix. The only allowance is for the framing of an Enhanced Packet Block whose entire variable region is consumed by the padded frame. All 28 prefix checks in both byte orders passed, including an incomplete prefix, unknown large lengths, padding of all four sizes and an invalid block with options. Negative cases also check that the reader allocated no block storage.
+
+Ten focused 32-worker race runs passed with a 4 GiB no-swap limit. Both explicit framing faults and all 21 selected mutations since `6ee61b7` were caught. The uncached `make check` reported 98.0% aggregate coverage. The strict guide, read-only mounts, terminal, summary, export, pipeline and shutdown checks passed.

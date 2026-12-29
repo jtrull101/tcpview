@@ -482,6 +482,21 @@ func (b *ngBlocks) Read(dst []byte) (int, error) {
 	return n, err
 }
 
+// plainPacket checks the prefix before allowing fixed framing above the normal block limit.
+// Only option-free Enhanced Packet Blocks can carry a full-size classic export.
+func (b *ngBlocks) plainPacket(size uint32) bool {
+	const framing = packetPrefix + trailerSize
+	if size > maxRecordSize+framing {
+		return false
+	}
+	header, err := b.input.Peek(packetPrefix)
+	if err != nil || b.order.Uint32(header) != enhancedBlock {
+		return false
+	}
+	captured := b.order.Uint32(header[capturedOffset:])
+	return captured <= maxRecordSize && paddedSize(int(captured)) == int(size)-framing
+}
+
 // readBlock bounds each allocation and validates both block lengths before decoding options or data.
 func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 	for b.remaining.Len() == 0 {
@@ -502,7 +517,7 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			}
 		}
 		size := b.order.Uint32(header[4:])
-		if size < blockHeader || size > maxRecordSize || size%4 != 0 {
+		if size < blockHeader || size%4 != 0 || size > maxRecordSize && !b.plainPacket(size) {
 			return 0, errors.New("invalid pcapng block size")
 		}
 		b.offset += int64(len(b.block))

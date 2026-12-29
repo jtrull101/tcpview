@@ -153,6 +153,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"forget statistics option", offline, "seenStatistics[code] = true", "seenStatistics[code] = false", "TestOfflineStatisticsMultiplicity", "accepted duplicate statistics"},
 		{"discard retention storage", archive, "a.retention = files[:cap(files)]", "a.retention = nil", "TestRetentionGrowth", "missing retention storage"},
 		{"forget interface option", offline, "fields[code] = true", "fields[code] = false", "TestOfflineInterfaceOptions", "published partial interface index"},
+		{"reject maximum export", offline, " && !b.plainPacket(size)", "", "TestOfflineMaximumExport", "maximum export did not reopen"},
+		{"spend framing on options", offline, "paddedSize(int(captured)) == int(size)-framing", "paddedSize(int(captured)) <= int(size)-framing", "TestLargePacketFraming", "packet framing = true, want false"},
 		{"lose large unspecified packet", offline, "reader.SetSnaplen(min(order.Uint32(header[frameSizeOffset:]), maxRecordSize))", "reader.SetSnaplen(min(order.Uint32(header[frameSizeOffset:]), 0))", "TestOfflineClassicUnspecified", "rejected valid large frame"},
 		{"unbounded classic decoder", offline, "min(order.Uint32(header[frameSizeOffset:]), maxRecordSize)", "order.Uint32(header[frameSizeOffset:])", "TestOfflineClassicDecoderLimit", "missing decoder ceiling"},
 		{"clamped classic snapshot", offline, "SnapLength: reader.Snaplen()", "SnapLength: min(reader.Snaplen(), maxRecordSize)", "TestOfflineClassicSnapLength", "snapshot length"},

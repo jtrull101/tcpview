@@ -188,7 +188,7 @@ Press `d` to summarize all current matches by protocol, including original wire 
 
 The dashboard counts observed TCP flags and decoded UDP DNS messages. SYN excludes SYN-ACK. TC counts DNS messages with the truncation bit, independently of shortened capture records. DNS errors count nonzero response codes. Malformed decodes are omitted from these counters. Missing replies can reflect a filter or a partial trace. No TCP stream reassembly or DNS timeout inference is performed.
 
-Use an uncompressed regular file. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. File mode rejects remote flags.
+Use an uncompressed regular file. The frame limit is 16 MiB. PCAPNG blocks have the same limit, with 32 extra bytes allowed for the fixed framing of an Enhanced Packet Block without options. File mode rejects remote flags.
 
 ### Summarize a capture without a terminal
 

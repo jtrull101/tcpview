@@ -6,7 +6,7 @@ Open one regular, uncompressed PCAP or PCAPNG file per invocation. Repeated `-re
 tcpview -read trace.pcapng
 ```
 
-File mode bypasses live interfaces, remote connections, configuration and automatic archives. Classic PCAP frames and PCAPNG blocks are limited to 16 MiB. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
+File mode bypasses live interfaces, remote connections, configuration and automatic archives. Frames and PCAPNG blocks are limited to 16 MiB. To allow a maximum-size frame to reopen after export, an Enhanced Packet Block without options can include an additional 28-byte header and four-byte trailer. The padded frame must still fit within 16 MiB. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
 
 tcpview opens the source read-only and checks the file identity, size and modification time before indexing and again at the end. If a check fails, reopen the capture after the writer has finished.
 

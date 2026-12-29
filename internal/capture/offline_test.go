@@ -300,6 +300,53 @@ func TestOfflineLoad(t *testing.T) {
 	}
 }
 
+// TestLargePacketFraming distinguishes alignment padding from options before allocating the block.
+func TestLargePacketFraming(t *testing.T) {
+	t.Parallel()
+	const maximum, prefix, overhead, capturedOffset = 16 << 20, 28, 32, 20
+	const full = maximum + overhead
+	for _, order := range []binary.ByteOrder{binary.BigEndian, binary.LittleEndian} {
+		for _, tc := range []struct {
+			name                 string
+			kind, size, captured uint32
+			available            int
+			want                 bool
+		}{
+			{"first larger block", enhancedBlock, maximum + 4, maximum + 4 - overhead, prefix, true},
+			{"maximum", enhancedBlock, full, maximum, prefix, true},
+			{"one padding byte", enhancedBlock, full, maximum - 1, prefix, true},
+			{"two padding bytes", enhancedBlock, full, maximum - 2, prefix, true},
+			{"three padding bytes", enhancedBlock, full, maximum - 3, prefix, true},
+			{"end option", enhancedBlock, full, maximum - 4, prefix, false},
+			{"overrun", enhancedBlock, full, maximum + 1, prefix, false},
+			{"maximum field", enhancedBlock, full, ^uint32(0), prefix, false},
+			{"next word", enhancedBlock, full + 4, maximum + 4, prefix, false},
+			{"maximum size", enhancedBlock, ^uint32(0), maximum, prefix, false},
+			{"short prefix", enhancedBlock, full, maximum, prefix - 1, false},
+			{"simple", simpleBlock, full, maximum, prefix, false},
+			{"legacy", legacyBlock, full, maximum, prefix, false},
+			{"metadata", interfaceBlock, full, maximum, prefix, false},
+		} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				data := make([]byte, prefix)
+				order.PutUint32(data, tc.kind)
+				order.PutUint32(data[4:], tc.size)
+				order.PutUint32(data[capturedOffset:], tc.captured)
+				b := ngBlocks{order: order, input: bufio.NewReader(bytes.NewReader(data[:tc.available]))}
+				if got := b.plainPacket(tc.size); got != tc.want {
+					t.Fatalf("packet framing = %v, want %v", got, tc.want)
+				}
+				if !tc.want {
+					if _, err := b.Read(make([]byte, 1)); err == nil || !strings.Contains(err.Error(), "invalid pcapng block size") || cap(b.block) != 0 {
+						t.Fatalf("invalid block reserved %d bytes: %v", cap(b.block), err)
+					}
+				}
+			})
+		}
+	}
+}
+
 // TestOfflineBlockBounds checks exact block boundaries before handing bytes to the decoder.
 func TestOfflineBlockBounds(t *testing.T) {
 	t.Parallel()
@@ -864,6 +911,73 @@ func (format classicFormat) secondHeader(snap, captured, wire uint32) []byte {
 	format.order.PutUint32(data[second+capturedOffset:], captured)
 	format.order.PutUint32(data[second+wireOffset:], wire)
 	return data[:second+classicRecordHeader]
+}
+
+// TestOfflineMaximumExport verifies the largest classic packet through a real PCAPNG selection.
+func TestOfflineMaximumExport(t *testing.T) {
+	t.Parallel()
+	const frameBytes, framing, capturedOffset, word = 16 << 20, 32, 20, 4
+	header := classicFormats()[0].secondHeader(0, frameBytes, frameBytes)
+	data := make([]byte, len(header)+frameBytes)
+	copy(data, header)
+	// Leave the last word zero so shortening the capture by four creates a valid option terminator.
+	data[len(data)-word-1] = 0xac
+	dir := t.TempDir()
+	path := filepath.Join(dir, "maximum.pcap")
+	output := filepath.Join(dir, "maximum.pcapng")
+	if err := os.WriteFile(path, data, 0400); err != nil {
+		t.Fatal(err)
+	}
+	source, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if result, err := export.WriteSelection(output, source, []int{1}); err != nil || result.Packets != 1 {
+		t.Fatal(result, err)
+	}
+	info, err := os.Stat(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := info.Size() - (frameBytes + framing) + capturedOffset
+	setLength := func(captured uint32) func() {
+		return func() {
+			f, err := os.OpenFile(output, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteAt(binary.LittleEndian.AppendUint32(nil, captured), field)
+			if err := errors.Join(err, f.Close()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	verify := func(t *testing.T) {
+		t.Helper()
+		reopened, err := OpenOffline(output)
+		if err != nil {
+			t.Fatalf("maximum export did not reopen: %v", err)
+		}
+		defer reopened.Close()
+		got, err := reopened.Packet(0)
+		if err != nil || reopened.Len() != 1 || got.Length != frameBytes || got.SnapLength != 0 || !bytes.Equal(got.Raw, data[len(header):]) {
+			t.Fatalf("changed maximum packet: %d records, %d bytes, %v", reopened.Len(), len(got.Raw), err)
+		}
+	}
+	run := chaos.Builder{Name: "option consumes framing space", Faults: []chaos.Fault{{
+		Inject: setLength(frameBytes - word), Remediate: setLength(frameBytes),
+	}}, During: []func(*testing.T){func(t *testing.T) {
+		file, err := OpenOffline(output)
+		if file != nil {
+			file.Close()
+			t.Fatal("accepted oversized block with options")
+		}
+		if err == nil || !strings.Contains(err.Error(), "invalid pcapng block size") {
+			t.Fatalf("expected size error: %v", err)
+		}
+	}}, After: []func(*testing.T){verify}}.Build()
+	run(t)
 }
 
 // TestOfflineClassicUnspecified reads a large frame after a small one without changing the header.
