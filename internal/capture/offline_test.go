@@ -1273,6 +1273,167 @@ func TestOfflineHeaderReadError(t *testing.T) {
 	}
 }
 
+// TestOfflineInterfaceDigest binds the indexed interface to the original clock byte.
+func TestOfflineInterfaceDigest(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		clock, decoded byte
+	}{
+		{"explicit seconds", 0, 0x80},
+		{"nanoseconds", 9, 9},
+		{"binary clock above decoder range", 0xff, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const ethernet, size, resolution, valueOffset = 1, 28, 9, 20
+			idb := binary.LittleEndian.AppendUint32(nil, interfaceBlock)
+			idb = binary.LittleEndian.AppendUint32(idb, size)
+			idb = binary.LittleEndian.AppendUint32(idb, ethernet)
+			idb = binary.LittleEndian.AppendUint32(idb, 0)
+			idb = append(idb, resolution, 0, 1, 0, tc.clock, 0, 0, 0)
+			idb = binary.LittleEndian.AppendUint32(idb, size)
+			b := ngBlocks{order: binary.LittleEndian, input: bufio.NewReader(bytes.NewReader(idb))}
+			decoded := make([]byte, size)
+			if _, err := io.ReadFull(&b, decoded); err != nil {
+				t.Fatal(err)
+			}
+			if decoded[valueOffset] != tc.decoded || len(b.interfaces) != 1 || b.interfaces[0].header.digest != sha256.Sum256(idb) {
+				t.Fatalf("lost original clock fingerprint after adaptation to %#x", decoded[valueOffset])
+			}
+		})
+	}
+}
+
+// TestOfflineDroppedInterfaces checks a descriptor flood against the decoder's actual table in each section.
+func TestOfflineDroppedInterfaces(t *testing.T) {
+	t.Parallel()
+	const budget, entryCost = 16 << 20, 256
+	const limit = budget / entryCost
+	const sectionSize, idbSize, frameSize = 28, 20, 20
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			base := simpleSection(order, 3, ^uint32(0))
+			idb := base[sectionSize : sectionSize+idbSize]
+			frame := base[len(base)-frameSize:]
+			const extra = 4096
+			var data bytes.Buffer
+			data.Write(base[:sectionSize])
+			data.Write(bytes.Repeat(idb, limit+extra))
+			data.Write(frame)
+			data.Write(simpleSection(order, 1, ^uint32(0)))
+			b := &ngBlocks{input: bufio.NewReader(&data)}
+			reader, err := b.newReader()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, tc := range []struct{ count, size int }{{limit, 3}, {2, 1}} {
+				raw, ci, err := reader.ZeroCopyReadPacketData()
+				if err != nil || ci.InterfaceIndex != 0 || len(raw) != tc.size || reader.NInterfaces() != tc.count {
+					t.Fatalf("section %d first packet length %d count %d: %v", i, len(raw), reader.NInterfaces(), err)
+				}
+				// Only the descriptor currently entering pcapgo may await acceptance.
+				if len(b.interfaces) < reader.NInterfaces() || len(b.interfaces) > reader.NInterfaces()+1 {
+					t.Errorf("retained %d interface references for %d accepted descriptions", len(b.interfaces), reader.NInterfaces())
+				}
+			}
+			if _, _, err := reader.ZeroCopyReadPacketData(); err != io.EOF {
+				t.Fatalf("reading past final packet: %v", err)
+			}
+		})
+	}
+}
+
+// TestOfflineDiscardedMetadata validates even unreferenced descriptions beyond the decoder limit.
+func TestOfflineDiscardedMetadata(t *testing.T) {
+	t.Parallel()
+	const firstDropped = 65536
+	const sectionSize, idbSize, sizeOffset = 28, 20, 4
+	const optionSize, resolution, badLength = 8, 9, 2
+	const packetSize, interfaceOffset = 36, 8
+	for _, order := range []interface {
+		binary.ByteOrder
+		binary.AppendByteOrder
+	}{binary.LittleEndian, binary.BigEndian} {
+		t.Run(order.String(), func(t *testing.T) {
+			t.Parallel()
+			base := simpleSection(order, 3, 100)
+			idb := base[sectionSize : sectionSize+idbSize]
+			full := append(bytes.Clone(base), bytes.Repeat(idb, firstDropped)...)
+			restored := append(bytes.Clone(base), simpleSection(order, 1, 100)...)
+			invalid := bytes.Clone(idb[:idbSize-trailerSize])
+			order.PutUint32(invalid[sizeOffset:], idbSize+optionSize)
+			invalid = order.AppendUint16(invalid, resolution)
+			invalid = order.AppendUint16(invalid, badLength)
+			invalid = order.AppendUint32(invalid, 0)
+			invalid = order.AppendUint32(invalid, idbSize+optionSize)
+			timed := limitSection(order, enhancedBlock, 4, false)
+			dropped := timed[len(timed)-packetSize:]
+			order.PutUint32(dropped[interfaceOffset:], firstDropped)
+			for _, tc := range []struct {
+				name, diagnostic string
+				tail             []byte
+			}{
+				{"bad resolution", "invalid pcapng timestamp resolution length", invalid},
+				{"dropped interface", "Interface id 65536 not present", dropped},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					checkMetadataRecovery(t, tc.name, tc.diagnostic, append(bytes.Clone(full), tc.tail...), restored)
+				})
+			}
+		})
+	}
+}
+
+// TestOfflineFullInterfaceTable reopens every frame when the source fills pcapgo's interface budget.
+func TestOfflineFullInterfaceTable(t *testing.T) {
+	t.Parallel()
+	// gopacket v1.8.1 charges 256 bytes per entry in addition to its strings.
+	const budget, entries, cost = 16 << 20, 256, 256
+	const labelBytes = budget/entries - cost
+	iface := pcapgo.NgInterface{LinkType: layers.LinkTypeEthernet, Name: strings.Repeat("n", labelBytes)}
+	path := filepath.Join(t.TempDir(), "full.pcapng")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	w, err := pcapgo.NewNgWriterInterface(file, iface, pcapgo.DefaultNgWriterOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	positions := make([]int, entries)
+	for i := range positions {
+		if i != 0 {
+			if _, err := w.AddInterface(iface); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ci := gopacket.CaptureInfo{Timestamp: time.Unix(1, int64(i)), CaptureLength: 1, Length: 1, InterfaceIndex: i}
+		if err := w.WritePacket(ci, []byte{byte(i)}); err != nil {
+			t.Fatal(err)
+		}
+		positions[i] = i
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	source, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if source.Len() != entries || source.Metadata(0).InterfaceOffset == source.Metadata(entries-1).InterfaceOffset {
+		t.Fatal("source did not index every interface")
+	}
+	checkOfflineExport(t, source, positions)
+}
+
 // TestOfflineSharedLabels requires one backing string per interface even after sanitization.
 func TestOfflineSharedLabels(t *testing.T) {
 	t.Parallel()

@@ -38,6 +38,8 @@ tcpview checks [PCAPNG interface options](https://datatracker.ietf.org/doc/html/
 
 A [PCAPNG string option](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-3.5) ends at its first zero byte. For interface names, the browser, `iface=` filter, summary and export use only the text before that byte. If the name is empty, tcpview uses `interface-0` for the first interface, `interface-1` for the next and so on. The integrity check still covers the entire interface header. A change after the zero byte can therefore stop detail or export. An interface name supplied directly to the export writer must contain no zero bytes.
 
+A PCAPNG section can contain many interfaces. The decoder keeps up to 16 MiB of interface descriptions per section, counting 256 bytes plus retained strings per interface. Once one does not fit, later interfaces in that section are unavailable too. tcpview still checks their structure. A packet that refers to an unavailable interface stops indexing. The next section has its own budget.
+
 Each PCAPNG interface can declare one timestamp resolution and one timestamp offset. If either option appears twice on the same interface, tcpview rejects the capture, even when the values match. Different interfaces can use different clocks.
 
 When you inspect or export a frame, tcpview checks its source headers and the complete packet record. For PCAPNG this includes padding, packet options and the trailing block length. The reader checks large packet options in 8 KiB chunks so keeping a frame open does not retain its entire option list. If the record changed after indexing, reopen the capture before continuing. A failed export leaves no partial output.
@@ -65,6 +67,8 @@ You can keep browsing and change filters or flows during the write. These change
 tcpview flushes the PCAPNG stream and syncs the temporary file before publishing it under the final name. A failed sync stops publication and triggers cleanup. Existing files keep their names and contents. The application does not sync the directory entry after publication, so a sudden power loss can still affect the final name.
 
 Untimed Simple Packet Blocks stay untimed. An explicit timestamp of `0001-01-01T00:00:00Z` remains a real timestamp in navigation, reports and exports. The exported capture preserves original wire lengths and the count of missing timestamps. Export stops before publication if a length exceeds its 32-bit field or the captured bytes exceed the interface’s nonzero snapshot limit. Interface names must fit the PCAPNG option limit of 65,535 bytes. Longer names stop export without publishing a file.
+
+The exporter records the local OS in the section header. It omits the [interface OS](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.2) because tcpview does not know which operating system owned an imported or remote interface. If the new interface table exceeds the reader’s limit, export stops before publication. Select fewer interfaces or a shorter time range.
 
 PCAPNG export keeps packet times to nanosecond precision. It uses a separate clock for each source interface, so two packets on the same interface can stay together even when their timestamps straddle 1970. If the selected times on one interface span about 272 years or more, the export may need multiple interface descriptions. Following a flow after reopening the file then shows only the packets in the selected description.
 

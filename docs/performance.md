@@ -267,6 +267,12 @@ The 60-second budget includes input, terminal interactions, shutdown and an expl
 
 All three runs missed throughput with zero queue drops and zero failed writes. The repeat spent 6.06 seconds in final sync and the final runner spent 2.72 seconds. A separate shared rolling trial lost 147,262 frames and failed retained sequence verification. Run both targets when evaluating a change to scheduling or retention.
 
+### USB HDD sizing
+
+The input rate and the rate through final sync answer different questions. On one rotational USB 3 HDD using exFAT, tcpview accepted six million 1 KiB UDP payloads in 57.35 seconds. It reopened all six million frames. Snapshot and live response p95 were 48.88 and 16.15 ms. The file and directory sync took 25.08 seconds of the 27.84-second shutdown. The resulting 70,425 frames/s **failed** the 100,000 frames/s target. The separate 100 synced exports took 1.15 seconds.
+
+On this drive, writing just the 6.144 GB of payloads to one file and syncing it took 70.47 seconds, or 87.19 MB/s. The raw payloads alone require 102.4 MB/s. The measured binary HDD archive requires 114.49 MB/s before filesystem overhead and competing writes. Allow headroom for those writes, syncs and other programs. A USB link speed or a fast return from a buffered write cannot establish that the disk can sustain the load. Run the full check on the intended HDD.
+
 ### What full replay checks
 
 The full HDD targets check each generated UDP payload and its sequence number. They also compare SHA-256 digests of ordered JSON records, computed as live frames arrive and again during replay. This covers the complete raw frame including link headers, timestamps, addresses, ports, interface, protocol, summary, length and link metadata. The synthetic fixture uses UTF-8 text and no offline-only fields. The benchmark keeps a running digest instead of saving a second capture. The comparison does not change the archive format.

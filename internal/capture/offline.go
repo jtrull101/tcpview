@@ -476,6 +476,7 @@ type ngInterfaceRef struct {
 type ngBlocks struct {
 	clock         clockScratch
 	input         *bufio.Reader
+	decoder       *pcapgo.NgReader
 	order         binary.ByteOrder
 	block         []byte
 	remaining     bytes.Reader
@@ -483,6 +484,13 @@ type ngBlocks struct {
 	section       *captureHeader
 	sectionLength uint64
 	offset        int64
+}
+
+// newReader couples block indexing to the interfaces retained by the decoder.
+func (b *ngBlocks) newReader() (*pcapgo.NgReader, error) {
+	reader, err := pcapgo.NewNgReader(b, pcapgo.NgReaderOptions{WantMixedLinkType: true})
+	b.decoder = reader
+	return reader, err
 }
 
 // checkSectionLength counts all blocks after the header, including unknown block types.
@@ -604,14 +612,22 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			if size < interfacePrefix+trailerSize {
 				return 0, io.ErrUnexpectedEOF
 			}
-			header := indexHeader(b.offset, b.block, b.section)
+			// Once pcapgo drops an interface it drops the rest of this section's
+			// descriptors. Validate them all, but fingerprint only candidates,
+			// before adapting any clock options for the decoder.
+			var header *captureHeader
+			if b.decoder == nil || b.decoder.NInterfaces() == len(b.interfaces) {
+				header = indexHeader(b.offset, b.block, b.section)
+			}
 			resolution, err := b.validateOptions(b.block[interfacePrefix:len(b.block)-trailerSize], interfaceBlock)
 			if err != nil {
 				return 0, err
 			}
-			b.interfaces = append(b.interfaces, ngInterfaceRef{
-				header: header, resolution: resolution, snapLength: b.order.Uint32(b.block[snapOffset:]),
-			})
+			if header != nil {
+				b.interfaces = append(b.interfaces, ngInterfaceRef{
+					header: header, resolution: resolution, snapLength: b.order.Uint32(b.block[snapOffset:]),
+				})
+			}
 		case nameBlock:
 			const recordsOffset = 8
 			if err := b.validateNames(b.block[recordsOffset : len(b.block)-trailerSize]); err != nil {
@@ -990,7 +1006,7 @@ func initialIndexCapacity(size int64) int64 {
 // scanNG retains the interface and link type for each packet, including multi-section captures.
 func (o *Offline) scanNG(input *bufio.Reader) error {
 	blocks := &ngBlocks{input: input}
-	reader, err := pcapgo.NewNgReader(blocks, pcapgo.NgReaderOptions{WantMixedLinkType: true})
+	reader, err := blocks.newReader()
 	if err != nil {
 		return err
 	}

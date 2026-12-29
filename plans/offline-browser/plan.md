@@ -1121,3 +1121,44 @@ The reader applies the current section's first interface limit before checking a
 | Mutation | All 24 generated changes and three explicit faults failed as expected under the 4 GiB limit with no swap. The 1,617 skipped sites were outside this diff. |
 
 Both lint profiles passed. The uncached Linux `make check` reported 98.1% aggregate coverage. The guide, read-only mount, compiled terminal and summary checks, export, shutdown and pipeline tests passed. The [separate HDD measurements](../hdd-check/plan.md#linux-capture-results-at-55c1a36) concern the preceding revision.
+
+## Verify PCAPNG interface provenance and reader limits
+
+The optional [interface OS](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06#section-4.2) describes the host that owned the interface. Only the section header can safely identify the export host. A packet carries no evidence of its capture host's OS. The pinned reader also bounds interface metadata per section. A small change in the name or generation of an extra option can put a late interface beyond this limit.
+
+- [x] Inspect the raw interface and section fields from direct, untimed and indexed exports. Reopen an input that uses the reader's full interface budget after export.
+- [x] Ensure an export never attributes the current system to an unknown capture host. Keep names, offsets, clocks, original lengths and payloads.
+- [x] Exercise excess metadata and a clean following section, including the reader's own memory use after its decoder stops accepting interfaces.
+- [x] Verify the public commands, concurrent tests, mutation gate and guide.
+
+| Category | Scenario |
+| --- | --- |
+| Unit | Verify interface fields for known, missing and repeated names. |
+| Integration | Export real PCAPNG, inspect the result through pcapgo and reopen in the browser. |
+| Positive | Keep a valid selection readable all the way to the last interface. |
+| Negative | Do not invent a capture host, publish an unreadable export or select a dropped descriptor. |
+| Stress | Exercise many interface descriptions and the decoder’s exact metadata limit. |
+| Chaos | Exercise invalid metadata, check for partial output and restore a valid export. |
+| Load | Verify the standard 100 synced exports and sustained multi-interface replay. |
+| Mutation | Restore default capture OS attribution or lose a boundary check. |
+
+The first fixture reproduced an export failure on `53bde64`. All 256 interfaces were present in the input, each with a 65,280-byte name. Adding the exporting OS to each interface made the last packet unreadable in the output. The direct encoder attributed both interfaces and sections to the local OS. Omitting `if_os` allowed the full file to reopen and preserved the section field.
+
+Check a second way to exceed that limit. A caller can supply a table that is already too large for the reader. Reject the output before publication and allow an exact fit, repeated references and a fresh section. On input, bound the browser's parallel table of header positions even when the decoder discards descriptions. Continue validating every descriptor and preserve interface zero across a long suffix of unused descriptions.
+
+With the OS attribution fixed, the next two reproductions still failed. The writer published a table one byte over the decoder's limit, and the index retained all 69,632 references when only 65,536 interfaces were accepted. Retention now stops once the next block reveals a decoder refusal. The decoder still receives and checks the remaining blocks. The writer charges the pinned reader's fixed entry cost and actual name bytes on each new interface in the section.
+
+A first implementation fingerprinted the description after adapting the decoder input. Both byte orders then failed whole-second packet reads, and a dedicated digest test caught two altered clock encodings. The final order fingerprints the original bytes before adapting the clock.
+
+| Category | Local result |
+| --- | --- |
+| Unit | Missing and maximum-width names, original clock digests and decoder-only adaptations passed. |
+| Integration | All 256 interfaces at the exact reader budget reopened. The section identifies the export system and the interface omits the unknown OS. |
+| Positive | An additional reference to the last interface used no more space. A new section accepted a fresh interface at index zero. |
+| Negative | An over-budget writer failed before publication. Packets on dropped interfaces and malformed unreferenced descriptors were rejected. |
+| Stress | Both byte orders retained at most one candidate beyond 65,536 accepted interface descriptions after 4,096 excess entries. |
+| Chaos | Repaired oversized selections and malformed tail blocks recovered with correct packet order, lengths and timestamps. |
+| Load | Ten focused 32-worker race runs passed with the synced 100-export workload on the ordinary test filesystem. The [USB checks](../hdd-check/plan.md#lossless-input-with-a-slow-final-sync-at-beb6574) cover `beb6574` separately. |
+| Mutation | All four explicit faults and all 10 Gremlins mutations in the change were caught under 4 GiB with no swap. An independent diff check found no skipped mutation on a changed line. |
+
+`make check` passed with 98.1% aggregate coverage. The guide, read-only mounts, CLI summary, export, shutdown, pipeline and compiled terminal checks passed. The full branch comparison and rotational throughput checks remain separate.

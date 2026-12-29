@@ -143,7 +143,7 @@
       "make docs",
       "make check"
     ],
-    "notes": "At 55c1a36 the 100 synced HDD exports passed in 5.25 s. Capture dropped 2,353,851 frames. Payload-only controls verified 6M and 30M frames in 63.28 and 364.32 s, missing both deadlines. Require HDD capture and full mutation before publication."
+    "notes": "USB HDD at beb6574 retained all 12M frames. Cold detail, UI response and 100 synced exports passed. The 70,425/s and 64,059/s rates missed 100,000/s and two historical reads failed. Payload alone took 70.47 s for 6M frames. No long-run pass claimed."
   },
   {
     "id": "headless-summary",
@@ -344,6 +344,11 @@
     "status": "in_progress",
     "plan": "plans/offline-browser/plan.md",
     "tests": [
+      "go test -race ./internal/capture -run '^TestOffline(InterfaceDigest|DiscardedMetadata)$'",
+      "go test -race ./internal/capture -run '^TestOfflineDroppedInterfaces$'",
+      "go test -race ./internal/export -run '^TestExportInterfaceBudget$'",
+      "go test -race ./internal/capture -run '^TestOfflineFullInterfaceTable$'",
+      "go test -race ./internal/export -run '^TestExport(NameWidth|InterfaceNameLimit|UntimedSections|Load)$'",
       "go test -race ./internal/capture -run '^TestSimpleLength$'",
       "go test -race ./internal/capture -run '^Test(OfflineSimple|OfflineMaximum|LargeSimple)'",
       "go test -race ./internal/export -run '^TestExportEnhanced'",
@@ -405,7 +410,7 @@
       "make check",
       "make mutation"
     ],
-    "notes": "PCAPNG now retains full original lengths on small captured prefixes and validates timed exports. Linux passed make check at 98.1%, ten focused race runs and all 24 generated plus three explicit mutations. Branch and rotational trials remain open."
+    "notes": "Interface provenance, exact decoder limits, original headers and section recovery passed focused checks. Verify the full branch and cold HDD reads."
   },
   {
     "id": "offline-dashboard",

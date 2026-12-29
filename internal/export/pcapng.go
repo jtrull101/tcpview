@@ -223,6 +223,9 @@ func ngInterface(k ifaceKey) (pcapgo.NgInterface, error) {
 		return pcapgo.NgInterface{}, fmt.Errorf("interface name contains a NUL byte: %w", os.ErrInvalid)
 	}
 	intf := pcapgo.DefaultNgInterface
+	// The section identifies this exporter. A remote or imported interface
+	// can belong to a different OS, which the packet does not record.
+	intf.OS = ""
 	intf.Name = k.name
 	// PCAPNG specifies signed seconds. pcapgo exposes their bits as uint64.
 	intf.TimestampOffset = uint64(k.epoch & math.MaxInt64)
@@ -264,11 +267,12 @@ func (plan clockRange) clock(stamp time.Time, timed bool) (int64, time.Time) {
 
 // sectionWriter keeps PCAPNG interface numbers local to each source section.
 type sectionWriter struct {
-	stage   *bufio.Writer
-	output  io.Writer
-	writer  *pcapgo.NgWriter
-	section int64
-	index   map[ifaceKey]int
+	stage          *bufio.Writer
+	output         io.Writer
+	writer         *pcapgo.NgWriter
+	section        int64
+	index          map[ifaceKey]int
+	interfaceBytes int
 }
 
 // newSectionWriter batches file writes for large selections while keeping small exports lightweight.
@@ -297,12 +301,29 @@ func (s *sectionWriter) finish() error {
 	return nil
 }
 
+// reserveInterface accounts for each new interface before writing a packet that depends on it.
+func (s *sectionWriter) reserveInterface(key ifaceKey) (pcapgo.NgInterface, error) {
+	intf, err := ngInterface(key)
+	if err != nil {
+		return pcapgo.NgInterface{}, err
+	}
+	// gopacket v1.8.1's NgReader drops the rest of the section's interfaces
+	// after 16 MiB. The name is the only string we emit on an interface.
+	const entryBytes, tableLimit = 256, 16 << 20
+	s.interfaceBytes += entryBytes + len(intf.Name)
+	if s.interfaceBytes > tableLimit {
+		return pcapgo.NgInterface{}, fmt.Errorf("interface table exceeds reader limit: %w", os.ErrInvalid)
+	}
+	return intf, nil
+}
+
 // begin reserves interface zero for untimed frames and starts a fresh interface table.
 func (s *sectionWriter) begin(first ifaceKey) error {
 	opts := pcapgo.DefaultNgWriterOptions
 	opts.SectionInfo.Application = "tcpview"
 	s.index = map[ifaceKey]int{first: 0}
-	intf, err := ngInterface(first)
+	s.interfaceBytes = 0
+	intf, err := s.reserveInterface(first)
 	if err != nil {
 		return err
 	}
@@ -334,7 +355,7 @@ func (s *sectionWriter) write(p store.Packet, plan sectionPlan) error {
 	}
 	index, ok := s.index[key]
 	if !ok {
-		intf, err := ngInterface(key)
+		intf, err := s.reserveInterface(key)
 		if err != nil {
 			return err
 		}

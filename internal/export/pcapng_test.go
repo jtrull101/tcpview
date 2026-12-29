@@ -1264,12 +1264,71 @@ func TestExportInterfaceNameLimit(t *testing.T) {
 						if err != nil || iface.Name != p.Iface {
 							t.Fatalf("interface length %d, want %d: %v", len(iface.Name), len(p.Iface), err)
 						}
+						if iface.OS != "" || reader.SectionInfo().OS != runtime.GOOS {
+							t.Fatalf("wrong interface or section OS %q/%q", iface.OS, reader.SectionInfo().OS)
+						}
 					}
 				}},
 			}
 			scenario.Build()(t)
 		})
 	}
+}
+
+// TestExportInterfaceBudget exercises the pinned reader's per-section limit and recovery after an overflow.
+func TestExportInterfaceBudget(t *testing.T) {
+	t.Parallel()
+	const budget, entries, cost = 16 << 20, 256, 256
+	name := strings.Repeat("x", budget/entries-cost)
+	frames := make([]store.Packet, entries+2)
+	for i := range entries {
+		p := exportPacket(time.Unix(1, int64(i)), "frame")
+		p.Iface = name
+		p.InterfaceOffset = int64(i)
+		frames[i] = p
+	}
+	// An identical interface costs nothing and a new section has a fresh budget.
+	frames[entries] = frames[entries-1]
+	frames[entries+1] = frames[0]
+	frames[entries+1].SectionOffset = 1
+	dir := t.TempDir()
+	path := filepath.Join(dir, "many.pcapng")
+	run := chaos.Builder{
+		Name:   "last interface one byte above the table limit",
+		Faults: []chaos.Fault{{Inject: func() { frames[entries-1].Iface = name + "y" }, Remediate: func() { frames[entries-1].Iface = name }}},
+		During: []func(*testing.T){func(t *testing.T) {
+			if _, err := WritePcapNG(path, frames); !errors.Is(err, os.ErrInvalid) || !strings.Contains(err.Error(), "interface table") {
+				t.Errorf("interface overflow returned %v", err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatalf("rejected export left files: %v %v", files, err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if result, err := WritePcapNG(path, frames); err != nil || result.Packets != len(frames) {
+				t.Fatalf("valid table rejected: %v %v", result, err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			reader, err := pcapgo.NewNgReader(file, pcapgo.DefaultNgReaderOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, p := range frames {
+				got, ci, err := reader.ReadPacketData()
+				if err != nil || !bytes.Equal(got, p.Raw) || !ci.Timestamp.Equal(p.Time) || int64(ci.InterfaceIndex) != p.InterfaceOffset {
+					t.Fatalf("reopening interface at %d: %v %v", i, ci, err)
+				}
+			}
+			if _, _, err := reader.ReadPacketData(); err != io.EOF {
+				t.Fatalf("unexpected end of table: %v", err)
+			}
+		}},
+	}
+	run.Build()(t)
 }
 
 // TestExportNameWidth checks the option byte limit and terminators before publication.
@@ -1290,6 +1349,9 @@ func TestExportNameWidth(t *testing.T) {
 			t.Parallel()
 			key := ifaceKey{name: tc.label}
 			got, err := ngInterface(key)
+			if got.OS != "" {
+				t.Fatalf("attributed capture to exporter OS %q", got.OS)
+			}
 			if (err != nil) != tc.reject || (err == nil && got.Name != key.name) {
 				t.Fatalf("encoded %d bytes: %v", len(got.Name), err)
 			}
