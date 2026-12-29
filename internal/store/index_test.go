@@ -19,7 +19,11 @@ func TestJoinedWindow(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		binary bool
-	}{{"JSONL", false}, {"binary", true}} {
+		cold   bool
+	}{
+		{"JSONL", false, false}, {"binary", true, false},
+		{"cold JSONL", false, true}, {"cold binary", true, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -28,7 +32,11 @@ func TestJoinedWindow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			t.Cleanup(func() {
+				if err := writer.Close(); err != nil {
+					t.Error(err)
+				}
+			})
 			const segments = 17
 			stamp := time.Unix(1700000000, 0).UTC()
 			for i := range segments {
@@ -39,6 +47,9 @@ func TestJoinedWindow(t *testing.T) {
 				}
 			}
 			reader := session.Reader(dir)
+			if tc.cold {
+				reader = NewArchiveReader(dir)
+			}
 			files, err := reader.listCommitted()
 			if err != nil || len(files) != segments {
 				t.Fatalf("expected %d segments, got %d: %v", segments, len(files), err)
@@ -51,6 +62,9 @@ func TestJoinedWindow(t *testing.T) {
 				if !bytes.Equal(p.Raw, []byte{byte(i)}) {
 					t.Fatalf("capture order lost at %d", i)
 				}
+			}
+			if !tc.cold && cap(rows) != segments {
+				t.Fatalf("live window retained %d slots for %d segments", cap(rows), segments)
 			}
 			if limit := cap(slices.Grow([]Packet(nil), len(rows))); cap(rows) > limit {
 				t.Fatalf("window retained %d slots, one reservation needs %d", cap(rows), limit)
@@ -860,7 +874,7 @@ func TestSegmentWindow(t *testing.T) {
 			}
 			NewArchiveReader(dir).attachHistory(files)
 			for pass := range 2 {
-				got, skipped, err := files[0].readRange(t.Context(), packets[1].Time, packets[2].Time)
+				got, skipped, err := files[0].readRange(t.Context(), packets[1].Time, packets[2].Time, nil)
 				if err != nil || skipped != 0 || len(got) != 2 || !bytes.Equal(got[0].Raw, packets[1].Raw) || !bytes.Equal(got[1].Raw, packets[2].Raw) {
 					t.Fatalf("pass %d materialized %d records, skipped %d: %v", pass, len(got), skipped, err)
 				}

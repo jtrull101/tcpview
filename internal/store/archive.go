@@ -819,6 +819,7 @@ func (r *ArchiveReader) SnapshotWithCount() (func(time.Time, time.Time) ([]Packe
 // readWindow decodes only the byte ranges committed at the snapshot boundary.
 func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) ([]Packet, error) {
 	var parts [][]Packet
+	shared := sessionBuffer(files, from, to)
 	corrupt := 0
 	for i, f := range files {
 		if err := r.ctx.Err(); err != nil {
@@ -832,7 +833,8 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 		if i+1 < len(files) && endsBefore(f.name, files[i+1].name, from) {
 			continue
 		}
-		pkts, skipped, err := f.readRange(r.ctx, from, to)
+		tail := shared[len(shared):cap(shared)]
+		pkts, skipped, err := f.readRange(r.ctx, from, to, tail)
 		var damaged *CorruptLinesError
 		if err != nil && !errors.As(err, &damaged) {
 			// Directory scans are best effort. A session snapshot backs an export and must flag gaps.
@@ -842,17 +844,29 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 			return nil, err
 		}
 		corrupt += skipped
-		if len(pkts) != 0 {
-			parts = append(parts, pkts)
+		if len(pkts) == 0 {
+			continue
 		}
+		// Changed records can spill into private storage. Keep any shared
+		// prefix in capture order and stop reserving once that happens.
+		if len(tail) != 0 && &pkts[0] == &tail[0] {
+			shared = shared[:len(shared)+len(pkts)]
+			continue
+		}
+		if len(shared) != 0 {
+			parts = append(parts, shared)
+		}
+		shared = nil
+		parts = append(parts, pkts)
 	}
 	if err := r.ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Most lookups fit one segment. For longer windows copy each packet
-	// once, after the final count is known, to avoid repeated slice growth.
+	// Cold and large queries still need at most one final copy.
 	var out []Packet
-	if len(parts) == 1 {
+	if len(shared) != 0 {
+		out = shared
+	} else if len(parts) == 1 {
 		out = parts[0]
 	} else {
 		out = slices.Concat(parts...)

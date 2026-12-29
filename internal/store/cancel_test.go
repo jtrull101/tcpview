@@ -119,7 +119,7 @@ func TestCanceledIndexedRange(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			if got, skipped, err := files[0].readRange(ctx, at, at); !errors.Is(err, context.Canceled) || got != nil || skipped != 0 {
+			if got, skipped, err := files[0].readRange(ctx, at, at, nil); !errors.Is(err, context.Canceled) || got != nil || skipped != 0 {
 				t.Fatalf("canceled indexed range yielded %d records, %d skipped: %v", len(got), skipped, err)
 			}
 			h := &historicalFile{path: files[0].path, info: files[0].info}

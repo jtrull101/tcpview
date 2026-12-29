@@ -234,9 +234,10 @@
       "make benchmark-history",
       "make performance-hdd-check",
       "make performance-soak-writeback",
-      "make REQUIRE_ROTATIONAL=true performance-hdd-export"
+      "make REQUIRE_ROTATIONAL=true performance-hdd-export",
+      "internal/store/window_buffer_test.go"
     ],
-    "notes": "At fa565dc the snapshot benchmark used 32 KiB for 30 million frames. The 100 synced exports passed in 1.95 s. Sustained capture on the shared HDD failed, including 6,055,839 queue drops with competing syncs. Full verification and native CI remain open."
+    "notes": "Bounded live session reads passed ten focused race runs, two complete race suites and all 28 changed-line mutations. Ten full suites, branch mutation, HDD and native results remain open."
   },
   {
     "id": "installer-verification",

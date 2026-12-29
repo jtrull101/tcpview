@@ -92,6 +92,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"miss deferred cleanup", rewind, "reclaim()", "_ = reclaim", "TestRewindReclamationDispatch", "active read missed cleanup"},
 		{"repeat deferred cleanup", model, "m.beforeRewind = nil", "", "TestRewindReclamationDispatch", "completed read left cleanup armed"},
 		{"grow every segment", archive, "out = slices.Concat(parts...)", "for _, part := range parts {out=append(out,part...)}", "TestJoinedWindow", "window retained"},
+		{"discard session reservation", archive, "shared := sessionBuffer(files, from, to)", "var shared []Packet", "TestWindowStorage", "reader retained"},
+		{"discard shared prefix", archive, "parts = append(parts, shared)", "parts = nil", "TestWindowSpill", "got 2 rows"},
 		{"reuse first match", selection, "i = s.offsets[i]", "i = s.offsets[0]", "TestRewindFilterOrder", "match 1 reordered"},
 		{"include unselected capacity", selection, "pkts[first:end:end]", "pkts[first:end]", "TestRewindFilterStorage", "selection size"},
 		{"filter only first packet", selection, "pkts[i].View()", "pkts[start].View()", "TestRewindFilterStorage", "selection size"},

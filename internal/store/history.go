@@ -84,9 +84,42 @@ func (h *historicalFile) readHistorical(ctx context.Context, window *packetWindo
 	return packets, skipped, err
 }
 
-// readRange uses a local copy so simultaneous snapshot queries can choose different spans.
-func (f archiveFileInfo) readRange(ctx context.Context, from, to time.Time) ([]Packet, int, error) {
-	window := &packetWindow{from: from, to: to}
+// sessionBuffer reserves a single output for small, indexed reads. Count
+// at most two uncertain edge groups across all files. More can overlap on
+// clock jumps, and large parallel queries already partition their output.
+func sessionBuffer(files []archiveFileInfo, from, to time.Time) []Packet {
+	const edgeRecords = 2 * recordsPerGroup
+	// Spend at most one group inspection per available output slot.
+	budget := parallelJSONRecords
+	var count, partial int
+	for i := range files {
+		groups := files[i].groups
+		if len(groups) == 0 || len(groups) > budget {
+			return nil
+		}
+		budget -= len(groups)
+		for _, g := range groups {
+			if g.last.Before(from) || g.first.After(to) {
+				continue
+			}
+			count += g.count
+			if count >= parallelJSONRecords {
+				return nil
+			}
+			if g.first.Before(from) || g.last.After(to) {
+				partial += g.count
+				if partial > edgeRecords {
+					return nil
+				}
+			}
+		}
+	}
+	return make([]Packet, 0, count)
+}
+
+// readRange uses a local copy and an exclusive output tail for each query.
+func (f archiveFileInfo) readRange(ctx context.Context, from, to time.Time, tail []Packet) ([]Packet, int, error) {
+	window := &packetWindow{from: from, to: to, buffer: tail[:0]}
 	if f.history != nil {
 		f.groups = f.history.bounds()
 		if len(f.groups) == 0 {

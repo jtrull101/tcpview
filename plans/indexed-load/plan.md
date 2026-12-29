@@ -410,3 +410,32 @@ The remaining standalone `make REQUIRE_ROTATIONAL=true performance-soak-hdd-shar
 The independent probe first missed sequence 1,200,000 with zero drops and 92,527 pending before the first snapshot. The snapshot had acknowledged 1,181,729 frames. Replay verified 1,355,369 consecutive records before it found sequence 1,361,037 where it expected 1,355,369. The competing calls that returned spent 67.41 s writing and 232.54 s syncing. No complete snapshot percentile is available.
 
 For this input, uncompressed payload bytes and the competing file alone require 124.77 MB/s over 300 s. The measured record size raises that requirement to about 136.86 MB/s before filesystem overhead. Whole-drive counters include unrelated jobs and describe only this interval. Neither the standalone synced-export pass nor any standalone capture can substitute for a green `make performance-hdd-check`.
+
+## Race load after setup and ownership checks
+
+During the CLI and PTY checks on top of `bcbe55f`, the full race suite took 10.372 seconds for the 65,536-frame load. The threshold is ten seconds. Keep all 64 batches and queries, the extra load prefix, all package concurrency and the original storage checks.
+
+- [x] Profile the load inside the storage package with 32 workers. The isolated package took 3.462 s for the same test. It spent 1.884 s writing, 796 ms awaiting previous reads, 65 ms taking snapshots and 717 ms in other work. Concurrent reads totaled 2.935 s. Of 2,502 MiB allocated across the package, 770 MiB was attributed to retention scans, including 673 MiB from the 100,000-write archive age test.
+- [x] Compare allocations for directory-relative metadata and binary record staging. Preserve live sizes, confinement, symlink handling, CRC, ownership and rotation boundaries.
+- [x] Select a measured change and verify the original timed test within the complete race suite. Keep the full mutation gate.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check the allocation or copying boundary independently of elapsed time. |
+| Integration | Write and recover indexed binary and JSONL segments with fresh sizes and real rotation. |
+| Positive | Read every committed record across group and batch boundaries. |
+| Negative | Reject detached directories, replaced files, invalid records and bad sizes. |
+| Stress | Keep both 100,000 single writes and the 65,536-frame race workload. |
+| Chaos | Recover after a failed listing or write and a replacement during flush. |
+| Load | Compare the original and candidate profiles, including the concurrent race suite. |
+| Mutation | Reverse the selected guard and require bounded changed-line testing. |
+
+In a second full race run the index load took 11.377 s. In isolated comparisons, opening each of 273 candidates on Linux cut cumulative metadata allocation to 7 KiB, but took 660 µs against 492 µs. Looking up names through the open descriptor in procfs took 882 µs. Both alternatives and the slower writer staging trial were discarded.
+
+A temporary reader reserved one shared result across small live segments. In eight focused race runs per version the median dropped from 1.116 s to 0.929 s. The last four runs per version attributed 475 MiB and 326 MiB respectively to the reader. Test a small, bounded reservation. Keep large parallel and cold scans independent. Include uncertain clock ranges, empty or corrupt results, changes in record count, and reusing a frozen query concurrently.
+
+The binary and JSONL edge tests first kept 853 packet slots for 768 indexed frames. Both now stay within the index count. Buffer planning stops after 2,048 group checks, before a parallel-sized selection, on missing groups or above two uncertain edge groups. This reduces the extra planning pass for a narrow query over 30 million frames from 1.45 ms to 10.85 µs at the median of three samples and avoids a speculative 240 KiB result. The larger read still uses the original index.
+
+The initial mutation run caught 27 of 28 generated changes. A reversed address check discarded the shared reservation but could still return the expected rows. With the first segment reporting one indexed frame and two actual records, that mutant tried to extend a one-slot buffer to two and failed. Keep this case alongside a spill after two valid segments. Both formats must deliver every packet in order during the fault and after restoration.
+
+Unit, integration, positive, negative, stress and chaos checks passed in ten focused race runs at 32 workers. Coverage included empty groups, jumps, cancellation, all rows during a count mismatch, recovery, and the first and last segment of a selection. Both complete race suites after the change passed the original 65,536-frame load and 100,000 individual writes. Uncached `make check` passed at 98.0% aggregate coverage. Both explicit mutation suites passed. Gremlins killed all 28 selected changes from `bcbe55f` with 4 GiB and no swap, including the reversed address check. Ten full runs, the full branch mutation check, native CI and fresh HDD trials remain open.
