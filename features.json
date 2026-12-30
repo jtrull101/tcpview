@@ -442,9 +442,11 @@
       "make check",
       "make mutation",
       "go test -race ./internal/ui -run '^TestOffline(VisibleSelection|UntimedLoad)$'",
-      "go test -race ./internal/ui -run '^Test(CompactPacketTable|ModelTableCopies|SnapshotVisibleRows)$'"
+      "go test -race ./internal/ui -run '^Test(CompactPacketTable|ModelTableCopies|SnapshotVisibleRows)$'",
+      "make benchmark-offline-index",
+      "go test -race ./internal/capture -run '^TestOfflineIndex(Reservation|Growth|GrowthRecovery)$'"
     ],
-    "notes": "Visible selections passed 20 new cases, ten focused race runs and nine generated mutations. Full-suite timing, branch mutation, HDD trials and native CI remain open."
+    "notes": "First-block growth cut PCAP and PCAPNG allocation totals by 54% and 43%. Ten focused races passed. Complete timing, branch mutation, HDD qualification and native CI remain open."
   },
   {
     "id": "offline-dashboard",

@@ -1253,3 +1253,44 @@ The 32-worker `make check` remained incomplete. The first checks missed the live
 The first explicit compact-height mutation matched two constants. Targeting the resize expression made the edit specific. All seven focused mutations and all nine generated mutations passed under the 4 GiB no-swap limit. No changed line was skipped. The combined mutation run still needs verification.
 
 - [ ] Pass the combined timing and mutation gates, HDD interactions and native CI.
+
+## Bound copies while indexing the first block
+
+The full race suite missed the ten-second PCAPNG recovery limit. Heap profiles also showed repeated growth of the first record slice. Indexes estimate their initial capacity from untrusted file sizes and snapshot lengths. A large declared limit on many small frames can leave the estimate far below one block.
+
+- [x] Reproduce excess capacity and copying on empty, partial and almost-full initial reservations.
+- [x] Compare the same input before and after the change. Keep the initial reservation rules and the fixed block size.
+- [x] Verify file checks, timestamps, summaries, filter views, ordering and exact byte recovery on both sides of the boundary.
+- [x] Verify concurrent workloads, read-only terminal operations and mutation coverage.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Bound storage and cumulative record copies for each initial reservation. |
+| Integration | Read uncompressed PCAP and PCAPNG from real files and open the original frames. |
+| Positive | Preserve the first, middle, last and following rows at rollover. |
+| Negative | Reject a truncated last frame and report the correct index. |
+| Stress | Check multiple full blocks and both exact and irregular reservations. |
+| Chaos | Restore a damaged tail across a clock reset, open the file again and verify bytes. |
+| Load | Compare allocations and recovery at the same record count. Keep the existing concurrent deadlines. |
+| Mutation | Detect lost copied rows, oversized reserves and broken rollover. |
+
+At `378e4fd`, three reservation checks failed. A block of 32,768 rows could retain 41,170 slots. Starting empty, it had already copied 67,443 rows by row 15,692. Doubling the first estimate can leave more unused slots in a partial block, but it caps each allocation at 32,768 and bounds cumulative growth copies below two blocks. Subsequent blocks still start at full capacity.
+
+Medians of three runs of `make benchmark-offline-index` on 32,769 one-byte frames per file with a 65,535-byte snapshot limit follow. Times include indexing and closing. Allocation totals measure all bytes allocated per operation, including temporary arrays.
+
+| File | Before bytes | After bytes | Before ms | After ms |
+| --- | ---: | ---: | ---: | ---: |
+| PCAP | 58,828,300 | 26,853,881 | 48.60 | 19.43 |
+| PCAPNG | 48,665,310 | 27,685,524 | 41.86 | 21.43 |
+
+| Coverage | Result |
+| --- | --- |
+| Unit, stress | Passed all six initial sizes and crossed two blocks. |
+| Integration, positive | Passed real files, marker bytes, summaries, views, read-only terminal and summary. |
+| Negative, chaos | Passed truncated-tail rejection, repaired clock reset and interface recovery. Round-trip and PCAPNG fuzzing passed 2,999 and 1,681 cases. |
+| Load | Passed ten focused 32-worker race runs and the benchmark. The full ten-run series is pending. |
+| Mutation | Passed four focused edits, the explicit suite and all three generated mutations in the diff. No changed mutation was skipped. |
+
+The docs build and `make check` passed at 98.1% aggregate coverage. The Windows capture tests cross-compiled.
+
+- [ ] Pass ten complete race runs, the full branch mutation comparison, HDD trials and native CI.

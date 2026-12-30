@@ -1833,15 +1833,136 @@ func TestOfflineChronological(t *testing.T) {
 	}
 }
 
+// TestOfflineIndexReservation bounds the first expansion of a conservative estimate.
+func TestOfflineIndexReservation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                    string
+		used, initial, expected int
+	}{
+		{"empty", 0, 0, 1},
+		{"first", 1, 1, 2},
+		{"one spare", 1022, 1023, 1023},
+		{"irregular", 1023, 1023, 2046},
+		{"half", recordsPerBlock / 2, recordsPerBlock / 2, recordsPerBlock},
+		{"almost full", recordsPerBlock - 1, recordsPerBlock - 1, recordsPerBlock},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file := Offline{chronological: true, records: make([]record, tc.used, tc.initial)}
+			marker := time.Unix(1700000000, 0)
+			if tc.used != 0 {
+				file.records[tc.used-1] = record{packet: store.Packet{Time: marker}}
+			}
+			file.appendRecord(record{packet: store.Packet{Time: marker.Add(time.Second)}, size: 1})
+			if cap(file.records) != tc.expected || file.Len() != tc.used+1 || !file.Chronological() {
+				t.Fatalf("first block capacity %d, want %d after %d rows", cap(file.records), tc.expected, tc.used+1)
+			}
+			if tc.used != 0 && !file.Metadata(tc.used-1).Time.Equal(marker) {
+				t.Fatal("lost indexed row before growth")
+			}
+			if file.CapturedLength(tc.used) != 1 {
+				t.Fatal("lost new record after growth")
+			}
+		})
+	}
+}
+
+// BenchmarkOfflineIndexGrowth indexes one-byte frames with a large snapshot limit.
+func BenchmarkOfflineIndexGrowth(b *testing.B) {
+	for _, tc := range []struct {
+		name   string
+		pcapng bool
+	}{
+		{"PCAP", false}, {"PCAPNG", true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			const frames = recordsPerBlock + 1
+			const snap = 65535
+			markers := make([]byte, frames)
+			const middle, last = recordsPerBlock / 2, recordsPerBlock - 1
+			markers[0], markers[middle], markers[last], markers[last+1] = 1, 2, 3, 4
+			var data bytes.Buffer
+			if tc.pcapng {
+				section := simpleSection(binary.LittleEndian, snap, 1)
+				const simpleBytes = 20
+				data.Write(section[:len(section)-simpleBytes])
+				block := section[len(section)-simpleBytes:]
+				for _, marker := range markers {
+					block[blockHeader] = marker
+					data.Write(block)
+				}
+			} else {
+				writer := pcapgo.NewWriterNanos(&data)
+				if err := writer.WriteFileHeader(snap, layers.LinkTypeEthernet); err != nil {
+					b.Fatal(err)
+				}
+				info := gopacket.CaptureInfo{Timestamp: time.Unix(1, 0), Length: 1, CaptureLength: 1}
+				for _, marker := range markers {
+					if err := writer.WritePacket(info, []byte{marker}); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			path := filepath.Join(b.TempDir(), tc.name)
+			if err := os.WriteFile(path, data.Bytes(), 0o400); err != nil {
+				b.Fatal(err)
+			}
+			checkIndexedMarkers(b, path, markers, !tc.pcapng, []int{0, middle, last, last + 1})
+			b.ReportAllocs()
+			b.SetBytes(int64(data.Len()))
+			for b.Loop() {
+				file, err := OpenOffline(path)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := file.Close(); err != nil {
+					b.Fatal(err)
+				}
+				if file.Len() != frames || file.CapturedLength(frames-1) != 1 {
+					b.Fatalf("unexpected index for %d frames", file.Len())
+				}
+			}
+		})
+	}
+}
+
+// checkIndexedMarkers verifies original bytes and indexed metadata before measuring scan time.
+func checkIndexedMarkers(b *testing.B, path string, markers []byte, ordered bool, indices []int) {
+	b.Helper()
+	input, err := OpenOffline(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer testsupport.Cleanup(b, input.Close)
+	if input.Len() != len(markers) || input.Chronological() != ordered || input.Summary(indices).Total.Captured != int64(len(indices)) {
+		b.Fatal("incorrect index or timestamps")
+	}
+	for _, i := range indices {
+		packet, err := input.Packet(i)
+		if err != nil || !bytes.Equal(packet.Raw, markers[i:i+1]) || input.View(i).Length() != packet.Length || input.View(i).Iface() != packet.Iface {
+			b.Fatalf("incorrect frame %d, bytes %x, error %v", i, packet.Raw, err)
+		}
+	}
+}
+
 // TestOfflineIndexGrowth bounds the growing slice while checking access across completed blocks.
 func TestOfflineIndexGrowth(t *testing.T) {
 	t.Parallel()
 	const block = 32768
 	file := Offline{chronological: true}
 	start := time.Unix(1700000000, 0)
+	var copied int
 	for i := range 2*block + 2 {
+		used, prior := len(file.records), cap(file.records)
 		packet := store.Packet{Time: start.Add(time.Duration(i)), Length: i + 1}
 		file.appendRecord(record{packet: packet, size: 1})
+		if cap(file.records) != prior {
+			copied += used
+		}
+		if cap(file.records) > block || copied >= 2*block {
+			t.Fatalf("after %d additions: capacity %d, copied %d rows", i+1, cap(file.records), copied)
+		}
 		if file.Len() != i+1 || len(file.records) > block {
 			t.Fatalf("after %d additions: count %d growing slice %d", i+1, file.Len(), len(file.records))
 		}

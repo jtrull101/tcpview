@@ -435,14 +435,20 @@ func (o *Offline) add(prefix, data, suffix []byte, ci gopacket.CaptureInfo, ifac
 
 // appendRecord checks ordering against the previous tail before rolling over a full block.
 func (o *Offline) appendRecord(r record) {
+	n := len(o.records)
 	if o.chronological {
-		n := len(o.records)
 		o.chronological = r.packet.HasTime() && (n == 0 || !r.packet.Time.Before(o.records[n-1].packet.Time))
 	}
 	// Avoid copying the entire index when a large capture outgrows its backing array.
-	if len(o.records) == recordsPerBlock {
+	if n == recordsPerBlock {
 		o.blocks = append(o.blocks, completeBlock(o.records))
 		o.records = make([]record, 0, recordsPerBlock)
+	} else if n == cap(o.records) {
+		// Only the first block starts from an estimate. Double its capacity
+		// without retaining space past the block boundary after rollover.
+		grown := make([]record, n, min(recordsPerBlock, max(1, 2*n)))
+		copy(grown, o.records)
+		o.records = grown
 	}
 	o.records = append(o.records, r)
 }

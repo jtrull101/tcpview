@@ -190,6 +190,8 @@ func TestMetadataMutations(t *testing.T) {
 		{"unbounded classic reservation", offline, "min(max(remaining, 0)/largest, recordsPerBlock)", "max(remaining, 0)/largest", "TestClassicIndexCapacity", "reserved"},
 		{"unchecked classic snapshot declaration", offline, "int64(min(snapLength, maxRecordSize))", "int64(snapLength)", "TestClassicIndexCapacity", "reserved"},
 		{"negative classic payload budget", offline, "max(remaining, 0)/largest", "remaining/largest", "TestClassicIndexCapacity", "reserved"},
+		{"drop rows during growth", offline, "copy(grown, o.records)", "", "TestOfflineIndexReservation", "lost indexed row before growth"},
+		{"oversized first block", offline, "min(recordsPerBlock, max(1, 2*n))", "max(1, 2*n)", "TestOfflineIndexReservation", "first block capacity"},
 		{"discarded classic reservation", offline, "classicIndexCapacity(o.initial.Size()-offset, iface.SnapLength)", "0", "TestOfflineClassicReservation", "indexed 257 frames in"},
 		{"oversized verification buffer", offline, "min(tail, headerChunkSize)", "headerChunkSize", "TestOfflineVerificationSpace", "verification storage"},
 		{"unbounded verification buffer", offline, "min(tail, headerChunkSize)", "tail", "TestOfflineVerificationSpace", "verification storage"},
