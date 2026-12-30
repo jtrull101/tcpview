@@ -514,3 +514,47 @@ Only the metadata change was retained. The standard output buffer remains in pla
 | Mutation | Five focused changes failed as expected, including mutating the borrowed input directly. All six generated changes since `db1fea8` were killed. All 1,761 unselected sites were outside the changed lines. |
 
 `make docs` and `make check` passed with 98.1% aggregate coverage. Windows test packages and the macOS store, filter and export packages cross-compiled. Native verification is outstanding.
+
+## Bound repeated JSONL decoding during live retention
+
+The first whole-suite run at `92c5e12` missed the ten-second live index deadline at 10.17 s and JSONL retention at 10.99 s. Rewind passed at 42.54 ms p95. A separate traced run reproduced both misses at 10.72 s and 10.68 s. In ten isolated JSONL runs the decoder spent 3.32 CPU seconds in metadata unmarshal and 1.35 in Base64 decode. The measured functions omit other time charged directly to race instrumentation.
+
+- [x] Reproduce both failures and profile an unchanged JSONL retention run.
+- [x] Compare repeated and changing flows, including real timestamps and summaries. Reject optimizations that depend on ordering or trust an earlier frame.
+- [x] Verify changed keys, duplicates, ownership, partial failure and exact fallback against the standard decoder.
+- [x] Run the race suite, differential fuzzing and both bounded mutation stages.
+- [ ] Require ten consecutive full-suite race passes and recheck HDD qualification.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare the decoder with a fresh unmarshal on each record. |
+| Integration | Write rotating JSONL segments, attach history and read concurrent snapshots. |
+| Positive | Vary timestamps, summaries, payloads and link types across records. |
+| Negative | Reject malformed headers, payloads, trailing fields and ambiguous reuse. Keep standard handling of older records. |
+| Stress | Exercise changing flows, large payloads, section boundaries, eviction and reuse of scanner storage. |
+| Chaos | Damage selected records, report each loss and recover the original frames on restoration. |
+| Load | Measure 512-frame blocks and 16,384 rotating writes under contention. Preserve the ten-second gate. |
+| Mutation | Corrupt a match, return stale bytes or lose a parsing error. Require all selected mutations to fail tests. |
+
+Six runs per build alternated in all orders on the same busy host. The table shows medians for 512 frames of 1 KiB each. The mixed case changes source port on every frame. Every case changes timestamp and payload. These are component timings.
+
+| Input | Original | Retained | Original with race detector | Retained with race detector |
+| --- | ---: | ---: | ---: | ---: |
+| Empty summary | 2.64 ms | 1.23 ms | 40.16 ms | 16.32 ms |
+| One flow, live summaries | 3.14 ms | 1.67 ms | 45.15 ms | 27.17 ms |
+| Changing flow, live summaries | 3.29 ms | 3.03 ms | 49.67 ms | 51.98 ms |
+| Isolated rotating workload | 120 ms | 80 ms | 1.55 s | 0.89 s |
+
+The mixed case shows a 5% slowdown under instrumentation. Waiting for two consecutive matches reduced that median to 51.16 ms, but raised the ordinary median to 3.35 ms. A single packet buffer also slowed mixed inputs in a separate comparison. Kept two distinct packet values. One holds the fields to compare against the writer's encoding. The other gives the standard decoder a stable address. Every returned payload belongs to its own record.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive, negative | Passed 22 changes of content or framing. Each comparison used a new standard unmarshal. Duplicate keys, alternate offsets, missing delimiters, malformed summaries and invalid payloads exercised fallback. |
+| Integration and stress | Ten 32-worker race runs passed on temporary segments with concurrent history, rotation and retention. Generated payloads, timestamps, summaries and both link-type fields were checked. |
+| Chaos | Passed damage, partial reads, partial writes and restoration, including corruption at both boundaries of an indexed JSONL window. |
+| Load | The focused live index took 1.31–1.77 s and JSONL retention took 1.25–1.68 s. Windows amd64 and macOS arm64 store tests cross-compiled. Native CI, full contention and the disk checks remain separate. |
+| Mutation | Six targeted changes were caught, including stale time, retained data and missing comparisons on the fields and suffix. |
+
+Differential fuzzing passed 2,440,109 decoder inputs with fresh and previously used buffers, and 2,355,588 encoder inputs, under 4 GiB with swap disabled.
+
+`make docs`, `make check` and both bounded mutation stages passed. Aggregate coverage was 98.1%. All 18 changes selected since `92c5e12` were killed. None of the 1,758 unselected sites was on a changed line.

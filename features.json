@@ -255,7 +255,7 @@
       "internal/store/direct_binary_test.go",
       "internal/store/packet_input_test.go"
     ],
-    "notes": "Borrowed metadata and directory cleanup passed ten focused runs, the 64-file limit, make check and all six generated mutations. Ten full suites, rotational and native verification remain open."
+    "notes": "Repeated JSONL fields are validated against the writer. Ten focused race runs, differential fuzzing, make check and all 18 mutations passed. Need consecutive full runs, HDD and native qualification."
   },
   {
     "id": "installer-verification",

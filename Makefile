@@ -177,7 +177,7 @@ benchmark-retention benchmark-retention-workspace:
 
 .PHONY: benchmark-json-reader
 benchmark-json-reader: ## Measure JSONL readback across short, standard and large payloads
-	go test ./internal/store -run '^$$' -bench '^BenchmarkJSONReader$$' -benchmem
+	go test ./internal/store -run '^$$' -bench '^BenchmarkJSON(Flow)?Reader$$' -benchmem
 
 .PHONY: benchmark-archive-blocks
 benchmark-archive-blocks: ## Compare plain and compressed archive blocks with numbered and high-entropy payloads

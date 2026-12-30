@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"time"
 )
 
 // Each 12-bit half of a Base64 input group determines two output characters.
@@ -82,17 +83,15 @@ func appendLiveText(dst []byte, text string) []byte {
 	return dst
 }
 
-// appendLiveLine encodes the common capture shape. A nil result requests the standard encoder.
-func appendLiveLine(dst []byte, p *Packet) []byte {
+const liveTimeStart = `{"Time":"`
+
+// appendLiveFields spells the fields between the timestamp and summary in writer order.
+func appendLiveFields(dst []byte, p *Packet) []byte {
 	// AppendTo and MarshalText both leave missing addresses empty. Zones may need JSON escaping.
 	if p.SrcIP.Zone() != "" || p.DstIP.Zone() != "" {
 		return nil
 	}
-	dst, err := p.Time.AppendText(append(dst, `{"Time":"`...))
-	if err != nil {
-		return nil
-	}
-	dst = appendLiveText(append(dst, `","Iface":"`...), p.Iface)
+	dst = appendLiveText(append(dst, `,"Iface":"`...), p.Iface)
 	if dst == nil {
 		return nil
 	}
@@ -105,7 +104,20 @@ func appendLiveLine(dst []byte, p *Packet) []byte {
 		return nil
 	}
 	dst = strconv.AppendInt(append(dst, `","Length":`...), int64(p.Length), 10)
-	dst = appendLiveText(append(dst, `,"Summary":"`...), p.Summary)
+	return append(dst, `,"Summary":`...)
+}
+
+// appendLiveLine encodes the common capture shape. A nil result requests the standard encoder.
+func appendLiveLine(dst []byte, p *Packet) []byte {
+	dst, err := p.Time.AppendText(append(dst, liveTimeStart...))
+	if err != nil {
+		return nil
+	}
+	dst = appendLiveFields(append(dst, '"'), p)
+	if dst == nil {
+		return nil
+	}
+	dst = appendLiveText(append(dst, '"'), p.Summary)
 	if dst == nil {
 		return nil
 	}
@@ -133,47 +145,83 @@ func appendLiveTail(dst []byte, p *Packet) []byte {
 	return append(dst, '}')
 }
 
-// jsonLineBuffer holds only the metadata of an ordinary live record.
-// Small lines and exceptional headers use the general decoder directly.
-type jsonLineBuffer [1024]byte
+// jsonLineBuffer owns one scan's metadata. The encoded fields never alias scanner storage.
+// Clear input after each decode to release the payload, including on errors.
+type jsonLineBuffer struct {
+	data     [1024]byte
+	fields   []byte
+	previous Packet
+	input    Packet
+}
 
 // decode always falls back with a fresh packet, including after a partial metadata decode.
 func (b *jsonLineBuffer) decode(line []byte) (Packet, error) {
-	var p Packet
-	if b.decodePayload(line, &p) {
-		return p, nil
+	var err error
+	if !b.decodePayload(line, &b.input) {
+		b.input = Packet{}
+		err = json.Unmarshal(line, &b.input)
 	}
-	p = Packet{}
-	err := json.Unmarshal(line, &p)
-	return p, err
+	packet := b.input
+	b.input = Packet{}
+	return packet, err
 }
 
 // decodePayload skips the JSON string scan for large unescaped Base64 fields.
 // On failure the caller must discard any partially decoded fields.
 func (b *jsonLineBuffer) decodePayload(line []byte, p *Packet) bool {
-	if len(line) <= len(b) {
+	if len(line) <= len(b.data) {
 		return false
 	}
 	const marker = `,"Raw":"`
 	prefix, rest, _ := bytes.Cut(line, []byte(marker))
 	encoded, tail, closed := bytes.Cut(rest, []byte{'"'})
-	if !closed || len(line)-len(encoded) > len(b) {
+	if !closed || len(line)-len(encoded) > len(b.data) {
 		return false
 	}
 	// Base64 permits literal line breaks. JSON strings do not.
 	if bytes.IndexByte(encoded, '\r') >= 0 || bytes.IndexByte(encoded, '\n') >= 0 {
 		return false
 	}
-	metadata := append(b[:0], prefix...)
-	metadata = append(metadata, marker...)
-	metadata = append(metadata, '"')
-	metadata = append(metadata, tail...)
-	// Only the writer's scalar flags and a single closing brace may follow.
-	// This rules out a nested Raw field or a later key overriding the payload.
-	if json.Unmarshal(metadata, p) != nil || !bytes.Equal(tail, appendLiveTail(b[:0], p)) {
-		return false
+	if !b.reuseFields(prefix, tail, p) {
+		metadata := append(b.data[:0], prefix...)
+		metadata = append(metadata, marker...)
+		metadata = append(metadata, '"')
+		metadata = append(metadata, tail...)
+		// Only the writer's scalar flags and a single closing brace may follow.
+		// This rules out a nested Raw field or a later key overriding the payload.
+		if json.Unmarshal(metadata, p) != nil || !bytes.Equal(tail, appendLiveTail(b.data[:0], p)) {
+			return false
+		}
+		b.fields = appendLiveFields(b.fields[:0], p)
+		b.previous = *p
+		b.previous.Raw, b.previous.Summary = nil, ""
 	}
 	raw, err := base64.StdEncoding.Strict().AppendDecode(nil, encoded)
 	p.Raw = raw
 	return err == nil
+}
+
+// reuseFields copies only fields that match the writer's exact encoding.
+// Each line still supplies its own time, summary and payload.
+func (b *jsonLineBuffer) reuseFields(prefix, tail []byte, p *Packet) bool {
+	if len(b.fields) == 0 {
+		return false
+	}
+	text, starts := bytes.CutPrefix(prefix, []byte(liveTimeStart))
+	stamp, rest, quoted := bytes.Cut(text, []byte{'"'})
+	summary, match := bytes.CutPrefix(rest, b.fields)
+	if !starts || !quoted || !match || !bytes.Equal(tail, appendLiveTail(b.data[:0], &b.previous)) {
+		return false
+	}
+	var at time.Time
+	if at.UnmarshalText(stamp) != nil {
+		return false
+	}
+	*p = b.previous
+	p.Time = at
+	if string(summary) != `""` && json.Unmarshal(summary, &p.Summary) != nil {
+		*p = Packet{}
+		return false
+	}
+	return true
 }

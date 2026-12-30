@@ -73,9 +73,93 @@ func checkJSONLine(t *testing.T, scratch *jsonLineBuffer, line []byte) {
 	var want Packet
 	ref := json.Unmarshal(line, &want)
 	got, err := scratch.decode(line)
-	clear(scratch[:])
+	clear(scratch.data[:])
 	if (ref == nil) != (err == nil) || err == nil && !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded %d bytes (%v), reference %d (%v)", len(got.Raw), err, len(want.Raw), ref)
+	}
+}
+
+// TestJSONFlowChanges compares consecutive frames with independent standard decodes after scanner reuse.
+func TestJSONFlowChanges(t *testing.T) {
+	t.Parallel()
+	const payloadSize = 1024
+	first := archivePacket(time.Unix(42, 0).UTC(), "first")
+	first.Raw, first.Length = bytes.Repeat([]byte{1}, payloadSize), payloadSize
+	first.LinkType, first.HasLinkType = 1, true
+	second := first
+	second.Time = first.Time.Add(time.Nanosecond)
+	second.Raw, second.Summary = bytes.Repeat([]byte{2}, payloadSize), "next"
+	encode := func(p Packet) string {
+		t.Helper()
+		data, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	prior, next := encode(first), encode(second)
+	const stamp = "1970-01-01T00:00:42.000000001Z"
+	beforeSummary, _, _ := strings.Cut(next, `"next"`)
+	for _, tc := range []struct {
+		name, token, replacement string
+		reuse                    bool
+	}{
+		{"new payload", stamp, stamp, true},
+		{"new zone", stamp, "1970-01-01T03:00:42+03:00", true},
+		{"empty summary", `"next"`, `""`, true},
+		{"null summary", `"next"`, "null", true},
+		{"escaped summary", `"next"`, `"a\\b\"\u003e"`, true},
+		{"changed interface", "eth0", "eth1", false},
+		{"changed source", "10.0.0.1", "10.0.0.3", false},
+		{"changed port", "1234", "5432", false},
+		{"changed length", "1024", "2048", false},
+		{"changed link", `"LinkType":1`, `"LinkType":113`, false},
+		{"unknown link", `,"HasLinkType":true`, "", false},
+		{"second time", `"next"`, `"next","Time":"2026-01-01T00:00:00Z"`, false},
+		{"second summary", `"next"`, `"next","summary":"last"`, false},
+		{"second raw", `"LinkType":1`, `"Raw":"AQ==","LinkType":1`, false},
+		{"missing fields", beforeSummary, `{"Time":"` + stamp + `"`, false},
+		{"missing time key", `{"Time":"`, "", false},
+		{"invalid time", stamp, "bad clock", false},
+		{"broken closing quote", stamp + `"`, stamp, false},
+		{"invalid summary", `"next"`, `"unterminated`, false},
+		{"object summary", `"next"`, "{}", false},
+		{"bad Base64", `"Raw":"A`, `"Raw":"!`, true},
+		{"trailing data", "}", "} x", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if !strings.Contains(next, tc.token) {
+				t.Fatalf("missing fixture token %q", tc.token)
+			}
+			var decoder jsonLineBuffer
+			checkJSONLine(t, &decoder, []byte(prior))
+			buf := []byte(prior)
+			got, err := decoder.decode(buf)
+			if err != nil || !reflect.DeepEqual(got, first) {
+				t.Fatalf("first frame mismatch: %v", err)
+			}
+			if decoder.previous.Raw != nil || decoder.previous.Summary != "" || !reflect.DeepEqual(decoder.input, Packet{}) {
+				t.Fatal("retained frame data")
+			}
+			line := append(buf[:0], strings.Replace(next, tc.token, tc.replacement, 1)...)
+			prefix, rest, _ := bytes.Cut(line, []byte(`,"Raw":"`))
+			_, tail, _ := bytes.Cut(rest, []byte{'"'})
+			var candidate Packet
+			if reused := decoder.reuseFields(prefix, tail, &candidate); reused != tc.reuse {
+				t.Fatalf("reused fields %t, want %t", reused, tc.reuse)
+			}
+			checkJSONLine(t, &decoder, line)
+			clear(line)
+			checkJSONLine(t, &decoder, []byte(next))
+			checkJSONLine(t, &decoder, []byte(`{"Length":1}`))
+			if !reflect.DeepEqual(decoder.input, Packet{}) {
+				t.Fatal("fallback retained the last decoded packet")
+			}
+			if !reflect.DeepEqual(got, first) {
+				t.Fatal("later frame changed an earlier packet")
+			}
+		})
 	}
 }
 
@@ -85,10 +169,22 @@ func FuzzArchiveDecoder(f *testing.F) {
 	f.Add(`{"other":{"Length":0,"Raw":"`, "\r", `"}}`)
 	f.Add(`{"Summary":"text","Raw":"`, "AQ==", `","HasLinkType":true}`)
 	f.Add(`{"Raw":"","raw":"`, `\n`, `","Raw":null}`)
+	seed := archivePacket(time.Unix(42, 0).UTC(), "old")
+	seed.Raw = bytes.Repeat([]byte{1}, 1024)
+	first := appendLiveLine(nil, &seed)
+	start, _, _ := bytes.Cut(first, []byte(`,"Raw":"`))
+	f.Add(string(start)+`,"Raw":"`, "", `"}`)
 	f.Fuzz(func(t *testing.T, prefix, extra, suffix string) {
 		var scratch jsonLineBuffer
 		const size = 1024
 		checkJSONLine(t, &scratch, []byte(prefix+strings.Repeat("A", size)+extra+suffix))
+		var repeated jsonLineBuffer
+		for range 2 {
+			if _, err := repeated.decode(bytes.TrimSuffix(first, []byte{'\n'})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		checkJSONLine(t, &repeated, []byte(prefix+strings.Repeat("A", size)+extra+suffix))
 	})
 }
 
@@ -115,6 +211,45 @@ func BenchmarkJSONReader(b *testing.B) {
 				packets, skipped, err := decodeSection("capture.jsonl", bytes.NewReader(lines), nil, window)
 				if err != nil || skipped != 0 || len(packets) != count || !bytes.Equal(packets[count-1].Raw, frame.Raw) {
 					b.Fatalf("read %d packets, skipped %d: %v", len(packets), skipped, err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkJSONFlowReader includes changing timestamps, payloads and summaries in each scan.
+func BenchmarkJSONFlowReader(b *testing.B) {
+	const count = 512
+	const size = 1024
+	for _, tc := range []struct {
+		name           string
+		summary, mixed bool
+	}{
+		{"no summary", false, false}, {"one flow", true, false}, {"changing flow", true, true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			frame := archivePacket(time.Unix(1700000000, 0).UTC(), "")
+			frame.Raw = make([]byte, size)
+			frame.Length, frame.LinkType, frame.HasLinkType = size, 1, true
+			var lines []byte
+			for range count {
+				frame.Time = frame.Time.Add(time.Microsecond)
+				frame.Raw[0]++
+				if tc.mixed {
+					frame.SrcPort++
+				}
+				if tc.summary {
+					frame.Summary = frame.String()
+				}
+				lines = appendLiveLine(lines, &frame)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(lines)))
+			window := &packetWindow{to: frame.Time, reserved: count}
+			for b.Loop() {
+				packets, skipped, err := decodeSection("capture.jsonl", bytes.NewReader(lines), nil, window)
+				if err != nil || skipped != 0 || len(packets) != count || !reflect.DeepEqual(packets[count-1], frame) {
+					b.Fatalf("read %d frames with %d skipped and error %v", len(packets), skipped, err)
 				}
 			}
 		})
