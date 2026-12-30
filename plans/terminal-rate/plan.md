@@ -3628,3 +3628,35 @@ The four read-only performance targets ran on the Linux workspace HDD with a 4 G
 | Mutation | Passed. Both explicit mutation stages passed and the tests killed the one generated mutation at the resolver. No generated mutation on changed lines was skipped. |
 
 The ordinary repository checks passed with 98.1% aggregate coverage. This change adds Linux evidence. The complete branch mutation gate, the 10-run race series and native Windows and macOS runs are separate checks.
+
+### Interrupted live input
+
+In the shared HDD run on `be5dee9`, verification stopped after 2.06 seconds. The kernel drop count was 955. The PTY continued waiting for a recent snapshot until the 310-second deadline. The trial lost the verifier's sequence diagnostic. See [the HDD evidence](../hdd-check/plan.md#recheck-after-grouping-index-updates-at-be5dee9).
+
+- [x] Force a gap in private loopback and confirm that the response loop loses the source diagnostic.
+- [x] Interrupt the waiting screen only when verified input ends short. Stop sending and collect worker results. Preserve the source error, progress and original teardown deadline.
+- [x] Keep all confirmations, syncs, replay and reporting for complete streams, including late verification failures. A shortened trial must always fail.
+- [x] Verify transient failures and recovery as well as normal capture and the bounded mutation gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Distinguish incomplete input, complete input with a late error and normal completion. |
+| Integration | Use a private Linux PTY and private loopback with a deliberate gap. |
+| Positive | Preserve every scheduled response and normal teardown on complete input. |
+| Negative | Report the sequence error and pending counts when a response cannot arrive. |
+| Stress | Repeat blocked readers and completed inputs concurrently under the race detector. |
+| Chaos | Interrupt a missing redraw, collect the input error and complete a fresh exchange. |
+| Load | Run the original million-frame archive and history targets without relaxing time or loss budgets. |
+| Mutation | Detect a missing signal, a swallowed diagnostic and interruption of an ordinary late failure. |
+
+The private loopback fault changed sequence 10,000 to 10,001. The original run failed after 20.34 seconds with only a PTY timeout, 9,999 packets forwarded and zero reported kernel or device drops. With the verifier signal the same trial failed in 0.17 seconds with both sequence numbers, the pipeline counts and missing historical queries. It still failed the capture requirement. No response or duration budget changed.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive | Passed for a complete stream, a late error, zero frames and a missing last frame. |
+| Integration, negative | Passed the expected-failure check on private loopback. The output included the first gap and pipeline status. |
+| Stress, chaos | Passed ten race-enabled PTY runs including interrupted reads, final redraw, ordinary shutdown and source recovery. |
+| Load | Passed both one-million-frame tests with 47 transitions per view, zero drops and zero outstanding frames. Ordinary loopback reached 104,397/s with 20.33 and 21.16 ms p95. With rotation and history it reached 104,088/s with 19.63 and 21.67 ms p95. All 13 live history queries finished at 5.68 ms p95. |
+| Mutation | Six explicit changes were detected under 4 GiB with swap disabled. They changed the count boundary, discarded the source error or stop signal, lost the final redraw, stopped on a late history error or dropped that error. |
+
+The complete explicit mutation stages passed. This test-only change produced no Gremlins targets, and all 1,847 skipped locations were outside changed lines. The strict guide and static checks passed. At 32 workers `make check` failed live indexing at 13.435 seconds, untimed navigation above ten seconds and rewind at 118.76 ms p95. The full race gate remains open. The improved failure report does not recover any dropped packets.

@@ -193,10 +193,17 @@ func (pattern udpPattern) runWithDiskLoad(t *testing.T, overlay viewState, opts 
 				synced <- progress.syncTraffic(deadline, competing, source.pressure, make([]byte, trafficBlock))
 			}()
 		}
-		go func() { sent <- pattern.sendLoopback(ctx, sender, start) }()
+		sendCtx, stopSending := context.WithCancel(ctx)
+		go func() {
+			defer close(sent)
+			sent <- pattern.sendLoopback(sendCtx, sender, start)
+		}()
 		go func() {
 			defer close(source.verified)
 			err := source.verify(ctx, dest.Port, sent, pattern)
+			stopSending()
+			// If verification returned first, stop the scheduled sender and collect its outstanding result.
+			err = errors.Join(err, <-sent)
 			verifiedAt := time.Since(start)
 			syncedAtInput := progress.completed.Load()
 			var atInput capture.Progress
@@ -269,7 +276,7 @@ func (pattern udpPattern) sendLoopback(ctx context.Context, sender *net.UDPConn,
 }
 
 // verify requires one frame per datagram, preserving order from the first to the last.
-func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan error, pattern udpPattern) error {
+func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan error, pattern udpPattern) (result error) {
 	var live recordDigest
 	if m.digest != nil {
 		live = newRecordDigest()
@@ -277,7 +284,11 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 	}
 	var payloadErr error
 	var previous store.Packet
-	for i := 0; i < workloadFrames; {
+	i := 0
+	defer func() {
+		result = captureOutcome(i, workloadFrames, result)
+	}()
+	for i < workloadFrames {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("captured %d: %w", i, ctx.Err())

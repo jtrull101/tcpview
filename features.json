@@ -166,7 +166,7 @@
       "make performance-offline-hdd",
       "make REQUIRE_ROTATIONAL=true performance-hdd-export"
     ],
-    "notes": "At 6afa68a the solo 30M matched at 103,730/s but two disk reads were late. The 6M and shared tests dropped 127,148 and 3,651,469. Live exports verified but missed by 173 ms. Standalone exports passed."
+    "notes": "At be5dee9 all 6M reopened at 100,824/s and 100 synced exports passed. The solo 30M lost 2,392,156, the shared run had 955 kernel drops and only ten of twenty live exports finished."
   },
   {
     "id": "headless-summary",
@@ -961,9 +961,14 @@
       "cli_fixture_unix_test.go",
       "make performance-offline-terminal",
       "make performance-offline-mixed",
-      "make performance-offline-export"
+      "make performance-offline-export",
+      "internal/ui/terminal_input_linux_test.go",
+      "internal/ui/loopback_performance_linux_test.go",
+      "make performance-loopback",
+      "make performance-history",
+      "sync_mutation_linux_test.go"
     ],
-    "notes": "On Linux the maximum untimed frame, truncated file and staged path checks passed. Eight read-only terminal trials reached 17.50 ms worst p95. Full race, HDD and native checks remain."
+    "notes": "A forced source gap reported both sequence numbers in 0.17 s. Two million-frame PTY trials and both mutation stages passed. Full race missed live indexing, untimed navigation and rewind p95."
   },
   {
     "id": "windows-archive-scan",

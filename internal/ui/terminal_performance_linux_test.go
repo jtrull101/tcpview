@@ -174,6 +174,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		m.startPipeline()
 		history.pipeline, history.reader = m.pipeline, m.archiveReader
 	}
+	deadline := time.Now().Add(workloadTimeout)
 	controller, reader, done := startTerminalWithin(t, m, workloadTimeout)
 	const pairs = refreshes / 2
 	var opened, live [pairs]time.Duration
@@ -208,7 +209,9 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		}
 	}
 	start := time.Now()
-	decoded := offer(start, writer)
+	input := observeTerminalInput(controller, deadline, offer(start, writer))
+	// The source's deferred cancellation also releases the verifier on an unrelated PTY failure.
+	t.Cleanup(func() { <-input.done })
 	var firstGap error
 	var refusedExports error
 	var incomplete int
@@ -224,9 +227,11 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 		}
 		for direction, response := range markers {
 			arrival := start.Add(time.Duration(2*i+direction)*renderInterval + first)
-			<-time.After(time.Until(arrival))
-			if _, err := controller.WriteString(keys[direction]); err != nil {
+			if err := input.waitUntil(arrival); err != nil {
 				t.Fatal(terminalFailure(err, m.pipeline))
+			}
+			if _, err := controller.WriteString(keys[direction]); err != nil {
+				t.Fatal(terminalFailure(input.interrupted(err), m.pipeline))
 			}
 			rows, err := awaitTableFrame(reader, response)
 			if errors.Is(err, errIncompleteSnapshot) {
@@ -237,14 +242,14 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 				incomplete++
 				continue
 			} else if err != nil {
-				t.Fatalf("response %d %s: %v", i, response, terminalFailure(err, m.pipeline))
+				t.Fatalf("response %d %s: %v", i, response, terminalFailure(input.interrupted(err), m.pipeline))
 			}
 			elapsed := time.Since(arrival)
 			if direction == 0 {
 				opened[i] = elapsed
 				if exports != nil && exportDue(i) {
 					if err := exports.request(controller, reader, rows); err != nil {
-						failure := fmt.Errorf("export after snapshot %d: %w", i, terminalFailure(err, m.pipeline))
+						failure := fmt.Errorf("export after snapshot %d: %w", i, terminalFailure(input.interrupted(err), m.pipeline))
 						if !errors.Is(err, errExportBusy) {
 							t.Fatal(failure)
 						}
@@ -259,7 +264,7 @@ func measureTerminal(t *testing.T, source capture.Source, overlay viewState, opt
 	}
 	// A failed history check still needs keyboard shutdown so the pipeline
 	// cannot write into the temporary directory during teardown.
-	verificationErr := errors.Join(<-decoded, deviceErr, refusedExports)
+	verificationErr := errors.Join(input.finish(), deviceErr, refusedExports)
 	if history != nil {
 		select {
 		case report := <-history.reports:

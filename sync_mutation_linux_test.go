@@ -19,6 +19,12 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const completedSyncCall = "s.completed.Add(1)"
 	const listing = "internal/store/listing_linux.go"
 	for _, tc := range []sourceMutation{
+		{"accept last missing frame", "internal/ui/terminal_input_linux_test.go", "forwarded < expected", "forwarded+1 < expected", "TestTerminalInputCount", "wrong capture outcome"},
+		{"lose terminal failure", "internal/ui/terminal_input_linux_test.go", "v.err = errors.Join(v.err, controller.SetReadDeadline(time.Now()))", "v.err = controller.SetReadDeadline(time.Now())", "TestTerminalInputRecovery", "missing immediate capture error"},
+		{"discard terminal stop", "internal/ui/terminal_input_linux_test.go", "close(v.stopped)", "_ = v.stopped", "TestTerminalInputRecovery", "missing immediate capture error"},
+		{"lose final redraw", "internal/ui/terminal_input_linux_test.go", "v.controller.SetReadDeadline(v.deadline)", "v.controller.SetReadDeadline(time.Now())", "TestTerminalInputRecovery", "lost final redraw"},
+		{"abort on history error", "internal/ui/terminal_input_linux_test.go", "if errors.Is(v.err, errShortCapture) {\n\t\t\t// Publish", "if v.err != nil {\n\t\t\t// Publish", "TestTerminalInputCompletion", "premature interruption"},
+		{"lose load errors", "internal/ui/terminal_input_linux_test.go", "return v.err\n}", "return nil\n}", "TestTerminalInputCompletion", "lost completed verification result"},
 		{"reopened stable directory", archive, "if files, hit, err := a.cachedRetention(reuse); hit {", "if files, _, err := a.cachedRetention(reuse); false {", "TestStableRetentionOpens", "stable batch used"},
 		{"forgot directory event", listing, "l.root, l.cached = nil, nil", "l.cached = nil", "TestStableRetentionRefresh", "missed neighbor"},
 		{"trusted replaced parent", listing, "err != nil || !os.SameFile(l.root, parent)", "err != nil || parent == nil", "TestPinnedRetentionRecovery", "trusted detached name"},
