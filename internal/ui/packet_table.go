@@ -8,10 +8,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// packetTable keeps Bubbles navigation while caching complete, fixed snapshot lines.
+// packetTable caches complete snapshot lines and shares Bubbles navigation bindings.
 type packetTable struct {
 	*table.Model
 	fixed    []table.Row
+	cursor   int
 	top      int
 	rendered string
 }
@@ -23,6 +24,23 @@ func (t *packetTable) edit() {
 	t.Model = &current
 }
 
+// Cursor reports the selected row without asking Bubbles to render placeholder cells.
+func (t packetTable) Cursor() int {
+	if t.fixed != nil {
+		return t.cursor
+	}
+	return t.Model.Cursor()
+}
+
+// SetCursor uses the same empty-selection and row bounds as the Bubbles table.
+func (t *packetTable) SetCursor(position int) {
+	if t.fixed != nil {
+		t.cursor = min(max(position, 0), len(t.fixed)-1)
+		return
+	}
+	t.Model.SetCursor(position)
+}
+
 // process keeps Bubbles' value semantics for a single message.
 func (t *packetTable) process(msg tea.Msg) tea.Cmd {
 	next, cmd := t.Update(msg)
@@ -30,16 +48,21 @@ func (t *packetTable) process(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// beginSnapshot gives Bubbles empty rows for cursor movement. Only the page renderer sees packet text.
+// beginSnapshot retains the row bounds for resizing and ordinary table handoff.
 func (t *packetTable) beginSnapshot(size int) {
+	position := t.Cursor()
 	t.edit()
 	t.fixed = make([]table.Row, size)
 	t.top = 0
 	t.Model.SetRows(make([]table.Row, size))
+	t.SetCursor(position)
 }
 
 // SetRows releases the cached page when switching to ordinary live or offline rows.
 func (t *packetTable) SetRows(rows []table.Row) {
+	if t.fixed != nil {
+		t.Model.SetCursor(t.cursor)
+	}
 	t.fixed = nil
 	t.rendered = ""
 	t.Model.SetRows(rows)

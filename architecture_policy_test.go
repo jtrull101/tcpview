@@ -74,6 +74,8 @@ func checkPlatformPolicy(t *testing.T, adapter adapterPolicy) {
 			write("internal/store/"+adapter.file, "package store\nimport _ \""+system+"/"+pkg+"\"\n")
 			write("bubbles/go.mod", "module "+bubbles+"\n\ngo 1.26\n")
 			write("bubbles/viewport/viewport.go", "package viewport\n")
+			write("bubbles/key/key.go", "package key\n")
+			write("internal/ui/model.go", "package ui\nimport _ \""+bubbles+"/key\"\n")
 			write("bubbles/list/list.go", "package list\n")
 			component := "viewport"
 			if invalid {

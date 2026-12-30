@@ -3660,3 +3660,52 @@ The private loopback fault changed sequence 10,000 to 10,001. The original run f
 | Mutation | Six explicit changes were detected under 4 GiB with swap disabled. They changed the count boundary, discarded the source error or stop signal, lost the final redraw, stopped on a late history error or dropped that error. |
 
 The complete explicit mutation stages passed. This test-only change produced no Gremlins targets, and all 1,847 skipped locations were outside changed lines. The strict guide and static checks passed. At 32 workers `make check` failed live indexing at 13.435 seconds, untimed navigation above ten seconds and rewind at 118.76 ms p95. The full race gate remains open. The improved failure report does not recover any dropped packets.
+
+## Preserve snapshot key bindings without redrawing empty rows
+
+A complete parallel race run reached 118.76 ms p95 for a tick, Down and a full view during rewind. The fixed snapshot renderer already supplies packet text. Compare the extra cost of drawing placeholder cells with the pinned table component. Inspect key precedence and focus at the same time. The bounded window must never change the selected packet just because a disabled or overridden key matches a Home or End label.
+
+- [x] Compare the current bounded selection with an independent full Bubbles table at a middle page, including disabled, unfocused and overlapping bindings.
+- [x] Compare allocations and elapsed time for isolated navigation and the original load, in both ordinary and race builds. Keep the established key bindings, movement, view and row budget.
+- [x] Verify scroll margins, resize, transitions to live and offline rows, packet details and independent model copies at both edges.
+- [x] Run the real terminal, simultaneous rewind, bounded mutation and full suite checks.
+- [ ] Open 50,000 rows under live capture within the 100 ms p95 budget.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Exact line, page, half-page, Home and End positions from a middle selection. |
+| Integration | Compare with the pinned Bubbles table and replay capture under a PTY. |
+| Positive | Navigate a multi-page selection and open the selected packet after each movement. |
+| Negative | Disabled, unfocused, colliding and unknown keys, empty snapshot and clipping. |
+| Stress | Interact while receiving 50,000 rows and during simultaneous redraws. |
+| Chaos | Block an archive write and recover while resizing, changing selection and resuming capture. |
+| Load | Keep the 100 ms p95 limit for tick, Down and complete view. Measure repeated moves and navigation under capture. |
+| Mutation | Exercise focus, key precedence, page and margin arithmetic, clamping and handoff. |
+
+The full reference table disagreed on six keys. Starting at 512, a disabled or unfocused Home or End moved the bounded table to 0 or 1,023. A line binding sharing Home selected 1 instead of 513. A page binding sharing End selected 1,004 instead of 493. All four tests of staying within the same prepared page also found a replacement table. The default bindings agreed on the original comparison.
+
+Use the key matcher from the pinned Bubbles dependency for the fixed snapshot. The UI import rule now permits that exact package. The isolated architecture test first rejected the new import on Linux and Windows. It now accepts that package and still rejects the unrelated list component. Ordinary tables continue to use the component's update method.
+
+Six alternating pairs on the same 50,000-row window measured the following medians. The p95 samples include a capture tick, Down key and the full view.
+
+| Build | Time per move | Bytes per move | Allocations per move | Isolated p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 43.54 µs | 29,199 | 125 | 52.67 µs |
+| Fixed cursor | 24.41 µs | 13,542 | 72 | 34.91 µs |
+| Original with race detector | 254.86 µs | 29,704 | 130 | 331.92 µs |
+| Fixed cursor with race detector | 162.78 µs | 14,057 | 77 | 239.28 µs |
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive and negative | Passed all 16 bindings, selection, unchanged prior view, margin, clamp, empty table, live handoff and detailed row comparisons. |
+| Integration | Passed compiled PCAP and PCAPNG terminal tests. Help and live p95 were 19.13 and 17.82 ms with all one million frames recorded at 104,714/s. Opening the large archive missed the separate latency gate. |
+| Stress | Passed all ten focused 32-worker races, worst navigation p95 15.82 ms. Worst p95 in 32 simultaneous windows was 7.99 ms. |
+| Chaos | Passed blocked writer, loss and recovery, resize and arrival tests. |
+| Load | Failed. A million frames recorded at 104,850/s with no loss. The 50,000-row rewind opened at 117.57 ms p95. Live return took 35.99 ms p95. |
+| Mutation | All eight new and five existing explicit faults detected under 4 GiB with no swap. |
+
+A private timed build reproduced the failure during 20 scheduled rewind and live key pairs. It recorded a million frames at 104,873/s with 118.21 ms rewind and 36.57 ms return p95. The two segments held 28,951 and 21,049 records. Median decode took 59.61 ms, concatenation 18.55 ms, sorting on disk results 4.20 ms and final ordering 2.49 ms. Applying a result took 0.99 ms. These separate medians do not determine the end-to-end p95.
+
+The first `make check` passed at 98.1% aggregate coverage. The bounded mutation driver passed 400 source faults in 440.493 seconds. Gremlins killed 24 of 25 mutations. The survivor made End return row 1,025 for a 1,024-row table. Clamping hid the invalid destination in the rendered result. A check of the target before clamping caught the exact edit for both standard and customized End. Ten focused 32-worker races then passed on the original code.
+
+The revised test suite passed `make check` with 98.1% overall coverage, the strict guide build and both explicit mutation stages. The first mutation stage took 296.669 s. Gremlins killed all 25 generated mutations since `fe7e43c`. All 1,845 skipped locations were outside the changed lines. The 50,000-row opening latency remains a separate failure.

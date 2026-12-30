@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/table"
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -963,10 +964,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.showingSnapshot() {
-		m.shiftSnapshot(msg)
+		target := m.shiftSnapshot(msg)
+		m.table.SetCursor(target)
+		m.formatSnapshot()
+		return m, nil
 	}
 	cmd := m.table.process(msg)
-	m.formatSnapshot()
 	return m, cmd
 }
 
@@ -1103,25 +1106,47 @@ func (m *Model) resizeSnapshot() {
 	m.table.SetColumns([]table.Column{{Title: title, Width: len(title)}})
 }
 
-// shiftSnapshot keeps a full page move and its rendered neighborhood inside the window.
-func (m *Model) shiftSnapshot(msg tea.KeyMsg) {
+// shiftSnapshot returns a page-relative target. It uses the table bindings in
+// Bubbles order and recenters before a movement could cross the prepared rows.
+func (m *Model) shiftSnapshot(msg tea.KeyMsg) int {
 	cursor, size := m.table.Cursor(), len(m.table.Rows())
-	const marginScreens = 2
-	margin := marginScreens * m.table.Height()
+	height := m.table.Height()
+	keys := &m.table.KeyMap
+	var delta int
 	switch {
-	case slices.Contains(m.table.KeyMap.GotoTop.Keys(), msg.String()):
+	case !m.table.Focused():
+		return cursor
+	case key.Matches(msg, keys.LineUp):
+		delta = -1
+	case key.Matches(msg, keys.LineDown):
+		delta = 1
+	case key.Matches(msg, keys.PageUp):
+		delta = -height
+	case key.Matches(msg, keys.PageDown):
+		delta = height
+	case key.Matches(msg, keys.HalfPageUp):
+		delta = -height / 2
+	case key.Matches(msg, keys.HalfPageDown):
+		delta = height / 2
+	case key.Matches(msg, keys.GotoTop):
 		if m.snapshotStart != 0 {
 			m.placeSnapshot(0)
 		}
-	case slices.Contains(m.table.KeyMap.GotoBottom.Keys(), msg.String()):
+		return 0
+	case key.Matches(msg, keys.GotoBottom):
 		if m.snapshotStart+size < m.displayed.count() {
 			m.placeSnapshot(m.displayed.count())
 		}
-	case m.snapshotStart > 0 && cursor < margin:
-		m.placeSnapshot(m.snapshotStart + cursor)
-	case m.snapshotStart+size < m.displayed.count() && cursor+margin >= size:
+		return len(m.table.Rows()) - 1
+	default:
+		return cursor
+	}
+	const marginScreens = 2
+	margin := marginScreens * height
+	if m.snapshotStart > 0 && cursor < margin || m.snapshotStart+size < m.displayed.count() && cursor+margin >= size {
 		m.placeSnapshot(m.snapshotStart + cursor)
 	}
+	return m.table.Cursor() + delta
 }
 
 // formatSnapshot prepares a screen on either side of the cursor and caches the visible page.

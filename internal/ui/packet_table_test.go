@@ -263,3 +263,139 @@ func TestCompactPacketTable(t *testing.T) {
 		}
 	}
 }
+
+// TestSnapshotBindings compares the absolute selection against the complete Bubbles table.
+func TestSnapshotBindings(t *testing.T) {
+	t.Parallel()
+	const count = 4 * offlinePageSize
+	const middle = count / 2
+	home, end := tea.KeyMsg{Type: tea.KeyHome}, tea.KeyMsg{Type: tea.KeyEnd}
+	for _, tc := range []struct {
+		name  string
+		key   tea.KeyMsg
+		setup func(*table.Model)
+	}{
+		{"line up", keyMsg("up"), nil},
+		{"line down", keyMsg("down"), nil},
+		{"page up", keyMsg("b"), nil},
+		{"page down", keyMsg("f"), nil},
+		{"half page up", keyMsg("u"), nil},
+		{"half page down", keyMsg("d"), nil},
+		{"home", home, nil},
+		{"end", end, nil},
+		{"unbound", keyMsg("x"), nil},
+		{"blurred home", home, (*table.Model).Blur},
+		{"blurred end", end, (*table.Model).Blur},
+		{"disabled home", home, func(tab *table.Model) { tab.KeyMap.GotoTop.SetEnabled(false) }},
+		{"disabled end", end, func(tab *table.Model) { tab.KeyMap.GotoBottom.SetEnabled(false) }},
+		{"line before home", home, func(tab *table.Model) { tab.KeyMap.LineDown.SetKeys(home.String()) }},
+		{"page before end", end, func(tab *table.Model) { tab.KeyMap.PageUp.SetKeys(end.String()) }},
+		{"custom end", keyMsg("x"), func(tab *table.Model) { tab.KeyMap.GotoBottom.SetKeys("x") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			frames := make([]store.Packet, count)
+			for i := range frames {
+				frames[i] = samplePacket(i)
+			}
+			m := NewModelWithSource("eth0", nil)
+			m.timeline.active, m.snapshot = true, true
+			m.displayed = packetSelection{packets: frames}
+			m.placeSnapshot(middle)
+			m.formatSnapshot()
+			if tc.setup != nil {
+				tc.setup(m.table.Model)
+			}
+			reference := *m.table.Model
+			reference.SetRows(make([]table.Row, count))
+			reference.SetCursor(middle)
+			reference, _ = reference.Update(tc.key)
+			next, _ := update(t, m, tc.key)
+			want := reference.Cursor()
+			if got := next.snapshotStart + next.table.Cursor(); got != want {
+				t.Fatalf("snapshot cursor %d, Bubbles selected %d", got, want)
+			}
+			if m.snapshotStart+m.table.Cursor() != middle {
+				t.Fatal("key changed the prior snapshot selection")
+			}
+			// Check the actual destination before SetCursor can hide an out-of-range jump.
+			target := m
+			row := target.shiftSnapshot(tc.key)
+			if position := target.snapshotStart + row; position != want {
+				t.Fatalf("unclamped target %d, Bubbles selected %d", position, want)
+			}
+			detail, _ := update(t, next, keyMsg("enter"))
+			if detail.state != viewDetail || detail.selected.SrcPort != frames[want].SrcPort {
+				t.Fatal("detail did not open the selected packet")
+			}
+		})
+	}
+}
+
+// TestSnapshotKeyReuse checks that an in-page key preserves the prepared table and prior view.
+func TestSnapshotKeyReuse(t *testing.T) {
+	t.Parallel()
+	const count = 4 * offlinePageSize
+	for _, tc := range []struct {
+		name     string
+		from, to int
+		key      tea.KeyMsg
+	}{
+		{"first page home", 1, 0, tea.KeyMsg{Type: tea.KeyHome}},
+		{"last page end", count - 2, count - 1, tea.KeyMsg{Type: tea.KeyEnd}},
+		{"middle line", count / 2, count/2 + 1, keyMsg("down")},
+		{"middle unbound", count / 2, count / 2, keyMsg("x")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", nil)
+			m.timeline.active, m.snapshot = true, true
+			m.displayed = packetSelection{packets: make([]store.Packet, count)}
+			m.placeSnapshot(tc.from)
+			m.formatSnapshot()
+			prior := m.table.View()
+			next, _ := update(t, m, tc.key)
+			if next.table.Model != m.table.Model || &next.table.Rows()[0] != &m.table.Rows()[0] {
+				t.Fatal("in-page key rebuilt the placeholder table")
+			}
+			if next.snapshotStart+next.table.Cursor() != tc.to || m.snapshotStart+m.table.Cursor() != tc.from || m.table.View() != prior {
+				t.Fatal("wrong selection after reusing the snapshot")
+			}
+		})
+	}
+}
+
+// TestSnapshotCursorHandoff preserves row bounds when switching between cached and ordinary rows.
+func TestSnapshotCursorHandoff(t *testing.T) {
+	t.Parallel()
+	const count = 8
+	for _, tc := range []struct {
+		name                     string
+		size, position, expected int
+	}{
+		{"empty", 0, 2, -1}, {"negative", count, -2, 0}, {"middle", count, 3, 3}, {"past end", count, count, count - 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tab := newTable()
+			tab.SetRows(make([]table.Row, count))
+			tab.SetCursor(1)
+			if tab.Cursor() != 1 || tab.Model.Cursor() != 1 {
+				t.Fatal("ordinary table lost selection")
+			}
+			tab.beginSnapshot(count)
+			if tab.Cursor() != 1 {
+				t.Fatal("snapshot did not inherit the cursor")
+			}
+			tab.SetCursor(tc.position)
+			tab.beginSnapshot(tc.size)
+			if tab.Cursor() != tc.expected {
+				t.Fatalf("snapshot selected %d, want %d", tab.Cursor(), tc.expected)
+			}
+			tab.SetRows(make([]table.Row, count))
+			if tab.Cursor() != tc.expected || tab.Model.Cursor() != tc.expected {
+				t.Fatalf("ordinary table received %d, want %d", tab.Cursor(), tc.expected)
+			}
+		})
+	}
+}
