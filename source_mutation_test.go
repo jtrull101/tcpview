@@ -14,7 +14,7 @@ import (
 // verifySourceMutation uses an isolated Go overlay to test an edit without modifying the checkout.
 func verifySourceMutation(t *testing.T, tc sourceMutation) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := mutationOverlayDir(t)
 	const sourceName, configName = "mutant.go", "overlay.json"
 	cmd, err := tc.command(t.Context(), filepath.Join(dir, configName))
 	if err != nil {

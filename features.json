@@ -614,9 +614,10 @@
       "cli_fixture_test.go",
       "go test -race -count=10 . -run '^Test(CLIArtifact.*|SummaryCLIArtifact|WorkspaceTrialEvidence|ReleaseSummaryBinary)$'",
       "mutation_probe_test.go",
-      "source_mutation_test.go"
+      "source_mutation_test.go",
+      "mutation_overlay_linux_test.go"
     ],
-    "notes": "The revised driver caught 392 source faults in 466.384 s. Gremlins killed 10 of 10 since 0c4783c. Full-base mutation, concurrent race, strict test scanning and native CI remain open."
+    "notes": "Paused for Windows. The focused Linux test reproduced the source overlay leak and passed after the fix. Resume with repeated race, build measurements, make check, bounded mutation from fca911a and the remote base, and separate HDD acceptance."
   },
   {
     "id": "quality-roadmap",

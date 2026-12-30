@@ -582,3 +582,25 @@ The original invocation also accepted a nested selector with only one outer pair
 The bounded driver detected all 392 source faults in 466.384 s under the same ten-minute deadline. The sync deadline check passed. Gremlins killed all ten generated mutations since `0c4783c`. Every skipped location was outside the changed lines. No changed mutation was uncovered, timed out or errored.
 
 The strict guide build and lint checks passed. The independent `make check` failed only on the [live index](../indexed-load/plan.md). Verification against the full remote base and ten complete race runs remain open.
+
+## Reclaim interrupted source probes and measure build cost
+
+The bounded source driver reached the original 600-second deadline with 146 queued cases and two still running. Its group spent 47% of one late minute waiting on disk I/O. Peak memory was 2.0 GiB with no swap. The outer wrapper removed the per-run stage. Two private overlays survived in the compiler directory. Both were verified byte for byte against the running UI probes and moved into private diagnostic storage.
+
+- [x] Reproduce a source overlay surviving an abrupt driver exit. Check the sibling directory and the compiler scratch location.
+- [x] Keep each generated source and overlay in a private fixture directory under the existing stage. Normal completion must also release each case before its siblings finish. Leave unbounded probes on the Go test directory.
+- [ ] Measure compiler and linker work for independent probes with two builds. Retain vet, the current timeouts, test selectors and diagnostics, and every check.
+- [ ] Run the full bounded gate from `fca911a` with the same 4 GiB and zero swap. Run the separate HDD acceptance tests without competing builds.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Private paths, fallback behavior, exact command and selector. |
+| Integration | Execute a fresh test binary through the real stage wrapper with a separate build directory. |
+| Positive | Clean up a completed probe before the next probe, then remove the stage. |
+| Negative | Reject a missing fixture root, preserve siblings and propagate the original failure. |
+| Stress | Exercise parallel probe paths and cleanup repeatedly with the race detector. |
+| Chaos | Abrupt exit without Go cleanup, then a healthy child in a new stage. |
+| Load | Measure repeated cold edits and complete the bounded source suite within ten minutes. |
+| Mutation | Detect a misplaced, shared or leaked overlay and a changed compiler invocation. |
+
+At the shutdown checkpoint, the new Linux test first reproduced leftover overlays in the simulated compiler directory. The same test passed after routing the fixtures through the existing stage. Unit, integration, positive, negative and chaos cases passed for this focused test under the 4 GiB limit with no swap. The repeated race, load and mutation checks remain blocked by the requested pause. Resume with these checks and `make check` before qualification.

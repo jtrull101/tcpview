@@ -196,3 +196,22 @@ func TestMutationReplacement(t *testing.T) {
 		})
 	}
 }
+
+// mutationOverlayDir keeps source edits under the outer wrapper if the driver exits before Go cleanup.
+func mutationOverlayDir(t *testing.T) string {
+	t.Helper()
+	stage := os.Getenv("TCPVIEW_MUTATION_STAGE")
+	if stage == "" {
+		return t.TempDir()
+	}
+	dir, err := os.MkdirTemp(stage, "tcpview-probe.")
+	if err != nil {
+		t.Fatalf("create source overlay: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove source overlay: %v", err)
+		}
+	})
+	return dir
+}
