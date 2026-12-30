@@ -1408,3 +1408,54 @@ The extra header and slice cost about 48 bytes per file on the small-frame path.
 | Mutation | Passed the five new decoder edits, missing-fuzzer check and all 18 eligible generated mutants against `f2c5dec`. No changed line was skipped. |
 
 The guide and `make check` passed with 98.1% aggregate coverage. Removing the test-file exemption in a temporary check found a variable path in the new recovery test. The fixture now reads and writes through a private directory handle. Ten extra recovery races, `make check` and the 18 generated mutations passed again. Neither new test file produced a finding in the stricter scan. It still reported 244 findings elsewhere.
+
+## Bound classic PCAP payload storage while indexing
+
+At `6afa68a` the large PCAPNG path already reuses a validated block. The pinned classic reader still grows a separate buffer by doubling it for every payload over 256 KiB, even if the PCAP header has a usable snapshot length. Check whether the ordinary and maximum workloads justify a bounded fast path. Keep the same public format, timestamps, error priority, offsets and reread checks.
+
+- [x] Reproduce excess storage and absence of reuse with the original decoder and measure complete opens.
+- [x] Use one scanner-owned buffer only for checked large classic packets. Keep the decoder's checks for ordinary and inconsistent sizes and preserve short reads.
+- [x] Compare the new path with the pinned decoder across both clocks and both byte orders. Check an ordinary packet after two large frames and export the selection.
+- [x] Require the compiled browser to filter and inspect a 16 MiB classic frame and reject its truncated copy on ordinary and read-only mounts.
+- [x] Verify load and memory, fault recovery, changed-line mutation, race tests and read-only browsing.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check the 256 KiB threshold, scratch reuse, exact extent, wire lengths and timestamps. |
+| Integration | Reopen real files, check selection exports and exercise the compiled read-only browser. |
+| Positive | Both byte orders, microseconds and nanoseconds, zero snap length, exact limits and a smaller following record. |
+| Negative | Truncation, invalid wire or snapshot lengths, missing header, timestamp overflow and unsupported declarations. |
+| Stress | Read the maximum 16 MiB and compare repeated large frames to the independent decoder. |
+| Chaos | Interrupt reads, repair the fixture and read the exact packet again. |
+| Load | Compare complete opens for ordinary, boundary and maximum captures. Check the concurrent index deadline separately. |
+| Mutation | Change a guard, a byte offset, capture time or length, and check the 100% requirement under 4 GiB without swap. |
+
+### Measurements and regression coverage
+
+At `fcc126e` the four combinations of microseconds, nanoseconds and byte order exposed 524,288 bytes of capacity for 262,147 captured bytes. The baseline test used a private pass-through to the original decoder. With appended data available beyond the initial file size, the decoder also returned the complete payload before the final file identity check. The browser checked the file again before publishing an index.
+
+The scanner retains one buffer for classic packets over 256 KiB that fit the clamped decoder limit, wire length and original file boundary. It extracts the time from the peeked bytes before consuming the header and applies the decoder's time resolution. Unsupported lengths and ordinary records still use the pinned decoder. A missing or partial large body fails before allocation. Indexed reads still check the original header, bytes and file identity.
+
+The first implementation made each copied header escape to the heap. Three opens of the 32,769-record benchmark each took 32,811 allocations instead of 42. Reading the fields from the buffered input before discarding it restored 42 in all three comparisons. Each pair below gives the medians of three complete opens on the same Linux host. Elapsed time varied under concurrent work.
+
+| Classic PCAP second record | Original bytes/open | Revised bytes/open | Original µs | Revised µs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 KiB | 8,400 | 8,400 | 22.75 | 24.46 |
+| 256 KiB | 269,520 | 269,520 | 316.02 | 326.14 |
+| 256 KiB plus one byte | 1,056,027 | 539,856 | 437.89 | 377.99 |
+| 16 MiB | 67,116,319 | 17,046,736 | 23,319.09 | 17,230.59 |
+
+Omitting the classic fuzzer or large-frame terminal case failed the recipe checks even with a successful child process. Both terminal runs selected the second matching TCP frame after crossing an unrelated short frame. They opened its 16 MiB detail, opened the dashboard and rejected a truncated copy at record 3 without writes.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed the decoder boundary, storage reuse, byte order, timestamp, wire length, following record and error priority checks. |
+| Integration | Passed all 20 terminal cases (18 PTY sessions and two executable checks) on normal and private read-only mounts. The staged static executable also passed all 20 and its summary tests. |
+| Positive | Passed 268,752 differential fuzz cases against pcapgo and 1,243 ordinary PCAP round trips. |
+| Negative | Passed exact rejection of a missing or partial body, inconsistent snap and wire sizes and invalid fractions. |
+| Stress | Passed maximum-frame export, repeated frames and ten 32-worker race runs on the reader and large read-only terminal cases. |
+| Chaos | Passed interrupted header and body reads, repaired data and two public truncation diagnostics. |
+| Load | Passed the full-block allocation comparison. A maximum open used 74.6% fewer allocated bytes. The two smaller median times increased in this sample. |
+| Mutation | Passed both explicit mutation stages, including five targeted faults, and killed all 17 generated mutations on changed lines under 4 GiB without swap. The diff audit found no skipped changed lines. |
+
+The guide and `make check` passed with 98.1% aggregate coverage. The dependency scan found 11 module advisories with no affected imported package or called symbol. Linux ARM64 emulation passed 561 focused checks across six packages, plus 86 summary checks, both configuration cases and the 20 read-only terminal cases against the staged executable. Native CI and ten full concurrent runs on a committed revision remain separate gates.

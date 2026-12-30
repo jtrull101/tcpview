@@ -293,7 +293,56 @@ func (o *Offline) verify() error {
 	return nil
 }
 
-const classicRecordHeader = 16
+const (
+	classicRecordHeader             = 16
+	fractionOffset, frameSizeOffset = 4, 8
+	eagerReadMax                    = 256 << 10 // pcapgo v1.8.1 grows a fresh buffer above this size.
+)
+
+// classicFrames reads bodies from the same buffered input as the PCAP decoder.
+type classicFrames struct {
+	input   *bufio.Reader
+	decoder *pcapgo.Reader
+	order   binary.ByteOrder
+	raw     []byte
+}
+
+// read borrows a body until the next read. Decode the peeked header before discarding it.
+func (r *classicFrames) read(header []byte, offset, end int64) ([]byte, gopacket.CaptureInfo, error) {
+	const wireOffset = 12
+	size := r.order.Uint32(header[frameSizeOffset:])
+	if size <= eagerReadMax || size > r.decoder.Snaplen() {
+		return r.decoder.ZeroCopyReadPacketData()
+	}
+	wire := r.order.Uint32(header[wireOffset:])
+	if wire < size {
+		return r.decoder.ZeroCopyReadPacketData()
+	}
+	// Avoid growing a buffer for a truncated declaration. Match pcapgo's
+	// distinction between a missing body and a partially present one.
+	if int64(size) > end-offset {
+		if end == offset {
+			return nil, gopacket.CaptureInfo{}, io.EOF
+		}
+		return nil, gopacket.CaptureInfo{}, io.ErrUnexpectedEOF
+	}
+	seconds := int64(r.order.Uint32(header))
+	fraction := int64(r.order.Uint32(header[fractionOffset:]))
+	info := gopacket.CaptureInfo{
+		Timestamp:     time.Unix(seconds, fraction*int64(r.decoder.Resolution().ToDuration())).UTC(),
+		CaptureLength: int(size),
+		Length:        int(wire),
+	}
+	if _, err := r.input.Discard(classicRecordHeader); err != nil {
+		return nil, gopacket.CaptureInfo{}, err
+	}
+	if cap(r.raw) < int(size) {
+		r.raw = make([]byte, size)
+	}
+	body := r.raw[:size:size]
+	_, err := io.ReadFull(r.input, body)
+	return body, info, err
+}
 
 // classicIndexCapacity reserves at most one block using the fewest records that could fill a valid file.
 func classicIndexCapacity(remaining int64, snapLength uint32) int64 {
@@ -344,7 +393,7 @@ func (o *Offline) scan() error {
 	}
 	iface := pcapgo.NgInterface{LinkType: reader.LinkType(), Name: "pcap", SnapLength: reader.Snaplen()}
 	reader.SetSnaplen(min(iface.SnapLength, maxRecordSize))
-	const fractionOffset, frameSizeOffset = 4, 8
+	frames := classicFrames{input: input, decoder: reader, order: order}
 	ticksPerSecond := int64(time.Second / reader.Resolution().ToDuration())
 	offset := int64(globalHeader)
 	o.records = make([]record, 0, classicIndexCapacity(o.initial.Size()-offset, iface.SnapLength))
@@ -366,11 +415,11 @@ func (o *Offline) scan() error {
 		// Peek aliases the reader buffer, which may refill while reading the payload.
 		var prefix [classicRecordHeader]byte
 		copy(prefix[:], header)
-		data, ci, err := reader.ZeroCopyReadPacketData()
+		offset += classicRecordHeader
+		data, ci, err := frames.read(header, offset, o.initial.Size())
 		if err != nil {
 			return err
 		}
-		offset += classicRecordHeader
 		if err := o.add(prefix[:], data, nil, ci, iface, offset, globalRef); err != nil {
 			return err
 		}
@@ -508,7 +557,6 @@ func (b *ngBlocks) newReader() (*pcapgo.NgReader, error) {
 // decoderPacket passes large plain frames to pcapgo as headers only. Above its
 // eager-read limit pcapgo v1.8.1 grows a second copy even on zero-copy reads.
 func (b *ngBlocks) decoderPacket(prefix, captured uint32) []byte {
-	const eagerReadMax = 256 << 10
 	size := prefix + trailerSize
 	if captured <= eagerReadMax || len(b.block)-int(size) != paddedSize(int(captured)) {
 		return b.block

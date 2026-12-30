@@ -68,6 +68,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	$(call fuzz_case,./internal/capture/...,FuzzOfflineRoundTrip)
 	$(call fuzz_case,./internal/capture/...,FuzzOfflinePCAPNG)
 	$(call fuzz_case,./internal/capture/...,FuzzLargePacket)
+	$(call fuzz_case,./internal/capture/...,FuzzLargeClassic)
 	$(call fuzz_case,./internal/store/...,FuzzReadArchiveFile)
 	$(call fuzz_case,./internal/store/...,FuzzArchiveEncoder)
 	$(call fuzz_case,./internal/store/...,FuzzArchiveDecoder)
@@ -162,8 +163,8 @@ benchmark-offline-headers: ## Measure offline header and packet verification cos
 	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOffline(Headers|PacketRead)$$" -benchmem
 
 .PHONY: benchmark-offline-large
-benchmark-offline-large: ## Measure real PCAPNG indexing across the decoder's large-read cutoff
-	go test -count=3 ./internal/capture -run "^TestLargePacket(Framing|Recovery)$$" -bench "^BenchmarkOfflineLargePackets$$" -benchmem
+benchmark-offline-large: ## Measure PCAP and PCAPNG indexing across the decoder's large-read cutoff
+	go test -count=3 ./internal/capture -run "^TestLarge(Packet(Framing|Recovery)|Classic(Storage|Bounds|Recovery))$$" -bench "^BenchmarkOffline(Large|Classic)Packets$$" -benchmem
 
 .PHONY: benchmark-offline-views
 benchmark-offline-views: ## Compare full and shared offline filter scans across view cardinalities
@@ -463,7 +464,7 @@ test-offline-readonly: ## Verify offline browsing on private read-only Linux mou
 test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
 	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }
 	sh scripts/require-pass.sh \
-	    '$(foreach format,PCAP PCAPNG_big_endian PCAPNG_little_endian PCAPNG_1.2_big PCAPNG_1.2_little PCAPNG_terminated_big PCAPNG_terminated_little PCAPNG_large,TestOfflineTerminal/$(format)/browse TestOfflineTerminal/$(format)/truncated) TestOfflineTerminal/relative_executable TestOfflineTerminal/symlink_executable' \
+	    '$(foreach format,PCAP PCAP_large PCAPNG_big_endian PCAPNG_little_endian PCAPNG_1.2_big PCAPNG_1.2_little PCAPNG_terminated_big PCAPNG_terminated_little PCAPNG_large,TestOfflineTerminal/$(format)/browse TestOfflineTerminal/$(format)/truncated) TestOfflineTerminal/relative_executable TestOfflineTerminal/symlink_executable' \
 	    go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$' $(offline_args)
 
 .PHONY: test-summary

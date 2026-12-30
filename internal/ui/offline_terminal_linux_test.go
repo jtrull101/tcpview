@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/pcapgo"
 	"golang.org/x/sys/unix"
 
 	"github.com/jtrull101/tcpview/internal/capture"
@@ -113,6 +115,9 @@ func TestOfflineTerminal(t *testing.T) {
 	}
 	big := fromModule("pcapgo/tests/be/test001.pcapng")
 	little := fromModule("pcapgo/tests/le/test001.pcapng")
+	ethernet := fromModule("pcap/test_ethernet.pcap")
+	large := func(t *testing.T) []byte { return largeClassicTerminal(t, ethernet(t)) }
+	const tcpQuery = "proto=tcp dport=80"
 	const udpQuery = "proto=udp dport=67"
 	for _, tc := range []struct {
 		name                  string
@@ -121,7 +126,8 @@ func TestOfflineTerminal(t *testing.T) {
 		version12             binary.ByteOrder
 		terminated            bool
 	}{
-		{"PCAP", fromModule("pcap/test_ethernet.pcap"), "proto=tcp dport=80", "10", "5", nil, false},
+		{"PCAP", ethernet, tcpQuery, "10", "5", nil, false},
+		{"PCAP large", large, tcpQuery, "3", "2", nil, false},
 		{"PCAPNG big endian", big, udpQuery, "4", "2", nil, false},
 		{"PCAPNG little endian", little, udpQuery, "4", "2", nil, false},
 		{"PCAPNG 1.2 big", big, udpQuery, "4", "2", binary.BigEndian, false},
@@ -169,19 +175,56 @@ func TestOfflineTerminal(t *testing.T) {
 	}
 }
 
+const (
+	pastTerminalCutoff   = 256<<10 + 1
+	maximumTerminalFrame = 16 << 20
+)
+
+// largeClassicTerminal pads a known TCP frame on either side of a short, unrelated record.
+func largeClassicTerminal(t *testing.T, ethernet []byte) []byte {
+	t.Helper()
+	source, err := pcapgo.NewReader(bytes.NewReader(ethernet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcp, _, err := source.ReadPacketData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data bytes.Buffer
+	writer := pcapgo.NewWriterNanos(&data)
+	if err := writer.WriteFileHeader(maximumTerminalFrame, source.LinkType()); err != nil {
+		t.Fatal(err)
+	}
+	for i, size := range [...]int{pastTerminalCutoff, 1, maximumTerminalFrame} {
+		body := make([]byte, size)
+		if size > 1 {
+			copy(body, tcp)
+			body[len(body)-1] = 0x53
+		}
+		info := gopacket.CaptureInfo{
+			Timestamp:     time.Unix(1, int64(i)+1),
+			CaptureLength: size,
+			Length:        size,
+		}
+		if err := writer.WritePacket(info, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return data.Bytes()
+}
+
 // largeTerminalCapture exports an enhanced frame, an unrelated packet and a maximum untimed match.
 func largeTerminalCapture(t *testing.T) []byte {
 	t.Helper()
 	const (
-		pastCutoff = 256<<10 + 1
-		maximum    = 16 << 20
-		bulk       = "bulk"
-		name       = "large.pcapng"
+		bulk = "bulk"
+		name = "large.pcapng"
 	)
 	frames := []store.Packet{
-		{Iface: bulk, Time: time.Unix(1, 0), Length: pastCutoff, Raw: bytes.Repeat([]byte{0x31}, pastCutoff)},
+		{Iface: bulk, Time: time.Unix(1, 0), Length: pastTerminalCutoff, Raw: bytes.Repeat([]byte{0x31}, pastTerminalCutoff)},
 		{Iface: "other", Time: time.Unix(2, 0), Length: 1, Raw: []byte{1}},
-		{Iface: bulk, Length: maximum, Raw: bytes.Repeat([]byte{0x53}, maximum)},
+		{Iface: bulk, Length: maximumTerminalFrame, Raw: bytes.Repeat([]byte{0x53}, maximumTerminalFrame)},
 	}
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {

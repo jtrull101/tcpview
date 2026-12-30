@@ -454,9 +454,10 @@
       "make docs",
       "go test -race ./internal/capture ./internal/export -run '^Test(OfflineSimpleLengths|ExportEnhancedRecovery)$'",
       "internal/capture/offline_large_test.go",
-      "make benchmark-offline-large"
+      "make benchmark-offline-large",
+      "internal/capture/offline_classic_large_test.go"
     ],
-    "notes": "Maximum PCAPNG open allocation fell from 92.6 to 25.7 MB. Both PTY mounts, 222,960 differential cases and all 18 generated mutations passed. Full race, HDD and native CI remain open."
+    "notes": "A maximum classic PCAP open allocated 17.05 MB, down from 67.12 MB. Read-only PTY, ARM64 emulation and all 17 changed-line mutations passed. Full race, HDD and native CI checks remain."
   },
   {
     "id": "offline-dashboard",
