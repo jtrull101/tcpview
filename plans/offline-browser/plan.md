@@ -1359,3 +1359,52 @@ The working tree for `91ef214` used Go 1.27.5 and a target libpcap build. The AR
 The 32-bit Linux executable built. The export tests failed to compile at `int(largest)` in `TestExportEnhancedRecovery`. Both byte orders in `TestOfflineSimpleLengths` rejected a valid one-byte capture with an original length of 4,294,967,295. Neither the model's signed `int` nor gopacket's `CaptureInfo.Length` can represent this value on 32-bit hosts. The five release targets use 64-bit integers. Preserve the checks and make the release boundary explicit.
 
 On native Linux amd64 the 32-worker race run passed `TestOfflineSimpleLengths` and `TestExportEnhancedRecovery`, including both PCAPNG byte orders and recovery after an oversized length. `make docs` passed. Native ARM64, Windows and macOS remain separate checks.
+
+## Reuse large validated packet blocks
+
+A full race profile at `f55e2fb` attributed 128.6 MiB of allocations to `pcapgo.readFull` for one 16 MiB simple packet. At `f2c5dec` eight complete 32-worker race runs passed with live index times between 7.808 and 9.570 s. Run nine failed at 10.335 s. Its scope peaked at 7.12 GiB with zero swap. All 3,263 other checks passed. Rewind p95 measured 28.69 ms.
+
+The indexer already held the complete block. The pinned decoder grows a second buffer above 262,144 bytes.
+
+- [x] Reproduce the extra storage at the decoder boundary. Record ordinary and large-packet allocation counts before and after.
+- [x] Keep the original frame, length, offsets, padding, trailer and digest. Preserve decoder checks for interfaces, clocks and options and the normal path for smaller frames.
+- [x] Verify exact bytes in both byte orders, the largest legal frame, corruption recovery, fuzz cases and bounded mutations.
+- [ ] Check memory and latency in the full workload, compiled read-only terminal and native builds.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Measure bytes sent to the decoder, the lifetime of borrowed frame data and framing around the allocation boundary. |
+| Integration | Index real mixed files, reread raw packets after later blocks, then export and reopen a maximum selection. |
+| Positive | Simple, enhanced and legacy blocks, little and big endian, including nonzero padding and packet options. |
+| Negative | Reject unknown interfaces, bad lengths, short bodies, invalid options and damaged block trailers. |
+| Stress | Keep the existing 16 MiB ceiling. Include repeated large frames, an ordinary successor and a section transition. |
+| Chaos | Inject invalid framing and metadata. Verify errors then open the restored file and reread both packets. |
+| Load | Compare allocations and throughput below and above the decoder cutoff, then recheck the live index under contention. |
+| Mutation | Change framing, lifetime, cutoff and borrowed lengths. Require explicit faults and all new Gremlins mutants to fail. |
+
+The old path allocated a second 524,288-byte payload buffer in eight cases. For a 262,145-byte packet, all three block types sent the whole packet through the decoder. The adapter now supplies a short packet header and matching trailer only for large, exactly framed packets without options. It preserves the wire length. After decoder acceptance it borrows the capacity-limited payload from the original block. The original prefix, payload, padding and trailer still feed the digest. That block determines the offset of the next packet. Classic PCAP is unchanged.
+
+Three-run medians at 32 workers include an open, index and close. Allocations cover the whole operation.
+
+| Frame | Old bytes/open | New bytes/open | Old elapsed | New elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| 1 KiB enhanced | 17,382 | 17,430 | 28.55 µs | 28.67 µs |
+| 256 KiB enhanced | 1,103,199 | 1,103,241 | 462.21 µs | 467.23 µs |
+| 256 KiB plus one legacy | 1,627,871 | 840,924 | 725.04 µs | 369.72 µs |
+| 16 MiB simple | 92,563,127 | 25,713,810 | 41.47 ms | 19.63 ms |
+| 16 MiB enhanced | 92,563,161 | 25,713,898 | 35.69 ms | 18.89 ms |
+
+The extra header and slice cost about 48 bytes per file on the small-frame path. The maximum simple export race profile attributed 89.02 MiB to the entire test, down from 217.13 MiB. The classic-to-enhanced test still attributed 127.97 MiB to the classic PCAP decoder. Both tests verified the exported bytes.
+
+| Coverage | Linux amd64 result |
+| --- | --- |
+| Unit | Passed. Independent checks compared both decoder-facing lengths, all header fields, capacity and the next block's offset. |
+| Integration | Passed. Both 16 MiB exports reopened, and all 14 existing PTY trials passed on ordinary storage and again on private read-only mounts. |
+| Positive | Passed. Seven layouts across both byte orders retained packet bytes and timing. The new decoder comparison passed 222,960 large-packet cases. Round-trip fuzzing passed 3,169 PCAPNG and 5,367 classic cases. |
+| Negative | Passed. Rejected invalid interfaces, length limits, short data, damaged trailers and invalid option lists. |
+| Stress | Passed. Ten 32-worker race runs covered the 16 MiB limit, both sides of the decoder cutoff and the discarded-interface limit. |
+| Chaos | Passed. All six damaged input cases recovered on a clean reopen and verified both sections and every source byte. |
+| Load | Passed the index benchmarks above. Another complete concurrent series and native platform runs remain open. |
+| Mutation | Passed the five new decoder edits, missing-fuzzer check and all 18 eligible generated mutants against `f2c5dec`. No changed line was skipped. |
+
+The guide and `make check` passed with 98.1% aggregate coverage. Removing the test-file exemption in a temporary check found a variable path in the new recovery test. The fixture now reads and writes through a private directory handle. Ten extra recovery races, `make check` and the 18 generated mutations passed again. Neither new test file produced a finding in the stricter scan. It still reported 244 findings elsewhere.

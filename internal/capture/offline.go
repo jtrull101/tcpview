@@ -488,6 +488,8 @@ type ngBlocks struct {
 	order         binary.ByteOrder
 	block         []byte
 	remaining     bytes.Reader
+	large         []byte
+	header        [packetPrefix + trailerSize]byte
 	interfaces    []ngInterfaceRef
 	unnamedIndex  int
 	unnamedLabel  string
@@ -501,6 +503,40 @@ func (b *ngBlocks) newReader() (*pcapgo.NgReader, error) {
 	reader, err := pcapgo.NewNgReader(b, pcapgo.NgReaderOptions{WantMixedLinkType: true})
 	b.decoder = reader
 	return reader, err
+}
+
+// decoderPacket passes large plain frames to pcapgo as headers only. Above its
+// eager-read limit pcapgo v1.8.1 grows a second copy even on zero-copy reads.
+func (b *ngBlocks) decoderPacket(prefix, captured uint32) []byte {
+	const eagerReadMax = 256 << 10
+	size := prefix + trailerSize
+	if captured <= eagerReadMax || len(b.block)-int(size) != paddedSize(int(captured)) {
+		return b.block
+	}
+
+	// Preserve the complete original block for offsets, metadata and hashing.
+	b.large = slices.Clip(b.block[prefix : prefix+captured])
+	header := b.header[:size]
+	copy(header, b.block[:prefix])
+	const lengthOffset = 4
+	b.order.PutUint32(header[lengthOffset:], size)
+	b.order.PutUint32(header[prefix:], size)
+	// Simple packets have no captured length. pcapgo limits them to the bytes held.
+	if prefix == packetPrefix {
+		b.order.PutUint32(header[capturedOffset:], 0)
+	}
+	return header
+}
+
+// nextPacket borrows payload bytes until the next read, after pcapgo accepts the metadata.
+func (b *ngBlocks) nextPacket() ([]byte, gopacket.CaptureInfo, error) {
+	b.large = nil
+	data, ci, err := b.decoder.ZeroCopyReadPacketData()
+	if err == nil && b.large != nil {
+		data = b.large
+		ci.CaptureLength = len(data)
+	}
+	return data, ci, err
 }
 
 // checkSectionLength counts all blocks after the header, including unknown block types.
@@ -599,6 +635,7 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 		if b.order.Uint32(b.block[len(b.block)-trailerSize:]) != size {
 			return 0, errors.New("pcapng block lengths disagree")
 		}
+		decoder := b.block
 		switch b.order.Uint32(b.block) {
 		case sectionType:
 			const sectionPrefix, lengthOffset = 24, 16
@@ -675,9 +712,11 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 				return 0, err
 			}
 		case simpleBlock:
-			if size < blockHeader+trailerSize || b.simpleLength(b.block) > maxRecordSize {
+			captured := b.simpleLength(b.block)
+			if size < blockHeader+trailerSize || captured > maxRecordSize {
 				return 0, errors.New("invalid simple packet")
 			}
+			decoder = b.decoderPacket(blockHeader, captured)
 		case enhancedBlock, legacyBlock:
 			if size < packetPrefix+trailerSize || b.order.Uint32(b.block[capturedOffset:]) > size-packetPrefix-trailerSize {
 				return 0, io.ErrUnexpectedEOF
@@ -685,8 +724,9 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			if err := b.validatePacketOptions(); err != nil {
 				return 0, err
 			}
+			decoder = b.decoderPacket(packetPrefix, b.order.Uint32(b.block[capturedOffset:]))
 		}
-		b.remaining.Reset(b.block)
+		b.remaining.Reset(decoder)
 	}
 	return b.remaining.Read(dst)
 }
@@ -1055,7 +1095,7 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 	}
 	o.records = make([]record, 0, initialIndexCapacity(o.initial.Size()))
 	for {
-		data, ci, err := reader.ZeroCopyReadPacketData()
+		data, ci, err := blocks.nextPacket()
 		if err == io.EOF {
 			if err := blocks.checkSectionLength(); err != nil {
 				return err

@@ -17,6 +17,7 @@ func TestMetadataMutations(t *testing.T) {
 	const dumpMismatch = "dump mismatch at offset"
 	const navigation = "TestOfflineUntimed"
 	const offline = "internal/capture/offline.go"
+	const largeStorage = "TestLargePacketStorage"
 	const views = "internal/capture/summary.go"
 	const archive = "internal/store/archive.go"
 	const binaryWriter = "internal/store/binary.go"
@@ -244,6 +245,11 @@ func TestMetadataMutations(t *testing.T) {
 		{"wire limit replaces short original", offline, "return min(wire, snap)", "return snap", "TestSimpleLength", "simple length"},
 		{"wire uses link type instead of limit", offline, "snapLength: b.order.Uint32(b.block[snapOffset:])", "snapLength: b.order.Uint32(b.block[snapOffset-4:])", "TestLargeSimpleFraming", "simple framing = false, want true"},
 		{"wire validation uses captured length", "internal/export/pcapng.go", "validateEnhancedLengths(int64(ci.Length),", "validateEnhancedLengths(int64(ci.CaptureLength),", "TestExportEnhancedRecovery", "invalid enhanced length returned"},
+		{"unbounded packet capacity", offline, "slices.Clip(b.block[prefix : prefix+captured])", "b.block[prefix : prefix+captured]", largeStorage, "decoder storage borrowed"},
+		{"stale packet body", offline, "b.large = nil", "", largeStorage, "following packet changed"},
+		{"lost capture length", offline, "ci.CaptureLength = len(data)", "ci.CaptureLength = 0", largeStorage, "large packet lengths"},
+		{"wrong packet trailer", offline, "b.order.PutUint32(header[prefix:], size)", "b.order.PutUint32(header[prefix:], 0)", "TestLargePacketHeaders", "decoder received"},
+		{"bypass packet adapter", offline, "data, ci, err := blocks.nextPacket()", "data, ci, err := reader.ZeroCopyReadPacketData()", "TestLargePacketRecovery", "invalid captured frame length"},
 		{"reject maximum export", offline, " && !b.plainPacket(size)", "", "TestOfflineMaximumExport", "maximum export did not reopen"},
 		{"spend framing on options", offline, "paddedSize(int(captured)) == int(size)-framing", "paddedSize(int(captured)) <= int(size)-framing", "TestLargePacketFraming", "packet framing = true, want false"},
 		{"lose large unspecified packet", offline, "reader.SetSnaplen(min(order.Uint32(header[frameSizeOffset:]), maxRecordSize))", "reader.SetSnaplen(min(order.Uint32(header[frameSizeOffset:]), 0))", "TestOfflineClassicUnspecified", "rejected valid large frame"},

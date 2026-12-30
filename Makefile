@@ -67,6 +67,7 @@ fuzz: ## Run a short fuzz smoke pass (FUZZTIME=10s) across every Fuzz target
 	$(call fuzz_case,./internal/capture/...,FuzzDecode)
 	$(call fuzz_case,./internal/capture/...,FuzzOfflineRoundTrip)
 	$(call fuzz_case,./internal/capture/...,FuzzOfflinePCAPNG)
+	$(call fuzz_case,./internal/capture/...,FuzzLargePacket)
 	$(call fuzz_case,./internal/store/...,FuzzReadArchiveFile)
 	$(call fuzz_case,./internal/store/...,FuzzArchiveEncoder)
 	$(call fuzz_case,./internal/store/...,FuzzArchiveDecoder)
@@ -159,6 +160,10 @@ benchmark-offline-index: ## Measure indexing across the first block with a large
 .PHONY: benchmark-offline-headers
 benchmark-offline-headers: ## Measure offline header and packet verification costs
 	go test -count=1 ./internal/capture -run "^$$" -bench "^BenchmarkOffline(Headers|PacketRead)$$" -benchmem
+
+.PHONY: benchmark-offline-large
+benchmark-offline-large: ## Measure real PCAPNG indexing across the decoder's large-read cutoff
+	go test -count=3 ./internal/capture -run "^TestLargePacket(Framing|Recovery)$$" -bench "^BenchmarkOfflineLargePackets$$" -benchmem
 
 .PHONY: benchmark-offline-views
 benchmark-offline-views: ## Compare full and shared offline filter scans across view cardinalities

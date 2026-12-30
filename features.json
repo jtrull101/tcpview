@@ -452,9 +452,11 @@
       "go test -race ./internal/capture -run '^TestOffline(SectionLabels|WholeSeconds|InitialBlock)$'",
       "make benchmark-offline-sections",
       "make docs",
-      "go test -race ./internal/capture ./internal/export -run '^Test(OfflineSimpleLengths|ExportEnhancedRecovery)$'"
+      "go test -race ./internal/capture ./internal/export -run '^Test(OfflineSimpleLengths|ExportEnhancedRecovery)$'",
+      "internal/capture/offline_large_test.go",
+      "make benchmark-offline-large"
     ],
-    "notes": "Wire-length recovery passed on Linux amd64. ARM64 passed 430 checks under emulation. Documented 32-bit limits. Full concurrency, mutation, HDD and native CI remain."
+    "notes": "Maximum PCAPNG open allocation fell from 92.6 to 25.7 MB. Both PTY mounts, 222,960 differential cases and all 18 generated mutations passed. Full race, HDD and native CI remain open."
   },
   {
     "id": "offline-dashboard",
