@@ -1540,3 +1540,96 @@ Four alternating pairs selected new parent positions on 393,216 packets. Each sa
 | Mutation | All nine focused faults were detected, including five new flow mutations. The typed checks initially reached two prior predicate faults first. Moving them after the original assertions restored both expected diagnostics. |
 
 The final guide, compiled terminal and read-only mount checks passed. Both explicit mutation stages passed under 4 GiB without swap. All 12 generated mutations against `827e7a6` were killed. The diff audit found no changed site skipped. The 32-worker `make check` passed every UI test but failed [live indexing](../indexed-load/plan.md) at 11.470 seconds against ten. The separate coverage target passed its own race prerequisite and all package floors with 98.1% overall. The earlier timing failure remains open alongside the full branch and native checks.
+
+## Reduce work per PCAPNG block during concurrent indexing
+
+An uncached 32-worker race run on `5d6a015` with HDD test diagnostics exceeded ten seconds on each of the four 30,000-section clock workloads. The elapsed times ranged from 10.069 to 10.687 seconds. The original deadline, full input, exact order of every timestamp, replay checks and concurrent workloads remain required.
+
+- [x] Compare the original scanner with a slice instead of a reader for delivery, delayed consumption of one block or a full chunk, one digest over the complete packet block and a combination of those changes.
+- [x] Compare immediate delivery, bounded reuse of identical header checksums and compact header allocation. Preserve the bytes used by detail and export, including options before adaptation.
+- [x] Check mixed byte orders, section lengths, large simple packets, clock adaptations, truncated fields, stale files and restoration.
+- [x] Verify retained changes with independent fixtures, 32-worker races, bounded mutation, fuzzing and the full repository gate.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Empty, partial, exact and wide block delivery and a read after the last byte. |
+| Integration | Reopen real PCAPNG files through the browser and compare detail and export against the unchanged source. |
+| Positive | Enhanced, simple and legacy packet blocks in both byte orders and multiple sections. |
+| Negative | Reject inconsistent lengths, invalid options, missing interfaces and changed backing data. |
+| Stress | Fill the interface budget, switch sections and alternate very small and maximum-size packets. |
+| Chaos | Inject short and failed reads and restore with a complete source. |
+| Load | Time each 30,000-section workload, both 32,000-section scans and the 32,769-packet index boundary. |
+| Mutation | Detect dropped bytes, stale headers, wrong digests and lost errors in any retained change. |
+
+### First comparison at `b7170be`
+
+A first attempt to consume a borrowed input block later failed `TestLargeSimpleFraming` for both byte orders. The large-packet check looked at the preceding descriptor. Moving both fixed header lookups to the same cursor resolved the failure. Each corrected build passed the ordinary validation tests and six ordinary and six race trials of all four timestamp cases and the benchmarks.
+
+| Measurement | Original | Slice | One block | Chunk | Whole digest | Combined |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary clocks CPU ms | 335.50 | 303.00 | 320.00 | 315.50 | 331.50 | 327.00 |
+| Legacy ms | 41.94 | 38.70 | 42.66 | 40.11 | 48.54 | 41.92 |
+| Enhanced ms | 40.32 | 41.47 | 47.38 | 40.79 | 46.81 | 38.32 |
+| Block rollover ms | 22.74 | 25.34 | 24.81 | 25.16 | 23.40 | 22.29 |
+| Race clocks CPU ms | 2947.50 | 2947.00 | 2798.00 | 2864.50 | 2978.50 | 2820.50 |
+| Legacy race ms | 559.26 | 529.99 | 495.87 | 507.81 | 549.50 | 470.61 |
+| Enhanced race ms | 563.34 | 542.23 | 495.58 | 523.40 | 572.55 | 506.68 |
+| Block rollover race ms | 242.17 | 218.83 | 225.40 | 250.17 | 235.71 | 229.06 |
+
+The numbers are medians. Clock CPU includes the four concurrent cases together. Borrowing one block improved instrumented scans but slowed all three ordinary benchmarks. The combined change also carried extra buffer ownership rules and failed to consistently improve ordinary indexing. Keep testing a smaller change without borrowing input across calls.
+
+### Scanner-owned header bytes and partial delivery
+
+A second set of private builds on `b7170be` compared an immediate copy for whole blocks, the same copy with early return on empty options, and a direct buffered read with a fallback for short blocks. Three further builds reused a digest only on an exact match of a small header, grouped eight header allocations at a time, or combined exact header matches with the slice delivery path. All six ordinary and six race samples per build passed. The ordinary validation suites also passed.
+
+| Measurement | Original | Immediate | No options | Direct read | Digest | Group | Digest and slice |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary clocks CPU ms | 312.50 | 318.50 | 307.50 | 298.50 | 304.00 | 314.00 | 282.00 |
+| Legacy ms | 40.16 | 37.21 | 36.58 | 38.52 | 33.91 | 36.75 | 31.73 |
+| Enhanced ms | 38.98 | 37.11 | 36.28 | 35.33 | 34.59 | 37.98 | 33.11 |
+| Block rollover ms | 22.17 | 21.12 | 22.58 | 21.64 | 23.18 | 23.25 | 20.74 |
+| Race clocks CPU ms | 2958.00 | 2999.00 | 2990.00 | 3178.00 | 2988.00 | 2779.50 | 2784.50 |
+| Legacy race ms | 492.51 | 586.07 | 531.03 | 565.85 | 469.80 | 513.38 | 441.33 |
+| Enhanced race ms | 533.67 | 543.41 | 560.17 | 551.90 | 489.36 | 526.63 | 477.45 |
+| Block rollover race ms | 234.53 | 247.01 | 223.81 | 236.76 | 237.06 | 228.27 | 225.93 |
+
+The combined build reduced the median elapsed times of all three benchmarks in both modes. It also reduced the total CPU used by the timestamp cases. Grouping allocations would let a retained interface keep unrelated header references alive. Keep header lifetimes independent.
+
+The original reader with a passive slot observed no retained bytes at 12, 63 and 64 bytes. The proposed implementation keeps a fixed 64-byte array for the section and for each of four rotating interface slots. The selection is only a hint to reduce repeated comparisons at the same interface position. It must compare every original header byte and always publish the current section and offset. Larger headers always use the complete wire checksum. No cache remains in the resulting offline index. The decoder gets a copy of the next portion of a validated block. A zero-length read cannot discard any bytes.
+
+### Final fingerprint and delivery checks
+
+The block delivery fault that bypassed all input returned zero bytes with no error. The extracted block tail also returned that result after exhaustion with both empty and nonempty destinations. This could leave an unbounded reader spinning during a fault. The tail now preserves the previous EOF contract. An empty request against a live block consumes nothing. The single-read fault was rechecked in the bounded scope before running longer tests.
+
+The final comparison used the original capture binary built from `b7170be` and a build on `d31df6a` with this change. Each mode ran six alternating pairs, with the original input sizes, parallelism, checks and ten-second deadlines. The selected build uses fixed arrays in place of growing the private header copies.
+
+| Measurement | Original | Selected |
+| --- | ---: | ---: |
+| Ordinary elapsed per clock case ms | 70.00 | 70.00 |
+| Ordinary clocks CPU ms | 299.50 | 296.00 |
+| Legacy ms | 35.96 | 30.11 |
+| Enhanced ms | 36.34 | 30.25 |
+| Block rollover ms | 21.92 | 21.49 |
+| Ordinary benchmark CPU ms | 301.50 | 270.50 |
+| Race elapsed per clock case ms | 765.00 | 780.00 |
+| Race clocks CPU ms | 2952.00 | 2887.00 |
+| Legacy race ms | 542.59 | 473.69 |
+| Enhanced race ms | 549.54 | 488.00 |
+| Block rollover race ms | 232.67 | 230.21 |
+| Race benchmark CPU ms | 3033.00 | 2751.50 |
+
+All three indexing benchmarks used less median elapsed time in both modes. Race-instrumented legacy indexing fell from 542.59 to 473.69 ms and enhanced indexing from 549.54 to 488.00 ms. Total CPU time for the four clock cases improved slightly, but the elapsed median for those cases was unchanged in the ordinary build and 15 ms slower in the race build. Only a complete concurrent suite can establish whether the deadline holds under load.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed ownership, exact matches, empty, 12, 63, 64, 65 and 8,192-byte headers, empty reads and exhaustion. |
+| Integration, positive | Passed full capture package under race detection. Mixed versions and both byte orders reopened every packet across five sections with nine interfaces each. A selected export reopened with the expected frames. |
+| Negative | Passed same-size edits, changed offsets, clock and version errors, invalid lengths, rejected interfaces and stale file checks. |
+| Stress | Passed ten focused 32-worker race runs, including a full interface table, rejected descriptions beyond the table and maximum simple packet boundaries. |
+| Chaos | Passed all five delivery widths with a short following header and complete restoration. |
+| Load | Passed ten sets of four 30,000-section clock cases and all six comparison pairs in each mode. Whole-repository verification remains separate. |
+| Mutation | Six focused faults triggered their intended assertions under the 4 GiB guard. The comparison with the full remote base remains open. |
+
+Each fuzz target ran for a minute under the 4 GiB limit without swap. PCAPNG passed 2,566 executions, the round trip passed 5,438 and large packets passed 234,331.
+
+The strict guide build and uncached `make check` passed with 32 workers and 98.1% aggregate coverage. The live index and all four clock cases stayed inside their deadlines in this run. Against `5d6a015` the bounded gate caught all 419 explicit source faults in 501.624 s. The sync deadline, installer, release and workspace checks passed. Gremlins killed all 20 changed mutations. All 1,877 skipped sites were outside the diff. The ten consecutive repository race runs, remote-base comparison and native CI remain open.

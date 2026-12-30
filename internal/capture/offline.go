@@ -529,6 +529,30 @@ const (
 	trailerSize         = 4
 )
 
+// headerFingerprint retains one small wire header for the duration of a scan.
+// Repeated sections still need separate file offsets and section ownership.
+type headerFingerprint struct {
+	data   [sha256.BlockSize]byte
+	size   int
+	digest [sha256.Size]byte
+}
+
+// index reuses a checksum only for an exact match before decoder adaptation.
+func (h *headerFingerprint) index(offset int64, data []byte, section *captureHeader) *captureHeader {
+	if h.size > 0 && bytes.Equal(h.data[:h.size], data) {
+		return &captureHeader{section: section, offset: offset, size: int64(h.size), digest: h.digest}
+	}
+	header := indexHeader(offset, data, section)
+	if len(data) <= len(h.data) {
+		h.size = copy(h.data[:], data)
+		h.digest = header.digest
+	}
+	return header
+}
+
+// Keep storage constant even when the interface table reaches the decoder limit.
+const reusableInterfaces = 4
+
 // ngInterfaceRef keeps the label, clock, snapshot limit and file position local to one section.
 type ngInterfaceRef struct {
 	label      string
@@ -537,21 +561,36 @@ type ngInterfaceRef struct {
 	snapLength uint32
 }
 
+// blockTail holds the unconsumed portion of a single validated decoder block.
+type blockTail []byte
+
+// Read copies at most one block, reporting EOF once the tail is exhausted.
+func (p *blockTail) Read(dst []byte) (int, error) {
+	if len(*p) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(dst, *p)
+	*p = (*p)[n:]
+	return n, nil
+}
+
 // ngBlocks feeds one block at a time to pcapgo so decoder read-ahead cannot hide frame offsets.
 type ngBlocks struct {
-	input         *bufio.Reader
-	decoder       *pcapgo.NgReader
-	order         binary.ByteOrder
-	block         []byte
-	remaining     bytes.Reader
-	large         []byte
-	header        [packetPrefix + trailerSize]byte
-	interfaces    []ngInterfaceRef
-	unnamedIndex  int
-	unnamedLabel  string
-	section       *captureHeader
-	sectionLength uint64
-	offset        int64
+	sectionFingerprint    headerFingerprint
+	interfaceFingerprints [reusableInterfaces]headerFingerprint
+	input                 *bufio.Reader
+	decoder               *pcapgo.NgReader
+	order                 binary.ByteOrder
+	block                 []byte
+	remaining             blockTail
+	large                 []byte
+	header                [packetPrefix + trailerSize]byte
+	interfaces            []ngInterfaceRef
+	unnamedIndex          int
+	unnamedLabel          string
+	section               *captureHeader
+	sectionLength         uint64
+	offset                int64
 }
 
 // newReader couples block indexing to the interfaces retained by the decoder.
@@ -660,7 +699,7 @@ func (b *ngBlocks) plainPacket(size uint32) bool {
 
 // readBlock bounds each allocation and validates both block lengths before decoding options or data.
 func (b *ngBlocks) readBlock(dst []byte) (int, error) {
-	for b.remaining.Len() == 0 {
+	for len(b.remaining) == 0 {
 		header, err := b.input.Peek(blockHeader)
 		if err != nil {
 			if len(header) != 0 {
@@ -701,7 +740,7 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 				return 0, err
 			}
 			b.interfaces = b.interfaces[:0]
-			b.section = indexHeader(b.offset, b.block, nil)
+			b.section = b.sectionFingerprint.index(b.offset, b.block, nil)
 			b.sectionLength = b.order.Uint64(b.block[lengthOffset:])
 			// PCAPNG 1.2 uses the 1.0 layout. Adapt only pcapgo's input after
 			// fingerprinting the original bytes for detail and export checks.
@@ -720,7 +759,9 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			// before adapting any clock options for the decoder.
 			var header *captureHeader
 			if b.decoder == nil || b.decoder.NInterfaces() == len(b.interfaces) {
-				header = indexHeader(b.offset, b.block, b.section)
+				// Collisions only replace a hint. The complete original bytes decide a match.
+				slot := len(b.interfaces) % reusableInterfaces
+				header = b.interfaceFingerprints[slot].index(b.offset, b.block, b.section)
 			}
 			resolution, err := b.validateOptions(b.block[interfacePrefix:len(b.block)-trailerSize], interfaceBlock)
 			if err != nil {
@@ -781,7 +822,7 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			}
 			decoder = b.decoderPacket(packetPrefix, b.order.Uint32(b.block[capturedOffset:]))
 		}
-		b.remaining.Reset(decoder)
+		b.remaining = decoder
 	}
 	return b.remaining.Read(dst)
 }

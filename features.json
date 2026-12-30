@@ -266,7 +266,7 @@
       "make benchmark-retention-workspace",
       "sync_mutation_linux_test.go"
     ],
-    "notes": "The Linux basename change passed ten focused race runs and all four related mutation probes. Compare reader and ordering costs. Full repository gates and the concurrent ten-second deadline remain open."
+    "notes": "One 32-worker race suite passed. Isolate frame delivery, ordering and error handling on the same retention code. Verify the ten consecutive full runs after any changes."
   },
   {
     "id": "installer-verification",
@@ -465,9 +465,10 @@
       "internal/capture/offline_classic_large_test.go",
       "internal/ui/offline_visible_test.go",
       "internal/capture/offline_views_test.go",
-      "internal/ui/flow_test.go"
+      "internal/ui/flow_test.go",
+      "internal/capture/offline_fingerprint_test.go"
     ],
-    "notes": "The untimed-gap flow fell from 100.05 to 9.06 ms p95. All 64 large-file measurements and 12 generated mutations passed. Live indexing missed the concurrent deadline. Full branch and native checks remain."
+    "notes": "Exact header and block delivery checks passed ten focused race runs, 242,335 fuzz cases, make check and the bounded change gate. Full race streak, native CI and complete remote-base mutation remain."
   },
   {
     "id": "offline-dashboard",
