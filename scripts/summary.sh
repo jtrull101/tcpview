@@ -17,6 +17,9 @@ TestOfflineMultipleInputs/browser_repeated_flag
 TestOfflineMultipleInputs/summary_repeated_flag
 TestOfflineMultipleInputs/empty_first_path
 TestOfflineMultipleInputs/same_path_twice
+TestSummaryCLIArtifact
+TestSummaryCLIArtifact/diagnostics
+TestSummaryCLIArtifact/summary
 TestSummaryCLI
 TestSummaryCLI/all
 TestSummaryCLI/empty

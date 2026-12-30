@@ -410,22 +410,14 @@ func TestSummaryFilterSelection(t *testing.T) {
 
 var summaryExecutable = flag.String("summary-executable", "", "test the supplied tcpview executable instead of building one")
 
-// buildSummaryCLI resolves a staged executable before tests change directories or builds a private one.
+// buildSummaryCLI selects a staged binary or the native binary built for this test process.
 func buildSummaryCLI(t *testing.T) string {
 	t.Helper()
-	if *summaryExecutable != "" {
-		path, err := filepath.Abs(*summaryExecutable)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return path
+	path, err := nativeCLI.resolve(t.Context(), *summaryExecutable)
+	if err != nil {
+		t.Fatal(err)
 	}
-	binary := filepath.Join(t.TempDir(), "tcpview.exe")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, output)
-	}
-	return binary
+	return path
 }
 
 // TestSummaryTrailingMetadata rejects invalid metadata after the last packet without publishing a partial report.

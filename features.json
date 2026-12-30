@@ -588,9 +588,11 @@
       "mutation_storage_linux_test.go",
       "workspace_test.go",
       "make architecture",
-      "go test -race ./internal/testsupport -run '^TestCleanup$'"
+      "go test -race ./internal/testsupport -run '^TestCleanup$'",
+      "cli_fixture_test.go",
+      "go test -race -count=10 . -run '^Test(CLIArtifact.*|SummaryCLIArtifact|WorkspaceTrialEvidence|ReleaseSummaryBinary)$'"
     ],
-    "notes": "Removed the errcheck exemption for tests. All 265 Linux findings including optional builds were addressed. Concurrent live indexing and navigation missed deadlines. The gosec test audit and native CI remain open."
+    "notes": "One CLI build per test process cut median CPU time from 11.68 to 3.55 seconds. Linux arm64 emulation passed. Full concurrency and native checks remain. An extra 386 probe found a wire-length limitation."
   },
   {
     "id": "quality-roadmap",

@@ -704,6 +704,7 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 			"TestOfflineMultipleInputs/summary_repeated_flag",
 			"TestOfflineMultipleInputs/empty_first_path",
 			"TestOfflineMultipleInputs/same_path_twice",
+			"TestSummaryCLIArtifact", "TestSummaryCLIArtifact/diagnostics", "TestSummaryCLIArtifact/summary",
 			"TestSummaryCLI", "TestSummaryInvalid", "TestSummaryFailure", "TestSummaryLoad", "TestSummaryTruncation", "TestSummaryFilterSelection",
 			"TestSummaryCLI/all",
 			"TestSummaryCLI/empty",

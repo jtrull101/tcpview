@@ -484,3 +484,54 @@ The first full run rejected cleanup of two deliberately closed archive segments.
 The subsequent 32-worker run hit the 10 s limits for live indexing and untimed navigation. Indexing took 12.239 s and the full navigation test took 12.35 s including setup. A separate full profile missed both and the JSONL retention deadline. Another `make check` reached the race suite and failed live indexing at 10.669 s. Keep all deadlines, fixture counts and parallelism. The ten-suite streak has not passed.
 
 A separate audit with both test exemptions removed still found 201 security findings in default tests, 243 with additional Linux build tags. The remaining security exemption needs its own changes.
+
+## Duplicate process builds during concurrent race tests
+
+Run seven of the complete 32-worker series at `2106ed9` missed the live index deadline at 10.875 s. Runs one through six passed with 3,242 results each. All seven passed rewind at 23.74 to 60.07 ms p95. Two earlier index results were within 87 ms of the ten-second deadline. Run seven used 6.31 CPU threads on average across the suite, with about 4.59 used by other work. The test scope peaked at 7.05 GiB without swap. CPU contention overlapped 41.4% of elapsed time, compared with 0.1% for I/O.
+
+Six concurrent command tests request the same build. Test whether they can share one immutable, freshly built executable for the lifetime of a test process while retaining private output, homes, arguments and working directories. Keep staged executables, the production entry point, all subtests, mutation overlays and the existing 32-worker and deadline settings.
+
+- [x] Count the actual builds and compare CPU, memory and elapsed times with and without repeated builds.
+- [x] Verify the selected change first fails on the current code. Protect staged paths and independent tests.
+- [x] Verify isolated compiler failure, cleanup and command invocations on private fixtures.
+- [x] Check all command suites, strict documentation, repository and mutation gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compile on demand, keep identical input artifacts and report build or setup errors. |
+| Integration | Build the real executable and run each exit, configuration and stream check. |
+| Positive | Staged and fresh executables with independent inputs. |
+| Negative | Reject a failed compiler or missing executable and preserve diagnostics. |
+| Stress | Run all CLI test processes in parallel without package-wide serialization. |
+| Chaos | Inject a build failure, then run a fresh fixture to prove recovery and cleanup. |
+| Load | Compare 32-worker runs, 65,536 indexed reads and writes and the rewind p95. |
+| Mutation | Force an extra build, ignore a failure or use the wrong binary. |
+
+Both parallel callers received different executables in the regression on `2106ed9`. Building once on demand lets the process own the executable for its entire lifetime. A compiler failure is shared with all callers without publishing a partial path. An explicit staged executable never enters this lifecycle. Test cases run their own command, with independent inputs, output files and configuration directories.
+
+Three samples per variant measured the same 56 CLI results at 32 workers including compiler time. The first two variants ran in alternating pairs. The implemented version used a temporary counter at the compiler call. The timings below are medians and include setup.
+
+| Linux CLI fixture | Compiler invocations | CPU seconds | Peak MiB | Elapsed seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 6 | 11.68 | 1,055 | 3.42 |
+| One build before launch | 1 | 3.59 | 345 | 3.03 |
+| One build on demand | 1 | 3.55 | 374 | 2.94 |
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed. Each group of 32 callers observed one compile and the same outcome. |
+| Integration | Passed. Native and staged command runs each produced all 86 required results. |
+| Positive | Passed. The staged filename included spaces. Separate configuration locations were honored. |
+| Negative | Passed. A canceled compiler returned its cause, partial output was never published and staged inputs survived cleanup. |
+| Stress | Passed ten race-enabled repetitions of the artifact, release-binary and workload-evidence tests. |
+| Chaos | Passed. Interrupted builds shared their failure and removed their private directory. Fresh fixtures recovered. |
+| Load | Passed the 56-case comparison. The complete 32-worker series remains a separate gate. |
+| Mutation | Passed. Four explicit mutations forced a second build, published a failed result, leaked a directory or bypassed a staged executable. All were detected. No production Go lines changed for Gremlins. |
+
+The strict documentation build and `make check` passed with 98.1% aggregate coverage. Windows amd64 and 386 command tests cross-compiled. On Linux, cgo is required by the libpcap backend. The cross-builds used the same pinned, patched libpcap as the static build and linked only the C library and resolver dynamically.
+
+On emulated Linux arm64, 430 selected checks passed across the CLI, capture, archive, export and UI. In a separate run the staged executable passed all 86 required summary cases and both configuration selections. These checks used an isolated GCC 16.2.0 cross toolchain and QEMU user mode 11.1.3. They provide no native timing evidence.
+
+An additional Linux 386 probe built the application with cgo and passed the staged summary and configuration checks. The export test package failed to compile at the maximum unsigned original length. Both byte orders of a simple packet with one captured byte and 4,294,967,295 original bytes failed indexing on 386. The capture library and packet model use a signed native integer for this field.
+
+- [ ] Verify the full ten-run series on the committed revision and obtain native platform evidence.

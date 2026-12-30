@@ -33,7 +33,12 @@ func TestMetadataMutations(t *testing.T) {
 	const selection = "internal/ui/selection.go"
 	const stall = "internal/capture/stall_payload_test.go"
 	const payloads = "TestStallPayloads"
+	const artifact = "cli_fixture_test.go"
 	for _, tc := range []sourceMutation{
+		{"repeat CLI build", "summary_test.go", "nativeCLI.resolve(t.Context(), *summaryExecutable)", "newCLIArtifact(compileCLI).resolve(t.Context(), *summaryExecutable)", "TestSummaryCLIArtifact", "test process rebuilt its executable"},
+		{"publish failed CLI", artifact, "if err = compile(ctx, output); err == nil {", "if err = compile(ctx, output); true {", "TestCLIArtifactRecovery", "unexpected build result"},
+		{"retain CLI work", artifact, "return os.RemoveAll(dir)", "return nil", "TestCLIArtifactRecovery", "retained private build directory"},
+		{"ignore staged CLI", artifact, "if staged != \"\" {", "if false {", "TestCLIArtifactStaged", "unexpected native build"},
 		{"view class erased", views, "classes[i] = code", "classes[i] = 0", "TestOfflineViewStorage", "wrong view or original timestamp"},
 		{"view prefix lost", views, "views[j] = dictionary[prior]", "views[j] = dictionary[prior & 1]", "TestOfflineViewStorage", "wrong view or original timestamp"},
 		{"view stale decision", offline, "if block != current {", "if current == nil {", "TestOfflineMatchVisits", "out-of-order selection"},
