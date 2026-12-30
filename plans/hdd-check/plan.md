@@ -358,3 +358,53 @@ Two private timing builds around `91ef214` kept the live-export workload and the
 | 129 MiB | 9 in 0.472 s | 216 in 21.989 s | 419 ms | 221 MB | 60,442 |
 
 With the larger threshold, response 231 timed out waiting for a complete recent view. The writer counted all six million frames without queue loss. That trial did not establish complete exports or recovery. The instrumented default verified all six million frames and all 20 exports. Its p95 times were 32.35 ms for snapshots, 15.68 ms for live and 16.67 ms for export feedback. Shutdown took 2.448 s including 2.393 s of sync. The measured rate was 100,425/s. Host load varied. Neither diagnostic establishes repeatability or replaces the unmodified gate. Keep the current 129 MiB threshold.
+
+## Recheck durability after the dense timestamp and browser changes
+
+Use the Linux workspace HDD with the original 4 GiB scope and swap disabled. Run the four ordered steps once, retaining the first failure and all preceding results. Run any steps the failure prevented separately to identify the remaining limits. Check live exports separately in either case. Report whole-drive numbers during capture through shutdown separately from the following replay.
+
+- [x] Verify the backing device and run the ordered test on a clean checkout.
+- [x] Account for every frame through sync and reopen in both 30 million frame trials, including all 400 competing syncs in the shared trial.
+- [x] Check 100 synced exports and 20 exports concurrent with the six million frame input.
+- [ ] Qualify the entire workload on an unmodified build.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare normalized times to the standard writer including fractional seconds, offsets and invalid inputs. |
+| Integration | Exercise private loopback, libpcap, the terminal, rotating binary files, file and directory sync and independent reopen. |
+| Positive | Match every sequence number and raw frame digest, and verify requested history reads. |
+| Negative | Check reported rejection and delivery counts, truncation, duplicate frames and failed operations against the actual files. |
+| Stress | Preserve the existing queue and memory ceilings over 30 million frames. |
+| Chaos | Run concurrent syncs under the same memory limit, retaining the original deadlines for recovery and shutdown. |
+| Load | Require 100,000 frames/s through sync with 1 KiB payloads, zero loss and p95 terminal response below 100 ms. |
+| Mutation | Run the existing timing, file and evidence checks with all changed production lines in the bounded gate. |
+
+### Linux workspace at `6afa68a`
+
+The ordered run stopped at its first step. The six-million-frame test received every input. It rejected 127,148 at the queue's slot limit, including 121,608 in one stretch. The writer reported no failed writes or payload-limit rejections. It acknowledged 5,872,852 frames at 91,212/s through sync. Nine snapshots were incomplete and live rewind query 70 returned no matching frame. Disk replay found sequence 1,988,634 after the first 1,983,229 consecutive records. The 50 segments held 6,723,762,470 bytes.
+
+The standalone export load passed all 100 synced exports of 1,000 frames in 3.29 seconds. That result and the later tests cannot qualify the failed ordered run.
+
+The standalone 30-million-frame workload without the competing test writer stored 34,346,666,451 bytes across 254 segments. Every payload and the ordered digest matched on reopen. It failed two historical lookups of sequence 2,175,000, one stride behind live capture. The two snapshots covered 2,165,277 and 2,174,493 acknowledgments. The latter was 508 records short because numbering starts at zero. After that read the writer had reached 2,187,293. All 399 live rewinds completed at 6.91 ms p95, including a preview for query 29.
+
+| Check | Six million | Thirty million | Thirty million shared | Six million with exports |
+| --- | ---: | ---: | ---: | ---: |
+| Received | 6,000,000 | 30,000,000 | 30,000,000 | 6,000,000 |
+| Acknowledged/s through sync | 91,212 | 103,730 | 87,268 | 99,713 |
+| Queue rejections | 127,148 | 0 | 3,651,469 | 0 |
+| Peak pending | 125,128 | 89,918 | 125,128 | 52,147 |
+| Input and interactions (s) | 57.857 | 286.034 | 300.000 | 57.327 |
+| Shutdown including sync (s) | 6.530 | 3.179 | 1.927 | 2.846 |
+| Final sync (s) | 5.332 | 2.134 | 1.864 | 2.808 |
+| All jobs on disk, read / write MB/s | 1.60 / 104.88 | 1.04 / 119.20 | 0.35 / 117.34 | 0.09 / 124.27 |
+| Snapshot / live p95 (ms) | 9 of 285 incomplete | 49.77 / 17.20 | 257 of 1,428 incomplete | 33.78 / 17.04 |
+| Failed historical reads | 13 of 158 | 2 of 798 | 291 of 798 | 0 of 158 |
+| Full replay | Failed | Passed | Failed | Passed |
+
+With the competing writer, 30 million inputs arrived and 26,348,531 were acknowledged. All 3,651,469 rejections occurred at the slot limit, including a run of 217,368. The first failed historical read occurred before any rejection. The snapshot covered 3,870,872 records and the requested sequence was 3,900,000. The first 3,996,768 records matched on reopen. Sequence 3,997,665 appeared next.
+
+When input verification finished after 285.722 seconds, 261 competing syncs had completed. At 300 seconds the count was 303 of 400. The final competing file held 304 chunks of 16 MiB. File length alone would overstate timely completion. Returned write calls took 61.218 seconds in aggregate and returned sync calls took 227.930 seconds. The archive held 30,166,142,282 bytes.
+
+The shared run needs at least 124.77 MB/s to write 30.72 GB of high-entropy payloads and 6.71 GB of competing data in 300 seconds, even if all headers and archive metadata were free. The current record size raises that to about 136.86 MB/s. The 117.34 MB/s measured here includes all jobs through final sync. That is a measurement of this interval on this volume. Other intervals on the same disk have been faster. A larger queue alone cannot close a sustained bandwidth deficit by the same deadline.
+
+With live exports enabled, all six million packets matched on reopen and all 20 export files passed independent verification of their 522,998 packets. Feedback took 17.35 ms p95. All 79 live queries completed at 2.92 ms p95. The 51 segments occupied 6,869,334,902 bytes. The 60.173 seconds through sync missed the unchanged 60-second budget by 173 ms. None of the four trials reported a kernel or interface drop at the final sample. These runs do not establish reliable lossless capture on a busy HDD.
