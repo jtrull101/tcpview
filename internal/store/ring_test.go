@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 	"net/netip"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -554,5 +555,50 @@ func TestRingRangeConcurrent(t *testing.T) {
 				t.Fatalf("round %d offset %d: got %d want %d", i, j, frame.Length, first+j)
 			}
 		}
+	}
+}
+
+// TestFullRingSlot compares every wrap and expiration with a linear queue, including unused payload storage.
+func TestFullRingSlot(t *testing.T) {
+	t.Parallel()
+	const age = time.Second
+	for _, capacity := range []int{1, 2, 5} {
+		t.Run(fmt.Sprintf("capacity_%d", capacity), func(t *testing.T) {
+			t.Parallel()
+			base := time.Unix(4, 0)
+			r := NewRing(capacity, age)
+			prefix := archivePacket(base, "prefix")
+			dst := make([]Packet, 1, capacity+1)
+			dst[0] = prefix
+			var want []Packet
+			appendAt := func(offset time.Duration, label string) {
+				t.Helper()
+				current := archivePacket(base.Add(offset), label)
+				want = append(want, current)
+				drop := 0
+				for len(want)-drop > capacity || current.Time.Sub(want[drop].Time) > age {
+					drop++
+				}
+				evicted := append([]Packet{prefix}, want[:drop]...)
+				want = want[drop:]
+				got := r.AppendEvictions(current, dst)
+				if &got[0] != &dst[0] || !reflect.DeepEqual(got, evicted) || !reflect.DeepEqual(r.Snapshot(), want) {
+					t.Fatalf("changed full ring at %q: evicted %v, retained %v, want %v and %v", label, got, r.Snapshot(), evicted, want)
+				}
+				for i := r.count; i < capacity; i++ {
+					if !reflect.DeepEqual(r.buf[(r.start+i)%capacity], Packet{}) {
+						t.Fatalf("retained expired packet at %q in slot %d", label, i)
+					}
+				}
+			}
+			for i := range 3*capacity + 1 {
+				appendAt(0, fmt.Sprintf("wrap %d", i))
+			}
+			appendAt(age, "boundary")
+			appendAt(age+time.Nanosecond, "past boundary")
+			appendAt(0, "out of order")
+			appendAt(3*age, "expire remaining")
+			appendAt(3*age, "after expiry")
+		})
 	}
 }

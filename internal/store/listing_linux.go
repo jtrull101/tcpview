@@ -124,8 +124,9 @@ func (a *Archive) cachedRetention(reuse []archiveFileInfo) ([]archiveFileInfo, b
 	if !os.SameFile(l.root, a.directoryInfo) {
 		return nil, false, nil
 	}
-	parent, err := os.Stat(a.opts.Dir)
-	if err != nil || !os.SameFile(l.root, parent) {
+	var parent syscall.Stat_t
+	watch := l.root.Sys().(*syscall.Stat_t)
+	if err := retryStat(func() error { return syscall.Stat(a.opts.Dir, &parent) }); err != nil || watch.Dev != parent.Dev || watch.Ino != parent.Ino {
 		return nil, false, nil
 	}
 	if !l.unchanged() {
@@ -147,23 +148,48 @@ func (a *Archive) verifyWriter() (err error) {
 		return fmt.Errorf("store: open archive directory: %w", err)
 	}
 	defer func() { err = errors.Join(err, unix.Close(fd)) }()
-	if err := verifyListed(fd, ".", a.directoryInfo, "verify archive directory", a.opts.Dir); err != nil || a.cur == nil {
+	if err := verifyListed(fd, ".", a.directoryInfo.Sys().(*syscall.Stat_t), "verify archive directory", a.opts.Dir); err != nil || a.cur == nil {
 		return err
 	}
-	held, err := a.cur.Stat()
+	var held syscall.Stat_t
+	if err := statSegment(a.cur, func(active int) error { return syscall.Fstat(active, &held) }); err != nil {
+		return err
+	}
+	return verifyListed(fd, filepath.Base(a.cur.Name()), &held, "verify archive segment", a.cur.Name())
+}
+
+// statSegment gives closed descriptors and failed lookups the same context as File.Stat.
+func statSegment(file *os.File, lookup func(int) error) error {
+	const closed = -1
+	fd := int(file.Fd())
+	err := os.ErrClosed
+	if fd != closed {
+		err = retryStat(func() error { return lookup(fd) })
+	}
 	if err != nil {
-		return err
+		return &os.PathError{Op: "stat", Path: file.Name(), Err: err}
 	}
-	return verifyListed(fd, filepath.Base(a.cur.Name()), held, "verify archive segment", a.cur.Name())
+	return nil
+}
+
+// retryStat preserves the interruption handling of os.Stat and File.Stat for raw lookups.
+func retryStat(call func() error) error {
+	for {
+		switch err := call(); err {
+		case syscall.EINTR:
+			continue
+		default:
+			return err
+		}
+	}
 }
 
 // verifyListed compares a single basename to a handle's identity using the same fields as os.SameFile.
-func verifyListed(fd int, name string, held os.FileInfo, op, path string) error {
+func verifyListed(fd int, name string, expected *syscall.Stat_t, op, path string) error {
 	var info unix.Stat_t
 	if err := listingStat(fd, name, &info); err != nil {
 		return &os.PathError{Op: "fstatat", Path: path, Err: err}
 	}
-	expected := held.Sys().(*syscall.Stat_t)
 	if info.Dev != expected.Dev || info.Ino != expected.Ino {
 		return &os.PathError{Op: op, Path: path, Err: os.ErrInvalid}
 	}

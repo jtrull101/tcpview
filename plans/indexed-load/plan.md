@@ -957,7 +957,7 @@ The indexed race trace at `5d6a015` included 1.14 seconds inside positional read
 
 - [x] Compare moving error classification to failed reads and separating block refill from ordinary reads.
 - [x] Measure the cost of identifying a chronological window before sorting it, both separately and with the reader changes.
-- [ ] Keep only demonstrated improvements with the same test limits. Repeat validation on any retained change.
+- [x] Keep only demonstrated improvements with the same test limits. Repeat validation on any retained change.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -1012,7 +1012,7 @@ The series stopped at the first failure. There was no swap usage. A single diagn
 | Integration, stress | Passed live binary rotation, independent cold reopen, interrupted snapshots and the repeated focused race workloads. |
 | Negative, chaos | Passed wrapped and short reads at each boundary, damaged records, injected I/O failures and restoration with the shared fault builder. |
 | Load | All 84 isolated trials passed. Incomplete under full contention after run four failed. |
-| Mutation | All six new faults were detected. The complete change gate remains open. |
+| Mutation | All six faults and the subsequent change gate from `77cf184` passed. |
 
 The bounded one-minute binary fuzz tests passed 4,268,540 clock inputs and 4,284,005 summary inputs.
 
@@ -1020,9 +1020,9 @@ The bounded one-minute binary fuzz tests passed 4,268,540 clock inputs and 4,284
 
 Keep the error and order changes under test. Measure two additional costs in the same store test process as the missed index deadline. Check the identity of an active segment with a fresh file descriptor stat, and the watched parent with a fresh path stat. Never cache sizes. Keep directory access checks, current file detection, link refusal, watch invalidation and the original diagnostic for a closed file. Measure replacing the oldest full ring slot directly while preserving the caller's eviction storage, age pruning and chronological output.
 
-- [ ] Compare each variant against the retained reader on the same synthetic inputs with and without instrumentation.
-- [ ] Confirm ownership, interruption, invalidation, capacity, age and ordering boundaries on real files and in-memory packets.
-- [ ] Keep only demonstrated improvements and recheck them against the unchanged full workload.
+- [x] Compare each variant against the retained reader on the same synthetic inputs with and without instrumentation.
+- [x] Confirm ownership, interruption, invalidation, capacity, age and ordering boundaries on real files and in-memory packets.
+- [x] Keep only demonstrated improvements and recheck them against the unchanged full workload.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -1034,3 +1034,51 @@ Keep the error and order changes under test. Measure two additional costs in the
 | Chaos | Interrupt the lookup, swap a watched directory or segment, restore and resume. |
 | Load | Six alternating trials of the full ring and writer checks, then uncached 32-worker suites. |
 | Mutation | Remove identity checks, fail the interruption or skip an eviction. Preserve full coverage and efficacy. |
+
+The first comparison tested the open file and watched parent independently, together, and alongside a direct replacement in a full ring. Both identity checks together reduced median allocation on one file from 707 to 290 bytes, or 720 to 304 with race instrumentation. Every name still requires a fresh size. The median duration of 48-file scans fell from 65.67 to 60.01 µs in ordinary builds and 88.31 to 74.17 µs in race builds. Ring insertion with caller-owned storage took 48.27 ns instead of 55.01 ns, or 1,311 ns instead of 1,389.5 ns in the race build.
+
+Four controlled edits initially passed the selected tests, including trusting a different device, replacing the stat diagnostic, dropping a one-slot insert and retaining an expired payload. The new assertions caught all four before the implementation changed. A single-attempt lookup then failed both interrupted cases. The Linux checks retry interrupted lookups only, and return the other errors with the original path and operation.
+
+The second comparison alternated the integrated build and `9200b22` six times in each mode under 4 GiB with no swap. Each trial included 350,000 full insertions per strategy, 5,500 checks per file count, the 100,000-write query, and the unchanged 65,536-frame load alongside both concurrent ring tests. The table gives medians. CPU time sums user and system time.
+
+| Measurement | 9200b22 | Integrated |
+| --- | ---: | ---: |
+| Capacity eviction, ns | 52.37 | 45.36 |
+| Capacity eviction with race detector, ns | 1385.50 | 1322.50 |
+| Archive identity, µs | 6.26 | 4.89 |
+| Archive identity with race detector, µs | 7.78 | 6.19 |
+| One listed file, ns | 8276.50 | 7569.00 |
+| One listed file with race detector, ns | 12996.50 | 10738.00 |
+| 48 listed files, ns | 65243.50 | 60582.50 |
+| 48 listed files with race detector, ns | 90519.00 | 80589.00 |
+| 100,000 single writes and query, CPU ms | 4326.50 | 4130.50 |
+| 100,000 single writes and query with race detector, CPU ms | 8516.00 | 8313.00 |
+| Concurrent live index, elapsed ms | 128.55 | 159.18 |
+| Concurrent live index with race detector, elapsed ms | 727.37 | 849.71 |
+| Concurrent ring and index tests, CPU ms | 566.50 | 575.50 |
+| Concurrent ring and index tests with race detector, CPU ms | 5008.00 | 4946.50 |
+
+Allocation for one listed file in the integrated build was 290 bytes or 304 bytes under race instrumentation. Keep the measured per-operation improvements. The mixed index times varied in both comparisons and do not establish a general latency improvement. The ten complete suites remain a separate requirement.
+
+Unit, integration, positive, negative, stress and chaos checks passed with real directory handles, changed device and inode fields, closed files, interruptions and recovery. The queue model compared raw payloads, timestamps, reuse of a nonempty destination and empty slots at capacities one, two and five. It covered wrap, exact age, one nanosecond past the boundary and clock reversal. The focused boundaries passed ten race runs with 32 workers. All ten selected source faults were detected inside the 4 GiB limit.
+
+The mixed race timing rose in both sets of medians, from 717 to 797 ms and 727 to 850 ms. Compare the same binaries with the index running on its own and with the same two competing ring tests. Keep both real directory checks and the ten-second index limit unchanged.
+
+The last comparison rotated all four binaries through six orders. Each standalone process ran the index twice. The ring code does not run during standalone indexing, so its separate build was measured only in the mixed test. All times below are medians.
+
+| Measurement | 9200b22 | Identity prototype | Ring | Integrated |
+| --- | ---: | ---: | ---: | ---: |
+| Index alone, ms | 103.12 | 105.38 | — | 99.75 |
+| Index with ring traffic, ms | 134.99 | 169.54 | 152.08 | 149.90 |
+| Whole mixed workload, CPU ms | 579.50 | 561.00 | 547.00 | 548.00 |
+| Race index alone, ms | 618.98 | 649.45 | — | 650.98 |
+| Race index with ring traffic, ms | 730.09 | 659.06 | 743.71 | 706.01 |
+| Whole mixed race workload, CPU ms | 5023.00 | 5027.50 | 4905.00 | 4768.00 |
+
+All 120 index runs passed. The integrated race timings ranged from 585 to 826 ms alone and 631 to 841 ms with competing work. Mixed CPU fell by about 5% in both modes. The slower standalone race result and the slower mixed ordinary result remain in the table. Keep both changes for their direct cost and verify under full contention.
+
+The first full check passed at 98.1% aggregate coverage. Its profile left the failed lookup of an open file untested. Replacing that error with the closed-file error still passed the earlier targeted test. The full source gate also failed because the replaced-directory probe still named the earlier comparison. The probe now removes both identity fields at the new site and still demands the original detached-directory assertion.
+
+The segment check now passes the descriptor to an injectable lookup. The table covers interruptions, denial, bad descriptors, I/O failure, preserved operation and path, and a successful real lookup matching the file's device and inode after recovery. Both lookup helpers reached 100% statement coverage. Eight targeted Linux probes passed, including a wrong descriptor and wrong error. Ten broader focused race runs passed with live indexing between 0.663 and 1.239 s. Six more measurements per mode confirmed exactly five allocations, 290 bytes per listed file check on a one-file directory and 304 bytes with race instrumentation.
+
+The guide and uncached `make check` passed with 32 workers, 98.1% aggregate coverage and 100% coverage of the changed writer identity, retry and ring insertion functions. The 4 GiB no-swap gate detected all 434 source faults in 440.021 s. The installer, release and workspace probes passed. Gremlins killed 29 of 29 generated mutations since `77cf184`, including the preceding record reader changes. None of the 1,879 skipped locations were on changed lines. Native CI, ten complete race suites and HDD qualification are separate gates.

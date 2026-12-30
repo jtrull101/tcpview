@@ -265,9 +265,10 @@
       "go test -race ./internal/store -run '^Test(WriterDirectoryType|WriterParentFields|ActiveArchiveReplacement|StableRetentionOpens|IndexLiveLoad)$'",
       "make benchmark-retention-workspace",
       "sync_mutation_linux_test.go",
-      "go test -race ./internal/store -run '^Test(RecordReadBoundaries|RecordDelivery|WindowOrder|IndexLiveLoad)$'"
+      "go test -race ./internal/store -run '^Test(RecordReadBoundaries|RecordDelivery|WindowOrder|IndexLiveLoad)$'",
+      "go test -race ./internal/store -run '^Test(FullRingSlot|WriterParentFields|ClosedSegmentStat|WriterStatInterruption)$'"
     ],
-    "notes": "Binary delivery and order passed 84 isolated comparisons, ten focused races and six faults. Run four of the full suite missed the live index deadline at 10.810 s. Compare metadata allocation and ring insertion."
+    "notes": "Metadata checks and capacity eviction passed ten focused races, 120 live trials, make check, 434 source faults and 29 generated mutations since 77cf184. Verify ten full race suites and HDD retention."
   },
   {
     "id": "installer-verification",

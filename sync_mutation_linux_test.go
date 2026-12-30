@@ -19,11 +19,17 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const completedSyncCall = "s.completed.Add(1)"
 	const listing = "internal/store/listing_linux.go"
 	for _, tc := range []sourceMutation{
+		{"cache without device", listing, "watch.Dev != parent.Dev || ", "", "TestWriterParentFields", "trusted detached name"},
+		{"cache without inode", listing, " || watch.Ino != parent.Ino", "", "TestWriterParentFields", "trusted detached name"},
+		{"lost permanent lookup error", listing, "Op: \"stat\", Path: file.Name(), Err: err", "Op: \"stat\", Path: file.Name(), Err: os.ErrClosed", "TestWriterStatInterruption", "stat result"},
+		{"misdirected stat", listing, "return lookup(fd)", "return lookup(-1)", "TestWriterStatInterruption", "used descriptor"},
+		{"active error unqualified", listing, "Op: \"stat\", Path: file.Name(), Err: err", "Op: \"invalid\", Path: file.Name(), Err: err", "TestClosedSegmentStat", "closed segment lookup"},
+		{"interrupted file identity", listing, "case syscall.EINTR:\n\t\t\tcontinue", "case syscall.EINTR:\n\t\t\treturn err", "TestWriterStatInterruption", "stat result"},
 		{"wrong directory device", listing, "info.Dev != expected.Dev || ", "", "TestWriterParentFields", "unverified directory accepted"},
 		{"wrong directory inode", listing, " || info.Ino != expected.Ino", "", "TestWriterParentFields", "unverified directory accepted"},
 		{"accept ordinary directory file", listing, "unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC", "unix.O_RDONLY | unix.O_CLOEXEC", "TestWriterDirectoryType", "wrong directory type reached inspection"},
 		{"missing active file name", listing, "return &os.PathError{Op: \"fstatat\", Path: path, Err: err}", "return nil", "TestActiveArchiveReplacement", "replacement batch failed"},
-		{"skip active file check", listing, "return verifyListed(fd, filepath.Base(a.cur.Name()), held, \"verify archive segment\", a.cur.Name())", "verifyListed(fd, filepath.Base(a.cur.Name()), held, \"verify archive segment\", a.cur.Name()); return nil", "TestActiveArchiveReplacement", "appended while detached"},
+		{"skip active file check", listing, "return verifyListed(fd, filepath.Base(a.cur.Name()), &held, \"verify archive segment\", a.cur.Name())", "verifyListed(fd, filepath.Base(a.cur.Name()), &held, \"verify archive segment\", a.cur.Name()); return nil", "TestActiveArchiveReplacement", "appended while detached"},
 		{"leaked writer directory across exec", listing, "unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC", "unix.O_RDONLY | unix.O_DIRECTORY", "TestWriterDirectoryOpen", "invalid open"},
 		{"fail interrupted writer open", listing, "case unix.EINTR:\n\t\t\tcontinue", "case unix.EINTR:\n\t\t\treturn fd, err", "TestWriterDirectoryOpen", "directory result"},
 		{"accept last missing frame", "internal/ui/terminal_input_linux_test.go", "forwarded < expected", "forwarded+1 < expected", "TestTerminalInputCount", "wrong capture outcome"},
@@ -34,7 +40,7 @@ func TestSyncDeadlineMutations(t *testing.T) {
 		{"lose load errors", "internal/ui/terminal_input_linux_test.go", "return v.err\n}", "return nil\n}", "TestTerminalInputCompletion", "lost completed verification result"},
 		{"reopened stable directory", archive, "if files, hit, err := a.cachedRetention(reuse); hit {", "if files, _, err := a.cachedRetention(reuse); false {", "TestStableRetentionOpens", "stable batch used"},
 		{"forgot directory event", listing, "l.root, l.cached = nil, nil", "l.cached = nil", "TestStableRetentionRefresh", "missed neighbor"},
-		{"trusted replaced parent", listing, "err != nil || !os.SameFile(l.root, parent)", "err != nil || parent == nil", "TestPinnedRetentionRecovery", "trusted detached name"},
+		{"trusted replaced parent", listing, "err != nil || watch.Dev != parent.Dev || watch.Ino != parent.Ino", "err != nil || watch == nil", "TestPinnedRetentionRecovery", "trusted detached name"},
 		{"leaked scan parent", archive, "errors.Join(d.cursor.Close(), d.root.Close())", "d.cursor.Close()", "TestRetentionScanClose", "leaked parent after cursor failure"},
 		{"unbound retention directory", listing, "fd := int(d.cursor.Fd())", "fd := unix.AT_FDCWD", "TestRetentionParentSwap", "wrong parent supplied retention metadata"},
 		{"unbound snapshot directory", archive, "d.root.Lstat(name)", "os.Lstat(filepath.Join(d.path, name))", "TestRetentionParentSwap", "wrong parent supplied snapshot metadata"},

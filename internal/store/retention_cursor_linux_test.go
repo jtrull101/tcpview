@@ -230,6 +230,28 @@ func TestWriterParentFields(t *testing.T) {
 			}
 			// Stat returns a private copy of the handle's metadata. Never change the filesystem.
 			tc.change(other.Sys().(*syscall.Stat_t))
+			if tc.active {
+				primeRetentionWatch(t, a)
+				originalWatch := a.listing.root
+				run := chaos.Builder{
+					Name: tc.name + " in cached listing",
+					Faults: []chaos.Fault{{
+						Inject:    func() { a.directoryInfo, a.listing.root = other, other },
+						Remediate: func() { a.directoryInfo, a.listing.root = original, originalWatch },
+					}},
+					During: []func(*testing.T){func(t *testing.T) {
+						if files, hit, err := a.cachedRetention(a.retention); hit || files != nil || err != nil {
+							t.Fatalf("trusted detached name: hit %t, files %v, err %v", hit, files, err)
+						}
+					}},
+					After: []func(*testing.T){func(t *testing.T) {
+						if files, hit, err := a.cachedRetention(a.retention); !hit || err != nil || len(files) != 1 || files[0].path != a.curPath {
+							t.Fatalf("lost recovered cache entry: hit %t, files %v, err %v", hit, files, err)
+						}
+					}},
+				}.Build()
+				run(t)
+			}
 			check := chaos.Builder{
 				Name: tc.name,
 				Faults: []chaos.Fault{{
@@ -374,6 +396,101 @@ func TestWriterDirectoryOpen(t *testing.T) {
 				if !errors.As(err, &failure) || failure.Path != dir || failure.Op != "open" {
 					t.Fatalf("lost open context: %v", err)
 				}
+			}
+		})
+	}
+}
+
+// TestClosedSegmentStat requires the original stat error and a successful write once the handle is restored.
+func TestClosedSegmentStat(t *testing.T) {
+	t.Parallel()
+	writer, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Binary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, writer.Close)
+	if err := writer.Write(archivePacket(time.Unix(1, 0), "first")); err != nil {
+		t.Fatal(err)
+	}
+	current := writer.cur
+	closed, err := os.CreateTemp(t.TempDir(), "segment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	run := chaos.Builder{
+		Name:   "closed active handle",
+		Faults: []chaos.Fault{{Inject: func() { writer.cur = closed }, Remediate: func() { writer.cur = current }}},
+		During: []func(*testing.T){func(t *testing.T) {
+			err := writer.verifyWriter()
+			var failure *os.PathError
+			if !errors.Is(err, os.ErrClosed) || !errors.As(err, &failure) || failure.Op != "stat" || failure.Path != closed.Name() {
+				t.Fatalf("closed segment lookup: %v", err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if err := writer.Write(archivePacket(time.Unix(2, 0), "recovered")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}.Build()
+	run(t)
+}
+
+// TestWriterStatInterruption checks the descriptor and the cause and path of failed segment lookups.
+func TestWriterStatInterruption(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		signals int
+		result  error
+	}{
+		{"first success", 0, nil},
+		{"two interruptions then success", 2, nil},
+		{"interrupted then denied", 1, syscall.EACCES},
+		{"bad descriptor", 0, syscall.EBADF},
+		{"I/O failure after two signals", 2, syscall.EIO},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := os.CreateTemp(t.TempDir(), "active")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, file.Close)
+			calls := 0
+			err = statSegment(file, func(fd int) error {
+				if fd != int(file.Fd()) {
+					t.Fatalf("used descriptor %d instead of %d", fd, file.Fd())
+				}
+				calls++
+				if calls > tc.signals+1 {
+					t.Fatal("retried permanent stat result")
+				}
+				if calls <= tc.signals {
+					return syscall.EINTR
+				}
+				return tc.result
+			})
+			if calls != tc.signals+1 || !errors.Is(err, tc.result) {
+				t.Fatalf("stat result %v after %d calls", err, calls)
+			}
+			if tc.result != nil {
+				var failure *os.PathError
+				if !errors.As(err, &failure) || failure.Op != "stat" || failure.Path != file.Name() {
+					t.Fatalf("missing stat context: %v", err)
+				}
+			}
+			expected, err := file.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			identity := expected.Sys().(*syscall.Stat_t)
+			var info syscall.Stat_t
+			if err := statSegment(file, func(fd int) error { return syscall.Fstat(fd, &info) }); err != nil || identity.Dev != info.Dev || identity.Ino != info.Ino {
+				t.Fatalf("failed to resume segment lookup: %v", err)
 			}
 		})
 	}

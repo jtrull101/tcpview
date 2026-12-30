@@ -54,12 +54,15 @@ func (r *Ring) AppendEvictions(p Packet, dst []Packet) []Packet {
 		r.buf = make([]Packet, r.cap)
 	}
 	if r.count == r.cap {
-		dst = append(dst, r.evictOldestLocked())
+		// Reuse the outgoing slot before age pruning. Overwriting it releases the old payload.
+		dst = append(dst, r.buf[r.start])
+		r.buf[r.start] = p
+		r.start = (r.start + 1) % r.cap
+	} else {
+		idx := (r.start + r.count) % r.cap
+		r.buf[idx] = p
+		r.count++
 	}
-
-	idx := (r.start + r.count) % r.cap
-	r.buf[idx] = p
-	r.count++
 
 	if r.maxAge > 0 {
 		cutoff := p.Time.Add(-r.maxAge)
