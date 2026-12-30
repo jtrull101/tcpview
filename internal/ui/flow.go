@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
 )
 
@@ -75,20 +76,28 @@ func (m *Model) toggleFlow() {
 	var parts [maxFilterWorkers]counts
 	matches := scanOffsets(len(f.parent), f.parent, func(worker, start, end int, out *offsetPart) {
 		var local counts
-		for _, index := range f.parent[start:end] {
-			p := o.file.View(index)
-			var totals *flowTotals
+		// Both the direction and wire length are part of a shared view.
+		type contribution struct {
+			totals *flowTotals
+			bytes  int64
+		}
+		match := capture.ClassifyViews(o.file, func(p store.PacketView) contribution {
 			switch direction(p) {
 			case key:
-				totals = &local.forward
+				return contribution{&local.forward, int64(p.Length())}
 			case reverse:
-				totals = &local.reverse
+				return contribution{&local.reverse, int64(p.Length())}
 			default:
-				continue
+				return contribution{}
 			}
-			totals.frames++
-			totals.bytes += int64(p.Length())
-			out.add(index)
+		})
+		for _, index := range f.parent[start:end] {
+			hit := match(index)
+			if hit.totals != nil {
+				hit.totals.frames++
+				hit.totals.bytes += hit.bytes
+				out.add(index)
+			}
 		}
 		parts[worker] = local
 	})

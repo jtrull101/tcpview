@@ -50,7 +50,7 @@ func TestFlowKey(t *testing.T) {
 }
 
 // flowFixture repeats complete classic PCAP records from the pinned module without changing frame bytes.
-func flowFixture(t *testing.T, name string, copies int) (Model, string) {
+func flowFixture(t testing.TB, name string, copies int) (Model, string) {
 	t.Helper()
 	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
 	if err != nil {
@@ -329,5 +329,29 @@ func TestParallelFlow(t *testing.T) {
 	flowPress(&m, "f")
 	if m.offline.position != 6*copies-2 || len(m.offline.matches) != 6*copies {
 		t.Fatal("parent selection changed")
+	}
+}
+
+// BenchmarkFreshFlow alternates selected parent rows to force a new scan on every iteration.
+func BenchmarkFreshFlow(b *testing.B) {
+	const copies = 1 << 16
+	const recordsPerCopy, selectedFromEnd = 6, 2
+	m, _ := flowFixture(b, "layers/testdata/bacnet-devobjref.pcap", copies)
+	offset := selectedFromEnd
+	b.ReportAllocs()
+	for b.Loop() {
+		m.offline.position = len(m.offline.matches) - offset
+		m.loadPage()
+		flowPress(&m, "f")
+		f := m.offline.flow
+		if f == nil || f.forward != (flowTotals{frames: 2 * copies, bytes: 200 * copies}) || f.reverse != (flowTotals{frames: 2 * copies, bytes: 118 * copies}) {
+			b.Fatal("wrong fresh flow totals")
+		}
+		flowPress(&m, "f")
+		if offset == selectedFromEnd {
+			offset += recordsPerCopy
+		} else {
+			offset = selectedFromEnd
+		}
 	}
 }

@@ -668,6 +668,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		const headerAndRow = 2
 		height := max(headerAndRow, msg.Height-reservedLines)
 		if !m.showingSnapshot() {
+			m.offline.previous = nil
 			m.table.resizePage(msg.Width, height)
 			return m, nil
 		}

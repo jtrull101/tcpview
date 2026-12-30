@@ -110,7 +110,7 @@ func TestOfflineMatchVisits(t *testing.T) {
 		}
 		// A class reused in the next block must not inherit the previous block's result.
 		port := uint16((i%recordsPerBlock + i/recordsPerBlock) % count)
-		file.appendRecord(record{packet: store.Packet{SrcPort: port, Time: time.Unix(0, int64(i))}})
+		file.appendRecord(record{packet: store.Packet{SrcPort: port, Length: count + int(port), Time: time.Unix(0, int64(i))}})
 	}
 	for _, tc := range []struct {
 		name       string
@@ -151,6 +151,25 @@ func TestOfflineMatchVisits(t *testing.T) {
 			}
 			if calls > tc.calls {
 				t.Fatalf("tested %d views, want at most %d", calls, tc.calls)
+			}
+
+			type summary struct {
+				port  uint16
+				bytes int
+			}
+			var classified int
+			classify := ClassifyViews(&file, func(v store.PacketView) summary {
+				classified++
+				return summary{v.SrcPort(), v.Length()}
+			})
+			for i := tc.start; i < tc.end; i++ {
+				record := file.recordAt(i)
+				if got := classify(i); got != (summary{record.packet.SrcPort, record.packet.Length}) {
+					t.Fatalf("wrong view classification for %d: %+v", i, got)
+				}
+			}
+			if classified > tc.calls {
+				t.Fatalf("classified %d views, want at most %d", classified, tc.calls)
 			}
 		})
 	}

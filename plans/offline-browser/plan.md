@@ -1459,3 +1459,84 @@ Omitting the classic fuzzer or large-frame terminal case failed the recipe check
 | Mutation | Passed both explicit mutation stages, including five targeted faults, and killed all 17 generated mutations on changed lines under 4 GiB without swap. The diff audit found no skipped changed lines. |
 
 The guide and `make check` passed with 98.1% aggregate coverage. The dependency scan found 11 module advisories with no affected imported package or called symbol. Linux ARM64 emulation passed 561 focused checks across six packages, plus 86 summary checks, both configuration cases and the 20 read-only terminal cases against the staged executable. Native CI and ten full concurrent runs on a committed revision remain separate gates.
+
+### Return to the preceding offline page
+
+On top of `be5dee9`, the 32-worker race check with the terminal input tests missed three independent deadlines. Indexed reads and writes took 13.435 seconds. Rewind p95 was 118.76 ms. The untimed navigation test ran for 11.52 seconds and exceeded its ten-second navigation budget. It alternates between the first and last pages of 4,095 matches. Investigate repeated decoding and formatting when moving across a page boundary in a stable selection.
+
+- [x] Reproduce rebuilding the same page on a return to the same row. Preserve every movement and the complete original workload.
+- [x] Retain at most one preceding page of metadata and prepared rows. Invalidate it on any new selection, flow or viewport change. Do not retain detail payloads or mutable query state.
+- [x] Check navigation, detail and export behavior with normal and partial pages, filters, flows, resize and read errors. Compare live allocations and elapsed time on identical inputs.
+- [x] Run the repository, mutation and read-only PTY checks. Keep full concurrent and native checks separate.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | A round trip preserves prepared rows and matching packet metadata. |
+| Integration | Open a real PCAPNG, navigate, inspect bytes and export the active selection. |
+| Positive | Return to the same cursor, a different cursor and a final partial page. |
+| Negative | Do not reuse a stale selection, dimensions or a page evicted by a third page. |
+| Stress | Cross both boundaries repeatedly and retain immutable prior models. |
+| Chaos | Interrupt a read after returning to a page. Keep the error and restore normal access on a fresh source. |
+| Load | Compare ordinary and race builds on all 100 navigation cycles. Run the existing large-file PTY checks. |
+| Mutation | Drop the saved page, local cursor movement, metadata, selection invalidation or resize invalidation. |
+
+Before the change, returning across a page boundary rebuilt both the cells and packet metadata in all three reuse cases. The browser now retains one preceding page of at most 256 indexed rows. An exact return reuses the table. A different cursor on that page draws the requested row from the same cells. A third page, new filter, flow change or window size change invalidates the previous selection. Opening detail always rereads and verifies the original bytes.
+
+Six alternating pairs measured a move to a final partial page and back, including both views. Medians are for identical inputs. The bytes count allocations, not retained process memory.
+
+| Build | Before | After | Bytes before / after | Allocations before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary | 752 µs | 86 µs | 235,208 / 48,800 | 4,155 / 239 |
+| Race | 4.42 ms | 0.51 ms | 244,442 / 49,817 | 4,161 / 247 |
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive | Passed returns to the same and different cursors, preserving earlier table values. |
+| Integration | Passed both 20-case executable trials on ordinary files and private read-only mounts. |
+| Negative | Passed selection, resize, third-page eviction and closed-file checks. |
+| Stress, chaos | Ten focused race runs passed. The original 100 navigation cycles took 0.23 to 0.52 seconds including setup in those runs. Detail failed on a closed file and recovered after reopening. |
+| Load | On 3 million records, 20 cold reads per format took 57.04 ms p95 on PCAP and 52.20 ms on PCAPNG. While a reply was pending, movement, queuing and cancellation stayed within 17.33 ms p95. One full flow selection trial failed. |
+| Mutation | Six new explicit changes and both prior navigation changes were detected under 4 GiB with no swap. |
+
+All eight three-million-frame read-only PTY trials passed. The slowest of the 64 interaction p95 values was 66.62 ms. Startup ranged from 9.07 to 34.66 seconds and is measured separately. Each export trial independently verified all 3 million packets. Their four navigation p95 values ranged from 17.15 to 18.65 ms.
+
+### Reuse packet classifications for fresh flow selections
+
+The untimed-gap workload failed flow selection at 100.048578 ms p95 on the first page-reuse build. The other seven three-million-frame trials passed. The selection test moves to a different position before each measurement so a last-position cache cannot hide the scan. File-order selection, original wire lengths and per-interface direction totals must remain exact.
+
+- [x] Count endpoint comparisons across a worker and block boundary. Verify that every selected frame is still counted and exported.
+- [x] Reuse immutable view classes for direction and wire length within each worker, preserving separate results for full, dense and unfinished blocks.
+- [x] Check normal and reversed flows, partial captures, changing filters, new sections, export, recovery and the complete large-file workload.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Match the port and original length for repeated, distinct and unsealed views. |
+| Integration | Select real TCP and UDP flows on PCAP and PCAPNG, export and independently reopen. |
+| Positive | Claim the selected direction first and keep file order, origin position and totals. |
+| Negative | Do not merge interfaces with equal names or carry a result across a block or filter change. |
+| Stress | Cross the 256-class limit, 32,768-record blocks and worker boundaries. |
+| Chaos | Preserve partial input and missing capture errors and verify recovery. |
+| Load | Measure fresh scans at different parent positions. Repeat the eight large-file trials and all interaction budgets. |
+| Mutation | Damage direction and bytes, reuse a stale class or bypass shared classification. |
+
+The instrumented 65,538-frame test made 65,538 direction comparisons before the change and 14 after it. The bound is 26. Each worker now classifies an identical packet view once per compact block. It still counts each occurrence and appends every matching offset. Dense blocks and the open tail use the packet directly. Results never cross workers, filters or blocks.
+
+Four alternating pairs selected new parent positions on 393,216 packets. Each sample opened and left a flow and checked its two directional totals.
+
+| Median per scan | Before | After |
+| --- | ---: | ---: |
+| Ordinary | 6.187 ms | 3.683 ms |
+| Race | 274.79 ms | 60.53 ms |
+| Ordinary allocated bytes | 3,804,015 | 3,804,331 |
+| Race allocated bytes | 3,818,592 | 3,815,284 |
+
+| Coverage | Result |
+| --- | --- |
+| Unit and positive | Passed. The typed results matched the original port and length on compact, dense and unsealed records. Direction, order, totals and selected position were exact. |
+| Integration | Passed. Real classic and PCAPNG fixtures covered selection, filtering and exported frames. |
+| Negative and stress | Passed. Interface identity, class reuse across blocks, the class limit and parallel flow counts passed ten race runs at 32 workers. |
+| Chaos | Passed. A changed source blocked detail while metadata still worked. Restoring the file reopened detail with the same flow. |
+| Load | Passed. All eight three-million-frame trials on the workspace HDD passed all 64 p95 checks. Flow selection ranged from 8.23 to 15.68 ms, including 9.06 ms for the untimed gap. The slowest interaction was 19.37 ms. |
+| Mutation | All nine focused faults were detected, including five new flow mutations. The typed checks initially reached two prior predicate faults first. Moving them after the original assertions restored both expected diagnostics. |
+
+The final guide, compiled terminal and read-only mount checks passed. Both explicit mutation stages passed under 4 GiB without swap. All 12 generated mutations against `827e7a6` were killed. The diff audit found no changed site skipped. The 32-worker `make check` passed every UI test but failed [live indexing](../indexed-load/plan.md) at 11.470 seconds against ten. The separate coverage target passed its own race prerequisite and all package floors with 98.1% overall. The earlier timing failure remains open alongside the full branch and native checks.

@@ -194,9 +194,16 @@ func (o *Offline) View(i int) store.PacketView {
 // ViewMatcher returns a predicate for indices in [0, Len) for use by one worker.
 // The field test must be deterministic because identical views share a result.
 func (o *Offline) ViewMatcher(test func(store.PacketView) bool) func(int) bool {
+	return ClassifyViews(o, test)
+}
+
+// ClassifyViews maps file-order indices to a result for one worker. The classifier
+// must return the same result for identical view fields. Each compact block
+// retains at most one result per distinct view, regardless of packet count.
+func ClassifyViews[T comparable](o *Offline, test func(store.PacketView) T) func(int) T {
 	var current *recordBlock
-	var hits [maxSharedViews]bool
-	return func(i int) bool {
+	var hits [maxSharedViews]T
+	return func(i int) T {
 		n, pos := i/recordsPerBlock, i%recordsPerBlock
 		if n == len(o.blocks) {
 			return test(o.records[pos].packet.View())

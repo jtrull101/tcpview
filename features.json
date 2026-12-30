@@ -457,9 +457,12 @@
       "go test -race ./internal/capture ./internal/export -run '^Test(OfflineSimpleLengths|ExportEnhancedRecovery)$'",
       "internal/capture/offline_large_test.go",
       "make benchmark-offline-large",
-      "internal/capture/offline_classic_large_test.go"
+      "internal/capture/offline_classic_large_test.go",
+      "internal/ui/offline_visible_test.go",
+      "internal/capture/offline_views_test.go",
+      "internal/ui/flow_test.go"
     ],
-    "notes": "A maximum classic PCAP open allocated 17.05 MB, down from 67.12 MB. Read-only PTY, ARM64 emulation and all 17 changed-line mutations passed. Full race, HDD and native CI checks remain."
+    "notes": "The untimed-gap flow fell from 100.05 to 9.06 ms p95. All 64 large-file measurements and 12 generated mutations passed. Live indexing missed the concurrent deadline. Full branch and native checks remain."
   },
   {
     "id": "offline-dashboard",

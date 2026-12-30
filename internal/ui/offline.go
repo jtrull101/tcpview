@@ -18,8 +18,16 @@ import (
 const offlinePageSize = 256
 const offlineHelp = "↑/↓ move • pgup/pgdown page • home/end first/last • ←/→ seek 10s\n/ filter • f toggle flow • d dashboard • enter detail • e export all matches • ? help • q quit"
 
+// offlinePage borrows immutable rows and metadata from one page of the current selection.
+type offlinePage struct {
+	number    int
+	table     packetTable
+	displayed packetSelection
+}
+
 // offlineBrowser tracks the current position among matching file offsets.
 type offlineBrowser struct {
+	previous  *offlinePage
 	dashboard string
 	flow      *offlineFlow
 	lastFlow  *offlineFlow
@@ -157,8 +165,9 @@ func scanOffsets(count int, previous []int, scan func(worker, start, end int, ou
 	return matches
 }
 
-// loadPage limits table rendering to a fixed number of records.
+// loadPage bounds rendering and drops any page saved before a filter or flow change.
 func (m *Model) loadPage() {
+	m.offline.previous = nil
 	o := m.offline
 	start := o.position / offlinePageSize * offlinePageSize
 	end := min(start+offlinePageSize, len(o.matches))
@@ -255,6 +264,28 @@ func (o offlineBrowser) blockEdge(block capture.TimedBlock, forward bool) int {
 	return sort.SearchInts(o.matches, block.Start)
 }
 
+// moveOffline reuses only the immediately preceding page. Cursor changes detach the old table.
+func (m *Model) moveOffline(pos int) {
+	o := &m.offline
+	prior, next := o.position/offlinePageSize, pos/offlinePageSize
+	o.position = pos
+	cursor := pos % offlinePageSize
+	if prior != next {
+		leaving := &offlinePage{number: prior, table: m.table, displayed: m.displayed}
+		if saved := o.previous; saved != nil && saved.number == next {
+			m.table, m.displayed = saved.table, saved.displayed
+		} else {
+			m.loadPage()
+		}
+		o.previous = leaving
+		if m.table.Cursor() == cursor {
+			return
+		}
+	}
+	m.table.edit()
+	m.table.showPage(m.table.Rows(), cursor)
+}
+
 // handleOfflineKey navigates the filtered file independently of the live ring.
 func (m Model) handleOfflineKey(key string) (tea.Model, tea.Cmd) {
 	o := &m.offline
@@ -300,14 +331,7 @@ func (m Model) handleOfflineKey(key string) (tea.Model, tea.Cmd) {
 	if pos == o.position {
 		return m, nil
 	}
-	changed := pos/offlinePageSize != o.position/offlinePageSize
-	o.position = pos
-	if changed {
-		m.loadPage()
-	} else {
-		m.table.edit()
-		m.table.showPage(m.table.Rows(), pos%offlinePageSize)
-	}
+	m.moveOffline(pos)
 	return m, nil
 }
 
