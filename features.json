@@ -152,7 +152,7 @@
   {
     "id": "hdd-check",
     "title": "Run the full Linux HDD acceptance workloads in order",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/hdd-check/plan.md",
     "tests": [
       "go test -race . -run '^TestWorkspaceHDD'",
@@ -167,7 +167,7 @@
       "make REQUIRE_ROTATIONAL=true performance-hdd-export",
       "internal/ui/archive_size_test.go"
     ],
-    "notes": "Recheck lossless HDD capture through final sync, history replay, 100 individual exports and 20 live exports after 7fda8c0. Keep builds separate."
+    "notes": "At f7621c3 both captures lost frames to the full queue. The 100 synced exports passed. Resume with HDD throughput diagnosis, then repeat the ordered run, replay and live exports."
   },
   {
     "id": "headless-summary",

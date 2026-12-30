@@ -538,3 +538,14 @@ The strict guide build passed. The uncached 32-worker `make check` at `5d6a015` 
 - [ ] Check the six-million-frame capture with 20 concurrent exports, including export feedback and independently reopened files.
 
 The prior trials set the comparison. Report kernel and archive drops separately. Require 100,000 frames/s through final sync, complete replay and p95 below 100 ms. Do not count an incomplete sample as a passing interaction.
+
+### Linux checkpoint at `f7621c3`
+
+- [x] Record the first failure of the ordered run and the separate export and solo measurements.
+
+| Frames received | Queue drops | Archived through shutdown | Whole drive writes | Incomplete snapshots |
+| ---: | ---: | ---: | ---: | ---: |
+| 6,000,000 | 2,583,369 | 49,904/s | 99.82 MB/s | 173 of 285 |
+| 30,000,000 | 4,019,751 | 87,763/s | 108.47 MB/s | 305 of 1,428 |
+
+Both runs received every frame and reported zero write errors. The queue filled in both runs. Neither supplied a valid snapshot p95. The short run reported zero sampled kernel and device drops and failed replay. The solo run completed final sync before the Windows handoff stopped replay. The separate 100 synced exports passed in 8.86 seconds. Shared capture and the 20 live exports remain pending.
