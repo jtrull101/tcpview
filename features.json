@@ -263,9 +263,10 @@
       "internal/store/index_batch_test.go",
       "internal/store/archive_directory_unix_test.go",
       "go test -race ./internal/store -run '^Test(WriterDirectoryType|WriterParentFields|ActiveArchiveReplacement|StableRetentionOpens|IndexLiveLoad)$'",
-      "make benchmark-retention-workspace"
+      "make benchmark-retention-workspace",
+      "sync_mutation_linux_test.go"
     ],
-    "notes": "Live index exceeded ten seconds in three concurrent runs. Compare exact metadata reuse and retention costs. The 30,000-section PCAPNG deadline also needs verification under contention."
+    "notes": "The Linux basename change passed ten focused race runs and all four related mutation probes. Compare reader and ordering costs. Full repository gates and the concurrent ten-second deadline remain open."
   },
   {
     "id": "installer-verification",

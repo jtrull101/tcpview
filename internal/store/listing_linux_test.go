@@ -383,6 +383,8 @@ func TestRetentionBasenames(t *testing.T) {
 		{"nested", "sub/" + regular, os.ErrInvalid},
 		{"alias", "./" + regular, os.ErrInvalid},
 		{"escape", "../" + regular, os.ErrInvalid},
+		{"leading zero", "\x00" + regular, os.ErrInvalid},
+		{"embedded zero", "tcpview-\x00one.tv1", os.ErrInvalid},
 		{"zero byte", regular + "\x00", os.ErrInvalid},
 		{"too long", strings.Repeat("a", 256), unix.ENAMETOOLONG},
 		{"single name", regular, nil},
@@ -415,8 +417,11 @@ func TestRetentionBasenames(t *testing.T) {
 			check(regular)
 			files, err := inspectListedNames(dir, []string{regular, tc.entry}, nil)
 			var pathErr *os.PathError
-			if files != nil || !errors.Is(err, tc.want) || !errors.As(err, &pathErr) || pathErr.Path != tc.entry {
-				t.Fatalf("invalid retention name %q produced %d entries and error %v, want %v", tc.entry, len(files), err, tc.want)
+			if !errors.As(err, &pathErr) {
+				t.Fatalf("invalid retention name %q produced %d entries and %q, want a path error", tc.entry, len(files), err)
+			}
+			if files != nil || !errors.Is(err, tc.want) || pathErr.Path != tc.entry || pathErr.Op != "fstatat" {
+				t.Fatalf("invalid retention name %q produced %d entries and %q (%T), want %q (%T)", tc.entry, len(files), err, pathErr.Err, tc.want, tc.want)
 			}
 			check(regular)
 		})

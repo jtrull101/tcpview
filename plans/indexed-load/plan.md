@@ -873,9 +873,9 @@ On `5d6a015` the 32-worker series stopped on its first run. 3,457 results passed
 
 A complete run with CPU, allocation and execution tracing reproduced the live index miss at 10.231 s. Rewind p95 was 38.04 ms. The trace attributed 1.14 seconds to indexed data reads in the OS and 0.80 seconds to garbage collection assists. The allocation profile sampled 86.10 MiB for the indexed queries, including 64 MiB of frame data. The store process sampled 1,674 MiB overall, including 210 MiB inside the Linux retention lookup callback. The reader must still validate each field, timestamp, checksum and frame against the frozen archive.
 
-- [ ] Compare bounded reuse of byte-identical binary metadata against the existing label and clock reuse. Include varying flows, summaries, timestamps, payload bytes and lengths and malformed input. Keep all wire bytes and the exact historical result.
-- [ ] Compare the reader and writer separately and together. Include the real 65,536-frame workload and the 50,000-frame rotated range. Consider the ordinary and race costs of changing fields and any retained memory.
-- [ ] Investigate directory-entry checks without trusting cached sizes, symlinks or identity in place of fresh metadata.
+- [x] Compare bounded reuse of byte-identical binary metadata against the existing label and clock reuse. Include varying flows, summaries, timestamps, payload bytes and lengths and malformed input. Keep all wire bytes and the exact historical result.
+- [x] Compare the reader and writer separately and together. Include the real 65,536-frame workload and the 50,000-frame rotated range. Consider the ordinary and race costs of changing fields and any retained memory.
+- [x] Investigate directory-entry checks without trusting cached sizes, symlinks or identity in place of fresh metadata.
 - [ ] Verify every retained change against independent references, concurrent loads, bounded fault testing and a new ten-run series. Keep all workload sizes and deadlines.
 
 | Coverage | Scenario |
@@ -890,3 +890,82 @@ A complete run with CPU, allocation and execution tracing reproduced the live in
 | Mutation | Inject stale fields, trusted partial matches and lost error checks. Account for all changed locations. |
 
 The next uncached race suite also exceeded ten seconds for all four byte-order and block-type combinations in the separate PCAPNG whole-second test. Measure the cost of 30,000 section changes and restore both budgets without reducing concurrency or assertions.
+
+### Exact metadata reuse at `b7170be`
+
+The first private reader parsed a bad timestamp before validating all six fields. The exact-field case in `TestBinaryFieldBounds` then reported the wrong error. The corrected build validates every field boundary before parsing the clock when the prefix changes. All six builds passed the focused race suite. Independent reader and writer instances agreed across new addresses, zones, ports, labels, lengths, flags and summary choices. Faults included invalid timestamps, missing fields and an invalid payload following a metadata-only frame.
+
+Each build ran six times in alternating order on the occupied 16-thread Linux host. The reader compared a record prefix of at most 192 bytes after the timestamp. The writer compared individual values before copying an encoded header. Both continued to handle timestamps, checksums and raw bytes on every record. The last two builds compared two byte searches with the existing basename check, then also updated matching directory slots in place. Both made a fresh no-follow metadata lookup for every retained name.
+
+| Measurement | Original | Reader | Writer | Both | Byte searches | Slots |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Live ms | 151.56 | 151.95 | 159.93 | 118.03 | 128.03 | 148.16 |
+| Live race ms | 784.90 | 938.57 | 764.01 | 757.62 | 704.74 | 700.09 |
+| Advancing rewind ms | 24.52 | 26.17 | 21.83 | 20.36 | — | — |
+| Advancing rewind race ms | 95.58 | 139.92 | 99.51 | 124.00 | — | — |
+| Repeated write ns | 177.25 | 201.10 | 162.80 | 161.65 | — | — |
+| Repeated write race ns | 2518.50 | 2628.50 | 1710.50 | 1930.00 | — | — |
+| Changing write ns | 218.60 | 232.85 | 248.85 | 223.90 | — | — |
+| Changing write race ns | 2675.50 | 2436.00 | 3186.00 | 3090.50 | — | — |
+| Mixed read race µs per 256 | 1156.68 | 1527.30 | 1035.88 | 1419.23 | — | — |
+| 273-file scan µs | 302.19 | — | — | — | 325.60 | 292.16 |
+| 273-file scan race µs | 662.82 | — | — | — | 483.74 | 474.68 |
+
+Discard both complete metadata caches. The combined build improved median live times but cost more on changing writes and advancing race rewinds. The writer could also keep a large string backing a short label alive across batches. Reusing directory slots increased complexity without reducing allocations. Compare direct field writes and a smaller reader change next. Measure process CPU as well as wall time. The two byte searches need a second comparison because normal and instrumented results disagreed for 273 files.
+
+These were private builds. Unit, integration, positive, negative, stress, fault recovery and isolated load comparisons passed. No production code changed, so mutation of these discarded builds does not apply. Full concurrent qualification remains open.
+
+### Direct binary fields and Linux retention names
+
+At `b7170be` six private comparisons alternated the order of seven ordinary and race builds. The direct writer appended fields individually. The short writer also used a one-byte length for small fields. The address writer appended addresses directly. The reader attempted to match the last literal prefix and kept the ordinary path for reconstructed summaries. The pair combined direct field writes with that reader. The last build changed only the Linux separator tests.
+
+| Measurement | Original | Direct | Short | Address | Reader | Pair | Byte searches |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Live ms | 132.19 | 139.58 | 121.70 | 133.03 | 183.13 | 106.73 | 118.81 |
+| Live race ms | 660.01 | 625.62 | 633.15 | 579.29 | 637.32 | 779.98 | 731.41 |
+| Live CPU ms | 261.50 | 258.00 | 255.50 | 259.50 | 260.00 | 236.00 | 225.50 |
+| Live race CPU ms | 1075.50 | 1024.00 | 1033.50 | 985.50 | 1028.50 | 1081.00 | 1099.50 |
+| All writes CPU ms | 372.00 | 390.00 | 421.50 | 386.50 | 416.00 | 401.00 | — |
+| All writes race CPU ms | 936.50 | 918.00 | 888.50 | 914.50 | 1010.00 | 989.00 | — |
+| All reads CPU ms | 295.00 | — | — | — | 312.00 | 315.00 | — |
+| All reads race CPU ms | 710.50 | — | — | — | 812.00 | 896.00 | — |
+| 32-file scan µs | 45.23 | — | — | — | — | — | 46.20 |
+| 273-file scan µs | 338.43 | — | — | — | — | — | 282.49 |
+| 1,024-file scan µs | 1546.72 | — | — | — | — | — | 1576.23 |
+| 32-file scan race µs | 85.09 | — | — | — | — | — | 69.53 |
+| 273-file scan race µs | 557.27 | — | — | — | — | — | 438.09 |
+| 1,024-file scan race µs | 5973.37 | — | — | — | — | — | 5974.23 |
+
+The live result is the median elapsed time for all 65,536 writes and reads with rotation. CPU is total user and system time for the test process. It includes setup. The five fixed write workloads each used 350,000 records in ordinary builds and 75,000 under instrumentation. Read counts were 160 and 100 batches of 256 respectively. Each retention measurement used 125 scans. Compare within the same build mode. Dashes identify comparisons that did not exercise the changed operation.
+
+Keep the existing binary codec. No alternative improved both live times and ordinary codec CPU cost. The writer's private header storage and all reader changes were discarded. Both sets of focused compatibility checks passed. No mutations apply to those discarded variants.
+
+Keep the two single-byte searches in Linux retention. A 273-file scan improved in both modes here, and a 32-file scan used less race time in both sets of measurements. The earlier ordinary 273-file measurement had been slower. At 1,024 files the second comparison showed a small ordinary regression. The number of allocations stayed the same. These measurements do not establish a speedup for the full suite.
+
+The original basename tests passed with a fault that ignored a zero byte at the beginning of a name. Adding leading and embedded zero bytes failed the same fault at the leading byte. The existing tests already cover empty names, dot entries, separators, a trailing zero, raw bytes, literal backslashes and length errors. Keep both path probes in the Linux mutation gate, including the exact failing case for a leading zero. The writer still checks every current entry using the pinned descriptor and `AT_SYMLINK_NOFOLLOW`. The original fault output contained a zero byte from the path and printed the same text for a validation error and the kernel error. Quote the path error and show both cause types so the diagnostic remains readable.
+
+| Coverage | Result for the Linux name check |
+| --- | --- |
+| Unit, positive, negative | Passed all single-name and rejected-name checks, including the kernel error for an overlong name. |
+| Integration, stress, chaos | Passed ten 32-worker focused race runs with real directory handles, notification bursts, replacement, invalid descriptors and restored files. |
+| Load | Passed the 32, 273 and 1,024-file scans and all isolated live workloads. The concurrent 10-second deadline remains open. |
+| Mutation | All four selected Linux faults failed their intended assertions under the 4 GiB limit. The full comparison remains open. |
+
+### Frame delivery and ordering
+
+The indexed race trace at `5d6a015` included 1.14 seconds inside positional reads. The CPU profile charged 250 ms to reading fields from record buffers and 270 ms to stable sorting across the concurrent store suite. Test the common case of complete records in the current block and chronological results. Keep the 64 KiB buffer, one capacity-limited frame at a time and stable order for out-of-order inputs.
+
+- [ ] Compare moving error classification to failed reads and separating block refill from ordinary reads.
+- [ ] Measure the cost of identifying a chronological window before sorting it, both separately and with the reader changes.
+- [ ] Keep only demonstrated improvements with the same test limits. Repeat validation on any retained change.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Request the exact available bytes and the first byte needing a refill. Preserve the capacity and later bytes. |
+| Integration | Verify concurrent session queries across actual segment rotations and an independent reopen. |
+| Positive | Include increasing times, tied groups and descending records with stable ties. |
+| Negative | Truncated headers and records, overflow, malformed lengths and invalid checksums. |
+| Stress | Frequent refills, 50,000-frame rewind and output spanning many segments. |
+| Chaos | Split and fail a read, restore a damaged segment and recover the correct order. |
+| Load | Six ordinary and race comparisons across the 65,536-frame live case, the codec and rotated rewind. |
+| Mutation | Detect lost or repeated bytes, unstable sorting and errors mistaken for a clean end. |

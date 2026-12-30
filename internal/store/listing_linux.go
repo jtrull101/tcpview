@@ -107,7 +107,7 @@ func (d directoryScan) inspectRetention(entries []string, reuse []archiveFileInf
 // retentionEntry accepts only a single Linux directory entry. Fstatat follows intermediate links.
 func retentionEntry(fd int, name string) (archiveFileInfo, bool, error) {
 	const op = "fstatat"
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+	if name == "" || name == "." || name == ".." || strings.IndexByte(name, '/') >= 0 || strings.IndexByte(name, 0) >= 0 {
 		return archiveFileInfo{}, false, &os.PathError{Op: op, Path: name, Err: os.ErrInvalid}
 	}
 	var info unix.Stat_t
