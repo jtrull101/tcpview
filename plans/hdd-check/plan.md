@@ -420,3 +420,57 @@ The separate shared test lost input before it could measure sustained performanc
 The live export test received all six million frames with zero reported kernel and device drops. It acknowledged 4,267,646 and rejected 1,732,354 when the queue filled. The drive wrote 99.07 MB/s and read 1.55 MB/s through sync. Input and interactions took 57.284 seconds and shutdown took 11.181 seconds, including the 10.499-second sync. There were 123 incomplete snapshots of 285 and 107 failed reads of 158. Only ten of the required twenty exports were present and confirmed. A new request at snapshot 187 found another export still running.
 
 The six-million-frame pass does not qualify this drive for sustained lossless use. These tests exercised synthetic traffic on Linux private loopback with a 4 GiB limit and no swap. The device rates include other processes on the busy workspace drive.
+
+### Temporary lossless encoding experiment
+
+At `be5dee9` the full archive occupied 1,145 bytes per frame. The dedicated five-minute test wrote 108.13 MB/s through sync. Even at that rate the archive needs to stay below 1,082 bytes per frame to reach 100,000/s before other writes. Compare a private experimental encoding with the same high-entropy synthetic records. Existing readers need their current record boundaries and checksum behavior. No format change is approved for publication.
+
+- [x] Prove a size target of at most 1,080 bytes per frame on a fixed 4,096-record fixture. Keep the raw bytes and existing timestamps, metadata, summaries and checksums.
+- [x] In a temporary build only, store changed bytes of a bounded prefix relative to a complete earlier record. Make every live and historical index group independently readable.
+- [x] Require both full and sliced replay before measuring the HDD. Record all failures and the cost of compatibility and recovery. Decide whether any sustained gain justifies a new user choice.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare complete records and exact encoded sizes, including uncommon timestamps. |
+| Integration | Reopen several segments with both live and cold indexes. |
+| Positive | Read a full snapshot, a frozen shorter one and single records. |
+| Negative | Refuse lost anchors, length changes and corrupted records. |
+| Stress | Cross batch, rotation and historical group boundaries. |
+| Chaos | Damage one full record and one dependent record. Verify recovery at the next full record. |
+| Load | Use private loopback, final sync and a complete digest comparison on the workspace HDD. |
+| Mutation | Break mask restoration and group boundaries before considering adoption. |
+
+### Private comparison at `7bf34f4`
+
+The initial fixture mistakenly shared a session between simultaneous writers in different directories. The ownership check rejected their snapshots. Giving each case its own session left only the expected size failure in the control. Each of four cases wrote 4,096 frames with 1,024 high-entropy payload bytes and 42 header bytes. The comparison covered both session and historical readers, with a 260 KiB rotation threshold or a 129 MiB single segment.
+
+| Encoding | Stored bytes per frame |
+| --- | ---: |
+| Existing HDD binary | 1,138.89 |
+| Changed bytes within a 104-byte prefix | 1,067.59–1,070.94 |
+| Align prefixes across differing timestamp lengths | 1,061.70–1,064.74 |
+
+Both experiments kept complete anchor records and validated the reconstructed bodies with the original CRC32C. The ordinary prefix experiment went through one six-million-frame Linux HDD test. Incomplete snapshots and lost frames prevent qualification.
+
+| Measurement | Result |
+| --- | --- |
+| Received / acknowledged | 6,000,000 / 4,572,396 |
+| Queue losses / write errors | 1,427,604 / 0 |
+| Last reported kernel / interface drops | 0 / 0 |
+| Archive size | 4,907,709,675 bytes, 1,073.33 per acknowledged frame |
+| All disk activity through sync | 72.29 MB/s written, 9.19 MB/s read |
+| Final file and directory sync | 24.299 s |
+| Throughput through sync | 55,513 frames/s |
+| Snapshots and range reads | 122 of 285 incomplete, 101 of 158 reads failed |
+| Reopen | Sequence 1,623,236 where 1,617,724 was due |
+
+| Coverage | Result |
+| --- | --- |
+| Unit, integration, positive | Passed fixture size, exact restored packets, frozen partial and full reads and single-frame queries over both segment sizes. |
+| Negative | Passed incomplete and noncanonical mask, missing patch and oversized expansion checks. |
+| Stress | Passed across nine batch sizes including one record and 1,024 records, rotation and historical group boundaries. |
+| Chaos | Detected damage to the anchor and all three dependent records and to one further packet. Recovered at the next anchor. |
+| Load | Failed on the system HDD. A complete replay and snapshot p95 are unavailable. |
+| Mutation | All four temporary source edits to reconstruction, group and rotation alignment and the size limit caused their required failures under the 4 GiB no-swap guard. |
+
+Discard both encodings. A damaged anchor would affect other records and earlier readers could not open the new layout. Even with no overhead, this run's total disk bandwidth was below the 102.4 MB/s needed for payloads alone. No format, checksum, queue or deadline changed in the product.

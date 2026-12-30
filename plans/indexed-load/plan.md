@@ -830,3 +830,39 @@ A separate complete run with CPU, allocation and scheduling profiles passed at 6
 The guide and `make check` passed at 98.1% aggregate coverage. The 4 GiB no-swap mutation run reached the ten-minute timeout in the first stage. Of 384 overlay tests, 49 were still waiting. The two active cases had run for two seconds or less. No generated mutation score is available from that run. Recheck all changes from `0c4783c` after [reducing the build cost](../quality-audit/plan.md).
 
 With the revised probe driver the full set of 392 source faults passed in 466.384 s. Gremlins killed 10 of 10 mutations from `0c4783c`. The separate 32-worker `make check` at `69cde1d` with the driver changes failed only on the live index, which took 11.770 s.
+
+### Reduce copies while reading indexed binary records
+
+In the ownership-check series, the seventh 32-worker race run needed 10.029 seconds for 65,536 writes and reads. The full profile attributed about 90 MiB of allocations to the indexed reader and 0.74 s of GC waits to the combined test. The reader returns a full packet from decoding before appending it to the result. Measure the cost of passing this value and filling an uncommitted output slot, keeping the wire format, record validation, per-file timestamps and offsets exact.
+
+- [x] Compare the current reader, a named result, a temporary slot, a direct output slot and an append inside the decoder on identical inputs. Include complete rewind and a rejected window.
+- [x] Reproduce the cost before changing the reader. Require a measured gain on ordinary and race builds. Reject unhelpful prototypes.
+- [x] Verify packet, partial read and recovery cases. Require new coverage and mutation checks for any retained change.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | A single validated record with exact timestamps, bytes, lengths and field values. |
+| Integration | Read an indexed interval over consecutive rotated archives on disk and compare with complete historical results. |
+| Positive | Repeated, empty, metadata-only and varied records, exact and underestimated reservations. |
+| Negative | Reject missing bytes, inconsistent fields, corrupt payloads and timestamps, including outside the requested interval. |
+| Stress | Decode multiple groups of 1 KiB payloads. Check that earlier results remain unchanged during later reads. |
+| Chaos | Corrupt or truncate a section between reads. Preserve exact counts and unaffected packets, and recover after repair. |
+| Load | Compare the same 65,536 writes and reads, 25,000-frame rewinds and repeated window decodes. |
+| Mutation | Change return ownership, one committed slot, skipped records and validation on nonmatches. |
+
+At `7bf34f4`, each of the five builds passed the focused race tests, including binary truncation, corrupt records, metadata, block retention, repeated history and live reads. The benchmark checked the record count and the first and last timestamps and final payload byte on every iteration with matches. The empty selection returned zero records. Four rounds alternated the order for each build mode. Medians in milliseconds follow. Live includes 65,536 appends and reads. The three block columns cover 1,024 records each. The last two columns cover 25,000 frames.
+
+| Mode | Variant | Live | Reserved | Empty | Cold | Serial rewind | Parallel rewind |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | Current | 89.625 | 0.728 | 0.319 | 0.846 | 22.868 | 6.790 |
+| Ordinary | Direct slot | 90.661 | 0.702 | 0.338 | 0.681 | 22.655 | 7.193 |
+| Ordinary | Append in decoder | 91.070 | 0.655 | 0.263 | 0.706 | 20.083 | 7.176 |
+| Ordinary | Named return | 94.940 | 0.680 | 0.292 | 0.817 | 21.855 | 6.864 |
+| Ordinary | Temporary | 77.512 | 0.767 | 0.313 | 0.796 | 25.441 | 6.814 |
+| Race | Current | 593.114 | 5.255 | 2.515 | 4.469 | 150.957 | 34.117 |
+| Race | Direct slot | 569.595 | 4.978 | 2.365 | 4.761 | 125.939 | 36.037 |
+| Race | Append in decoder | 602.419 | 4.832 | 2.613 | 4.493 | 146.857 | 36.471 |
+| Race | Named return | 603.089 | 5.073 | 2.377 | 3.807 | 128.053 | 33.168 |
+| Race | Temporary | 626.273 | 5.123 | 2.368 | 4.801 | 155.304 | 37.560 |
+
+No variant improved the live median in both modes. Keep the current implementation. Unit, integration, positive, negative, stress, recovery and isolated load comparisons passed. Mutation is inapplicable to the discarded code. The concurrent deadline remains open.

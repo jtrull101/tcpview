@@ -166,7 +166,7 @@
       "make performance-offline-hdd",
       "make REQUIRE_ROTATIONAL=true performance-hdd-export"
     ],
-    "notes": "At be5dee9 all 6M reopened at 100,824/s and 100 synced exports passed. The solo 30M lost 2,392,156, the shared run had 955 kernel drops and only ten of twenty live exports finished."
+    "notes": "The private encoding averaged 1,073.33 bytes per frame. The busy Linux drive wrote 72.29 MB/s, with 1,427,604 queue losses. Reject the experimental format. Full acceptance remains open."
   },
   {
     "id": "headless-summary",
@@ -264,7 +264,7 @@
       "go test -race ./internal/store -run '^Test(WriterDirectoryType|WriterParentFields|ActiveArchiveReplacement|StableRetentionOpens|IndexLiveLoad)$'",
       "make benchmark-retention-workspace"
     ],
-    "notes": "Writer checks dropped from eleven to four allocations and the full mutation stage passed. A new 32-worker check still took 11.770 s for the live index."
+    "notes": "No reader variant improved live times with and without race detection. The full 32-worker run still exceeded ten seconds. The revised mutation driver passed."
   },
   {
     "id": "installer-verification",

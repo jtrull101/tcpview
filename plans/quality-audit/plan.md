@@ -543,7 +543,7 @@ The Linux mutation driver launches one Go test build per source fault. All seven
 - [x] Measure the build cost of a fixed set of successful fault detections across the packages.
 - [x] Compare alternating builds of the same source edits. Keep DWARF changes confined to disposable child test programs, leaving the actual CLI, normal tests, release and race builds unchanged.
 - [x] Assert exact child invocation, parent cancellation, fixture confinement and failure diagnostics. Preserve literal process arguments for filenames with spaces.
-- [ ] Run the entire bounded gate from `0c4783c`, including the Linux writer changes. Audit skipped and killed locations.
+- [x] Run the entire bounded gate from `0c4783c`, including the Linux writer changes. Audit skipped and killed locations.
 
 | Coverage | Scenario |
 | --- | --- |
