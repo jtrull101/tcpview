@@ -103,7 +103,7 @@ func TestArchiveDirectoryAccessTime(t *testing.T) {
 			var listing directoryListing
 			scan := archiveNames
 			if name == "retention" {
-				scan = listing.names
+				scan = func(dir string) ([]string, error) { return listingNames(&listing, dir) }
 			}
 			t.Cleanup(func() {
 				if err := listing.close(); err != nil {

@@ -2,16 +2,21 @@
 
 package store
 
+import "os"
+
 // directoryListing enumerates every batch on platforms without local change tracking.
 type directoryListing struct{}
 
+// openListing obtains a separate cursor under the verified parent.
+func openListing(root *os.Root) (*os.File, error) { return root.Open(".") }
+
 // names returns a fresh sorted list of candidates.
-func (*directoryListing) names(dir string) ([]string, error) { return archiveNames(dir) }
+func (*directoryListing) names(dir *os.File) ([]string, error) { return sortedArchiveNames(dir) }
 
 // close has no persistent directory resources to release.
 func (*directoryListing) close() error { return nil }
 
 // inspectRetention uses the portable snapshot metadata lookup outside Linux.
-func inspectRetention(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
-	return inspectArchiveEntries(dir, entries, reuse)
+func (d directoryScan) inspectRetention(entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	return d.inspectRootEntries(entries, reuse)
 }

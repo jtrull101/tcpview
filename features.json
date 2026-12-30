@@ -253,9 +253,10 @@
       "make REQUIRE_ROTATIONAL=true performance-hdd-export",
       "internal/store/window_buffer_test.go",
       "internal/store/direct_binary_test.go",
-      "internal/store/packet_input_test.go"
+      "internal/store/packet_input_test.go",
+      "go test -race ./internal/store -run '^Test(RetentionParentSwap|RetentionScanMetadata|RetentionScanClose|StableRetentionListing)$'"
     ],
-    "notes": "Repeated JSONL fields are validated against the writer. Ten focused race runs, differential fuzzing, make check and all 18 mutations passed. Need consecutive full runs, HDD and native qualification."
+    "notes": "Verified-directory scans passed temporary replacement, resource faults and ten focused race runs on Linux. All 10 generated mutations were caught. Need consecutive full runs, HDD and native qualification."
   },
   {
     "id": "installer-verification",

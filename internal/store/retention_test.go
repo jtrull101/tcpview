@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -239,6 +240,102 @@ func TestRetentionGrowth(t *testing.T) {
 			}
 			if first != &writer.retention[0] || first.size != changed {
 				t.Fatalf("stale or replaced retention storage: %d", first.size)
+			}
+		})
+	}
+}
+
+// TestRetentionScanMetadata keeps output names independent of the directory supplying sizes and identities.
+func TestRetentionScanMetadata(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		suffix string
+	}{
+		{"plain", ""},
+		{"trailing separator", string(filepath.Separator)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, replaced := retentionDirectory(t, 1), retentionDirectory(t, 1)
+			names, err := archiveNames(dir)
+			if err != nil || len(names) != 1 {
+				t.Fatalf("names %v: %v", names, err)
+			}
+			original, err := os.Lstat(filepath.Join(dir, names[0]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			display := replaced + tc.suffix
+			path := filepath.Join(replaced, names[0])
+			if err := os.Truncate(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			root, err := OpenCaptureRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A directory name can point elsewhere even when the open directory is still valid.
+			scan, err := openDirectoryScan(display, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, scan.close)
+			if scan.path != display {
+				t.Errorf("configured path %q changed to %q", display, scan.path)
+			}
+			files, err := scan.inspectRetention(names, nil)
+			if err != nil || len(files) != 1 || files[0].path != path || files[0].size != original.Size() {
+				t.Errorf("wrong parent supplied retention metadata: %+v, %v", files, err)
+			}
+			files, err = scan.inspectRootEntries(names, nil)
+			if err != nil || len(files) != 1 || files[0].path != path || files[0].size != original.Size() || files[0].info == nil || !os.SameFile(original, files[0].info) {
+				t.Errorf("wrong parent supplied snapshot metadata: %+v, %v", files, err)
+			}
+		})
+	}
+}
+
+// TestRetentionScanClose exercises both open and close failures without leaking the parent.
+func TestRetentionScanClose(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		closeParent bool
+	}{
+		{"closed root", true},
+		{"closed cursor", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			root, err := OpenCaptureRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.closeParent {
+				if err := root.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scan, err := openDirectoryScan(dir, root)
+			if tc.closeParent {
+				if !errors.Is(err, os.ErrClosed) || scan.root != nil || scan.cursor != nil {
+					t.Fatalf("accepted closed parent: %+v, %v", scan, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := scan.cursor.Close(); err != nil {
+				t.Fatal(errors.Join(err, scan.close()))
+			}
+			if err := scan.close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("lost cursor close error: %v", err)
+			}
+			if _, err := root.Stat("."); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("leaked parent after cursor failure: %v", err)
 			}
 		})
 	}

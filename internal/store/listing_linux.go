@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -21,31 +20,32 @@ type directoryListing struct {
 	notifications [notificationBytes]byte
 }
 
-// names opens the current directory on every call to enforce access and identity checks.
-func (l *directoryListing) names(dir string) ([]string, error) {
-	f, err := openArchiveReadOnly(dir, ".")
-	if err != nil {
-		return nil, err
-	}
+// openListing requests a private directory cursor and avoids access-time writes where permitted.
+func openListing(root *os.Root) (*os.File, error) {
+	return openSectionReadOnly(root.OpenFile, ".")
+}
+
+// names borrows the verified directory for cached and fresh listings.
+func (l *directoryListing) names(f *os.File) ([]string, error) {
 	root, err := f.Stat()
 	if err != nil {
-		return nil, errors.Join(err, f.Close())
+		return nil, err
 	}
 	if l.root != nil {
 		if !os.SameFile(root, l.root) {
 			if err := l.close(); err != nil {
-				return nil, errors.Join(err, f.Close())
+				return nil, err
 			}
 		} else if l.unchanged() {
-			return l.cached, f.Close()
+			return l.cached, nil
 		}
 	}
 	l.root = nil
 	l.cached = nil
 	if !l.watch(f) {
-		return readArchiveNames(f)
+		return sortedArchiveNames(f)
 	}
-	names, err := readArchiveNames(f)
+	names, err := sortedArchiveNames(f)
 	if err != nil {
 		return nil, err
 	}
@@ -95,16 +95,11 @@ func (l *directoryListing) close() error {
 }
 
 // inspectRetention resolves enumerated basenames against one directory without retaining snapshot identities.
-func inspectRetention(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
-	root, err := openArchiveReadOnly(dir, ".")
-	if err != nil {
-		return nil, err
-	}
-	fd := int(root.Fd())
-	files, err := inspectCandidates(dir, entries, reuse, func(_, name string) (archiveFileInfo, bool, error) {
+func (d directoryScan) inspectRetention(entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	fd := int(d.cursor.Fd())
+	return inspectCandidates(d.path, entries, reuse, func(_, name string) (archiveFileInfo, bool, error) {
 		return retentionEntry(fd, name)
 	})
-	return files, errors.Join(err, root.Close())
 }
 
 // retentionEntry accepts only a single Linux directory entry. Fstatat follows intermediate links.

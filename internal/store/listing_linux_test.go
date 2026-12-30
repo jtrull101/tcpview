@@ -71,6 +71,22 @@ func TestStableRetentionListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testsupport.Cleanup(t, a.Close)
+	checkIdle := func() {
+		t.Helper()
+		if _, err := a.TotalBytes(); err != nil {
+			t.Fatal(err)
+		}
+		if a.listing.root != nil || a.listing.events != nil || a.listing.cached != nil {
+			t.Fatal("idle writer retained directory resources")
+		}
+		// Detect accidental use even where the filesystem cannot arm an inotify watch.
+		a.listing.cached = []string{"unused"}
+		if _, err := a.TotalBytes(); err != nil || len(a.listing.cached) != 1 {
+			t.Fatalf("idle writer accessed listing cache: %v", err)
+		}
+		a.listing.cached = nil
+	}
+	checkIdle()
 	if err := a.Write(archivePacket(time.Unix(42, 0), "first")); err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +130,10 @@ func TestStableRetentionListing(t *testing.T) {
 	}
 	check(0, true)
 	check(0, fallback)
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkIdle()
 }
 
 // TestRetentionListingReplacement forces an identity change without moving the watched inode.
@@ -124,7 +144,7 @@ func TestRetentionListingReplacement(t *testing.T) {
 	defer testsupport.Cleanup(t, l.close)
 	check := func(dir string, count int) {
 		t.Helper()
-		names, err := l.names(dir)
+		names, err := listingNames(&l, dir)
 		if err != nil || len(names) != count {
 			t.Fatalf("names %v want %d: %v", names, count, err)
 		}
@@ -155,7 +175,7 @@ func TestRetentionListingFaults(t *testing.T) {
 			defer testsupport.Cleanup(t, l.close)
 			verify := func(t *testing.T) {
 				t.Helper()
-				names, err := l.names(dir)
+				names, err := listingNames(&l, dir)
 				if err != nil || len(names) != 1 {
 					t.Fatalf("listing %v: %v", names, err)
 				}
@@ -198,7 +218,7 @@ func TestRetentionListingFaults(t *testing.T) {
 					}
 				},
 			}}, During: []func(*testing.T){func(t *testing.T) {
-				names, err := l.names(dir)
+				names, err := listingNames(&l, dir)
 				if err != nil || len(names) != 2 {
 					t.Fatalf("fault listing %v: %v", names, err)
 				}
@@ -214,7 +234,7 @@ func TestRetentionEventBurst(t *testing.T) {
 	dir := retentionDirectory(t, 1)
 	var l directoryListing
 	defer testsupport.Cleanup(t, l.close)
-	if _, err := l.names(dir); err != nil {
+	if _, err := listingNames(&l, dir); err != nil {
 		t.Fatal(err)
 	}
 	const burst = 256
@@ -227,14 +247,14 @@ func TestRetentionEventBurst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	names, err := l.names(dir)
+	names, err := listingNames(&l, dir)
 	if err != nil || len(names) != burst+1 {
 		t.Fatalf("after burst: %d names, %v", len(names), err)
 	}
 	if err := os.Remove(filepath.Join(dir, names[0])); err != nil {
 		t.Fatal(err)
 	}
-	names, err = l.names(dir)
+	names, err = listingNames(&l, dir)
 	if err != nil || len(names) != burst {
 		t.Fatalf("after removal: %d names, %v", len(names), err)
 	}
@@ -245,7 +265,7 @@ func TestRetentionUnsupportedFilesystem(t *testing.T) {
 	t.Parallel()
 	var l directoryListing
 	defer testsupport.Cleanup(t, l.close)
-	if _, err := l.names("/proc/self"); err != nil {
+	if _, err := listingNames(&l, "/proc/self"); err != nil {
 		t.Fatal(err)
 	}
 	if l.events != nil || l.root != nil || l.cached != nil {
@@ -333,11 +353,11 @@ func TestWriterRetentionFaults(t *testing.T) {
 					rename(moved, dir)
 				},
 			}}, During: []func(*testing.T){func(t *testing.T) {
-				if _, err := inspectRetention(dir, nil, nil); !errors.Is(err, tc.want) {
+				if _, err := inspectListedNames(dir, nil, nil); !errors.Is(err, tc.want) {
 					t.Fatalf("got %v want %v", err, tc.want)
 				}
 			}}, After: []func(*testing.T){func(t *testing.T) {
-				files, err := inspectRetention(dir, append(names, "tcpview-gone.tv1"), nil)
+				files, err := inspectListedNames(dir, append(names, "tcpview-gone.tv1"), nil)
 				if err != nil || len(files) != 1 || files[0].name != names[0] {
 					t.Fatalf("recovered %v: %v", files, err)
 				}
@@ -383,7 +403,7 @@ func TestRetentionBasenames(t *testing.T) {
 				if err := root.WriteFile(name, []byte(payload), 0600); err != nil {
 					t.Fatal(err)
 				}
-				files, err := inspectRetention(dir, []string{name}, nil)
+				files, err := inspectListedNames(dir, []string{name}, nil)
 				if err != nil || len(files) != 1 || files[0].name != name || files[0].size != int64(len(payload)) || files[0].info != nil {
 					t.Fatalf("retention size for %q: %+v, %v", name, files, err)
 				}
@@ -393,7 +413,7 @@ func TestRetentionBasenames(t *testing.T) {
 				return
 			}
 			check(regular)
-			files, err := inspectRetention(dir, []string{regular, tc.entry}, nil)
+			files, err := inspectListedNames(dir, []string{regular, tc.entry}, nil)
 			var pathErr *os.PathError
 			if files != nil || !errors.Is(err, tc.want) || !errors.As(err, &pathErr) || pathErr.Path != tc.entry {
 				t.Fatalf("invalid retention name %q produced %d entries and error %v, want %v", tc.entry, len(files), err, tc.want)
@@ -413,4 +433,33 @@ func TestRetentionDescriptor(t *testing.T) {
 	if regular || !errors.Is(err, unix.EBADF) || !errors.As(err, &pathErr) || pathErr.Path != name {
 		t.Fatalf("bad directory descriptor reported regular=%t, err=%v", regular, err)
 	}
+}
+
+// openTestScan pins a fixture without requiring a live writer.
+func openTestScan(dir string) (directoryScan, error) {
+	root, err := OpenCaptureRoot(dir)
+	if err != nil {
+		return directoryScan{}, err
+	}
+	return openDirectoryScan(dir, root)
+}
+
+// listingNames supplies a new directory cursor to each cache lookup.
+func listingNames(l *directoryListing, dir string) (names []string, err error) {
+	scan, err := openTestScan(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, scan.close()) }()
+	return l.names(scan.cursor)
+}
+
+// inspectListedNames checks an explicit set of entries against a fresh directory.
+func inspectListedNames(dir string, names []string, scratch []archiveFileInfo) (_ []archiveFileInfo, err error) {
+	scan, err := openTestScan(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, scan.close()) }()
+	return scan.inspectRetention(names, scratch)
 }

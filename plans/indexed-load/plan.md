@@ -558,3 +558,67 @@ The mixed case shows a 5% slowdown under instrumentation. Waiting for two consec
 Differential fuzzing passed 2,440,109 decoder inputs with fresh and previously used buffers, and 2,355,588 encoder inputs, under 4 GiB with swap disabled.
 
 `make docs`, `make check` and both bounded mutation stages passed. Aggregate coverage was 98.1%. All 18 changes selected since `92c5e12` were killed. None of the 1,758 unselected sites was on a changed line.
+
+## Reduce work during concurrent snapshot reads
+
+Run 10 of the complete 32-worker race series at `908078d` took 10.308 seconds to read and write 65,536 indexed frames across rotating files. The previous nine passed in 8.01 to 9.97 s. A separate seven-run profile used 513 MiB for record input buffers and 86 MiB for result storage. The decoder returned each whole packet before appending to the output. Measure that boundary and concurrent retention overhead without changing the 10 s deadline, rotation or the file format.
+
+- [x] Compare the shipping decoder, a caller-owned result and direct append, preserving all validation including outside the requested range.
+- [x] Examine repeated header copies and retention checks. Keep only improvements supported by unchanged workloads.
+- [x] Reproduce the selected limitation in a focused test before applying the change.
+- [x] Verify corruption, cold scans, concurrent indexing, rotation, the repository race suite and bounded mutation checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Limit packet copies and compare decoded values against the current reference. |
+| Integration | Use real rotating binary files and simultaneous deferred readers. |
+| Positive | Preserve full payloads, signed timestamps, exact summaries, both address families and the metadata-only marker. |
+| Negative | Reject truncated records, invalid lengths, stale identities and corrupt payloads even outside a window. |
+| Stress | Cross read buffers and segment boundaries while a second writer rotates or removes a file. |
+| Chaos | Corrupt data, interrupt reads, restore the file and validate the next snapshot. |
+| Load | Measure 65,536 indexed frames, committed retention, 100,000 single writes and concurrent host pressure. |
+| Mutation | Invalidate a match, a timestamp or a frame boundary, leaving all cutoffs in force. |
+
+### Keep retention metadata attached to the enumerated directory
+
+During the scan comparison the Linux writer was found to open the directory once for names and again for sizes. A different directory at the same path between those opens could supply the size used to decide eviction. A later identity check could not detect a temporary swap after restoration.
+
+- [x] Exercise a same-name replacement with different sizes, including restoring the original path before the final writer check.
+- [x] Require the writer to validate its selected directory and keep that directory open through enumeration and metadata lookup. Preserve no-follow checks and the final writer verification.
+- [x] Verify cached and fresh names, symlinked parents, changed sizes, missing files, failures and recovery. Measure ordinary and race builds with real directories.
+
+The six interleaved 65,536-frame runs on each build produced the following medians. The decoder experiments did not show a consistent improvement across ordinary and race builds. They were discarded.
+
+| Decoder | Ordinary ms | Race ms |
+| --- | ---: | ---: |
+| Original | 97.67 | 886.33 |
+| Caller-owned output | 107.11 | 929.82 |
+| Direct append | 100.26 | 881.25 |
+| Copy selected fields | 110.49 | 869.40 |
+
+Tests at `718f661` observed the wrong file sizes of 1 and 24 bytes during a Unix directory swap. The original segment had 8 bytes. A separate test that supplied an unrelated pathname returned empty files instead of the original metadata in both the snapshot and retention paths.
+
+The writer now obtains a verified directory before reading names. It inspects those names under the same directory, closes both handles and repeats the writer identity check. A temporary implementation used the directory handle's name for result paths. On Unix the added slash caused two extra allocations per uncached path. Using the configured path for result names restored the original naming behavior.
+
+| Files | Ordinary µs before / after | Race µs before / after | Ordinary bytes per scan before / after | Allocations before / after |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 63.0 / 63.5 | 144.0 / 87.5 | 2,854 / 2,502 | 64 / 56 |
+| 273 | 294.4 / 319.6 | 548.1 / 490.8 | 8,638 / 8,286 | 305 / 297 |
+| 1,024 | 1,688.5 / 1,673.8 | 6,076.8 / 5,910.3 | 215,223 / 214,807 | 2,081 / 2,073 |
+
+Each cell is the median of six 200-scan measurements per variant. Alternating 65,536-frame live index medians changed from 104.16 to 97.68 ms in ordinary builds and from 921.94 to 988.26 ms under the race detector. Timing was mixed. The reason to keep the change is that retention can no longer take its sizes from a different parent.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed. Sizes and snapshot identities came from the verified directory for both pathname forms. |
+| Integration | Passed on Linux. Real rotating segments, directory handles and inotify invalidation were exercised. |
+| Positive | Passed. The writer restored normal access and retained files with exact content and names. |
+| Negative | Passed. A detached writer, a closed root and a failed cursor close all reported errors. |
+| Stress | Passed. A 1,024-file scan refreshed changing sizes above the 512-slot reuse bound. |
+| Chaos | Passed. Both Unix directory swaps preserved sizes, snapshot identity and unrelated content. |
+| Load | Passed the ten focused 32-worker runs. Each indexed, wrote and read 65,536 packets in 1.09 to 1.26 s. |
+| Mutation | Passed. The four added source changes and all 10 generated mutations since `718f661` failed their tests. No unselected site fell on a changed line. |
+
+The strict documentation build and `make check` passed with 98.1% aggregate coverage. The store test binaries cross-compiled for Windows amd64, Darwin amd64 and arm64 and Linux 386.
+
+- [ ] Verify ten consecutive complete race suites, native CI and the HDD workloads before qualifying the branch.

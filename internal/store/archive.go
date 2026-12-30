@@ -555,30 +555,76 @@ type archiveFileInfo struct {
 
 // listFilesLocked borrows storage only for writer-local scans. Snapshots pass nil.
 func (a *Archive) listFilesLocked(reuse []archiveFileInfo) ([]archiveFileInfo, error) {
-	names := archiveNames
-	if a.cur != nil {
-		names = a.listing.names
-	}
-	files, err := listWithNames(a.opts.Dir, names, reuse)
+	files, err := a.writerFiles(reuse)
 	if err := errors.Join(err, a.verifyWriter()); err != nil {
 		return nil, err
 	}
 	// Windows directory metadata can lag writes until the file handle closes.
-	for i, f := range files {
-		if f.path == a.curPath {
-			files[i].size = max(f.size, a.curBytes)
+	for i := range files {
+		if files[i].path == a.curPath {
+			files[i].size = max(files[i].size, a.curBytes)
 		}
 	}
 	return files, nil
 }
 
-// listArchiveFiles accepts absent history but rejects a file in place of a directory.
-func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
-	return listWithNames(dir, archiveNames, nil)
+// directoryScan keeps enumeration and inspection on the same directory. The supplied
+// path is used for result names only, without the slash OpenCaptureRoot may append.
+type directoryScan struct {
+	path   string
+	root   *os.Root
+	cursor *os.File
 }
 
-// listWithNames refreshes candidate metadata even when a writer can reuse directory names.
-func listWithNames(dir string, names func(string) ([]string, error), reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+// openDirectoryScan takes ownership of root, including on cursor failure.
+func openDirectoryScan(path string, root *os.Root) (directoryScan, error) {
+	cursor, err := openListing(root)
+	if err != nil {
+		return directoryScan{}, errors.Join(err, root.Close())
+	}
+	return directoryScan{path: path, root: root, cursor: cursor}, nil
+}
+
+// close releases both handles even if closing the cursor fails.
+func (d directoryScan) close() error {
+	return errors.Join(d.cursor.Close(), d.root.Close())
+}
+
+// writerFiles uses one verified parent for the names and sizes, even if the path changes and changes back.
+func (a *Archive) writerFiles(reuse []archiveFileInfo) (_ []archiveFileInfo, err error) {
+	root, err := a.writerRoot()
+	if err != nil {
+		return nil, err
+	}
+	scan, err := openDirectoryScan(a.opts.Dir, root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, scan.close()) }()
+	var names []string
+	if a.cur == nil {
+		names, err = sortedArchiveNames(scan.cursor)
+	} else {
+		names, err = a.listing.names(scan.cursor)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: list archive dir: %w", err)
+	}
+	if reuse != nil {
+		return scan.inspectRetention(names, reuse)
+	}
+	return scan.inspectRootEntries(names, nil)
+}
+
+// inspectRootEntries preserves snapshot identities while resolving names under the verified parent.
+func (d directoryScan) inspectRootEntries(entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
+	return inspectCandidates(d.path, entries, reuse, func(_, name string) (archiveFileInfo, bool, error) {
+		return archiveEntry(d.root.Lstat(name))
+	})
+}
+
+// listArchiveFiles accepts absent history but rejects a file in place of a directory.
+func listArchiveFiles(dir string) ([]archiveFileInfo, error) {
 	// Windows can report an empty enumeration when asked to list a regular file.
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -591,14 +637,11 @@ func listWithNames(dir string, names func(string) ([]string, error), reuse []arc
 	if !info.IsDir() {
 		return nil, &os.PathError{Op: "list archive directory", Path: dir, Err: os.ErrInvalid}
 	}
-	entries, err := names(dir)
+	entries, err := archiveNames(dir)
 	if err != nil {
 		return nil, fmt.Errorf("store: list archive dir: %w", err)
 	}
-	if reuse != nil {
-		return inspectRetention(dir, entries, reuse)
-	}
-	return inspectArchiveEntries(dir, entries, reuse)
+	return inspectArchiveEntries(dir, entries, nil)
 }
 
 // archiveNames sorts bare names because retention needs fresh metadata after enumeration.
@@ -612,8 +655,17 @@ func archiveNames(dir string) ([]string, error) {
 
 // readArchiveNames owns the directory handle and rejects partial reads or failed closes.
 func readArchiveNames(f *os.File) ([]string, error) {
-	names, readErr := f.Readdirnames(-1)
+	names, readErr := sortedArchiveNames(f)
 	if err := errors.Join(readErr, f.Close()); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+// sortedArchiveNames borrows a fresh directory handle and leaves it open for metadata checks.
+func sortedArchiveNames(f *os.File) ([]string, error) {
+	names, err := f.Readdirnames(-1)
+	if err != nil {
 		return nil, err
 	}
 	// Other outputs must not inflate the sort or the segment metadata allocation.
@@ -628,12 +680,16 @@ func readArchiveNames(f *os.File) ([]string, error) {
 // Reuse belongs to one archive directory. Only matching paths are reused. All metadata is read again.
 func inspectArchiveEntries(dir string, entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
 	return inspectCandidates(dir, entries, reuse, func(path, _ string) (archiveFileInfo, bool, error) {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return archiveFileInfo{}, false, err
-		}
-		return archiveFileInfo{size: info.Size(), info: info}, info.Mode().IsRegular(), nil
+		return archiveEntry(os.Lstat(path))
 	})
+}
+
+// archiveEntry keeps the full metadata for readers and accepts only regular files.
+func archiveEntry(info os.FileInfo, err error) (archiveFileInfo, bool, error) {
+	if err != nil {
+		return archiveFileInfo{}, false, err
+	}
+	return archiveFileInfo{size: info.Size(), info: info}, info.Mode().IsRegular(), nil
 }
 
 // archiveSegmentPath appends an enumerated or generated basename. A parent

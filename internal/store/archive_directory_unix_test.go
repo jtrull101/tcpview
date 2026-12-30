@@ -285,3 +285,97 @@ func checkUnrelatedArchive(t *testing.T, dir string, at time.Time, name string) 
 		t.Errorf("unrelated history changed: %v, %v", rows, err)
 	}
 }
+
+// TestRetentionParentSwap switches two directories only between enumeration and metadata lookup.
+func TestRetentionParentSwap(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		replacement string
+	}{
+		{"larger", "unrelated oversized file"},
+		{"smaller", "x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const segment = "tcpview-repeated.tv1"
+			const original = "retained"
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "active")
+			other := filepath.Join(parent, "other")
+			moved := filepath.Join(parent, "moved")
+			fixtures := []struct{ path, data string }{{dir, original}, {other, tc.replacement}}
+			for _, fixture := range fixtures {
+				path, data := fixture.path, fixture.data
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				root, err := os.OpenRoot(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(root.WriteFile(segment, []byte(data), 0o600), root.Close()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a, err := NewArchive(ArchiveOptions{Dir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, a.Close)
+			root, err := a.writerRoot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan, err := openDirectoryScan(dir, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, scan.close)
+			names, err := a.listing.names(scan.cursor)
+			if err != nil || len(names) != 1 || names[0] != segment {
+				t.Fatalf("names %v: %v", names, err)
+			}
+			rename := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			verify := func(t *testing.T) {
+				t.Helper()
+				files, err := scan.inspectRetention(names, a.retention)
+				if err != nil || len(files) != 1 || files[0].name != segment || files[0].size != int64(len(original)) {
+					t.Errorf("wrong parent supplied retention metadata: %+v, %v", files, err)
+				}
+				files, err = scan.inspectRootEntries(names, nil)
+				if err != nil || len(files) != 1 || files[0].info == nil || files[0].info.Size() != int64(len(original)) {
+					t.Errorf("wrong parent supplied snapshot metadata: %+v, %v", files, err)
+				}
+			}
+			run := chaos.Builder{Name: tc.name, Faults: []chaos.Fault{{
+				Inject:    func() { rename(dir, moved); rename(other, dir) },
+				Remediate: func() { rename(dir, other); rename(moved, dir) },
+			}}, During: []func(*testing.T){verify, func(t *testing.T) {
+				if files, err := a.listFilesLocked(a.retention); !errors.Is(err, os.ErrInvalid) || files != nil {
+					t.Errorf("listed a replacement parent: %v, %v", files, err)
+				}
+			}}, After: []func(*testing.T){verify, func(t *testing.T) {
+				if err := a.verifyWriter(); err != nil {
+					t.Fatalf("restored writer failed its final identity check: %v", err)
+				}
+				for _, fixture := range fixtures {
+					path, want := fixture.path, fixture.data
+					root, err := os.OpenRoot(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := root.ReadFile(segment)
+					if err := errors.Join(err, root.Close()); err != nil || string(got) != want {
+						t.Errorf("unexpected file change: %q, %v", got, err)
+					}
+				}
+			}}}.Build()
+			run(t)
+		})
+	}
+}
