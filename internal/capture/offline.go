@@ -1182,6 +1182,13 @@ func initialIndexCapacity(size int64) int64 {
 	return estimate
 }
 
+// initialCapacity counts the first packet once, then estimates the unseen tail.
+// A file that grew after inspection fails verification at the end of the scan.
+func (b *ngBlocks) initialCapacity(size int64) int64 {
+	remaining := size - b.offset - int64(len(b.block))
+	return min(recordsPerBlock, 1+initialIndexCapacity(max(remaining, 0)))
+}
+
 // scanNG retains the interface and link type for each packet, including multi-section captures.
 func (o *Offline) scanNG(input *bufio.Reader) error {
 	blocks := &ngBlocks{input: input}
@@ -1189,7 +1196,6 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 	if err != nil {
 		return err
 	}
-	o.records = make([]record, 0, initialIndexCapacity(o.initial.Size()))
 	for {
 		data, ci, err := blocks.nextPacket()
 		if err == io.EOF {
@@ -1208,6 +1214,9 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 		offset, err := blocks.frameOffset(len(data))
 		if err != nil {
 			return err
+		}
+		if o.records == nil {
+			o.records = make([]record, 0, blocks.initialCapacity(o.initial.Size()))
 		}
 		ref := &blocks.interfaces[ci.InterfaceIndex]
 		iface.TimestampResolution = ref.resolution

@@ -217,7 +217,7 @@
   {
     "id": "indexed-load",
     "title": "Stabilize concurrent indexed reads under the race detector",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/indexed-load/plan.md",
     "tests": [
       "make benchmark-index-snapshot",
@@ -268,7 +268,7 @@
       "go test -race ./internal/store -run '^Test(RecordReadBoundaries|RecordDelivery|WindowOrder|IndexLiveLoad)$'",
       "go test -race ./internal/store -run '^Test(FullRingSlot|WriterParentFields|ClosedSegmentStat|WriterStatInterruption)$'"
     ],
-    "notes": "Metadata checks and capacity eviction passed ten focused races, 120 live trials, make check, 434 source faults and 29 generated mutations since 77cf184. Verify ten full race suites and HDD retention."
+    "notes": "All ten 32-worker race suites passed at fca911a with 3,519 checks each, live index at most 9.889 s and rewind p95 at most 44.85 ms. Native CI, full branch mutation and HDD acceptance remain."
   },
   {
     "id": "installer-verification",
@@ -468,9 +468,10 @@
       "internal/ui/offline_visible_test.go",
       "internal/capture/offline_views_test.go",
       "internal/ui/flow_test.go",
-      "internal/capture/offline_fingerprint_test.go"
+      "internal/capture/offline_fingerprint_test.go",
+      "internal/capture/offline_sparse_test.go"
     ],
-    "notes": "Exact header and block delivery checks passed ten focused race runs, 242,335 fuzz cases, make check and the bounded change gate. Full race streak, native CI and complete remote-base mutation remain."
+    "notes": "A 16 MiB packet saved 8.5 MiB. Read-only browsing, ten focused rollover runs, six faults, 258,358 fuzz cases and make check passed. The source driver timed out. Bounded mutation and native CI remain open."
   },
   {
     "id": "offline-dashboard",

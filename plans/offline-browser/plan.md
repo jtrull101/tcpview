@@ -1633,3 +1633,59 @@ All three indexing benchmarks used less median elapsed time in both modes. Race-
 Each fuzz target ran for a minute under the 4 GiB limit without swap. PCAPNG passed 2,566 executions, the round trip passed 5,438 and large packets passed 234,331.
 
 The strict guide build and uncached `make check` passed with 32 workers and 98.1% aggregate coverage. The live index and all four clock cases stayed inside their deadlines in this run. Against `5d6a015` the bounded gate caught all 419 explicit source faults in 501.624 s. The sync deadline, installer, release and workspace checks passed. Gremlins killed all 20 changed mutations. All 1,877 skipped sites were outside the diff. The ten consecutive repository race runs, remote-base comparison and native CI remain open.
+
+All ten [32-worker race suites](../indexed-load/plan.md#ten-complete-race-runs-at-fca911a) passed at `fca911a`.
+
+### Reserve PCAPNG records after the first complete packet
+
+The 32-worker diagnostic on `9200b22` attributed 186 MiB directly to PCAPNG scanning in the capture tests, separate from the decoder's own interface table. The current initial estimate includes every section and interface description and the entire first packet. A large capture can contain no frames or only one. Keep the first allocation bounded by the existing block limit. Count the known frame once and estimate only the unread suffix.
+
+- [x] Reproduce reservation for a metadata-only file, a single large frame and a large first frame followed by a small section.
+- [x] Account for a file that grew since inspection without allowing a negative allocation. Keep the final identity and size checks.
+- [x] Compare ordinary and race allocations and timing for sparse, dense and mixed files. Verify the first frame, final frame, offsets, exact body and read-only reopening.
+- [x] Run the concurrent, fuzz and integration checks and six focused mutations.
+- [ ] Finish the bounded gate against `fca911a` and the remote base.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Estimate one confirmed record, a short or empty tail, the exact expansion threshold and the first-block cap. |
+| Integration | Open real read-only captures in both byte orders, across sections and after leading metadata. |
+| Positive | Check offsets and frame data for simple, legacy and enhanced packets. |
+| Negative | Keep all original corruption and size checks, including a truncated block after a complete packet. |
+| Stress | Reopen captures up to 16 MiB per frame and cross the index block boundary. |
+| Chaos | Replace or truncate the input and restore a clean file before reopening. |
+| Load | Compare repeated section scans and both sides of the large packet boundary. |
+| Mutation | Detect counting consumed metadata, a missing current packet or an uncapped reservation. |
+
+At `fca911a` the header-only case reserved 68 entries for zero packets. With 128 leading section headers and their interface descriptions, one 262,145-byte packet reserved 2,116 entries. Two packets reserved 2,117. Both byte orders reproduced all three results. When a packet grew after inspection the decoder rejected the changed file but still reserved eight entries for one frame.
+
+Wait for the first complete packet before allocating the first record block. Reserve one known entry and estimate only the bytes after that block. Treat a negative remainder as zero while preserving the final file identity, size and timestamp checks. All the above cases now reserve exactly the record count. A changed file still returns the original error.
+
+Six paired comparisons per mode alternated the original reader and the delayed allocation in a 4 GiB scope without swap. Each benchmark performed three opens per trial. The table reports medians. Memory is allocated per ordinary open. The last two columns measure elapsed time under the race detector.
+
+| File | Before, KiB | After, KiB | Before, ms | After, ms | Race before, ms | Race after, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 KiB enhanced | 17.5 | 15.6 | 0.045 | 0.049 | 0.145 | 0.120 |
+| 256 KiB enhanced | 1077.2 | 533.4 | 0.336 | 0.282 | 3.649 | 2.191 |
+| 256 KiB plus one, legacy | 821.2 | 277.4 | 0.295 | 0.324 | 1.735 | 1.722 |
+| 16 MiB simple | 25114.2 | 16408.8 | 17.822 | 16.126 | 109.550 | 86.465 |
+| 16 MiB enhanced | 25112.6 | 16409.6 | 17.713 | 17.712 | 103.785 | 86.071 |
+| 32,000 big-endian sections | 14716.5 | 14716.5 | 35.934 | 30.755 | 467.973 | 462.500 |
+| 32,000 little-endian sections | 14716.5 | 14716.5 | 38.594 | 32.272 | 475.057 | 473.978 |
+
+Each 16 MiB case saved about 8.5 MiB. The 1 KiB and just-over-cutoff cases used less memory with slightly higher elapsed times in ordinary builds. Both dense inputs retained the same memory usage to the nearest 0.1 KiB.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed on both sides of the 128-byte estimate and block expansion threshold, at maximum file length and past the inspected size. |
+| Integration | Passed real PCAPNG reads, the read-only terminal suite, offline selection and executable summary checks on Linux. |
+| Positive | Passed byte-for-byte comparisons of simple, legacy and enhanced frames and section offsets in both byte orders. |
+| Negative | Passed missing or partial data, invalid tail, changed header and changed payload cases. |
+| Stress | Passed ten focused 32-worker race runs including full and overflowing interface tables, maximum simple-frame length checks and 32,770-frame rollover. |
+| Chaos | Passed growth between inspection and decoding, restored content and recovery after damaged blocks. |
+| Load | Passed all 24 benchmark groups and their associated real-file checks. |
+| Mutation | All six targeted faults were caught under the 4 GiB limit. The original checks missed a change to the first payload byte and a reset after the first full index block. The new cases compare the complete frames and check both sides of a mixed timed and untimed section boundary. |
+
+The one-minute fuzz targets passed 1,077 PCAPNG inputs, 3,554 round trips and 253,727 large packet cases. The dedicated rollover test read both the last complete block and the trailing legacy and simple packets in both byte orders.
+
+The guide and uncached 32-worker `make check` passed with 98.1% aggregate statement coverage. The fuzz targets exercised 1,077 PCAPNG cases, 3,554 round trips and 253,727 large packets. The full source driver reached its 600-second deadline with 146 queued probes and two running. The [quality audit](../quality-audit/plan.md) tracks cleanup and verification. Full mutation coverage remains incomplete.

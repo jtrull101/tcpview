@@ -206,7 +206,7 @@ At `0ca9be4`, the first 32-worker race suite exceeded the ten-second limit at 10
 
 - [x] Measure actual reads and writes. An isolated race profile took 0.729 s. Range tracking accounted for 37.29% of samples. Reader allocations included 67 MiB of record storage and 48 MiB in slice growth. A full timing build spent 2.49 s writing, 3.33 s in overlapping reads, 1.23 s waiting for previous reads and 67 ms taking snapshots.
 - [x] Compare avoiding the temporary binary payload copy with bounded capacity for overlaps at the edges of complete groups. Six runs per case gave 878 ms for the control, 848 ms for the split copy, 914 ms for the reserved edge space and 947 ms for both. Keep the existing writer and reader.
-- [ ] Select a measured improvement, test failure handling and verify the full suite under contention.
+- [x] Select a measured improvement, test failure handling and verify the full suite under contention.
 - [ ] Run mutation, replay and full HDD acceptance.
 
 | Coverage | Scenario |
@@ -706,7 +706,7 @@ At `d9f165a` the ten-run series stopped after 8.599, 8.621 and 10.844 s in the l
 - [x] Count directory opens during stable appends. Retain both writer verification steps, current sizes and the named segment checks.
 - [x] Compare allocations and elapsed time in ordinary and race builds. Retain a change only if it saves work without weakening the identity or eviction contract.
 - [x] Verify actual rotation, cache invalidation, mutation and focused concurrent indexing.
-- [ ] Obtain ten consecutive concurrent suites. Track HDD qualification independently.
+- [x] Obtain ten consecutive concurrent suites. Track HDD qualification independently.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -739,7 +739,7 @@ The test of a stable Linux directory reduced work for retention but the full rac
 - [x] Compare per-record publication with local accumulation. Merge adjacent groups only if they fit the original 256-record bound. Preserve the committed prefix while a batch is pending.
 - [x] Prove exact byte and timestamp spans, frozen reads after later writes, corruption reporting, partial failures, rotation, cancellation and live throughput.
 - [x] Verify the bounded mutation gate and repository checks.
-- [ ] Verify ten full concurrent runs. Record remaining disk qualification separately.
+- [x] Verify ten full concurrent runs. Record remaining disk qualification separately.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -783,7 +783,7 @@ The full 32-worker run on `be5dee9` failed at 10.309 s for 65,536 indexed writes
 - [x] Measure the cost of repeated ownership checks separately from enumeration, writing and indexing.
 - [x] Compare temporary implementations against the current check. Keep all directory, file, permission and error checks. Keep OS-specific calls in the existing adapters.
 - [x] Verify directory replacement, reused writers, active segment swaps, basename resolution, close and recovery. Require improvement on both race and ordinary builds.
-- [ ] Pass ten full race suites with the same worker count and deadlines.
+- [x] Pass ten full race suites with the same worker count and deadlines.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -876,7 +876,7 @@ A complete run with CPU, allocation and execution tracing reproduced the live in
 - [x] Compare bounded reuse of byte-identical binary metadata against the existing label and clock reuse. Include varying flows, summaries, timestamps, payload bytes and lengths and malformed input. Keep all wire bytes and the exact historical result.
 - [x] Compare the reader and writer separately and together. Include the real 65,536-frame workload and the 50,000-frame rotated range. Consider the ordinary and race costs of changing fields and any retained memory.
 - [x] Investigate directory-entry checks without trusting cached sizes, symlinks or identity in place of fresh metadata.
-- [ ] Verify every retained change against independent references, concurrent loads, bounded fault testing and a new ten-run series. Keep all workload sizes and deadlines.
+- [x] Verify every retained change against independent references, concurrent loads, bounded fault testing and a new ten-run series. Keep all workload sizes and deadlines.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -993,7 +993,7 @@ Existing recovery and tie tests still passed after treating a wrapped read failu
 
 - [x] Require the underlying read error or a precise corrupt record count, then reopen the complete record.
 - [x] Verify stable order after first, last and interior clock reversals with ties.
-- [ ] Exercise the selected reader under real contention and the bounded mutation gate.
+- [x] Exercise the selected reader under real contention and the bounded mutation gate.
 
 The three new probes failed against the original tests, then each reached its intended assertion on the original implementation. A missing test helper import prevented the first build and was corrected before the comparison. Ten focused 32-worker race runs of the selected build passed. The live case took between 1.07 and 2.60 seconds per run alongside the selected archive tests. Each of six mutations independently produced the required assertion under the 4 GiB guard.
 
@@ -1082,3 +1082,22 @@ The first full check passed at 98.1% aggregate coverage. Its profile left the fa
 The segment check now passes the descriptor to an injectable lookup. The table covers interruptions, denial, bad descriptors, I/O failure, preserved operation and path, and a successful real lookup matching the file's device and inode after recovery. Both lookup helpers reached 100% statement coverage. Eight targeted Linux probes passed, including a wrong descriptor and wrong error. Ten broader focused race runs passed with live indexing between 0.663 and 1.239 s. Six more measurements per mode confirmed exactly five allocations, 290 bytes per listed file check on a one-file directory and 304 bytes with race instrumentation.
 
 The guide and uncached `make check` passed with 32 workers, 98.1% aggregate coverage and 100% coverage of the changed writer identity, retry and ring insertion functions. The 4 GiB no-swap gate detected all 434 source faults in 440.021 s. The installer, release and workspace probes passed. Gremlins killed 29 of 29 generated mutations since `77cf184`, including the preceding record reader changes. None of the 1,879 skipped locations were on changed lines. Native CI, ten complete race suites and HDD qualification are separate gates.
+
+### Ten complete race runs at `fca911a`
+
+Each uncached `make test-race` used 32 workers, a separate 12 GiB scope and no swap. All ten suites passed without a restart. Each live test wrote and reread 65,536 1 KiB frames during rotation. Rewind p95 includes tick, key and view. Other CPU use is the average number of active threads outside the test scope, estimated from the host and scope CPU counters.
+
+| Run | Checks passed | Live index, s | Rewind p95, ms | Peak GiB | Other CPU threads | Result |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 3519 | 7.764 | 16.42 | 6.43 | 4.37 | Passed |
+| 2 | 3519 | 8.792 | 25.06 | 6.05 | 5.15 | Passed |
+| 3 | 3519 | 7.794 | 8.97 | 5.55 | 4.55 | Passed |
+| 4 | 3519 | 8.266 | 19.46 | 5.9 | 3.08 | Passed |
+| 5 | 3519 | 8.334 | 25.63 | 6.05 | 4.03 | Passed |
+| 6 | 3519 | 8.167 | 18.10 | 5.74 | 3.38 | Passed |
+| 7 | 3519 | 8.470 | 6.89 | 6 | 4.09 | Passed |
+| 8 | 3519 | 9.889 | 44.85 | 5.76 | 5.25 | Passed |
+| 9 | 3519 | 8.959 | 15.97 | 5.61 | 4.98 | Passed |
+| 10 | 3519 | 8.412 | 26.14 | 5.46 | 4.71 | Passed |
+
+The slowest index run left 111 ms of margin. None of these scopes used swap. This verifies the concurrent suite on Linux. The full branch mutation run, native CI and physical HDD tests still have separate acceptance criteria.
