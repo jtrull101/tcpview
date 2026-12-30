@@ -444,9 +444,11 @@
       "go test -race ./internal/ui -run '^TestOffline(VisibleSelection|UntimedLoad)$'",
       "go test -race ./internal/ui -run '^Test(CompactPacketTable|ModelTableCopies|SnapshotVisibleRows)$'",
       "make benchmark-offline-index",
-      "go test -race ./internal/capture -run '^TestOfflineIndex(Reservation|Growth|GrowthRecovery)$'"
+      "go test -race ./internal/capture -run '^TestOfflineIndex(Reservation|Growth|GrowthRecovery)$'",
+      "go test -race ./internal/capture -run '^TestOffline(SectionLabels|WholeSeconds|InitialBlock)$'",
+      "make benchmark-offline-sections"
     ],
-    "notes": "First-block growth cut PCAP and PCAPNG allocation totals by 54% and 43%. Ten focused races passed. Complete timing, branch mutation, HDD qualification and native CI remain open."
+    "notes": "All 40 focused clock loads passed. Repeated-section allocation fell from 22.66 to 15.07 MB and all seven mutations were caught. Full concurrent runs, branch mutation, HDD and native checks remain."
   },
   {
     "id": "offline-dashboard",

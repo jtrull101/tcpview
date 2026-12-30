@@ -12,6 +12,8 @@ import (
 	"math/bits"
 	"net"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -487,6 +489,8 @@ type ngBlocks struct {
 	block         []byte
 	remaining     bytes.Reader
 	interfaces    []ngInterfaceRef
+	unnamedIndex  int
+	unnamedLabel  string
 	section       *captureHeader
 	sectionLength uint64
 	offset        int64
@@ -587,7 +591,8 @@ func (b *ngBlocks) readBlock(dst []byte) (int, error) {
 			return 0, errors.New("invalid pcapng block size")
 		}
 		b.offset += int64(len(b.block))
-		b.block = append(b.block[:0], make([]byte, size)...)
+		// ReadFull replaces every byte before validation or delivery.
+		b.block = slices.Grow(b.block[:0], int(size))[:size]
 		if _, err := io.ReadFull(b.input, b.block); err != nil {
 			return 0, err
 		}
@@ -1032,7 +1037,13 @@ const recordsPerBlock = 32_768
 // initialIndexCapacity bounds speculative allocation even for sparse files and long options.
 func initialIndexCapacity(size int64) int64 {
 	const estimatedRecordBytes = 128
-	return min(size/estimatedRecordBytes, recordsPerBlock)
+	// Avoid copying most of a block for a small underestimate.
+	const headroom = recordsPerBlock / 4
+	estimate := size / estimatedRecordBytes
+	if estimate >= recordsPerBlock-headroom {
+		return recordsPerBlock
+	}
+	return estimate
 }
 
 // scanNG retains the interface and link type for each packet, including multi-section captures.
@@ -1068,7 +1079,7 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 		if err != nil {
 			return err
 		}
-		iface.Name = ref.displayName(iface.Name, ci.InterfaceIndex)
+		iface.Name = blocks.displayName(iface.Name, ci.InterfaceIndex)
 		start := offset - blocks.offset
 		suffix := blocks.block[start+int64(len(data)):]
 		if err := o.add(blocks.block[:start], data, suffix, ci, iface, offset, ref.header); err != nil {
@@ -1078,7 +1089,8 @@ func (o *Offline) scanNG(input *bufio.Reader) error {
 }
 
 // displayName shares a printable label for the valid UTF-8 prefix before the first zero byte.
-func (ref *ngInterfaceRef) displayName(name string, index int) string {
+func (b *ngBlocks) displayName(name string, index int) string {
+	ref := &b.interfaces[index]
 	if ref.label == "" {
 		// A short name must not keep a large suffix alive after indexing.
 		if end := strings.IndexByte(name, '\x00'); end >= 0 {
@@ -1089,15 +1101,22 @@ func (ref *ngInterfaceRef) displayName(name string, index int) string {
 			ref.label = strings.Map(printable, name)
 		}
 		if ref.label == "" {
-			// Interface numbering restarts in each section, often with a single unnamed device.
-			const firstInterface = "interface-0"
-			ref.label = firstInterface
-			if index != 0 {
-				ref.label = fmt.Sprintf("interface-%d", index)
-			}
+			ref.label = b.unnamed(index)
 		}
 	}
 	return ref.label
+}
+
+// unnamed shares the last generated name across sections without carrying over any input text.
+func (b *ngBlocks) unnamed(index int) string {
+	if index == 0 {
+		return "interface-0"
+	}
+	if index != b.unnamedIndex {
+		b.unnamedLabel = "interface-" + strconv.Itoa(index)
+		b.unnamedIndex = index
+	}
+	return b.unnamedLabel
 }
 
 // printable keeps untrusted capture labels from emitting terminal control sequences.

@@ -2230,3 +2230,74 @@ func TestOfflineVerificationSpace(t *testing.T) {
 		})
 	}
 }
+
+// TestOfflineSectionLabels separates each interface identity from the immutable fallback text.
+func TestOfflineSectionLabels(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		number     int
+		name, want string
+	}{
+		{1, "", "interface-1"},
+		{1, "", "interface-1"},
+		{1, "radio", "radio"},
+		{0, "", "interface-0"},
+		{2, "", "interface-2"},
+		{2, "\xff", "interface-2"},
+		{1, "edge\x00tail", "edge"},
+		{1, "", "interface-1"},
+		{1, "\x00", "interface-1"},
+	}
+	var data bytes.Buffer
+	for _, tc := range cases {
+		iface := pcapgo.DefaultNgInterface
+		iface.Name = tc.name
+		w, err := pcapgo.NewNgWriterInterface(&data, iface, pcapgo.DefaultNgWriterOptions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range tc.number {
+			if _, err := w.AddInterface(iface); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ci := gopacket.CaptureInfo{Timestamp: time.Unix(1, 0), InterfaceIndex: tc.number, Length: 1, CaptureLength: 1}
+		if err := w.WritePacket(ci, []byte{42}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "sections.pcapng")
+	if err := os.WriteFile(path, data.Bytes(), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, file.Close)
+	if file.Len() != len(cases) {
+		t.Fatalf("read %d sections, want %d", file.Len(), len(cases))
+	}
+	indices := make([]int, len(cases))
+	for i, tc := range cases {
+		indices[i] = i
+		got := file.Metadata(i)
+		if got.Iface != tc.want {
+			t.Fatalf("section %d label %q, want %q", i, got.Iface, tc.want)
+		}
+		if i == 0 {
+			continue
+		}
+		prev := file.Metadata(i - 1)
+		if got.SectionOffset <= prev.SectionOffset || got.InterfaceOffset <= prev.InterfaceOffset {
+			t.Fatalf("reused a header at section %d", i)
+		}
+		if prev.Iface == got.Iface && reflect.ValueOf(prev.Iface).Pointer() != reflect.ValueOf(got.Iface).Pointer() {
+			t.Errorf("section %d retained a duplicate fallback label", i)
+		}
+	}
+	checkOfflineExport(t, file, indices)
+}

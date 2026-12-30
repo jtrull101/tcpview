@@ -1147,8 +1147,9 @@ func TestOfflineDisplayName(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var ref ngInterfaceRef
-			got := ref.displayName(tc.raw, 7)
+			const index = 7
+			blocks := ngBlocks{interfaces: make([]ngInterfaceRef, index+1)}
+			got := blocks.displayName(tc.raw, index)
 			if got != tc.want {
 				t.Fatalf("label %q, want %q", got, tc.want)
 			}
@@ -1465,8 +1466,8 @@ func TestOfflineNames(t *testing.T) {
 func BenchmarkOfflineDefaultLabel(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		var ref ngInterfaceRef
-		if got := ref.displayName("", 0); got != "interface-0" {
+		blocks := ngBlocks{interfaces: make([]ngInterfaceRef, 1)}
+		if got := blocks.displayName("", 0); got != "interface-0" {
 			b.Fatalf("label %q", got)
 		}
 	}
@@ -2054,6 +2055,66 @@ func TestOfflineOptionMultiplicity(t *testing.T) {
 							append(prefix, capture(duplicate)...), repaired)
 					}
 				})
+			}
+		})
+	}
+}
+
+// TestOfflineInitialBlock limits speculative capacity while avoiding a late first-block copy.
+func TestOfflineInitialBlock(t *testing.T) {
+	t.Parallel()
+	const block = 32768
+	const estimate = 128
+	const nearFull = block * 3 / 4
+	for _, tc := range []struct {
+		name       string
+		size, want int64
+	}{
+		{"one byte below", estimate*nearFull - 1, nearFull - 1},
+		{"quarter left", estimate * nearFull, block},
+		{"one row left", estimate * (block - 1), block},
+		{"full", estimate * block, block},
+		{"maximum size", 1<<63 - 1, block},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := initialIndexCapacity(tc.size); got != tc.want {
+				t.Fatalf("initial block has %d slots, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// BenchmarkOfflineSections measures scans of short sections with two unnamed interfaces.
+func BenchmarkOfflineSections(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		order binary.AppendByteOrder
+		kind  uint32
+	}{
+		{"legacy big endian", binary.BigEndian, legacyBlock},
+		{"enhanced little endian", binary.LittleEndian, enhancedBlock},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			const sections, snap = 32000, 4
+			raw := bytes.Repeat(limitSection(tc.order, tc.kind, snap, false), sections)
+			path := filepath.Join(b.TempDir(), "sections.pcapng")
+			if err := os.WriteFile(path, raw, 0o400); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(raw)))
+			for b.Loop() {
+				file, err := OpenOffline(path)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := file.Close(); err != nil {
+					b.Fatal(err)
+				}
+				if file.Len() != sections || file.Metadata(sections-1).Iface != "interface-1" || file.CapturedLength(0) != snap {
+					b.Fatalf("unexpected section metadata for %d rows", file.Len())
+				}
 			}
 		})
 	}

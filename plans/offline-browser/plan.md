@@ -1294,3 +1294,55 @@ Medians of three runs of `make benchmark-offline-index` on 32,769 one-byte frame
 The docs build and `make check` passed at 98.1% aggregate coverage. The Windows capture tests cross-compiled.
 
 - [ ] Pass ten complete race runs, the full branch mutation comparison, HDD trials and native CI.
+
+## Repeated small sections under competing load
+
+Run 10 of the full 32-worker race series at `908078d` failed the 30,000-section clock test for legacy packet blocks. Big-endian took 10.775 seconds and little-endian took 10.513 seconds. The enhanced pair passed. The same run took 10.308 seconds for 65,536 indexed writes and reads. Each budget is ten seconds. All nine preceding runs passed, including all four timestamp cases. Keep the record counts, independent timestamp checks, file assertions and all deadlines.
+
+- [x] Measure where the four independent 30,000-section scans spend time and allocate.
+- [x] Compare targeted changes with the same captures and exercise an invalid interface or clock followed by recovery.
+- [x] Check multi-section isolation, both byte orders, names, timestamps, checksums and read-only terminal output.
+- [x] Repeat the focused races and run repository and mutation checks.
+- [ ] Pass the full ten-run series and the branch-wide mutation, HDD and native platform checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Preserve indexed metadata after the decoder moves on to another section. |
+| Integration | Read real files with 30,000 small sections in both byte orders. |
+| Positive | Compare legacy and enhanced timestamps and recover original payloads. |
+| Negative | Reject malformed clocks, missing interfaces and changed packet bytes. |
+| Stress | Exercise many sections and many distinct interfaces in parallel. |
+| Chaos | Inject malformed timestamp options then repair and reopen the original file. |
+| Load | Compare the complete scan and the original ten-second clock workload under contention. |
+| Mutation | Detect incorrect timestamps or headers, lost data and an incorrect interface. |
+
+Across the ten race suites, memory peaked at 6.0 to 8.1 GiB without swapping. In run 10 the test scope used the equivalent of 5.75 CPU threads and other work used about 6.73. Some tasks waited for CPU for 37.5% of elapsed time. Disk pressure in the test scope was 0.1%. All ten rewind p95 results passed. The first scope command requested the now deprecated CPUAccounting option. The host ignored it and still provided CPU usage in cpu.stat. Future measurements read that counter directly.
+
+Five runs of the original timestamp test passed in isolation. The sampled profile attributed 640 ms to formatting an unnamed secondary interface, 40 MiB to preparing the block before a full read and 171.51 MiB to copying an almost-full first block. Measure these effects separately.
+
+At `908078d` the new tests found duplicate generated labels in sections 1, 5 and 8. Estimates of 24,576 and 32,767 records could also force one more large copy. Only the most recent generated secondary name is shared across sections. Interface descriptors, user names, fingerprints and clock data retain their original scope.
+
+The PCAPNG reader now grows its scratch space only as needed. It requires a successful full read before any block can reach the decoder. It reserves a full 32,768-row first block from a three-quarter estimate. At most 8,192 additional slots may be unused for files with larger-than-expected frames or metadata. The maximum reservation and all classic PCAP estimates are unchanged.
+
+Each temporary build ran the four 30,000-section tests three times. The benchmarks measured two 32,000-section files each time on Linux amd64. Medians under the race detector follow.
+
+| Variant | Clock test seconds | Benchmark ms | MB allocated per file |
+| --- | ---: | ---: | ---: |
+| Baseline | 1.005 | 722.52 | 25.74 |
+| Share fallback labels | 0.800 | 535.60 | 23.68 |
+| Reserve near a full block | 0.900 | 652.02 | 18.66 |
+| Reuse block storage | 0.990 | 674.41 | 24.20 |
+| All three | 0.710 | 490.81 | 15.07 |
+| Also pass interface and capture fields by pointer | 0.700 | 498.51 | 15.07 |
+
+Kept the first three improvements. The pointer variant slightly slowed the larger benchmark and saved no allocations. In the ordinary build, median legacy scan time fell from 48.34 to 40.12 ms and enhanced scan time fell from 51.24 to 42.16 ms. Both now allocate 15.07 MB across 96,033 allocations per scan, down from 22.66 MB across about 128,037.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive | Passed mixed user labels, invalid UTF-8, empty strings, independent offsets and all five reservation boundaries. |
+| Integration, negative | Passed both packet formats, both byte orders, every truncated final block, read-only terminal and summary. Windows tests cross-compiled. |
+| Stress, chaos | Passed ten full interface tables and ten repair and reopen tests, up to 2.73 s for recovery. |
+| Load | Passed all forty focused clock tests under the race detector at 1.04 to 1.45 s. |
+| Mutation | Passed three focused edits and the explicit suite. All seven generated faults in this change were caught. No changed line was skipped. |
+
+Bounded PCAPNG fuzzing passed 2,904 cases. The docs build and `make check` passed at 98.1% aggregate coverage.
