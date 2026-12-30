@@ -1644,7 +1644,8 @@ The 32-worker diagnostic on `9200b22` attributed 186 MiB directly to PCAPNG scan
 - [x] Account for a file that grew since inspection without allowing a negative allocation. Keep the final identity and size checks.
 - [x] Compare ordinary and race allocations and timing for sparse, dense and mixed files. Verify the first frame, final frame, offsets, exact body and read-only reopening.
 - [x] Run the concurrent, fuzz and integration checks and six focused mutations.
-- [ ] Finish the bounded gate against `fca911a` and the remote base.
+- [x] Finish the bounded gate against `fca911a`.
+- [ ] Verify the full remote base and native CI.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -1689,3 +1690,5 @@ Each 16 MiB case saved about 8.5 MiB. The 1 KiB and just-over-cutoff cases used 
 The one-minute fuzz targets passed 1,077 PCAPNG inputs, 3,554 round trips and 253,727 large packet cases. The dedicated rollover test read both the last complete block and the trailing legacy and simple packets in both byte orders.
 
 The guide and uncached 32-worker `make check` passed with 98.1% aggregate statement coverage. The fuzz targets exercised 1,077 PCAPNG cases, 3,554 round trips and 253,727 large packets. The full source driver reached its 600-second deadline with 146 queued probes and two running. The [quality audit](../quality-audit/plan.md) tracks cleanup and verification. Full mutation coverage remains incomplete.
+
+After the driver cleanup fix, the Linux comparison from `fca911a` passed. All four generated mutations in the new allocation logic were killed. Every skipped line was outside the diff. The 444 hand-written Linux probes also passed, including the six sparse and rollover faults.

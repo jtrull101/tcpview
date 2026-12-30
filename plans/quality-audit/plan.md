@@ -589,8 +589,9 @@ The bounded source driver reached the original 600-second deadline with 146 queu
 
 - [x] Reproduce a source overlay surviving an abrupt driver exit. Check the sibling directory and the compiler scratch location.
 - [x] Keep each generated source and overlay in a private fixture directory under the existing stage. Normal completion must also release each case before its siblings finish. Leave unbounded probes on the Go test directory.
-- [ ] Measure compiler and linker work for independent probes with two builds. Retain vet, the current timeouts, test selectors and diagnostics, and every check.
-- [ ] Run the full bounded gate from `fca911a` with the same 4 GiB and zero swap. Run the separate HDD acceptance tests without competing builds.
+- [x] Measure compiler and linker work for independent probes with two builds. Retain vet, the current timeouts, test selectors and diagnostics, and every check.
+- [x] Run the full bounded gate from `fca911a` with the same 4 GiB and zero swap.
+- [ ] Run separate [HDD acceptance](../hdd-check/plan.md) without competing builds.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -604,3 +605,40 @@ The bounded source driver reached the original 600-second deadline with 146 queu
 | Mutation | Detect a misplaced, shared or leaked overlay and a changed compiler invocation. |
 
 At the shutdown checkpoint, the new Linux test first reproduced leftover overlays in the simulated compiler directory. The same test passed after routing the fixtures through the existing stage. Unit, integration, positive, negative and chaos cases passed for this focused test under the 4 GiB limit with no swap. The repeated race, load and mutation checks remain blocked by the requested pause. Resume with these checks and `make check` before qualification.
+
+### Interrupted source driver at `7fda8c0`
+
+All nine focused storage, probe and cancellation tests passed ten times at 32 workers under the race detector. Four new Linux mutations were detected. Routing a fixture into compiler storage, retaining an active overlay, falling back after a missing stage and bypassing the normal test directory each tripped a separate assertion. All child test fixtures were isolated even for the intentional abrupt exit.
+
+A local wrapper measured tool time for the same 13 probes used in the earlier build comparison. Each edit included a new source comment in the first group. The second group reused the inputs. The two workers ran within the 4 GiB limit without swap and used disk for the compiler, cache and test binaries. Times in tool columns are sums across concurrent invocations.
+
+| Group | Compile calls / seconds | Vet calls / seconds | Links / seconds | Driver seconds | Detected |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| New input | 17 / 11.672 | 13 / 3.182 | 13 / 23.557 | 39.655 | 13 |
+| Same input | 0 / 0 | 0 / 0 | 13 / 14.581 | 9.720 | 13 |
+
+Go reused build and vet results. Each test binary was linked and executed twice. The longest single link took 4.213 seconds. Keep the original child command, build concurrency and deadline. The temporary timing wrapper is outside the repository.
+
+The subsequent uncached 32-worker `make check` and strict guide build passed with 98.1% aggregate statement coverage. All 444 Linux source probes completed in 466.094 seconds. No source overlay was left under the compiler directory by this run. The installer, release and workspace tests passed in 2.294 seconds. Gremlins killed all four generated changes since `fca911a`. The 1,908 skipped sites were all outside changed lines. Both gates reached 100% with zero timeouts and errors. This passes the stress, load and mutation cases for the cleanup change. Five Windows source probes and the full branch comparison remain separate.
+
+## Verify test code with the production security checks
+
+The current lint configuration exempts every test from gosec. A tagged trial without that rule at the earlier checkpoint found 240 issues in 65 files. Audit the current branch before changing the policy. Keep every original test case, concurrency setting, platform and workload.
+
+- [ ] Inject representative findings in both platform policy fixtures and confirm that the existing configuration misses them.
+- [ ] Replace unchecked fixture sampling and narrowing conversions. Preserve protocol byte order, signed offsets, deliberately invalid frames and all workload sizes.
+- [ ] Verify full generated exports and archives, clean EOF, exact bounded writes and error reporting for failed archive evictions. Reproduce the missing assertions with source overlays first.
+- [ ] Constrain fixture files to their test directories. Preserve owner modes and reject unintended replacement. Exercise real permission failures where supported and portable failure paths on every system.
+- [ ] Use explicit commands with literal arguments and test-owned program files. Check the tagged and platform builds and remove the test exemption.
+- [ ] Enforce fixture scanning in the architecture test. Run all checks, targeted fault injections, the full bounded mutation comparison and ten elevated race suites.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check sample limits, repeatability, width boundaries, file ownership and literal command arguments. |
+| Integration | Use real archive and PCAPNG files, test commands and the pinned linter on Linux and cross-platform policy fixtures. |
+| Positive | Compare every packet and byte in generated round trips and confirm successful subprocess output. |
+| Negative | Reject truncated reads, overflow, links outside fixtures, collisions and malformed program paths. Reject an unexpected read error after valid data. |
+| Stress | Check all clock exponents and 24-bit pair fixtures. Exercise saturated queues, parallel failed opens, ownership collisions and many subprocesses. |
+| Chaos | Inject short reads, archive directory failure, a lost helper and cleanup errors. Check recovery and error reporting. |
+| Load | Preserve the decode, match, archive, export and UI workload budgets. Measure repeated generated draws. |
+| Mutation | Require every targeted fault to fail for the intended reason. Check 100% efficacy and changed-line coverage on the remote base. |

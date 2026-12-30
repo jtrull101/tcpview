@@ -19,6 +19,10 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const completedSyncCall = "s.completed.Add(1)"
 	const listing = "internal/store/listing_linux.go"
 	for _, tc := range []sourceMutation{
+		{"source escaped stage", "mutation_probe_test.go", "stage := os.Getenv(\"TCPVIEW_MUTATION_STAGE\")", "stage := \"\"", "TestMutationOverlayRecovery", "driver left source overlays in compiler storage"},
+		{"orphaned active source", "mutation_probe_test.go", "if err := os.RemoveAll(dir); err != nil {", "if err := os.RemoveAll(filepath.Join(dir, \"probe\")); err != nil {", "TestMutationOverlayRecovery", "source overlay survived test cleanup"},
+		{"silent stage fallback", "mutation_probe_test.go", "t.Fatalf(\"create source overlay: %v\", err)", "return t.TempDir()", "TestMutationOverlayRecovery", "missing stage accepted"},
+		{"ordinary probe outside test directory", "mutation_probe_test.go", "if stage == \"\" {", "if stage == \"missing\" {", "TestMutationOverlayRecovery", "outside ordinary test directory"},
 		{"cache without device", listing, "watch.Dev != parent.Dev || ", "", "TestWriterParentFields", "trusted detached name"},
 		{"cache without inode", listing, " || watch.Ino != parent.Ino", "", "TestWriterParentFields", "trusted detached name"},
 		{"lost permanent lookup error", listing, "Op: \"stat\", Path: file.Name(), Err: err", "Op: \"stat\", Path: file.Name(), Err: os.ErrClosed", "TestWriterStatInterruption", "stat result"},

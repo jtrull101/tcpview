@@ -152,7 +152,7 @@
   {
     "id": "hdd-check",
     "title": "Run the full Linux HDD acceptance workloads in order",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/hdd-check/plan.md",
     "tests": [
       "go test -race . -run '^TestWorkspaceHDD'",
@@ -167,7 +167,7 @@
       "make REQUIRE_ROTATIONAL=true performance-hdd-export",
       "internal/ui/archive_size_test.go"
     ],
-    "notes": "Distinguish limits, mismatches and lookup errors. All six faults detected. At 5d6a015 the 30-million runs lost 1,989,005 and 6,428,301 records. The verified six-million export run took 61.55 s."
+    "notes": "Recheck lossless HDD capture through final sync, history replay, 100 individual exports and 20 live exports after 7fda8c0. Keep builds separate."
   },
   {
     "id": "headless-summary",
@@ -471,7 +471,7 @@
       "internal/capture/offline_fingerprint_test.go",
       "internal/capture/offline_sparse_test.go"
     ],
-    "notes": "A 16 MiB packet saved 8.5 MiB. Read-only browsing, ten focused rollover runs, six faults, 258,358 fuzz cases and make check passed. The source driver timed out. Bounded mutation and native CI remain open."
+    "notes": "A 16 MiB packet saved 8.5 MiB. Read-only browsing, ten focused rollover runs, 258,358 fuzz cases, make check and all four generated mutants from fca911a passed. Full branch and native CI remain open."
   },
   {
     "id": "offline-dashboard",
@@ -617,7 +617,7 @@
       "source_mutation_test.go",
       "mutation_overlay_linux_test.go"
     ],
-    "notes": "Paused for Windows. The focused Linux test reproduced the source overlay leak and passed after the fix. Resume with repeated race, build measurements, make check, bounded mutation from fca911a and the remote base, and separate HDD acceptance."
+    "notes": "All 444 Linux source faults passed in 466.094 s. Four generated mutants killed from fca911a, no changed lines skipped. Run the staged fixture and lint policy checks, full branch comparison and native CI."
   },
   {
     "id": "quality-roadmap",

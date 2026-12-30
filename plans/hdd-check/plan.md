@@ -530,3 +530,11 @@ The original check failed four message assertions and lost the wrapped permissio
 | Load | Failed retention on the solo and shared 30-million-frame captures. The capture with exports missed the rate target. |
 
 The strict guide build passed. The uncached 32-worker `make check` at `5d6a015` with these test changes stopped in the race suite. The live index took 11.692 seconds and the four 30,000-section PCAPNG runs took 10.069 to 10.687 seconds. Each limit remains ten seconds. The HDD diagnostic had no effect on those paths.
+
+## Verify full retention after the PCAPNG allocation change
+
+- [ ] Run the ordered HDD check on the rotational ext4 workspace with synthetic private loopback traffic, 4 GiB of memory and no swap. Keep all syncs and every existing deadline.
+- [ ] Diagnose any failure and measure unrun workloads separately. Verify real-time history reads and full payload replay.
+- [ ] Check the six-million-frame capture with 20 concurrent exports, including export feedback and independently reopened files.
+
+The prior trials set the comparison. Report kernel and archive drops separately. Require 100,000 frames/s through final sync, complete replay and p95 below 100 ms. Do not count an incomplete sample as a passing interaction.
