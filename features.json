@@ -166,7 +166,7 @@
       "make performance-offline-hdd",
       "make REQUIRE_ROTATIONAL=true performance-hdd-export"
     ],
-    "notes": "At 89a48e4 cold detail and 100 synced exports passed separately. The 6M HDD trials dropped 374,993 frames alone and 1,359,423 with exports. Both 30M gates still need lossless verification."
+    "notes": "At 91ef214 all 6M frames reopened at 102,281/s. The 100 exports took 17.67 s, the 30M queue lost 299,639 frames and the live export trial reached 96,575/s. The combined gate remains red."
   },
   {
     "id": "headless-summary",

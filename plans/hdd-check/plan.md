@@ -291,3 +291,70 @@ Two separate unmodified commands passed on the same HDD under 4 GiB with swap di
 The unmodified `performance-hdd-export` trial with `REQUIRE_ROTATIONAL=true` completed 13 of 20 exports and confirmations. All six million packets arrived. The queue rejected 1,359,423 at its slot limit, including one run of 394,428. The writer acknowledged 4,640,577 at 70,266/s. Payload limit rejections, failed writes and final kernel and interface drops were zero. Of 285 snapshots, 94 were incomplete. Of 158 reads, 79 failed. The first failed request needed sequence 150,000 when 140,323 records were acknowledged and none had been dropped. Replay expected 564,459 and got 628,805.
 
 Final file and directory sync took 7.779 s. Whole-drive throughput through shutdown was 8.96 MB/s read and 87.13 MB/s written, including exports and other jobs. This is below the 102.4 MB/s needed for payloads alone. The workload remains unqualified.
+
+## Recheck HDD acceptance and diagnose late delivery
+
+- [x] Run the ordered gate and preserve its first failure.
+- [x] Check the full five-minute stream and live exports separately on the Linux workspace HDD.
+- [x] Separate the cost of syncing a staged export from writing and publishing it. Compare rotation sizes under the original memory limit.
+- [ ] Qualify the unmodified combined workload, including the shared 30 million frames, and live exports.
+
+### Linux workspace at `908078d`
+
+The ordered `make -j8 performance-hdd-check` stopped during its first capture. All 6,000,000 frames reached tcpview with zero kernel and device drops. The archive acknowledged 5,318,039 at 77,772/s through sync. The queue rejected 681,961 at its slot limit, with 241,560 consecutive rejections. No payload-limit rejection or failed write was reported. Pending frames peaked at 125,128 with 133,386,448 payload bytes.
+
+| Check | Result |
+| --- | --- |
+| Snapshots | Failed with 44 incomplete out of 285. No qualifying p95. |
+| Disk history | Failed 38 of 158 reads. At sequence 4,275,000 the snapshot covered 4,242,039 records. |
+| Input and interactions | 57.335 s |
+| Shutdown | 11.045 s including 6.008 s to sync files and directory |
+| Device activity through sync | 2.17 MB/s read and 94.04 MB/s written across all jobs |
+| Independent replay | Failed. Received sequence 4,499,179 in place of 4,366,911. |
+
+A diagnostic scan of disk usage in the separate test-log directory overlapped the end of capture and the start of replay. The first failed history query recorded 132,268 drops at 00:27:47 UTC, before that scan began around 00:28 UTC. No other build ran alongside the test. The result cannot quantify what the drive would have delivered in isolation. The command did not reach the 100 synced exports or either 30-million-frame workload.
+
+### Linux workspace at `91ef214`
+
+The ordered `make -j8 performance-hdd-check` passed the first trial on the same rotational ext4 WDC disk. The 4 GiB no-swap scope retained all 6,000,000 high-entropy 1 KiB frames. No other tcpview workload ran at the same time.
+
+| Check | Result |
+| --- | --- |
+| Delivery and archive rate | 102,281 frames/s through shutdown. Zero kernel, interface or queue drops, failed writes or pending records. |
+| Input and shutdown | 57.477 s and 1.185 s, including 1.140 s for final file and directory sync |
+| All traffic through sync | 0.08 MB/s read and 118.07 MB/s written |
+| Peak queue | 62,179 frames and 66,282,814 payload bytes |
+| Terminal p95 | 48.67 ms for recent snapshots and 16.11 ms for live, 285 transitions each |
+| Live rewind | 79 complete queries, 2.80 ms p95 |
+| Independent replay | Every frame verified. 6,869,333,663 bytes across 51 binary segments. |
+
+The second step exported all 100 views of 1,000 packets with a file sync before publication. It failed at 17.668 s against 10 s. The ordered command stopped at that failure. Measurements taken separately cannot pass that gate.
+
+The separate `performance-soak-hdd-full` run received all 30 million frames. At 103,108 acknowledgments/s through sync, the rate passed but the count, interactions and recovery failed. Capture and interactions took 285.976 s. Shutdown took 2.075 s including 1.943 s for final file and directory sync.
+
+| Check | Result |
+| --- | --- |
+| Acknowledged | 29,700,361 |
+| Queue rejections | 299,639 at the slot limit, including a run of 133,672. No payload rejections or write failures. |
+| Peak pending | 125,128 frames and 133,386,448 payload bytes |
+| Last sampled kernel and interface drops | Both zero |
+| Incomplete snapshots | 20 of 1,428. No qualifying p95. |
+| Failed history reads | 33 of 798. The first needed sequence 8,175,000 with 124,935 pending and zero drops before the read. |
+| Device activity through sync | 0.98 MB/s read and 118.57 MB/s written across all jobs |
+| Independent replay | 8,249,200 consecutive records. Found 8,249,472 next. |
+| Retained archive | 34,003,612,846 bytes in 252 segments |
+
+At this record size, 105,000 arrivals/s require about 120.21 MB/s while input is active. A separate timing build measured the 100 exports, without other tcpview work at the same time. The repeated workload spent 1.808 s in sync calls with 34.15 ms p95 and 50.51 ms maximum. Other steps took 66 ms in aggregate. This was a different load interval. It does not identify the cause of the earlier missed deadline.
+
+With `REQUIRE_ROTATIONAL=true performance-hdd-export`, all six million records reopened without loss and all 20 exports completed. They contained 523,464 frames in total. The p95 response was 16.81 ms for export feedback, 32.26 ms for recent snapshots and 15.85 ms for live. All 79 live rewind requests completed. Peak pending reached 70,700 frames. The rate failed at 96,575 frames/s. The 57.333 s of input and interactions left 2.667 s of the 60 s budget. Shutdown took 4.794 s including 3.583 s of sync. Through sync the drive averaged 0.22 MB/s read and 121.11 MB/s written.
+
+#### Effect of a larger rotation threshold
+
+Two private timing builds around `91ef214` kept the live-export workload and the 4 GiB scope. Both recorded batch phases lasting at least 15 ms and sampled cgroup memory at rotation and after stalls of 125 ms. The larger segment build ran first.
+
+| Segment | Slow flushes | Slow range requests | Longest request | Highest sampled dirty plus writeback | Peak pending |
+| --- | --- | --- | --- | --- | --- |
+| 513 MiB | 24 in 1.435 s | 266 in 30.285 s | 567 ms | 512 MB | 110,355 |
+| 129 MiB | 9 in 0.472 s | 216 in 21.989 s | 419 ms | 221 MB | 60,442 |
+
+With the larger threshold, response 231 timed out waiting for a complete recent view. The writer counted all six million frames without queue loss. That trial did not establish complete exports or recovery. The instrumented default verified all six million frames and all 20 exports. Its p95 times were 32.35 ms for snapshots, 15.68 ms for live and 16.67 ms for export feedback. Shutdown took 2.448 s including 2.393 s of sync. The measured rate was 100,425/s. Host load varied. Neither diagnostic establishes repeatability or replaces the unmodified gate. Keep the current 129 MiB threshold.
