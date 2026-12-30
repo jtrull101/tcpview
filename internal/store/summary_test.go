@@ -178,12 +178,12 @@ func FuzzBinarySummary(f *testing.F) {
 		p.Summary = p.String() + suffix
 		plain := binarySample(t, p, false)
 		compact := binarySample(t, p, true)
-		var clock binaryClock
-		want, match, err := clock.decodeBinary(plain[binaryHeaderSize:], nil)
+		var decoder binaryDecoder
+		want, match, err := decoder.decodeBinary(plain[binaryHeaderSize:], nil)
 		if err != nil || !match || want.Summary != p.Summary {
 			t.Fatalf("literal record lost its summary: %v", err)
 		}
-		got, match, err := clock.decodeBinary(compact[binaryHeaderSize:], nil)
+		got, match, err := decoder.decodeBinary(compact[binaryHeaderSize:], nil)
 		if err != nil || !match || !reflect.DeepEqual(got, want) {
 			t.Fatalf("compact record disagrees with literal record: %v", err)
 		}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -84,26 +85,29 @@ func (h *historicalFile) readHistorical(ctx context.Context, window *packetWindo
 	return packets, skipped, err
 }
 
-// sessionBuffer reserves a single output for small, indexed reads. Count
-// at most two uncertain edge groups across all files. More can overlap on
-// clock jumps, and large parallel queries already partition their output.
+// sessionBuffer reserves one result for small indexed reads and bounded binary
+// windows spanning segments. Larger reads must have exact time bounds so parallel
+// workers can take disjoint slices without estimating uncertain edge groups.
 func sessionBuffer(files []archiveFileInfo, from, to time.Time) []Packet {
 	const edgeRecords = 2 * recordsPerGroup
-	// Spend at most one group inspection per available output slot.
+	// Keep the small-window planning budget even when the payload is large.
+	const maxSharedBinaryRecords = 64 << 10
 	budget := parallelJSONRecords
-	var count, partial int
+	var count, partial, segments int
+	binaryOnly := true
 	for i := range files {
 		groups := files[i].groups
 		if len(groups) == 0 || len(groups) > budget {
 			return nil
 		}
 		budget -= len(groups)
+		before := count
 		for _, g := range groups {
 			if g.last.Before(from) || g.first.After(to) {
 				continue
 			}
 			count += g.count
-			if count >= parallelJSONRecords {
+			if count > maxSharedBinaryRecords {
 				return nil
 			}
 			if g.first.Before(from) || g.last.After(to) {
@@ -113,6 +117,13 @@ func sessionBuffer(files []archiveFileInfo, from, to time.Time) []Packet {
 				}
 			}
 		}
+		if count != before {
+			segments++
+			binaryOnly = binaryOnly && strings.HasSuffix(files[i].path, binarySuffix)
+		}
+	}
+	if count >= parallelJSONRecords && (segments < 2 || !binaryOnly || partial != 0) {
+		return nil
 	}
 	return make([]Packet, 0, count)
 }

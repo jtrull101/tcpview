@@ -196,8 +196,22 @@ func (c *binaryClock) parse(data []byte) (time.Time, error) {
 	return stamp, nil
 }
 
+// binaryDecoder shares immutable labels and one calendar second within an individual read.
+type binaryDecoder struct {
+	clock                 binaryClock
+	iface, proto, summary string
+}
+
+// reuseBinaryText copies changed labels out of the refillable record buffer.
+func reuseBinaryText(previous string, field []byte) string {
+	if previous == string(field) {
+		return previous
+	}
+	return string(field)
+}
+
 // decodeBinary validates the full record and returns only its timestamp for unmatched frames.
-func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
+func (d *binaryDecoder) decodeBinary(data []byte, window *packetWindow) (Packet, bool, error) {
 	var p Packet
 	var values binaryFields
 	for i := range values {
@@ -213,7 +227,7 @@ func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, b
 		data = data[size:]
 	}
 	var err error
-	p.Time, err = c.parse(values[0])
+	p.Time, err = d.clock.parse(values[0])
 	if err != nil {
 		return Packet{}, false, err
 	}
@@ -254,7 +268,10 @@ func (c *binaryClock) decodeBinary(data []byte, window *packetWindow) (Packet, b
 	if !window.contains(p.Time) {
 		return Packet{Time: p.Time}, false, nil
 	}
-	p.Iface, p.Proto, p.Summary = string(values[3]), Proto(values[4]), string(values[5])
+	d.iface = reuseBinaryText(d.iface, values[3])
+	d.proto = reuseBinaryText(d.proto, values[4])
+	d.summary = reuseBinaryText(d.summary, values[5])
+	p.Iface, p.Proto, p.Summary = d.iface, Proto(d.proto), d.summary
 	p.Length = int(length)
 	if derived {
 		// Parsing can normalize +00:00 to Z. Copy the exact prefix before appending into it.
@@ -277,7 +294,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 	if window != nil {
 		frames = slices.Grow(window.buffer, window.reserved)
 	}
-	var clock binaryClock
+	var decoder binaryDecoder
 	skipped := 0
 	corrupt := func() ([]Packet, int, error) { return frames, skipped + 1, &CorruptLinesError{Lines: skipped + 1} }
 	for {
@@ -311,7 +328,7 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 			skipped++
 			continue
 		}
-		frame, match, err := clock.decodeBinary(body, window)
+		frame, match, err := decoder.decodeBinary(body, window)
 		if err != nil {
 			skipped++
 			continue

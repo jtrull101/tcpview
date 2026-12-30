@@ -54,7 +54,12 @@ func (w *packetWindow) windowParts(start, end int64) ([windowReaders]windowPart,
 	}
 	// A partial group can yield extra matches. Cap each slice so append
 	// spills into private storage instead of overwriting a neighboring worker.
-	merged := make([]Packet, total)
+	var merged []Packet
+	if cap(w.buffer) >= total {
+		merged = w.buffer[:total:total]
+	} else {
+		merged = make([]Packet, total)
+	}
 	remaining := merged
 	for i := range parts {
 		n := parts[i].window.reserved
@@ -95,11 +100,17 @@ func readIndexedWindow(f io.ReaderAt, path string, start, end int64, w *packetWi
 	skipped := 0
 	for i, part := range parts {
 		if part.err != nil {
-			// A damaged binary length can invalidate every subsequent split.
-			// Recover the exact prefix and skip count from the original stream.
+			// A short read or serial recovery can abandon later workers' slots.
+			clear(merged)
 			var damaged *CorruptLinesError
 			if errors.As(part.err, &damaged) {
-				return decodeRange(f, path, start, end-start, nil, w)
+				// A corrupt length may invalidate every subsequent split. Replay the original stream.
+				frames, bad, err := decodeRange(f, path, start, end-start, nil, w)
+				if frames == nil {
+					// The replay itself can fail after decoding a prefix.
+					clear(merged)
+				}
+				return frames, bad, err
 			}
 			return nil, 0, part.err
 		}
@@ -112,5 +123,8 @@ func readIndexedWindow(f io.ReaderAt, path string, start, end int64, w *packetWi
 	if exact {
 		return merged, skipped, nil
 	}
-	return slices.Concat(out[:]...), skipped, nil
+	// A stale count moved the result into private storage. Drop its old references.
+	joined := slices.Concat(out[:]...)
+	clear(merged)
+	return joined, skipped, nil
 }

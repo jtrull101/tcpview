@@ -810,7 +810,7 @@
   {
     "id": "terminal-rate",
     "title": "Measure scheduled keyboard input through terminal output during indexed capture",
-    "status": "in_progress",
+    "status": "blocked",
     "plan": "plans/terminal-rate/plan.md",
     "tests": [
       "go test -race ./internal/capture -run '^Test(Live.*|DropSampling|OfflineDropStats)$'",
@@ -976,9 +976,10 @@
       "make performance-history",
       "sync_mutation_linux_test.go",
       "go test -race ./internal/ui -run '^Test(SnapshotBindings|SnapshotSelection|SnapshotMargins|RewindRefreshLoad)$'",
-      "internal/ui/packet_table_test.go"
+      "internal/ui/packet_table_test.go",
+      "internal/store/parallel_buffer_test.go"
     ],
-    "notes": "Snapshot navigation and handoff passed, including 400 explicit faults and 25 generated mutations. Opening 50,000 rows still reached 117.57 ms p95. Compare result storage across segments."
+    "notes": "Shared binary results passed 20 scheduled rewind pairs at 34.63 ms p95. Full recent snapshots passed at 83.84 and 51.51 ms. All 406 source faults and 18 generated mutations passed. Ten full races and lossless HDD endurance remain."
   },
   {
     "id": "windows-archive-scan",

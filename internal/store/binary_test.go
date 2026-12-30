@@ -179,7 +179,7 @@ func TestBinaryFieldBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if _, _, err := new(binaryClock).decodeBinary(tc.data, nil); err == nil || errors.Is(err, io.ErrUnexpectedEOF) != tc.unexpected {
+			if _, _, err := new(binaryDecoder).decodeBinary(tc.data, nil); err == nil || errors.Is(err, io.ErrUnexpectedEOF) != tc.unexpected {
 				t.Fatalf("unexpected error %v", err)
 			} else if !tc.unexpected && err.Error() != "invalid field length" {
 				t.Fatalf("unexpected error %v", err)
@@ -194,7 +194,7 @@ func TestBinaryFieldBounds(t *testing.T) {
 	}
 	data := encoded[binaryHeaderSize:]
 	for i := range len(data) {
-		if _, _, err := new(binaryClock).decodeBinary(data[:i], nil); err == nil {
+		if _, _, err := new(binaryDecoder).decodeBinary(data[:i], nil); err == nil {
 			t.Fatalf("accepted prefix %d", i)
 		}
 	}
@@ -275,7 +275,7 @@ func TestBinaryTrailer(t *testing.T) {
 	}
 	prefix := body[:len(body)-2]
 	// All three fixed fields are complete. The missing varint must fail at the length decoder.
-	if _, _, err := new(binaryClock).decodeBinary(prefix, nil); err == nil || err.Error() != "invalid packet length" {
+	if _, _, err := new(binaryDecoder).decodeBinary(prefix, nil); err == nil || err.Error() != "invalid packet length" {
 		t.Fatalf("missing length: %v", err)
 	}
 	for _, tc := range []struct {
@@ -293,14 +293,14 @@ func TestBinaryTrailer(t *testing.T) {
 			t.Parallel()
 			record := append(bytes.Clone(prefix), tc.tail...)
 			later := p.Time.Add(time.Second)
-			outside, matched, decodeErr := new(binaryClock).decodeBinary(record, &packetWindow{from: later, to: later})
+			outside, matched, decodeErr := new(binaryDecoder).decodeBinary(record, &packetWindow{from: later, to: later})
 			if matched || (decodeErr == nil) != tc.valid {
 				t.Fatalf("out-of-window match=%v error=%v", matched, decodeErr)
 			}
 			if tc.valid && !reflect.DeepEqual(outside, Packet{Time: p.Time}) {
 				t.Fatalf("expected only index timestamp, got %+v", outside)
 			}
-			got, matched, err := new(binaryClock).decodeBinary(record, nil)
+			got, matched, err := new(binaryDecoder).decodeBinary(record, nil)
 			if tc.valid {
 				if err != nil || !matched || !reflect.DeepEqual(got, p) {
 					t.Fatalf("decoded %+v, %v", got, err)
@@ -418,4 +418,41 @@ func FuzzBinaryClock(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestBinaryLabelOwnership keeps consecutive equal and changed labels independent of storage refills.
+func TestBinaryLabelOwnership(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1700000000, 0).UTC()
+	for _, tc := range []struct {
+		name, iface, summary string
+		proto                Proto
+	}{
+		{"repeat", "eth0", "alpha", ProtoTCP},
+		{"same lengths", "eth1", "omega", ProtoUDP},
+		{"longer", "ethernet", "other label", ProtoOther},
+		{"empty", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			first := archivePacket(at, "alpha")
+			next := first
+			next.Iface, next.Summary, next.Proto = tc.iface, tc.summary, tc.proto
+			records := []Packet{first, first, next, next, first}
+			var decoder binaryDecoder
+			for i := range records {
+				input := &records[i]
+				record, err := encodeBinary(nil, input, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, match, err := decoder.decodeBinary(record[binaryHeaderSize:], nil)
+				// Simulate overwriting the input header without touching the retained payload.
+				clear(record[:len(record)-len(input.Raw)])
+				if err != nil || !match || got.Iface != input.Iface || got.Proto != input.Proto || got.Summary != input.Summary {
+					t.Fatalf("wrong labels at %d: %q %q %q, %v", i, got.Iface, got.Proto, got.Summary, err)
+				}
+			}
+		})
+	}
 }

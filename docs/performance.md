@@ -400,6 +400,19 @@ In three workspace samples the median time for a fresh all-session lookup fell f
 
 The shared full HDD trial verified all 30 million records and their live digest with zero drops. Snapshot p95 was 50.19 ms and live p95 was 17.19 ms. The trial failed at 98,209 frames/s through shutdown with 366 of 400 competing syncs. Seven of 798 disk reads preceded acknowledgment by 159 to 27,967 records. Faster decoding cannot make an uncommitted record available in an earlier disk snapshot.
 
+### Rewind across binary segments
+
+`make benchmark-history` also reads 50,000 archived frames with 1 KiB of data each across two segments. One case has tied timestamps and repeated summaries. The other advances by 10 µs and changes every summary. Both check the first and last frame on each read.
+
+A single query can reserve space for up to 65,536 matching rows across indexed binary segments. At 2,048 rows or more, the reservation requires at least two contributing segments and complete groups. Each worker owns a separate slice. Missing bounds, large windows and partial groups still use the ordinary read path. Each decoder can reuse identical interface names, protocols and summaries after comparing every byte. It checks all records again on each query.
+
+| 50,000 rows | Before | Shared result and labels | Allocated per read, before → after |
+| --- | ---: | ---: | ---: |
+| Tied | 19.99 ms | 18.65 ms | 75.61 → 65.21 MB |
+| Advancing | 17.41 ms | 17.93 ms | 75.88 → 66.01 MB |
+
+These are medians of four local samples per version. The advancing case used less memory and took slightly longer. In four separate live terminal trials per version, median rewind p95 fell from 57.95 to 33.55 ms. Each trial included 20 scheduled rewind and return pairs during a million incoming frames. Run `make performance-rewind` to measure the full key-to-display delay.
+
 ### Shared HDD queue exhaustion
 
 A temporary build based on `af6b878` issued 16 MiB requests only below 3,072 pending records, even when 32 MiB remained unsubmitted. The shared full replay failed. It completed 352 of 400 competing syncs, missed 18 of 798 disk reads and lost 124,608 records at the queue. The trace timed writer phases lasting at least 20 ms and recorded queue depth at batch entry.

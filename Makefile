@@ -184,7 +184,7 @@ benchmark-index-snapshot: ## Measure the cost of freezing the session index for 
 
 .PHONY: benchmark-history
 benchmark-history: ## Measure active, cold, rotated and bounded archive reads
-	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory|ActivePoint|BinaryRewind|SnapshotRange)$$" -benchmem
+	go test -count=1 ./internal/store -run "^$$" -bench "^Benchmark(ColdHistory|RotatedHistory|ActivePoint|BinaryRewind|RotatedRewind|SnapshotRange)$$" -benchmem
 
 .PHONY: benchmark-retention benchmark-retention-workspace
 benchmark-retention: ## Measure archive scans using the default temporary directory

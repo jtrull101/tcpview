@@ -3669,7 +3669,7 @@ A complete parallel race run reached 118.76 ms p95 for a tick, Down and a full v
 - [x] Compare allocations and elapsed time for isolated navigation and the original load, in both ordinary and race builds. Keep the established key bindings, movement, view and row budget.
 - [x] Verify scroll margins, resize, transitions to live and offline rows, packet details and independent model copies at both edges.
 - [x] Run the real terminal, simultaneous rewind, bounded mutation and full suite checks.
-- [ ] Open 50,000 rows under live capture within the 100 ms p95 budget.
+- [x] Open 50,000 rows under live capture within the 100 ms p95 budget.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -3709,3 +3709,64 @@ A private timed build reproduced the failure during 20 scheduled rewind and live
 The first `make check` passed at 98.1% aggregate coverage. The bounded mutation driver passed 400 source faults in 440.493 seconds. Gremlins killed 24 of 25 mutations. The survivor made End return row 1,025 for a 1,024-row table. Clamping hid the invalid destination in the rendered result. A check of the target before clamping caught the exact edit for both standard and customized End. Ten focused 32-worker races then passed on the original code.
 
 The revised test suite passed `make check` with 98.1% overall coverage, the strict guide build and both explicit mutation stages. The first mutation stage took 296.669 s. Gremlins killed all 25 generated mutations since `fe7e43c`. All 1,845 skipped locations were outside the changed lines. The 50,000-row opening latency remains a separate failure.
+
+### Share the result of an indexed rewind across segment boundaries
+
+The full PTY at `fe7e43c` with the navigation change took 117.57 ms p95 to open 50,000 rows. Phase timings on the same HDD attributed a median 18.55 ms to copying the two segment results into a third allocation. Avoid that copy where the session index already proves how many records to reserve. Keep storage private to the request, with disjoint worker capacities. Recheck every file and every record, even on a repeat query.
+
+- [x] Reproduce the extra allocation across two segments. Measure both the repeated timestamp workload and changing timestamps and summaries.
+- [x] Compare reserving a result across segments, reusing repeated labels and the combination in private builds. Retain only changes with measured benefit.
+- [x] Bound the reservation, preserve the small-window and JSONL rules and check correctness on corruption, stale counts, repair and cancellation.
+- [x] Check the real terminal, reader benchmarks, concurrent race and bounded mutation gates.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Exact reservation limits, whole-group matches, disjoint worker storage and unchanged neighboring slots. |
+| Integration | Reopen an actual rotated binary session and compare counts, bytes, timestamps and order across segments. |
+| Positive | A complete result and repeated windows before and after further appends. |
+| Negative | Exclude partial groups, missing indexes, uncertain sizes, oversized reservations and mixed formats. |
+| Stress | Reserve near the cap and run multiple parallel readers with independent outputs. |
+| Chaos | Damage a length or header between queries, recover the serial prefix, ensure no uncommitted tail and verify the repaired result. |
+| Load | Compare 50,000 rows and 1 KiB frames. Check 20 scheduled key pairs during one million incoming frames through PTY output. |
+| Mutation | Break the size bound, worker storage, spill isolation, corrupted prefix and label equality rules. |
+
+The initial tests on `0230e3e` found no shared storage at 2,048, 2,049 and 65,536 rows. Each parallel decode allocated again even with an exact destination. The first shared-buffer prototype left successful workers’ packets in an uncommitted tail after a short read. A separate length-only text comparison returned eth0, TCP and alpha for eth1, UDP and omega. The new tests caught both faults before correction.
+
+Each reader now checks every record and owns one previous immutable string per label. The session uses at most 2,048 index groups to plan a shared result. For a parallel-sized window it requires whole groups in at least two contributing binary segments and at most 65,536 packets. A stale count that spills to private storage cannot change its neighbor. No result survives as a cache for future queries.
+
+Four builds each completed four 1,000,000-frame terminal runs in different orders. All 16 passed under lighter contention, including the control. Each run used 20 timed rewind and return pairs. The previous 117.57 ms failure remains evidence of contention.
+
+| Variant | Four rewind p95 results in ms | Median in ms |
+| --- | --- | ---: |
+| Original | 49.87, 49.29, 66.03, 66.75 | 57.95 |
+| Share output | 49.52, 49.25, 51.39, 49.74 | 49.63 |
+| Share identical labels | 49.13, 49.52, 49.20, 49.58 | 49.36 |
+| Both | 33.41, 33.68, 49.64, 33.07 | 33.55 |
+
+The new rotated benchmark measures both ends of a 50,000-frame query. Four ordinary and four race samples per build used identical 1 KiB frame data. Median allocations for tied timestamps fell from 151,032 to 1,076 and from 151,025 to 51,054 with changing summaries. Time rose slightly in the ordinary advancing case. Retain both changes for lower allocations, the terminal results and the smaller result during race tests.
+
+| Workload | Baseline ms | Both ms | Baseline MB | Both MB |
+| --- | ---: | ---: | ---: | ---: |
+| Tied | 19.99 | 18.65 | 75.61 | 65.21 |
+| Advancing by 10 µs | 17.41 | 17.93 | 75.88 | 66.01 |
+| Tied with race | 148.26 | 86.53 | 86.82 | 65.21 |
+| Advancing with race | 127.36 | 77.80 | 86.82 | 66.02 |
+
+The integrated history benchmark passed. On the workspace HDD the updated terminal opened 50,000 rows at 34.63 ms p95 and returned live at 17.51 ms. Across all 47 transitions per view p95 was 34.29 and 17.67 ms. Both recent-ready checks passed at 83.84 and 51.51 ms p95. The three runs completed a million frames each at 104,860, 104,825 and 104,813/s through shutdown without loss.
+
+A second injected failure truncated the file after a worker detected a damaged header. The test returned the expected short-read error but found the replay prefix in an uncommitted slot. A failed replay now clears those slots. A successful recovery still returns its complete valid prefix and reports the damaged record.
+
+| Coverage | Verification |
+| --- | --- |
+| Unit | Passed reservation limits, label ownership, disjoint capacities and neighboring sentinels. |
+| Integration | Passed two 8,192-frame segments and an append past the frozen read boundary. |
+| Positive | Passed byte, timestamp and summary comparisons in concurrent reads after private result edits. |
+| Negative | Passed different labels of the same length, missing bounds, mixed formats, one contributing segment, partial groups and one record past the cap. |
+| Stress | Passed ten focused race suites with 32 workers. The independent 4 GiB no-swap run drained 124,507 frames and verified a million exported packets. |
+| Chaos | Passed cancellation, header damage, a truncated range, truncation during replay and both directions of stale counts, followed by repair. |
+| Load | Passed recorded PTY checks and integrated history benchmarks. Four adjacent million-frame window updates responded in 120–168 µs through View. Full loads took 4.76–12.40 seconds. |
+| Mutation | Passed all six new source faults and 18 of 18 generated mutations. |
+
+The 4 GiB no-swap fuzz runs passed 5,477,932 binary clock cases and 3,990,469 binary summary cases.
+
+The strict guide and `make check` passed at 98.1% aggregate coverage. The 4 GiB no-swap mutation target from `0230e3e` passed all 406 source probes in 442.967 seconds, the separate installer, release and workspace fault suite and all 18 generated changes. None of the 1,867 skipped sites intersected this diff. Full branch verification and sustained HDD qualification remain separate.
