@@ -828,3 +828,5 @@ The first six complete 32-worker race suites passed 3,378 results each. The seve
 A separate complete run with CPU, allocation and scheduling profiles passed at 6.712 seconds for live indexing and 21.47 ms p95 for rewind. The sampled allocation cost of writer verification across the store suite fell from roughly 230 to 104 MiB. The trace recorded 0.74 seconds of GC assist waits in the live index. This diagnostic run is separate from the ten-run requirement.
 
 The guide and `make check` passed at 98.1% aggregate coverage. The 4 GiB no-swap mutation run reached the ten-minute timeout in the first stage. Of 384 overlay tests, 49 were still waiting. The two active cases had run for two seconds or less. No generated mutation score is available from that run. Recheck all changes from `0c4783c` after [reducing the build cost](../quality-audit/plan.md).
+
+With the revised probe driver the full set of 392 source faults passed in 466.384 s. Gremlins killed 10 of 10 mutations from `0c4783c`. The separate 32-worker `make check` at `69cde1d` with the driver changes failed only on the live index, which took 11.770 s.

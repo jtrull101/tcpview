@@ -264,7 +264,7 @@
       "go test -race ./internal/store -run '^Test(WriterDirectoryType|WriterParentFields|ActiveArchiveReplacement|StableRetentionOpens|IndexLiveLoad)$'",
       "make benchmark-retention-workspace"
     ],
-    "notes": "Ownership verification dropped from eleven to four allocations and make check passed. Run seven needed 10.029 s. The 384-case mutation stage timed out with 49 waiting. Verify both gates after the harness correction."
+    "notes": "Writer checks dropped from eleven to four allocations and the full mutation stage passed. A new 32-worker check still took 11.770 s for the live index."
   },
   {
     "id": "installer-verification",
@@ -606,9 +606,11 @@
       "make architecture",
       "go test -race ./internal/testsupport -run '^TestCleanup$'",
       "cli_fixture_test.go",
-      "go test -race -count=10 . -run '^Test(CLIArtifact.*|SummaryCLIArtifact|WorkspaceTrialEvidence|ReleaseSummaryBinary)$'"
+      "go test -race -count=10 . -run '^Test(CLIArtifact.*|SummaryCLIArtifact|WorkspaceTrialEvidence|ReleaseSummaryBinary)$'",
+      "mutation_probe_test.go",
+      "source_mutation_test.go"
     ],
-    "notes": "One CLI build per test process cut median CPU time from 11.68 to 3.55 seconds. Linux arm64 emulation passed. Full concurrency and native checks remain. An extra 386 probe found a wire-length limitation."
+    "notes": "The revised driver caught 392 source faults in 466.384 s. Gremlins killed 10 of 10 since 0c4783c. Full-base mutation, concurrent race, strict test scanning and native CI remain open."
   },
   {
     "id": "quality-roadmap",

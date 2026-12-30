@@ -535,3 +535,50 @@ On emulated Linux arm64, 430 selected checks passed across the CLI, capture, arc
 An additional Linux 386 probe built the application with cgo and passed the staged summary and configuration checks. The export test package failed to compile at the maximum unsigned original length. Both byte orders of a simple packet with one captured byte and 4,294,967,295 original bytes failed indexing on 386. The capture library and packet model use a signed native integer for this field.
 
 - [ ] Verify the full ten-run series on the committed revision and obtain native platform evidence.
+
+### Build temporary mutation probes inside the existing test deadline
+
+The Linux mutation driver launches one Go test build per source fault. All seven new ownership probes passed alone. The complete first stage timed out after 600.034 s at 32 workers, with two active subtests running for zero and two seconds and 49 waiting. The process group had a 4 GiB limit with swap disabled. Leave concurrency, assertions, tool versions, all 384 faults, the race-enabled driver, coverage and the deadline unchanged.
+
+- [x] Measure the build cost of a fixed set of successful fault detections across the packages.
+- [x] Compare alternating builds of the same source edits. Keep DWARF changes confined to disposable child test programs, leaving the actual CLI, normal tests, release and race builds unchanged.
+- [x] Assert exact child invocation, parent cancellation, fixture confinement and failure diagnostics. Preserve literal process arguments for filenames with spaces.
+- [ ] Run the entire bounded gate from `0c4783c`, including the Linux writer changes. Audit skipped and killed locations.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Verify the child receives one literal overlay and exactly the intended package and test. |
+| Integration | Use actual temporary overlays and Go test binaries. Check fixture paths and output. |
+| Positive | A targeted assertion fails with its diagnostic for each known fault. |
+| Negative | Reject nonlocal inputs, invalid selectors, an unrelated failure, a passing test or a missing diagnostic. |
+| Stress | Run the full set within two mutation workers and the 4 GiB no-swap scope. |
+| Chaos | Interrupt a probe, preserve the failed command result and run a fresh child. |
+| Load | Compare the same edits in alternating order and keep the original ten-minute test budget. |
+| Mutation | Alter package choice, test scope, link options, cancellation and required evidence. Keep both 100% thresholds. |
+
+The pinned Go toolchain already omits debug information when linking ordinary disposable test executables. Two alternating pairs of 20 probes confirmed that explicit linker stripping did not improve elapsed time. A second experiment gave each of 13 fixed edits an additional unique source comment to force recompilation. Disabling compiler DWARF was less effective than bounding compiler backend concurrency. Neither debug option was retained.
+
+The next experiment ran four groups with the same 13 edits and distinct build inputs, rotating the order of the three variants. The first two builds encountered heavy disk activity. The table gives medians across all four groups, including startup, linkage and execution.
+
+| Disposable probe builds | Elapsed seconds | CPU seconds |
+| --- | ---: | ---: |
+| Go defaults with 32 workers | 16.56 | 54.73 |
+| Four compiler backend workers | 14.73 | 46.17 |
+| Four threads for each build tool via an external wrapper | 13.72 | 44.58 |
+
+Use four compiler backend workers for the target package in disposable probes. The wrapper was slightly faster on Linux but requires an external command on Windows. The selected flag changes no test or runtime concurrency. Every probe still uses its own source overlay, test binary and private fixtures.
+
+The original invocation also accepted a nested selector with only one outer pair of anchors. Five invalid targets reached command creation. A similar test suffix, printed failure example, canceled probe, expired probe and empty diagnostic all counted as detections in isolation. A canceled context still launched the Go tool. A separate reproduction accepted a replacement identical to the original source. Check the source and test before starting the probe. Match each test path component independently, require the exact failure header and keep the assertion check.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed exact arguments for root and nested selectors, spaces in the overlay path and one distinct replacement. |
+| Integration and positive | Both real close-queue mutations reached the required subtests and diagnostics. |
+| Negative | Passed invalid target, wildcard, no-op and ambiguous edit, similar name, unrelated output and missing diagnostic cases. |
+| Stress and chaos | Ten 32-worker race runs passed, including cancellation before starting the compiler and a fresh Go test after recovery. |
+| Load | Four compiler workers reduced median CPU use by 15.6% in the repeated compilation experiment. |
+| Mutation | Eight faults in test selection, path scope, compilation, evidence, replacement and cancellation were detected under 4 GiB with no swap. |
+
+The bounded driver detected all 392 source faults in 466.384 s under the same ten-minute deadline. The sync deadline check passed. Gremlins killed all ten generated mutations since `0c4783c`. Every skipped location was outside the changed lines. No changed mutation was uncovered, timed out or errored.
+
+The strict guide build and lint checks passed. The independent `make check` failed only on the [live index](../indexed-load/plan.md). Verification against the full remote base and ten complete race runs remain open.
