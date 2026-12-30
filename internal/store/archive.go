@@ -593,6 +593,11 @@ func (d directoryScan) close() error {
 
 // writerFiles uses one verified parent for the names and sizes, even if the path changes and changes back.
 func (a *Archive) writerFiles(reuse []archiveFileInfo) (_ []archiveFileInfo, err error) {
+	if reuse != nil && a.cur != nil {
+		if files, hit, err := a.cachedRetention(reuse); hit {
+			return files, err
+		}
+	}
 	root, err := a.writerRoot()
 	if err != nil {
 		return nil, err

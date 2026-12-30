@@ -114,3 +114,24 @@ func retentionEntry(fd int, name string) (archiveFileInfo, bool, error) {
 	}
 	return archiveFileInfo{size: info.Size}, info.Mode&unix.S_IFMT == unix.S_IFREG, nil
 }
+
+// cachedRetention reads fresh metadata relative to the pinned directory only while its watch is current.
+// The caller verifies the named directory and the active segment before acting on the result.
+func (a *Archive) cachedRetention(reuse []archiveFileInfo) ([]archiveFileInfo, bool, error) {
+	l := &a.listing
+	if !os.SameFile(l.root, a.directoryInfo) {
+		return nil, false, nil
+	}
+	parent, err := os.Stat(a.opts.Dir)
+	if err != nil || !os.SameFile(l.root, parent) {
+		return nil, false, nil
+	}
+	if !l.unchanged() {
+		// The read consumed the invalidation. A new cursor must enumerate even if no other event arrives.
+		l.root, l.cached = nil, nil
+		return nil, false, nil
+	}
+	scan := directoryScan{path: a.opts.Dir, cursor: a.directory}
+	files, err := scan.inspectRetention(l.cached, reuse)
+	return files, true, err
+}

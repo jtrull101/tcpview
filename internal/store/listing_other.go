@@ -20,3 +20,8 @@ func (*directoryListing) close() error { return nil }
 func (d directoryScan) inspectRetention(entries []string, reuse []archiveFileInfo) ([]archiveFileInfo, error) {
 	return d.inspectRootEntries(entries, reuse)
 }
+
+// cachedRetention always requests a fresh directory scan without a Linux watch.
+func (*Archive) cachedRetention([]archiveFileInfo) ([]archiveFileInfo, bool, error) {
+	return nil, false, nil
+}

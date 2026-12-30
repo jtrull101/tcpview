@@ -19,6 +19,9 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const completedSyncCall = "s.completed.Add(1)"
 	const listing = "internal/store/listing_linux.go"
 	for _, tc := range []sourceMutation{
+		{"reopened stable directory", archive, "if files, hit, err := a.cachedRetention(reuse); hit {", "if files, _, err := a.cachedRetention(reuse); false {", "TestStableRetentionOpens", "stable batch used"},
+		{"forgot directory event", listing, "l.root, l.cached = nil, nil", "l.cached = nil", "TestStableRetentionRefresh", "missed neighbor"},
+		{"trusted replaced parent", listing, "err != nil || !os.SameFile(l.root, parent)", "err != nil || parent == nil", "TestPinnedRetentionRecovery", "trusted detached name"},
 		{"leaked scan parent", archive, "errors.Join(d.cursor.Close(), d.root.Close())", "d.cursor.Close()", "TestRetentionScanClose", "leaked parent after cursor failure"},
 		{"unbound retention directory", listing, "fd := int(d.cursor.Fd())", "fd := unix.AT_FDCWD", "TestRetentionParentSwap", "wrong parent supplied retention metadata"},
 		{"unbound snapshot directory", archive, "d.root.Lstat(name)", "os.Lstat(filepath.Join(d.path, name))", "TestRetentionParentSwap", "wrong parent supplied snapshot metadata"},

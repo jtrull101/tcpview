@@ -698,3 +698,55 @@ Six comparisons per variant alternated ordinary and race builds of the same priv
 Each build passed the focused record and window boundaries, failure and recovery cases and six isolated live runs in each mode. The 16 KiB race build was faster on three index pairs and slower on three. Ordinary parallel rewind allocations grew from 33.01 MB at 64 KiB to 34.48 MB at 16 KiB. Both larger reads slowed parallel rewind in both builds and can retain more bytes behind one match.
 
 Keep the 64 KiB reader. No prototype enters the product, so there is no reader change to mutate. The isolated results do not resolve the concurrent deadline failure.
+
+## Reuse the Linux writer's pinned directory on notification hits
+
+At `d9f165a` the ten-run series stopped after 8.599, 8.621 and 10.844 s in the live index test. The third run passed the other 3,327 checks, including 26.73 ms p95 for rewind. Other processes used an estimated 3.50, 5.70 and 8.65 CPU threads across the corresponding runs. The store profile at `f55e2fb` attributed 8.55 CPU seconds to listing files for writers. An unchanged Linux directory still needs current sizes and identity checks. Check whether its already pinned handle can serve the cached names without opening a new cursor.
+
+- [x] Count directory opens during stable appends. Retain both writer verification steps, current sizes and the named segment checks.
+- [x] Compare allocations and elapsed time in ordinary and race builds. Retain a change only if it saves work without weakening the identity or eviction contract.
+- [x] Verify actual rotation, cache invalidation, mutation and focused concurrent indexing.
+- [ ] Obtain ten consecutive concurrent suites. Track HDD qualification independently.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Count directory opens after a stable batch using independent Linux notifications. |
+| Integration | Use real writers and files, check sizes and identities, read after close and rotation. |
+| Positive | Unchanged names, changing sizes, active writer and both archive formats. |
+| Negative | Parent or active segment replacement, symlink, expired watch and failed inspection. |
+| Stress | 32, 273 and 1,024 files, 100,000 writes and simultaneous deferred reads. |
+| Chaos | Detach the parent or lose directory events, then verify recovery and eviction. |
+| Load | Compare elapsed time and allocated bytes, then run the unchanged 65,536-frame index load. |
+| Mutation | Remove the fast path, skip a refresh or use stale metadata. Keep 100% on changed lines. |
+
+The original writer emitted six directory events for a steady batch in both formats. Opening the directory and its cursor together can coalesce adjacent open notifications. The new writer emits four events for the two sequential verification calls. On a valid Linux watch it checks the configured path against the watched and pinned directory and uses the existing handle for fresh metadata. A consumed invalidation discards the names before the next scan. Idle writers, snapshots and platforms without this watch keep the separate cursor. A scan never supplies a saved file size.
+
+The following medians compare six alternating measurements of 210 scans in each build. Each row saved 11 allocations per scan.
+
+| Files | Ordinary µs before / after | Race µs before / after | Ordinary bytes before / after |
+| ---: | ---: | ---: | ---: |
+| 32 | 92.21 / 76.15 | 243.74 / 119.62 | 2,502 / 2,002 |
+| 273 | 569.76 / 510.54 | 925.39 / 870.93 | 8,286 / 7,786 |
+| 1,024 | 4,495.50 / 3,757.71 | 10,932.41 / 9,067.07 | 214,845 / 214,318 |
+
+Unit, integration, positive, negative, stress and chaos scenarios passed in ten focused 32-worker race runs. The live index took 0.955 to 2.214 s during those runs. In the separate alternating comparisons, live indexing medians changed from 592 to 518 ms in ordinary builds and from 1,393 to 2,018 ms in race builds. The host was busy and individual samples varied substantially. Keep the measured savings in allocations and directory opens. Full concurrent load remains incomplete. The race suite inside `make check` took 11.171 s in the index test. All other packages passed. Both explicit mutation stages and all five changed-line mutations passed compared with `d9f165a`. The three explicit directory faults were detected and the diff audit found no skipped changed sites.
+
+## Publish time bounds in record groups
+
+The test of a stable Linux directory reduced work for retention but the full race check still missed the live index deadline at 11.171 s. Each record currently acquires the session index lock. A query for a newly written batch can include a partial group from an earlier batch even when the new batch fills an entire group. Measure the cost of that excess and test publishing bounded groups from the writer.
+
+- [ ] Reproduce decoding outside an otherwise self-contained batch. Keep both prefix records and every read, write and time assertion.
+- [ ] Compare per-record publication with local accumulation. Merge adjacent groups only if they fit the original 256-record bound. Preserve the committed prefix while a batch is pending.
+- [ ] Prove exact byte and timestamp spans, frozen reads after later writes, corruption reporting, partial failures, rotation, cancellation and live throughput.
+- [ ] Verify the bounded mutation gate, repository checks and ten full concurrent runs. Record remaining disk qualification separately.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Exact spans at the limits, merged counts, extrema, offsets and groups that cannot be merged. |
+| Integration | Rotate real JSONL and binary files, reopen and compare complete records. |
+| Positive | Nonmonotonic timestamps, ties, complete groups and isolated batches. |
+| Negative | Malformed payload, stale segment, short frame, corruption within or outside the query. |
+| Stress | Alternate full and short batches, oversized records and concurrent readers. |
+| Chaos | Interrupt a flush, repair the file and prove visibility at every boundary. |
+| Load | Compare actual bytes read and elapsed time with concurrent writes for 65,536 frames. |
+| Mutation | Break publication, byte and time bounds or the maximum group count. Require both explicit and generated checks. |

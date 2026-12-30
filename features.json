@@ -216,7 +216,7 @@
   {
     "id": "indexed-load",
     "title": "Stabilize concurrent indexed reads under the race detector",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/indexed-load/plan.md",
     "tests": [
       "make benchmark-index-snapshot",
@@ -257,9 +257,10 @@
       "go test -race ./internal/store -run '^Test(RetentionParentSwap|RetentionScanMetadata|RetentionScanClose|StableRetentionListing)$'",
       "internal/store/writer_clock_test.go",
       "make benchmark-binary-clock",
-      "go test ./internal/store -run '^$' -fuzz '^FuzzBinaryClock$' -fuzztime=60s"
+      "go test ./internal/store -run '^$' -fuzz '^FuzzBinaryClock$' -fuzztime=60s",
+      "internal/store/retention_cursor_linux_test.go"
     ],
-    "notes": "Run three at cc73250 missed the 10 s index bound at 10.858 s. None of the alternative read sizes improved index, memory and parallel rewind together. Keep 64 KiB and investigate contention."
+    "notes": "Each stable Linux directory scan saved 11 allocations. Ten focused runs and all five generated mutations passed. Full live indexing still took 11.171 s. Measure excess reads and per-record index updates."
   },
   {
     "id": "installer-verification",
