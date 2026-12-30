@@ -125,6 +125,7 @@ type Archive struct {
 	curBuf         *bufio.Writer
 	curOpenedAt    time.Time
 	curBytes       int64
+	pendingGroup   recordGroup
 	rotation       uint64
 	latest         time.Time
 	hasLatest      bool
@@ -222,7 +223,7 @@ func (a *Archive) WriteQueued(packets []Packet, pending func() int) (uint64, err
 	}
 	var writebackErr error
 	if a.cur != nil {
-		if err := a.curBuf.Flush(); err != nil {
+		if err := a.flushSegment(); err != nil {
 			return uint64(len(packets)), errors.Join(last, fmt.Errorf("store: flush archive: %w", err))
 		}
 		writebackErr = a.writeback(pending)
@@ -308,9 +309,15 @@ func (a *Archive) appendLocked(p *Packet) error {
 			a.latest, a.hasLatest = p.Time, true
 		}
 	} else {
-		a.opts.Session.index.add(a.curPath, p.Time, start, a.curBytes)
+		a.indexRecord(p.Time, start)
 	}
 	return nil
+}
+
+// flushSegment publishes the final index bounds before explicitly flushing a batch or rotating.
+func (a *Archive) flushSegment() error {
+	a.publishGroup()
+	return a.curBuf.Flush()
 }
 
 // rotateRecord detaches binary data from the segment buffer before a flush or reset can reclaim it.
@@ -412,7 +419,7 @@ func (a *Archive) removeSegment(file *os.File) (err error) {
 // rotateLocked commits the previous segment before opening the next one.
 func (a *Archive) rotateLocked(startTime time.Time) error {
 	if a.cur != nil {
-		if err := a.curBuf.Flush(); err != nil {
+		if err := a.flushSegment(); err != nil {
 			return err
 		}
 		a.opts.Session.index.seal(a.curPath, a.cur)
@@ -774,7 +781,7 @@ func (a *Archive) Close() (err error) {
 	if a.cur == nil {
 		return nil
 	}
-	flushErr := a.curBuf.Flush()
+	flushErr := a.flushSegment()
 	closeErr := closeSegment(a.cur)
 	a.cur, a.curPath = nil, ""
 	if flushErr != nil {

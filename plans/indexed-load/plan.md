@@ -735,10 +735,11 @@ Unit, integration, positive, negative, stress and chaos scenarios passed in ten 
 
 The test of a stable Linux directory reduced work for retention but the full race check still missed the live index deadline at 11.171 s. Each record currently acquires the session index lock. A query for a newly written batch can include a partial group from an earlier batch even when the new batch fills an entire group. Measure the cost of that excess and test publishing bounded groups from the writer.
 
-- [ ] Reproduce decoding outside an otherwise self-contained batch. Keep both prefix records and every read, write and time assertion.
-- [ ] Compare per-record publication with local accumulation. Merge adjacent groups only if they fit the original 256-record bound. Preserve the committed prefix while a batch is pending.
-- [ ] Prove exact byte and timestamp spans, frozen reads after later writes, corruption reporting, partial failures, rotation, cancellation and live throughput.
-- [ ] Verify the bounded mutation gate, repository checks and ten full concurrent runs. Record remaining disk qualification separately.
+- [x] Reproduce decoding outside an otherwise self-contained batch. Keep both prefix records and every read, write and time assertion.
+- [x] Compare per-record publication with local accumulation. Merge adjacent groups only if they fit the original 256-record bound. Preserve the committed prefix while a batch is pending.
+- [x] Prove exact byte and timestamp spans, frozen reads after later writes, corruption reporting, partial failures, rotation, cancellation and live throughput.
+- [x] Verify the bounded mutation gate and repository checks.
+- [ ] Verify ten full concurrent runs. Record remaining disk qualification separately.
 
 | Coverage | Scenario |
 | --- | --- |
@@ -750,3 +751,27 @@ The test of a stable Linux directory reduced work for retention but the full rac
 | Chaos | Interrupt a flush, repair the file and prove visibility at every boundary. |
 | Load | Compare actual bytes read and elapsed time with concurrent writes for 65,536 frames. |
 | Mutation | Break publication, byte and time bounds or the maximum group count. Require both explicit and generated checks. |
+
+With 255 earlier records and a new 256-record batch, the original index requested bytes 0 through 93,450 in JSONL and 0 through 42,350 in binary. The new batch began at offsets 46,634 and 21,134 respectively. The earlier group also included the first record of the new batch, making its entire range eligible.
+
+Each writer now keeps one pending group under its archive lock and publishes it under the session lock at 256 successful records or on an explicit flush. The last group absorbs a new one only when the sum fits. That keeps groups bounded and any two neighboring groups together contain more than 256 records. Rejected inputs do not enter the group. Completed groups never cross a rotation. The reader still checks exact file sizes before trusting an index and cold scans still add individual records. No format, queue, sync or time limit changed.
+
+Eight pairs of runs alternated the old and new writers using the existing 65,536-frame workload. A private test build read process I/O and allocation counters outside the timed window. These are medians on one host, including incidental process reads. Both versions wrote 71.23 MB. Ordinary allocations by count rose from 27,164 to a median of 27,181.5.
+
+| Build | Index ms before / after | Read MB before / after | Allocated MB before / after |
+| --- | ---: | ---: | ---: |
+| Ordinary | 88.85 / 83.07 | 80.10 / 72.45 | 105.81 / 102.29 |
+| Race detector | 930.90 / 659.26 | 80.10 / 72.45 | 106.00 / 102.45 |
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed. Exact-fit and overflow groups, empty writes, counts, offsets and nonmonotonic clock extrema agreed with the original sequence. |
+| Integration | Passed. JSONL and binary rotated after a partial group, skipped an invalid packet and returned the two valid records in time order. |
+| Positive | Passed. A frozen batch read excluded later appends, including an identical timestamp. |
+| Negative | Passed. A malformed earlier line or checksum reported one corrupt record on full read. A changed length invalidated its checksum and the next boundary. |
+| Stress | Passed ten focused races at 32 workers including live indexing, cold and sealed history, large batches and concurrent deferred reads. |
+| Chaos | Passed interrupted flushes and pending snapshots. Damage before the requested group stayed outside its read. Repair restored every earlier record. |
+| Load | All ten focused live index tests passed in 0.862 to 1.028 s. |
+| Mutation | Passed. Five focused faults lost a rotation, repeated a group, discarded a timestamp extreme or published each record separately. The two explicit stages passed, and all 21 generated mutations since `d9f165a` were killed under 4 GiB without swap. A diff audit confirmed none of the 1,826 skipped sites were on changed lines. |
+
+The guide and the uncached 32-worker `make check` passed with 98.1% aggregate coverage. Native platforms, the full ten-run series and disk qualification remain separate checks.

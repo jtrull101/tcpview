@@ -61,32 +61,64 @@ func (idx *sessionIndex) bind(file *os.File) error {
 	return nil
 }
 
-// add tracks actual timestamps because the capture clock can jump within a segment.
+// add indexes one validated historical record.
 func (idx *sessionIndex) add(path string, at time.Time, start, end int64) {
-	if idx == nil {
-		return
+	if idx != nil {
+		idx.publish(path, &recordGroup{first: at, last: at, start: start, end: end, count: 1})
 	}
+}
+
+// include tracks actual extrema because the capture clock can jump within a segment.
+func (g *recordGroup) include(first, last time.Time) {
+	if first.Before(g.first) {
+		g.first = first
+	}
+	if last.After(g.last) {
+		g.last = last
+	}
+}
+
+// publish updates only the final mutable group. Neighboring groups never fit together.
+func (idx *sessionIndex) publish(path string, next *recordGroup) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	groups := idx.files[path]
-	if start == 0 {
+	if next.start == 0 {
 		groups = nil
 		idx.rotated = true
 	}
-	if len(groups) == 0 || groups[len(groups)-1].count == recordsPerGroup {
-		groups = append(groups, recordGroup{first: at, last: at, start: start})
-		// Existing groups share their backing array. Only append changes the slice header.
+	if len(groups) == 0 || groups[len(groups)-1].count+next.count > recordsPerGroup {
+		groups = append(groups, *next)
 		idx.files[path] = groups
+		return
 	}
 	current := &groups[len(groups)-1]
-	if at.Before(current.first) {
-		current.first = at
+	current.include(next.first, next.last)
+	current.end = next.end
+	current.count += next.count
+}
+
+// indexRecord collects at most one group under the archive lock, outside the shared index lock.
+func (a *Archive) indexRecord(at time.Time, start int64) {
+	g := &a.pendingGroup
+	if g.count == 0 {
+		g.first, g.last, g.start = at, at, start
+	} else {
+		g.include(at, at)
 	}
-	if at.After(current.last) {
-		current.last = at
+	g.end = a.curBytes
+	g.count++
+	if g.count == recordsPerGroup {
+		a.publishGroup()
 	}
-	current.end = end
-	current.count++
+}
+
+// publishGroup makes the current bounds visible before a flush or a segment change.
+func (a *Archive) publishGroup() {
+	if a.pendingGroup.count != 0 {
+		a.opts.Session.index.publish(a.curPath, &a.pendingGroup)
+		a.pendingGroup = recordGroup{}
+	}
 }
 
 // forget releases metadata when retention evicts a segment.
