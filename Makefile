@@ -463,7 +463,7 @@ test-offline-readonly: ## Verify offline browsing on private read-only Linux mou
 test-offline-terminal: ## Exercise the compiled offline browser in a Linux PTY
 	@test "$$(go env GOOS)" = linux || { echo "test-offline-terminal requires Linux" >&2; exit 1; }
 	sh scripts/require-pass.sh \
-	    '$(foreach format,PCAP PCAPNG_big_endian PCAPNG_little_endian PCAPNG_1.2_big PCAPNG_1.2_little PCAPNG_terminated_big PCAPNG_terminated_little,TestOfflineTerminal/$(format)/browse TestOfflineTerminal/$(format)/truncated)' \
+	    '$(foreach format,PCAP PCAPNG_big_endian PCAPNG_little_endian PCAPNG_1.2_big PCAPNG_1.2_little PCAPNG_terminated_big PCAPNG_terminated_little PCAPNG_large,TestOfflineTerminal/$(format)/browse TestOfflineTerminal/$(format)/truncated) TestOfflineTerminal/relative_executable TestOfflineTerminal/symlink_executable' \
 	    go test -count=1 -tags=integration -v ./internal/ui -run '^TestOfflineTerminal$$' $(offline_args)
 
 .PHONY: test-summary

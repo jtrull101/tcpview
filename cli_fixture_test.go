@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -57,7 +58,7 @@ func newCLIArtifact(compile func(context.Context, string) error) cliArtifact {
 // resolve accepts a staged executable without compiling or taking ownership of it.
 func (a cliArtifact) resolve(ctx context.Context, staged string) (string, error) {
 	if staged != "" {
-		return filepath.Abs(staged)
+		return testsupport.StagedPath(staged)
 	}
 	return a.path(ctx)
 }
@@ -172,7 +173,11 @@ func TestCLIArtifactStaged(t *testing.T) {
 		t.Error("unexpected native build for staged executable")
 		return os.ErrInvalid
 	})
-	want := filepath.Join(t.TempDir(), "staged build")
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "staged build")
 	if err := os.WriteFile(want, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}

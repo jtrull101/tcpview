@@ -18,55 +18,121 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/jtrull101/tcpview/internal/capture"
+	"github.com/jtrull101/tcpview/internal/export"
+	"github.com/jtrull101/tcpview/internal/store"
 	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 var offlineReadOnly = flag.Bool("offline-readonly", false, "require a private read-only fixture mount")
 var offlineExecutable = flag.String("offline-executable", "", "test a prebuilt tcpview executable instead of building one")
 
-// offlineBinary builds a private executable unless the caller supplied one.
-func offlineBinary(t *testing.T) string {
+// offlineBinary resolves a staged executable or private build before the browser changes directories.
+func offlineBinary(t *testing.T, binary string) string {
 	t.Helper()
-	binary := *offlineExecutable
 	if binary == "" {
 		binary = filepath.Join(t.TempDir(), "tcpview")
-		if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../..").CombinedOutput(); err != nil {
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o")
+		cmd.Args = append(cmd.Args, binary, "../..")
+		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build: %v\n%s", err, output)
 		}
 	}
-	return binary
+	path, err := exec.LookPath(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := testsupport.StagedPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
 
 // TestOfflineTerminal drives the compiled CLI through real key decoding and rendered responses.
 func TestOfflineTerminal(t *testing.T) {
 	t.Parallel()
-	executable := offlineBinary(t)
+	executable := offlineBinary(t, *offlineExecutable)
+	t.Run("relative executable", func(t *testing.T) {
+		t.Parallel()
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		relative, err := filepath.Rel(cwd, executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staged := offlineBinary(t, "./"+relative)
+		if !filepath.IsAbs(staged) || staged != executable {
+			t.Fatalf("staged executable path %q, want %q", staged, executable)
+		}
+		const name = "truncated"
+		dir := writeOfflineFixture(t, name, []byte{0x0a})
+		watchReadOnlyDirectory(t, dir.Name())
+		rejectOfflineInput(t, staged, filepath.Join(dir.Name(), name), "1")
+	})
+	t.Run("symlink executable", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		nested := filepath.Join(dir, "nested")
+		child := filepath.Join(nested, "child")
+		if err := os.MkdirAll(child, 0700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(dir, "link")
+		if err := os.Symlink(child, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(executable, filepath.Join(nested, "tcpview")); err != nil {
+			t.Fatal(err)
+		}
+		// Joining would strip the parent step before the kernel resolves link.
+		if staged := offlineBinary(t, link+"/../tcpview"); staged != executable {
+			t.Fatalf("symlink selected %q, want %q", staged, executable)
+		}
+	})
 	root, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/gopacket/gopacket").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	const big = "pcapgo/tests/be/test001.pcapng"
-	const little = "pcapgo/tests/le/test001.pcapng"
+	fixtures, err := os.OpenRoot(strings.TrimSpace(string(root)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testsupport.Cleanup(t, fixtures.Close) })
+	fromModule := func(name string) func(*testing.T) []byte {
+		return func(t *testing.T) []byte {
+			t.Helper()
+			data, err := fixtures.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return data
+		}
+	}
+	big := fromModule("pcapgo/tests/be/test001.pcapng")
+	little := fromModule("pcapgo/tests/le/test001.pcapng")
 	const udpQuery = "proto=udp dport=67"
 	for _, tc := range []struct {
-		name, path, query, total, matches string
-		version12                         binary.ByteOrder
-		terminated                        bool
+		name                  string
+		input                 func(*testing.T) []byte
+		query, total, matches string
+		version12             binary.ByteOrder
+		terminated            bool
 	}{
-		{"PCAP", "pcap/test_ethernet.pcap", "proto=tcp dport=80", "10", "5", nil, false},
+		{"PCAP", fromModule("pcap/test_ethernet.pcap"), "proto=tcp dport=80", "10", "5", nil, false},
 		{"PCAPNG big endian", big, udpQuery, "4", "2", nil, false},
 		{"PCAPNG little endian", little, udpQuery, "4", "2", nil, false},
 		{"PCAPNG 1.2 big", big, udpQuery, "4", "2", binary.BigEndian, false},
 		{"PCAPNG 1.2 little", little, udpQuery, "4", "2", binary.LittleEndian, false},
 		{"PCAPNG terminated big", big, terminatedFilter, "4", "2", nil, true},
 		{"PCAPNG terminated little", little, terminatedFilter, "4", "2", nil, true},
+		{"PCAPNG large", largeTerminalCapture, "iface=bulk", "3", "2", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			original, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), tc.path))
-			if err != nil {
-				t.Fatal(err)
-			}
+			original := tc.input(t)
 			if tc.version12 != nil {
 				const minorOffset, compatibleMinor = 14, 2
 				tc.version12.PutUint16(original[minorOffset:], compatibleMinor)
@@ -81,26 +147,67 @@ func TestOfflineTerminal(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
-					dir := t.TempDir()
-					path := filepath.Join(dir, "saved traffic")
-					writeOfflineFixture(t, path, data)
-					watchReadOnlyDirectory(t, dir)
+					const filename = "saved traffic"
+					dir := writeOfflineFixture(t, filename, data)
+					path := filepath.Join(dir.Name(), filename)
+					watchReadOnlyDirectory(t, dir.Name())
 					if truncated {
 						rejectOfflineInput(t, executable, path, tc.total)
 					} else {
 						driveOfflineTerminal(t, executable, path, tc.query, tc.total, tc.matches)
 					}
-					after, err := os.ReadFile(path)
+					after, err := dir.ReadFile(filename)
 					if err != nil || !bytes.Equal(after, data) {
 						t.Fatalf("input changed or unavailable: %v", err)
 					}
-					if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+					if files, err := os.ReadDir(dir.Name()); err != nil || len(files) != 1 {
 						t.Fatalf("unexpected files %v: %v", files, err)
 					}
 				})
 			}
 		})
 	}
+}
+
+// largeTerminalCapture exports an enhanced frame, an unrelated packet and a maximum untimed match.
+func largeTerminalCapture(t *testing.T) []byte {
+	t.Helper()
+	const (
+		pastCutoff = 256<<10 + 1
+		maximum    = 16 << 20
+		bulk       = "bulk"
+		name       = "large.pcapng"
+	)
+	frames := []store.Packet{
+		{Iface: bulk, Time: time.Unix(1, 0), Length: pastCutoff, Raw: bytes.Repeat([]byte{0x31}, pastCutoff)},
+		{Iface: "other", Time: time.Unix(2, 0), Length: 1, Raw: []byte{1}},
+		{Iface: bulk, Length: maximum, Raw: bytes.Repeat([]byte{0x53}, maximum)},
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, root.Close)
+	path := filepath.Join(root.Name(), name)
+	if result, err := export.WritePcapNG(path, frames); err != nil || result.Packets != len(frames) {
+		t.Fatalf("large terminal export %+v: %v", result, err)
+	}
+	file, err := capture.OpenOffline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, file.Close)
+	for i, want := range frames {
+		got, err := file.Packet(i)
+		if err != nil || got.Iface != want.Iface || got.Length != want.Length || !got.Time.Equal(want.Time) || !bytes.Equal(got.Raw, want.Raw) {
+			t.Fatalf("large terminal frame %d changed: %v", i, err)
+		}
+	}
+	data, err := root.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 // offlineCommand runs in the fixture directory so incidental relative writes are detectable.
@@ -111,7 +218,7 @@ func offlineCommand(ctx context.Context, executable, path string) *exec.Cmd {
 // offlineCommandIn optionally mounts the source read-only before entering the requested working directory.
 func offlineCommandIn(ctx context.Context, executable, path, cwd string) *exec.Cmd {
 	dir := filepath.Dir(path)
-	args := []string{"-read", path, "-archive-dir", filepath.Join(dir, "archive")}
+	var cmd *exec.Cmd
 	if *offlineReadOnly {
 		const mountFixture = `dir=$1
 dest=$2
@@ -121,11 +228,14 @@ mount -o bind,ro "$dir" "$dir"
 cd "$dest"
 findmnt -rn -M "$dir" -O ro >/dev/null || { echo "expected read-only fixture mount" >&2; exit 1; }
 exec "$@"`
-		args = append([]string{"--user", "--map-root-user", "--mount", "--propagation", "private",
-			"sh", "-ec", mountFixture, "offline", dir, cwd, executable}, args...)
-		executable = "unshare"
+		cmd = exec.CommandContext(ctx, "unshare", "--user", "--map-root-user", "--mount", "--propagation", "private",
+			"sh", "-ec", mountFixture, "offline")
+		// The mount script consumes the two directories as positional arguments before exec.
+		cmd.Args = append(cmd.Args, dir, cwd, executable)
+	} else {
+		cmd = exec.CommandContext(ctx, executable)
 	}
-	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Args = append(cmd.Args, "-read", path, "-archive-dir", filepath.Join(dir, "archive"))
 	cmd.Dir = cwd
 	return cmd
 }
@@ -203,18 +313,23 @@ func driveOfflineTerminal(t *testing.T, binary, path, query, total, matches stri
 
 // writeOfflineFixture waits for the final writable close before the read-only watch starts.
 // A concurrent fork can retain the writer until exec, even after WriteFile returns.
-func writeOfflineFixture(t *testing.T, path string, data []byte) {
+func writeOfflineFixture(t *testing.T, name string, data []byte) *os.Root {
 	t.Helper()
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testsupport.Cleanup(t, dir.Close) })
 	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
 	if err != nil {
 		t.Fatal(err)
 	}
 	events := os.NewFile(uintptr(fd), "fixture-close")
 	defer testsupport.Cleanup(t, events.Close)
-	if _, err := unix.InotifyAddWatch(fd, filepath.Dir(path), unix.IN_CLOSE_WRITE); err != nil {
+	if _, err := unix.InotifyAddWatch(fd, dir.Name(), unix.IN_CLOSE_WRITE); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0400); err != nil {
+	if err := dir.WriteFile(name, data, 0400); err != nil {
 		t.Fatal(err)
 	}
 	if err := events.SetReadDeadline(time.Now().Add(terminalTimeout)); err != nil {
@@ -226,9 +341,10 @@ func writeOfflineFixture(t *testing.T, path string, data []byte) {
 		t.Fatal(err)
 	}
 	const maskOffset = 4
-	if n < unix.SizeofInotifyEvent || binary.NativeEndian.Uint32(event[maskOffset:]) != unix.IN_CLOSE_WRITE || string(bytes.TrimRight(event[unix.SizeofInotifyEvent:n], "\x00")) != filepath.Base(path) {
+	if n < unix.SizeofInotifyEvent || binary.NativeEndian.Uint32(event[maskOffset:]) != unix.IN_CLOSE_WRITE || string(bytes.TrimRight(event[unix.SizeofInotifyEvent:n], "\x00")) != name {
 		t.Fatalf("unexpected fixture close %x", event[:n])
 	}
+	return dir
 }
 
 // watchReadOnlyDirectory detects transient writes that a final directory listing misses.

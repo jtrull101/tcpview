@@ -267,6 +267,7 @@ func TestWorkspaceMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const terminalTrial = "^TestWorkspaceTrialEvidence$/^test-offline-terminal$"
 	const fuzz = "^TestWorkspaceTrialEvidence$/^fuzz$"
 	const evidence = "^TestWorkspaceTrialEvidence$/^performance-offline-terminal$"
 	const dedicated = "sh scripts/require-pass.sh TestDedicatedBinaryTargetRate go test -v -count=1 -tags=loopback,performance,sustained"
@@ -306,6 +307,9 @@ func TestWorkspaceMutations(t *testing.T) {
 		{"malformed media flag", "-require-rotational=false", "-require-rotational=falsex", "expected full archive arguments", hdd + "^rotational=false$"},
 		{"unknown media fallback", "$(error REQUIRE_ROTATIONAL must be true or false)", "-require-rotational=false", "invalid rotational setting", hdd + "^rotational=typo$"},
 		{"missing large-packet fuzzer", "FuzzLargePacket", "FuzzDecode", "missing \"FuzzLargePacket\"", fuzz},
+		{"missing staged path check", " TestOfflineTerminal/relative_executable", "", "missing \"TestOfflineTerminal/relative_executable\"", terminalTrial},
+		{"missing symlink path check", " TestOfflineTerminal/symlink_executable", "", "missing \"TestOfflineTerminal/symlink_executable\"", terminalTrial},
+		{"missing large terminal case", " PCAPNG_large,", ",", "missing \"TestOfflineTerminal/PCAPNG_large/browse\"", terminalTrial},
 		{"missing PCAPNG fuzzer", "FuzzOfflinePCAPNG", "FuzzDecode", "missing \"FuzzOfflinePCAPNG\"", fuzz},
 		{"missing offline fuzzer", "FuzzOfflineRoundTrip", "FuzzDecode", "missing \"FuzzOfflineRoundTrip\"", fuzz},
 		{"missing decoder fuzzer", "FuzzArchiveDecoder", "FuzzArchiveEncoder", "missing \"FuzzArchiveDecoder\"", fuzz},
@@ -352,7 +356,7 @@ func TestWorkspaceMutations(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			mutant := string(source)
-			if tc.run == evidence || tc.run == fuzz || tc.run == qualification {
+			if tc.run == evidence || tc.run == fuzz || tc.run == terminalTrial || tc.run == qualification {
 				if err := os.Mkdir(filepath.Join(dir, "scripts"), 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -759,6 +763,8 @@ func TestWorkspaceTrialEvidence(t *testing.T) {
 			terminal + "PCAPNG_1.2_little/browse", terminal + "PCAPNG_1.2_little/truncated",
 			terminal + "PCAPNG_terminated_big/browse", terminal + "PCAPNG_terminated_big/truncated",
 			terminal + "PCAPNG_terminated_little/browse", terminal + "PCAPNG_terminated_little/truncated",
+			terminal + "PCAPNG_large/browse", terminal + "PCAPNG_large/truncated",
+			terminal + "relative_executable", terminal + "symlink_executable",
 		}},
 		{"performance-stall", []string{"TestStorageStallBudget", "TestStorageStallRecovery", "TestStorageStallBurst"}},
 		{"performance-stall-live", []string{"TestLiveStallRecovery/JSONL", "TestLiveStallRecovery/binary"}},

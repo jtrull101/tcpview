@@ -45,6 +45,7 @@ func TestMetadataMutations(t *testing.T) {
 		{"repeat CLI build", "summary_test.go", "nativeCLI.resolve(t.Context(), *summaryExecutable)", "newCLIArtifact(compileCLI).resolve(t.Context(), *summaryExecutable)", "TestSummaryCLIArtifact", "test process rebuilt its executable"},
 		{"publish failed CLI", artifact, "if err = compile(ctx, output); err == nil {", "if err = compile(ctx, output); true {", "TestCLIArtifactRecovery", "unexpected build result"},
 		{"retain CLI work", artifact, "return os.RemoveAll(dir)", "return nil", "TestCLIArtifactRecovery", "retained private build directory"},
+		{"missing staged lookup", "internal/testsupport/staged.go", "filepath.EvalSymlinks(name)", "filepath.Abs(name)", "TestStagedPath", "resolved missing file"},
 		{"ignore staged CLI", artifact, "if staged != \"\" {", "if false {", "TestCLIArtifactStaged", "unexpected native build"},
 		{"view class erased", views, "classes[i] = code", "classes[i] = 0", "TestOfflineViewStorage", "wrong view or original timestamp"},
 		{"view prefix lost", views, "views[j] = dictionary[prior]", "views[j] = dictionary[prior & 1]", "TestOfflineViewStorage", "wrong view or original timestamp"},

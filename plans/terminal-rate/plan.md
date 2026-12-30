@@ -3576,3 +3576,55 @@ On this Linux amd64 host with Go 1.27.5, `make benchmark-detail` compared `d717c
 `make performance-offline-hdd` passed on the rotational Linux workspace. For three million frames and 20 distant selections per file after cache eviction advice, detail p95 was 9.66 ms for PCAPNG and 44.22 ms for PCAP. During a deliberately delayed read, movement, queued input and cancellation stayed below 17.32 ms p95.
 
 `make docs` and the uncached 32-worker `make check` passed with 98.1% aggregate coverage. The 4 GiB no-swap mutation stages passed both explicit suites. All 18 generated mutations since `d717caa` were killed. A separate diff check verified that the other 1,779 sites were outside the changed lines.
+
+## Browse large and untimed packets in the compiled terminal
+
+A 16 MiB export round trip and the existing small-fixture terminal trials passed at `cc73250`. The latter cannot exercise the large-packet adapter. Add an exported capture with a small packet on a second interface and two large matches. The final match must be an untimed simple block so the detail view rereads its complete body.
+
+- [x] Require the new browse and rejection trials in the make target and show that their absence fails the CI evidence check.
+- [x] Drive a real PTY through filtering, selection, detail and dashboard, including a late truncated block on ordinary and read-only mounts. Resolve staged executables before changing the fixture directory. Verify the source and reject any incidental writes.
+- [x] Exercise both terminal and summary binary selection through a relative path and a symlink followed by a parent step. Preserve caller ownership.
+- [x] Verify the staged static executable and exercise mutation and repository checks.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check generated record lengths, interface names, timing and the untimed final block and executable path resolution. |
+| Integration | Exercise a real export and the built executable in Linux PTYs on ordinary and read-only mounts. |
+| Positive | Filter two large matches, move to the second and open detail and dashboard. |
+| Negative | Cut the final trailer by one byte and require the correct record diagnostic, empty stdout and exit 1. |
+| Stress | Exercise the large-read boundary, an ordinary frame and the maximum frame in one file. |
+| Chaos | Verify exact behavior on intact and damaged files alongside the six existing large-framing fault and recovery cases. |
+| Load | Keep the unchanged detail navigation budget and the compiled response trial. |
+| Mutation | Omit the two cases from the recipe, bypass restored packet data and require failures. |
+
+At `cdc22e5`, a relative path to a real staged executable failed with a missing file after the subprocess changed directory. A test using a private build under `/tmp` happened to reach the same file from both directories. Checking the exact path reproduced the defect reliably. A symlink followed by a parent step also chose the wrong target. The independent summary harness selected the wrong file with no error when both paths existed.
+
+The test harnesses now follow symlinks before resolving the absolute file. The terminal keeps the capture directory as the child's working directory. It reads and verifies private fixtures through an open directory and passes each argument separately. The new three-frame capture contains a 262,145-byte enhanced packet, a packet on another interface and a 16 MiB untimed packet. A filter matches the first and last.
+
+The recipe check failed when a successful process omitted the large browse case. Both compiled browser modes now require 18 named results each. The staged static Linux executable also passed all 18 cases and the summary script. The tagged lint probe with the test exemption removed reported no new issues. It cleared four findings in the terminal harness and still reports 240 elsewhere.
+
+The four read-only performance targets ran on the Linux workspace HDD with a 4 GiB scope and swap disabled. Each private file contained three million frames. Startup is separate from the timed keyboard actions. In the last two trials the PTY sent movement keys during export and requested exit before publication. Both outputs contained exactly three million matching frames. Initial export and quit feedback took 15.84 to 17.01 ms.
+
+| Trial | Startup (s) | Slowest interaction | p95 (ms) |
+| --- | ---: | --- | ---: |
+| pcap | 8.86 | back | 17.316 |
+| pcapng | 8.04 | left | 17.504 |
+| mixed-pcap | 6.81 | back | 17.300 |
+| mixed-pcapng | 7.49 | close | 17.282 |
+| jump-pcap | 6.22 | back | 17.499 |
+| gap-pcapng | 19.41 | filter | 17.278 |
+| export-pcap | 12.41 | down | 17.159 |
+| export-pcapng | 7.71 | up | 17.192 |
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed. Staged file, path and argument checks passed under the race detector. |
+| Integration | Passed. All 18 cases ran on both ordinary and read-only mounts. The static build and the summary harness also passed. |
+| Positive | Passed. The filtered terminal selected the untimed maximum frame and opened detail and dashboard. |
+| Negative | Passed. The truncated trailer reported record 3 and exit 1 with no normal output. A competing executable could not change the selected file. |
+| Stress | Passed. The 256 KiB boundary and 16 MiB frame were exercised together. The focused browser and resolver race checks passed ten runs. |
+| Chaos | Passed. The staged executable disappeared and recovered. The read-only tests checked the input after success and rejection. |
+| Load | Passed. All 64 interaction p95 values stayed below 100 ms. Ten runs of 100 maximum-frame detail moves also passed. |
+| Mutation | Passed. Both explicit mutation stages passed and the tests killed the one generated mutation at the resolver. No generated mutation on changed lines was skipped. |
+
+The ordinary repository checks passed with 98.1% aggregate coverage. This change adds Linux evidence. The complete branch mutation gate, the 10-run race series and native Windows and macOS runs are separate checks.

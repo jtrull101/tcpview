@@ -949,9 +949,18 @@
       "make lint-platforms",
       "go test -race ./internal/store -run '^TestRetentionBasenames$'",
       "make architecture",
-      "make benchmark-detail"
+      "make benchmark-detail",
+      "make test-offline-readonly",
+      "make test-offline-terminal",
+      "make test-static",
+      "internal/ui/offline_terminal_linux_test.go",
+      "internal/testsupport/staged_test.go",
+      "cli_fixture_unix_test.go",
+      "make performance-offline-terminal",
+      "make performance-offline-mixed",
+      "make performance-offline-export"
     ],
-    "notes": "Detail rendering now uses one allocation per page. Both million-frame live trials and cold PCAP and PCAPNG detail passed. All 18 mutations were caught. Full concurrent runs, sustained HDD and native qualification remain."
+    "notes": "On Linux the maximum untimed frame, truncated file and staged path checks passed. Eight read-only terminal trials reached 17.50 ms worst p95. Full race, HDD and native checks remain."
   },
   {
     "id": "windows-archive-scan",

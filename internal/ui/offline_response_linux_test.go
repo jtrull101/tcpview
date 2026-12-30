@@ -84,7 +84,7 @@ type offlineTerminalTrial struct {
 // TestOfflineTerminalResponse measures complete frames on a private read-only mount.
 func TestOfflineTerminalResponse(t *testing.T) {
 	t.Parallel()
-	binary := offlineBinary(t)
+	binary := offlineBinary(t, *offlineExecutable)
 	const regularDestination = 1 + targetRate*10
 	for _, tc := range []offlineTerminalTrial{
 		{name: "pcapng", write: writeNGHistory, destination: regularDestination},
