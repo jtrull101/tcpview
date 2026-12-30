@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -193,6 +194,187 @@ func TestPinnedRetentionRecovery(t *testing.T) {
 				After: []func(*testing.T){check},
 			}.Build()
 			run(t)
+		})
+	}
+}
+
+// TestWriterParentFields swaps one component of the directory identity before the first write and after a flush.
+func TestWriterParentFields(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		active bool
+		change func(*syscall.Stat_t)
+	}{
+		{"idle directory, wrong device", false, func(s *syscall.Stat_t) { s.Dev ^= 1 }},
+		{"idle directory, wrong inode", false, func(s *syscall.Stat_t) { s.Ino ^= 1 }},
+		{"active directory, wrong device", true, func(s *syscall.Stat_t) { s.Dev ^= 1 }},
+		{"active directory, wrong inode", true, func(s *syscall.Stat_t) { s.Ino ^= 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir(), Binary: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, a.Close)
+			if tc.active {
+				if err := a.Write(archivePacket(time.Unix(1, 0), "first")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original := a.directoryInfo
+			other, err := a.directory.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Stat returns a private copy of the handle's metadata. Never change the filesystem.
+			tc.change(other.Sys().(*syscall.Stat_t))
+			check := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{
+					Inject:    func() { a.directoryInfo = other },
+					Remediate: func() { a.directoryInfo = original },
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					// Rotation and retention check the parent again. Catch a missed check before either can reject the batch.
+					if err := a.verifyWriter(); !errors.Is(err, os.ErrInvalid) {
+						t.Fatalf("unverified directory accepted before append: %v", err)
+					}
+					before, size := a.Acknowledged(), a.curBytes
+					err := a.Write(archivePacket(time.Unix(2, 0), "rejected"))
+					var failure *os.PathError
+					if !errors.Is(err, os.ErrInvalid) || !errors.As(err, &failure) || failure.Op != "verify archive directory" || failure.Path != a.opts.Dir || a.Acknowledged() != before || a.curBytes != size {
+						t.Fatalf("unverified directory accepted or wrong error: %v", err)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if err := a.Write(archivePacket(time.Unix(3, 0), "recovered")); err != nil {
+						t.Fatalf("restored writer: %v", err)
+					}
+				}},
+			}.Build()
+			check(t)
+		})
+	}
+}
+
+// TestWriterDirectoryType keeps an alias to the same directory usable and rejects a replacement before opening it.
+func TestWriterDirectoryType(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, root.Close)
+	const alias, target, spare, backup = "current", "records", "regular", "prior"
+	if err := root.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Symlink(target, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(spare, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewArchive(ArchiveOptions{Dir: filepath.Join(base, alias), Binary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, a.Close)
+	packet := archivePacket(time.Unix(1, 0), "through alias")
+	if err := a.Write(packet); err != nil {
+		t.Fatal(err)
+	}
+	rename := func(from, to string) {
+		t.Helper()
+		if err := root.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := chaos.Builder{
+		Name: "directory replaced by a regular file",
+		Faults: []chaos.Fault{{
+			Inject:    func() { rename(alias, backup); rename(spare, alias) },
+			Remediate: func() { rename(alias, spare); rename(backup, alias) },
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			err := a.Write(packet)
+			var failure *os.PathError
+			if !errors.Is(err, unix.ENOTDIR) || !errors.As(err, &failure) || failure.Op != "open" || a.Acknowledged() != 1 {
+				t.Fatalf("wrong directory type reached inspection: %v", err)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if err := a.Write(packet); err != nil || a.Acknowledged() != 2 {
+				t.Fatalf("writer did not recover through its alias: %v", err)
+			}
+		}},
+	}.Build()
+	run(t)
+}
+
+// BenchmarkRetentionIdentity measures one verification of a writer with an active segment.
+func BenchmarkRetentionIdentity(b *testing.B) {
+	writer, err := NewArchive(ArchiveOptions{Dir: b.TempDir(), Binary: true})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer testsupport.Cleanup(b, writer.Close)
+	if err := writer.Write(archivePacket(time.Unix(2, 0), "verify")); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := writer.verifyWriter(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// TestWriterDirectoryOpen delivers interruptions before success or a permanent open error.
+func TestWriterDirectoryOpen(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		interrupts int
+		fail       error
+	}{
+		{"immediate success", 0, nil},
+		{"two signals then success", 2, nil},
+		{"one signal then denied", 1, unix.EACCES},
+		{"out of descriptors", 0, unix.EMFILE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			attempts := 0
+			fd, err := openWriterDirectory(dir, func(name string, flags int, mode uint32) (int, error) {
+				attempts++
+				if attempts > tc.interrupts+1 || name != dir || mode != 0 || flags != unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_RDONLY {
+					t.Fatalf("invalid open for %q with %#x, %#o on attempt %d", name, flags, mode, attempts)
+				}
+				if attempts <= tc.interrupts {
+					return -1, unix.EINTR
+				}
+				if tc.fail != nil {
+					return -1, tc.fail
+				}
+				return unix.Open(name, flags, mode)
+			})
+			if fd >= 0 {
+				defer testsupport.Cleanup(t, func() error { return unix.Close(fd) })
+			}
+			if attempts != tc.interrupts+1 || !errors.Is(err, tc.fail) || (fd >= 0) != (tc.fail == nil) {
+				t.Fatalf("directory result %d, %v after %d opens", fd, err, attempts)
+			}
+			if err != nil {
+				var failure *os.PathError
+				if !errors.As(err, &failure) || failure.Path != dir || failure.Op != "open" {
+					t.Fatalf("lost open context: %v", err)
+				}
+			}
 		})
 	}
 }

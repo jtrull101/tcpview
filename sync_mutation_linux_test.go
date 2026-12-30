@@ -19,6 +19,13 @@ func TestSyncDeadlineMutations(t *testing.T) {
 	const completedSyncCall = "s.completed.Add(1)"
 	const listing = "internal/store/listing_linux.go"
 	for _, tc := range []sourceMutation{
+		{"wrong directory device", listing, "info.Dev != expected.Dev || ", "", "TestWriterParentFields", "unverified directory accepted"},
+		{"wrong directory inode", listing, " || info.Ino != expected.Ino", "", "TestWriterParentFields", "unverified directory accepted"},
+		{"accept ordinary directory file", listing, "unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC", "unix.O_RDONLY | unix.O_CLOEXEC", "TestWriterDirectoryType", "wrong directory type reached inspection"},
+		{"missing active file name", listing, "return &os.PathError{Op: \"fstatat\", Path: path, Err: err}", "return nil", "TestActiveArchiveReplacement", "replacement batch failed"},
+		{"skip active file check", listing, "return verifyListed(fd, filepath.Base(a.cur.Name()), held, \"verify archive segment\", a.cur.Name())", "verifyListed(fd, filepath.Base(a.cur.Name()), held, \"verify archive segment\", a.cur.Name()); return nil", "TestActiveArchiveReplacement", "appended while detached"},
+		{"leaked writer directory across exec", listing, "unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC", "unix.O_RDONLY | unix.O_DIRECTORY", "TestWriterDirectoryOpen", "invalid open"},
+		{"fail interrupted writer open", listing, "case unix.EINTR:\n\t\t\tcontinue", "case unix.EINTR:\n\t\t\treturn fd, err", "TestWriterDirectoryOpen", "directory result"},
 		{"accept last missing frame", "internal/ui/terminal_input_linux_test.go", "forwarded < expected", "forwarded+1 < expected", "TestTerminalInputCount", "wrong capture outcome"},
 		{"lose terminal failure", "internal/ui/terminal_input_linux_test.go", "v.err = errors.Join(v.err, controller.SetReadDeadline(time.Now()))", "v.err = controller.SetReadDeadline(time.Now())", "TestTerminalInputRecovery", "missing immediate capture error"},
 		{"discard terminal stop", "internal/ui/terminal_input_linux_test.go", "close(v.stopped)", "_ = v.stopped", "TestTerminalInputRecovery", "missing immediate capture error"},

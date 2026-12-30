@@ -1,8 +1,10 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -109,7 +111,7 @@ func retentionEntry(fd int, name string) (archiveFileInfo, bool, error) {
 		return archiveFileInfo{}, false, &os.PathError{Op: op, Path: name, Err: os.ErrInvalid}
 	}
 	var info unix.Stat_t
-	if err := unix.Fstatat(fd, name, &info, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := listingStat(fd, name, &info); err != nil {
 		return archiveFileInfo{}, false, &os.PathError{Op: op, Path: name, Err: err}
 	}
 	return archiveFileInfo{size: info.Size}, info.Mode&unix.S_IFMT == unix.S_IFREG, nil
@@ -134,4 +136,57 @@ func (a *Archive) cachedRetention(reuse []archiveFileInfo) ([]archiveFileInfo, b
 	scan := directoryScan{path: a.opts.Dir, cursor: a.directory}
 	files, err := scan.inspectRetention(l.cached, reuse)
 	return files, true, err
+}
+
+// verifyWriter checks both names within one newly opened directory. O_DIRECTORY
+// rejects a replaced path before opening a pipe or device. Looking up "." also
+// checks search permission before a writer without an active file can proceed.
+func (a *Archive) verifyWriter() (err error) {
+	fd, err := openWriterDirectory(a.opts.Dir, unix.Open)
+	if err != nil {
+		return fmt.Errorf("store: open archive directory: %w", err)
+	}
+	defer func() { err = errors.Join(err, unix.Close(fd)) }()
+	if err := verifyListed(fd, ".", a.directoryInfo, "verify archive directory", a.opts.Dir); err != nil || a.cur == nil {
+		return err
+	}
+	held, err := a.cur.Stat()
+	if err != nil {
+		return err
+	}
+	return verifyListed(fd, filepath.Base(a.cur.Name()), held, "verify archive segment", a.cur.Name())
+}
+
+// verifyListed compares a single basename to a handle's identity using the same fields as os.SameFile.
+func verifyListed(fd int, name string, held os.FileInfo, op, path string) error {
+	var info unix.Stat_t
+	if err := listingStat(fd, name, &info); err != nil {
+		return &os.PathError{Op: "fstatat", Path: path, Err: err}
+	}
+	expected := held.Sys().(*syscall.Stat_t)
+	if info.Dev != expected.Dev || info.Ino != expected.Ino {
+		return &os.PathError{Op: op, Path: path, Err: os.ErrInvalid}
+	}
+	return nil
+}
+
+// listingStat reads a basename without following replacement symlinks.
+func listingStat(fd int, name string, info *unix.Stat_t) error {
+	return unix.Fstatat(fd, name, info, unix.AT_SYMLINK_NOFOLLOW)
+}
+
+// openWriterDirectory retries interrupted opens and rejects non-directories in the kernel.
+func openWriterDirectory(path string, open func(string, int, uint32) (int, error)) (int, error) {
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
+	for {
+		fd, err := open(path, flags, 0)
+		switch err {
+		case nil:
+			return fd, nil
+		case unix.EINTR:
+			continue
+		default:
+			return fd, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+	}
 }

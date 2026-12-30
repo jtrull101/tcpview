@@ -2,7 +2,10 @@
 
 package store
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
 // directoryListing enumerates every batch on platforms without local change tracking.
 type directoryListing struct{}
@@ -24,4 +27,16 @@ func (d directoryScan) inspectRetention(entries []string, reuse []archiveFileInf
 // cachedRetention always requests a fresh directory scan without a Linux watch.
 func (*Archive) cachedRetention([]archiveFileInfo) ([]archiveFileInfo, bool, error) {
 	return nil, false, nil
+}
+
+// verifyWriter rejects a detached writer before appending or using a new listing for retention.
+func (a *Archive) verifyWriter() error {
+	dir, err := a.writerRoot()
+	if err != nil {
+		return err
+	}
+	if a.cur != nil {
+		err = verifySegment(dir, a.cur)
+	}
+	return errors.Join(err, dir.Close())
 }

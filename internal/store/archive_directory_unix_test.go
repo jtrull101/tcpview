@@ -139,6 +139,7 @@ func TestActiveArchiveReplacement(t *testing.T) {
 	t.Parallel()
 	const (
 		missing  = "missing directory"
+		absent   = "missing segment"
 		replaced = "different directory"
 		relinked = "hard-linked segment in different directory"
 		swapped  = "same-size replacement segment"
@@ -152,6 +153,7 @@ func TestActiveArchiveReplacement(t *testing.T) {
 	}{
 		{"absent JSONL directory", missing, false, false, os.ErrNotExist},
 		{"absent binary directory", missing, true, false, os.ErrNotExist},
+		{"absent binary segment", absent, true, false, os.ErrNotExist},
 		{"different JSONL directory", replaced, false, false, os.ErrInvalid},
 		{"different binary directory on rotation", replaced, true, true, os.ErrInvalid},
 		{"active inode under another parent", relinked, false, false, os.ErrInvalid},
@@ -186,7 +188,7 @@ func TestActiveArchiveReplacement(t *testing.T) {
 			other := filepath.Join(base, "other")
 			var candidate string
 			switch tc.fault {
-			case swapped, alias:
+			case swapped, alias, absent:
 				target = active
 			case replaced, relinked:
 				candidate = seedArchiveDirectory(t, other, tc.binary, at.Add(-time.Second), "unrelated")
@@ -219,7 +221,7 @@ func TestActiveArchiveReplacement(t *testing.T) {
 					}
 				},
 				Remediate: func() {
-					if tc.fault != missing {
+					if tc.fault != missing && tc.fault != absent {
 						rename(target, other)
 					}
 					rename(backup, target)

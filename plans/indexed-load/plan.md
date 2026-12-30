@@ -775,3 +775,56 @@ Eight pairs of runs alternated the old and new writers using the existing 65,536
 | Mutation | Passed. Five focused faults lost a rotation, repeated a group, discarded a timestamp extreme or published each record separately. The two explicit stages passed, and all 21 generated mutations since `d9f165a` were killed under 4 GiB without swap. A diff audit confirmed none of the 1,826 skipped sites were on changed lines. |
 
 The guide and the uncached 32-worker `make check` passed with 98.1% aggregate coverage. Native platforms, the full ten-run series and disk qualification remain separate checks.
+
+### Linux archive identity checks
+
+The full 32-worker run on `be5dee9` failed at 10.309 s for 65,536 indexed writes and reads. Rewind p95 was 31.55 ms and 3,348 results passed. A diagnostic with a CPU profile, allocation profile and trace recorded 8.596 s on the same test. The race detector observed about 230 MiB of allocations in writer verification across the store suite. With the offline page and flow changes at `0c4783c`, the live index was the only `make check` failure at 11.470 s. Every batch must still open the current directory twice and compare the named segment with its open handle, including after retention waits.
+
+- [x] Measure the cost of repeated ownership checks separately from enumeration, writing and indexing.
+- [x] Compare temporary implementations against the current check. Keep all directory, file, permission and error checks. Keep OS-specific calls in the existing adapters.
+- [x] Verify directory replacement, reused writers, active segment swaps, basename resolution, close and recovery. Require improvement on both race and ordinary builds.
+- [ ] Pass ten full race suites with the same worker count and deadlines.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Verify identity through two paths to the same file, missing entries, a new inode and a new device. |
+| Integration | Use real files with locks, inotify, rotations and retention. |
+| Positive | Keep the pinned directory when the same target is reached via a parent symlink. |
+| Negative | Reject renamed directories, links to the active file and files replaced by other regular files. |
+| Stress | Recheck many files before and after concurrent rotation and unlink. |
+| Chaos | Swap the writer or parent during a flush or retirement wait. Restore it and prove recovery. |
+| Load | Measure allocations and elapsed time, plus all concurrent indexed reads. |
+| Mutation | Change identity fields, the directory gate, the no-follow check and error propagation. |
+
+The existing writer failed an allocation budget of at most five allocations per ownership check. Both ordinary and race builds allocated 11 times. Six alternating prototype measurements compared the original root lookup with a Go file handle and a direct Linux directory descriptor. Only the direct open met the budget, at four allocations. The Go file handle took six. Timing for the larger retention scans varied across processes, including slower ordinary runs on the direct variant.
+
+The chosen implementation verifies the configured directory with a fresh read-only, close-on-exec descriptor and a lookup of `.`. Linux rejects replacements that are not directories at open. The current segment's basename is checked without following links, using the same device and inode fields as `os.SameFile`. Creation and eviction still use the confined root. Outside Linux, both checks retain the original root implementation.
+
+A second comparison alternated eight pairs within the same process using the same directory, writer, segment and candidate names. Each pair measured 21,000 individual ownership checks and 1,000, 210 and 60 complete scans of 32, 273 and 1,024 files. The table gives medians in microseconds per operation, before and after.
+
+| Operation | Ordinary elapsed | Ordinary CPU | Race elapsed | Race CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Ownership | 7.28 / 5.32 | 7.58 / 5.40 | 15.10 / 8.02 | 15.61 / 8.26 |
+| 32 files | 39.95 / 35.93 | 41.33 / 36.89 | 77.90 / 70.63 | 79.35 / 73.20 |
+| 273 files | 277 / 264 | 282 / 271 | 551 / 568 | 554 / 569 |
+| 1,024 files | 1,756 / 1,361 | 1,816 / 1,441 | 5,655 / 5,839 | 5,728 / 5,903 |
+
+All sixteen individual comparisons reduced elapsed and CPU time. The ordinary check allocates 354 bytes instead of 906. The race check allocates 368 instead of 920. The larger race scans varied and their elapsed medians rose about 3%. Each candidate still needs fresh metadata. This change targets the two mandatory identity checks on every batch.
+
+| Coverage | Result |
+| --- | --- |
+| Unit | Passed. Device and inode independently reject a changed parent with and without an open segment. |
+| Integration and positive | Passed. Real directory alias, file handles, two open and close pairs, repeated writes after repair and both archive formats. |
+| Negative | Passed. A missing segment, substituted regular file, symlink, wrong parent and descriptor exhaustion failed with the expected cause. |
+| Stress | Passed. Ten focused 32-worker race runs included directory events, rotation, active and historical reads. |
+| Chaos | Passed. Interrupted opens resumed. Permanent errors, moves during a flush or deferred close and parent restoration preserved ownership and acknowledgements. |
+| Load | Ten focused race runs completed 65,536 indexed writes and reads in 0.662 to 0.896 seconds. |
+| Mutation | All seven explicit Linux faults were detected. The first checks missed two faults because a later check rejected the write. A separate pre-append assertion and unchanged byte count now verify the first check. |
+
+Both retention benchmark targets passed with four allocations. The normal temporary directory measured 5.258 µs and 354 bytes per check. The longer workspace path measured 7.234 µs and 418 bytes. Emulated Linux ARM64 passed all 67 focused results. Windows AMD64, macOS AMD64 and ARM64 and Linux ARM64 compiled and passed vet. Cross-compilation and emulation leave native CI outstanding.
+
+The first six complete 32-worker race suites passed 3,378 results each. The seventh passed 3,377 and failed live indexing at 10.028966238 seconds against ten. Rewind reached 66.03 ms p95. The process group used up to 6.18 GiB without swap during that run, with other processes using an average of 7.44 CPU threads. The series stopped at that failure. Keep the workload and deadlines unchanged.
+
+A separate complete run with CPU, allocation and scheduling profiles passed at 6.712 seconds for live indexing and 21.47 ms p95 for rewind. The sampled allocation cost of writer verification across the store suite fell from roughly 230 to 104 MiB. The trace recorded 0.74 seconds of GC assist waits in the live index. This diagnostic run is separate from the ten-run requirement.
+
+The guide and `make check` passed at 98.1% aggregate coverage. The 4 GiB no-swap mutation run reached the ten-minute timeout in the first stage. Of 384 overlay tests, 49 were still waiting. The two active cases had run for two seconds or less. No generated mutation score is available from that run. Recheck all changes from `0c4783c` after [reducing the build cost](../quality-audit/plan.md).

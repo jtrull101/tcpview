@@ -375,18 +375,6 @@ func (a *Archive) writerRoot() (*os.Root, error) {
 	return dir, nil
 }
 
-// verifyWriter rejects a detached writer before appending or using a new listing for retention.
-func (a *Archive) verifyWriter() error {
-	dir, err := a.writerRoot()
-	if err != nil {
-		return err
-	}
-	if a.cur != nil {
-		err = verifySegment(dir, a.cur)
-	}
-	return errors.Join(err, dir.Close())
-}
-
 // verifySegment binds the open file to the actual directory entry, including on Windows.
 func verifySegment(dir *os.Root, file *os.File) error {
 	held, err := file.Stat()

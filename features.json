@@ -259,9 +259,12 @@
       "make benchmark-binary-clock",
       "go test ./internal/store -run '^$' -fuzz '^FuzzBinaryClock$' -fuzztime=60s",
       "internal/store/retention_cursor_linux_test.go",
-      "internal/store/index_batch_test.go"
+      "internal/store/index_batch_test.go",
+      "internal/store/archive_directory_unix_test.go",
+      "go test -race ./internal/store -run '^Test(WriterDirectoryType|WriterParentFields|ActiveArchiveReplacement|StableRetentionOpens|IndexLiveLoad)$'",
+      "make benchmark-retention-workspace"
     ],
-    "notes": "Grouping saved 7.65 MB of reads and reduced median race time from 931 to 659 ms. Ten focused runs, make check and 21 mutations passed. Full concurrency, native and HDD checks remain."
+    "notes": "Ownership verification dropped from eleven to four allocations and make check passed. Run seven needed 10.029 s. The 384-case mutation stage timed out with 49 waiting. Verify both gates after the harness correction."
   },
   {
     "id": "installer-verification",

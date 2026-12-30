@@ -191,7 +191,7 @@ benchmark-retention: ## Measure archive scans using the default temporary direct
 benchmark-retention-workspace: ## Measure the same archive scans on the workspace filesystem
 benchmark-retention-workspace: retention_exec := -exec '$(WORKSPACE_EXEC)'
 benchmark-retention benchmark-retention-workspace:
-	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates)$$" -bench "^BenchmarkRetention(Directory|Mixed|Writer|Notifications)$$" -benchmem
+	go test $(retention_exec) -count=1 ./internal/store -run "^(TestRetentionDirectory|TestRetentionCandidates|TestWriterParentFields|TestWriterDirectoryType|TestWriterDirectoryOpen)$$" -bench "^BenchmarkRetention(Directory|Mixed|Writer|Notifications|Identity)$$" -benchmem
 
 .PHONY: benchmark-json-reader
 benchmark-json-reader: ## Measure JSONL readback across short, standard and large payloads
