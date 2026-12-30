@@ -666,3 +666,35 @@ The independent three-run 32-worker benchmark measured 178.2 to 156.0 ns at 100,
 | Mutation | Passed all explicit probes, including five new clock edits, and all 10 eligible Gremlins mutations against `f55e2fb`. No changed line was skipped. |
 
 The guide and `make check` passed. Coverage was 98.1% overall and in the store.
+
+## Indexed read sizes under contention
+
+Run nine at `f2c5dec` failed the ten-second live index gate at 10.335 s after eight passes. The earlier 10.290 s race trace at `f55e2fb` attributed 3.81 s of reader coordination to channel receives and recorded 2.35 s in positional reads, including time descheduled. Those intervals overlap. The trace also measured 0.91 s of wait in GC assists. After the PCAPNG memory improvement at `cc73250` two runs passed at 8.728 and 8.870 s. The third failed at 10.858 s with 3,297 other checks passing. That scope peaked at 6.72 GiB with zero swap, alongside 5.56 other CPU threads on average. Keep all 64 overlapping write and query batches.
+
+- [x] Measure the normal 64 KiB reader against smaller and larger reads using the same real indexed ranges, with and without the race detector.
+- [x] Retain a change only if it reduces cost while preserving the memory available to small or sparse results and exact corruption and cancellation behavior.
+- [ ] Verify with the complete race series, bounded mutation and disk readback.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Check exact capacity and completeness on both sides of a read boundary. |
+| Integration | Rotate real archive segments, query while writing, reopen and compare serial and parallel reads. |
+| Positive | Full groups, partial edges, timestamp regressions and complete payloads. |
+| Negative | Malformed headers, damaged checksums, oversized bodies and short reads. |
+| Stress | Large payloads, concurrent readers and a small retained subset. |
+| Chaos | Interrupt reads, cancel a query and restore the exact full range. |
+| Load | Measure 65,536 simultaneous writes and reads, 25,000-frame rewind and the unchanged ten-second gate. |
+| Mutation | Break size, ownership and recovery checks. Keep both 100% gates. |
+
+Six comparisons per variant alternated ordinary and race builds of the same private source overlays. The variants changed only the record buffer for windows with at least 256 guaranteed packet matches. Index times cover all 65,536 writes and reads. Rewind times include reading and decoding 25,000 frames. Each cell is a median in milliseconds.
+
+| KiB | Index | Serial rewind | Parallel rewind | Race index | Race serial | Race parallel |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 95.44 | 26.08 | 7.92 | 747.04 | 138.56 | 36.00 |
+| 64 | 93.21 | 23.04 | 7.08 | 806.55 | 141.03 | 37.12 |
+| 256 | 88.50 | 21.04 | 7.53 | 798.46 | 158.76 | 67.01 |
+| 1,024 | 94.91 | 20.59 | 7.39 | 784.75 | 172.36 | 60.89 |
+
+Each build passed the focused record and window boundaries, failure and recovery cases and six isolated live runs in each mode. The 16 KiB race build was faster on three index pairs and slower on three. Ordinary parallel rewind allocations grew from 33.01 MB at 64 KiB to 34.48 MB at 16 KiB. Both larger reads slowed parallel rewind in both builds and can retain more bytes behind one match.
+
+Keep the 64 KiB reader. No prototype enters the product, so there is no reader change to mutate. The isolated results do not resolve the concurrent deadline failure.

@@ -259,7 +259,7 @@
       "make benchmark-binary-clock",
       "go test ./internal/store -run '^$' -fuzz '^FuzzBinaryClock$' -fuzztime=60s"
     ],
-    "notes": "All ten focused races, 5,698,509 clock fuzz cases and ten changed-line mutants passed. Full-suite repeatability, lossless HDD throughput and native CI remain open."
+    "notes": "Run three at cc73250 missed the 10 s index bound at 10.858 s. None of the alternative read sizes improved index, memory and parallel rewind together. Keep 64 KiB and investigate contention."
   },
   {
     "id": "installer-verification",
