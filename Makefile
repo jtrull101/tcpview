@@ -164,6 +164,10 @@ benchmark-offline-headers: ## Measure offline header and packet verification cos
 benchmark-offline-views: ## Compare full and shared offline filter scans across view cardinalities
 	go test -count=3 ./internal/capture -run "^TestOffline(ViewStorage|MatchVisits)$$" -bench "^BenchmarkOfflineViewMatcher$$" -benchmem
 
+.PHONY: benchmark-binary-clock
+benchmark-binary-clock: ## Measure dense and one-per-second binary writes with advancing timestamps
+	go test -count=3 ./internal/store -run "^TestBinaryWriter(Clock|Recovery|Reuse)$$" -bench "^BenchmarkBinaryWriterClock$$" -benchmem
+
 .PHONY: benchmark-index-append
 benchmark-index-append: ## Measure session index updates during sequential archive writes
 	go test -count=3 ./internal/store -run "^TestIndexBounds$$" -bench "^BenchmarkIndexAppend$$" -benchmem

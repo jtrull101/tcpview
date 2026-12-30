@@ -388,7 +388,7 @@ func TestBinaryClock(t *testing.T) {
 	}
 }
 
-// FuzzBinaryClock checks arbitrary fractions and zone transitions after a validated timestamp.
+// FuzzBinaryClock checks parsed timestamps and their repeated binary encoding across fractions and zones.
 func FuzzBinaryClock(f *testing.F) {
 	f.Add("Z", "123456789")
 	f.Add("+04:00", "12345678999")
@@ -397,6 +397,7 @@ func FuzzBinaryClock(f *testing.F) {
 	f.Fuzz(func(t *testing.T, zone, fraction string) {
 		const second = "2026-12-24T01:02:03."
 		var clock binaryClock
+		var encoder binaryEncoder
 		for _, text := range []string{second + "5Z", second + "1" + zone, second + fraction + zone, second + fraction + "Z"} {
 			var want time.Time
 			data := []byte(text)
@@ -404,6 +405,16 @@ func FuzzBinaryClock(f *testing.F) {
 			got, gotErr := clock.parse(data)
 			if (err == nil) != (gotErr == nil) || err == nil && (!got.Equal(want) || got.Format(time.RFC3339Nano) != want.Format(time.RFC3339Nano)) {
 				t.Fatalf("timestamp %q: got %v %v want %v %v", text, got, gotErr, want, err)
+			}
+			if err == nil {
+				expected, formatErr := want.MarshalText()
+				// Cover initial formatting, cache creation and reuse on the same timestamp.
+				for range 3 {
+					stamp, stampErr := encoder.appendTime(nil, want)
+					if (stampErr == nil) != (formatErr == nil) || stampErr == nil && !bytes.Equal(stamp, expected) {
+						t.Fatalf("format %q: got %q %v want %q %v", text, stamp, stampErr, expected, formatErr)
+					}
+				}
 			}
 		}
 	})

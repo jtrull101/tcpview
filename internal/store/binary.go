@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -59,15 +60,53 @@ func binaryBufferSpace(p *Packet) int {
 		len(p.Proto) + len(p.Summary) + len(p.Raw)
 }
 
-// encodeBinary copies p into a bounded CRC32C record. Only HDD writers may elide exact v1 summaries.
-func encodeBinary(dst []byte, p *Packet, hdd bool) ([]byte, error) {
+// binaryEncoder retains one validated zoned second under the writer lock.
+type binaryEncoder struct {
+	location *time.Location
+	second   int64
+	text     [len(time.RFC3339)]byte
+	length   int
+}
+
+// appendTime preserves the RFC3339Nano spelling for each frame, including subsecond precision.
+func (c *binaryEncoder) appendTime(dst []byte, at time.Time) ([]byte, error) {
+	const dateLen = len("2006-01-02T15:04:05")
+	current, location := at.Unix(), at.Location()
+	if current != c.second || location != c.location {
+		c.second, c.location, c.length = current, location, 0
+		return at.AppendText(dst)
+	}
+	// Only repeated seconds need a cached prefix and zone.
+	if c.length == 0 {
+		whole, err := at.Truncate(time.Second).AppendText(c.text[:0])
+		if err != nil {
+			return nil, err
+		}
+		c.length = len(whole)
+	}
+	dst = append(dst, c.text[:dateLen]...)
+	if nanos := at.Nanosecond(); nanos != 0 {
+		// Add a leading digit so all nine decimal places survive the conversion.
+		const leading = int64(time.Second)
+		fraction := len(dst)
+		dst = strconv.AppendInt(dst, leading+int64(nanos), 10)
+		dst[fraction] = '.'
+		for dst[len(dst)-1] == '0' {
+			dst = dst[:len(dst)-1]
+		}
+	}
+	return append(dst, c.text[dateLen:c.length]...), nil
+}
+
+// encode copies p into a bounded CRC32C record. Only HDD writers may elide exact v1 summaries.
+func (c *binaryEncoder) encode(dst []byte, p *Packet, hdd bool) ([]byte, error) {
 	if err := p.ValidatePayload(); err != nil {
 		return nil, err
 	}
 	out := dst[:0]
 	out = append(out, make([]byte, binaryHeaderSize)...)
 	var text [summaryCapacity]byte
-	ts, err := p.Time.AppendText(text[:0])
+	ts, err := c.appendTime(text[:0], p.Time)
 	if err != nil {
 		return nil, err
 	}

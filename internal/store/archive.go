@@ -132,6 +132,7 @@ type Archive struct {
 	scratch        []byte
 	line           bytes.Buffer
 	encoder        *json.Encoder
+	binary         binaryEncoder
 	jsonInput      Packet
 }
 
@@ -326,9 +327,9 @@ func (a *Archive) encode(p *Packet) ([]byte, error) {
 	if a.opts.Binary {
 		// AvailableBuffer remains uncommitted until Write, so a failed encode leaves prior records intact.
 		if a.curBuf != nil && a.curBuf.Available() >= binaryBufferSpace(p) {
-			return encodeBinary(a.curBuf.AvailableBuffer(), p, a.opts.HDD)
+			return a.binary.encode(a.curBuf.AvailableBuffer(), p, a.opts.HDD)
 		}
-		record, err := encodeBinary(a.scratch, p, a.opts.HDD)
+		record, err := a.binary.encode(a.scratch, p, a.opts.HDD)
 		a.scratch = record
 		return record, err
 	}

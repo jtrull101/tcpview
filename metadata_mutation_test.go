@@ -19,6 +19,9 @@ func TestMetadataMutations(t *testing.T) {
 	const offline = "internal/capture/offline.go"
 	const views = "internal/capture/summary.go"
 	const archive = "internal/store/archive.go"
+	const binaryWriter = "internal/store/binary.go"
+	const writerClock = "TestBinaryWriterClock"
+	const changedRecord = "changed binary record"
 	const index = "internal/store/index.go"
 	const sealed = "TestSealedSnapshot"
 	const storageTest = "TestMetadataArchiveRotation"
@@ -167,7 +170,12 @@ func TestMetadataMutations(t *testing.T) {
 		{"lose comparison failure", retained, "if err := observe(frame); err != nil {", "if err := observe(frame); err == nil {", "TestRetainedObserver", "observer failure"},
 		{"stale encoder input", archive, "a.jsonInput = *p", "", "TestArchiveEncoder", "JSONL bytes changed"},
 		{"retained encoder input", archive, "a.jsonInput = Packet{}", "", "TestArchiveEncoder", "retained packet"},
-		{"unused binary space", archive, "return encodeBinary(a.curBuf.AvailableBuffer(),", "return encodeBinary(a.scratch,", "TestBinaryReservation", "direct encoding false"},
+		{"unused binary space", archive, "return a.binary.encode(a.curBuf.AvailableBuffer(),", "return a.binary.encode(a.scratch,", "TestBinaryReservation", "direct encoding false"},
+		{"no writer reuse", binaryWriter, "current != c.second", "true", "TestBinaryWriterReuse", "cached length"},
+		{"stale writer zone", binaryWriter, "location != c.location", "c.location == nil", writerClock, changedRecord},
+		{"short writer zone", binaryWriter, "c.length = len(whole)", "c.length = len(whole)-1", writerClock, changedRecord},
+		{"writer fraction separator", binaryWriter, "dst[fraction] = '.'", "dst[fraction] = ','", writerClock, changedRecord},
+		{"writer rounded second", binaryWriter, "at.Truncate(time.Second)", "at.Round(time.Second)", writerClock, changedRecord},
 		{"borrow across rotation", archive, "data = a.scratch", "", "TestBinaryRotationOwnership", "rotation retained borrowed bytes"},
 		{"wrong binary destination", "internal/store/binary.go", "p.DstIP.AppendBinary", "p.SrcIP.AppendBinary", "TestArchiveEncoderAddresses", "address round trip"},
 		{"wrong binary source", "internal/store/binary.go", "p.SrcIP.AppendBinary", "p.DstIP.AppendBinary", "TestArchiveEncoderAddresses", "address round trip"},

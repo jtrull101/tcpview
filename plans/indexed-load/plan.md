@@ -622,3 +622,47 @@ Each cell is the median of six 200-scan measurements per variant. Alternating 65
 The strict documentation build and `make check` passed with 98.1% aggregate coverage. The store test binaries cross-compiled for Windows amd64, Darwin amd64 and arm64 and Linux 386.
 
 - [ ] Verify ten consecutive complete race suites, native CI and the HDD workloads before qualifying the branch.
+
+## Keep concurrent indexing inside the ten-second budget
+
+At `91ef214` the fourth complete 32-worker race run took 10.081 s to write and read 65,536 packets. At `f55e2fb` the first run failed at 13.451 s. The 16 MiB detail workload passed in 2.34 s and rewind p95 was 45.49 ms. All other tests passed. The second suite used 5.23 CPU threads on average alongside 7.93 outside the scope. The scope peaked at 5.86 GiB and used no swap.
+
+- [x] Capture an unmodified failure and measure the pressure on the whole suite.
+- [x] Compare isolated ordinary and race builds under equivalent workloads. Check where CPU time and memory go under contention.
+- [x] Keep only verified improvements to the writer or the reader. Preserve ownership, timing and all 64 overlapping batches.
+- [ ] Verify the change under mutation, ten complete race runs and real disk workloads.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare exact records and boundary timestamps against the reference writer and reader. |
+| Integration | Use real directory scans, segments, rotations, disk snapshots and a fresh reopen. |
+| Positive | Increasing and reversed timestamps, both formats, exact metadata and binary frame copies. |
+| Negative | Invalid times, missing data, malformed records and empty windows. |
+| Stress | Overlap 64 batches of 1,024 frames and check high volume retention across rotations. |
+| Chaos | Inject a failed write or invalid timestamp, then recover in the same session. |
+| Load | Keep the ten-second live index gate with full parallel execution, plus the separate rotational deadline. |
+| Mutation | Corrupt a boundary, a timestamp or an ownership decision. Check all changed lines under 4 GiB with no swap. |
+
+A second full suite with profiles at `f55e2fb` again failed the live index at 10.290 s. An isolated eight-run profile attributed 310 ms to timestamp formatting in 930 ms of binary encoding. Formatting the entire timestamp twice up front cost more for sparse input. The selected writer uses the standard formatter on the first record, caches the whole second and zone on repetition and appends the current nanoseconds without trailing zeroes. A new location or second invalidates the entry. The writer lock owns the cache. JSONL showed mixed results and keeps the existing formatter.
+
+Six alternating prototype pairs measured these medians, with the same archive workloads on both sides. Each race pair improved the live index.
+
+| Build | 65,536 indexed packets before and after | Dense binary ns/write before and after | Sparse binary ns/write before and after |
+| --- | --- | --- | --- |
+| Ordinary | 112.29 to 109.35 ms | 199.55 to 161.85 | 201.4 to 198.25 |
+| Race | 938.14 to 837.82 ms | 2,730 to 1,986.5 | 2,440 to 2,481 |
+
+The independent three-run 32-worker benchmark measured 178.2 to 156.0 ns at 100,000 timestamps/s and 179.2 to 180.7 ns for one per second. Both builds allocated zero bytes per write. No wire format changed.
+
+| Coverage | Observed on Linux amd64 |
+| --- | --- |
+| Unit | Passed. Complete binary records matched fresh encoding across changes in second, location and precision. |
+| Integration | Passed. Both HDD and ordinary binary encoding and reopened on-disk batches passed. |
+| Positive | Passed. Epoch, rollover, reverse jumps, the zero date and year 9999 retained their exact representations. |
+| Negative | Passed. Year 10000 and offset +24 repeatedly failed without increasing acknowledgments. |
+| Stress | Passed. Ten race runs with 32 workers exercised binary retention, overlap, rotation and stalled readback. `FuzzBinaryClock` passed 5,698,509 cases in a minute under 4 GiB without swap. |
+| Chaos | Passed. Each invalid clock fault left both earlier and both later records readable after reopen. |
+| Load | Passed the ten focused races in 1.021 to 1.432 s for all 65,536 indexed writes and reads. Full-suite repeatability and rotational throughput remain open. |
+| Mutation | Passed all explicit probes, including five new clock edits, and all 10 eligible Gremlins mutations against `f55e2fb`. No changed line was skipped. |
+
+The guide and `make check` passed. Coverage was 98.1% overall and in the store.
