@@ -299,14 +299,16 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 	corrupt := func() ([]Packet, int, error) { return frames, skipped + 1, &CorruptLinesError{Lines: skipped + 1} }
 	for {
 		header, err := r.take(binaryHeaderSize)
-		if err == io.EOF {
-			if skipped != 0 {
-				return frames, skipped, &CorruptLinesError{Lines: skipped}
+		if err != nil {
+			if err == io.EOF {
+				if skipped != 0 {
+					return frames, skipped, &CorruptLinesError{Lines: skipped}
+				}
+				return frames, 0, nil
 			}
-			return frames, 0, nil
-		} else if errors.Is(err, io.ErrUnexpectedEOF) {
-			return corrupt()
-		} else if err != nil {
+			if errors.Is(err, io.ErrUnexpectedEOF) {
+				return corrupt()
+			}
 			return nil, 0, err
 		}
 		if string(header[versionOffset:]) != binarySignature {
@@ -319,9 +321,10 @@ func decodeBinarySection(input io.Reader, path string, idx *sessionIndex, window
 		// A body crossing a block boundary can reuse the header's storage.
 		expected := binary.LittleEndian.Uint32(header[checksumOffset:])
 		body, err := r.take(int(size))
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return corrupt()
-		} else if err != nil {
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return corrupt()
+			}
 			return nil, 0, err
 		}
 		if crc32.Checksum(body, checksumTable) != expected {
@@ -354,7 +357,22 @@ type recordReader struct {
 
 // take returns a capacity-limited slice and defers read errors until buffered bytes run out.
 func (r *recordReader) take(size int) ([]byte, error) {
-	if len(r.unread) < size && r.err == nil {
+	if len(r.unread) < size {
+		return r.more(size)
+	}
+	return r.claim(size), nil
+}
+
+// claim exposes exactly one header or body already present in the current block.
+func (r *recordReader) claim(size int) []byte {
+	data := r.unread[:size:size]
+	r.unread = r.unread[size:]
+	return data
+}
+
+// more distinguishes a short final record from a clean end of the snapshot.
+func (r *recordReader) more(size int) ([]byte, error) {
+	if r.err == nil {
 		r.fill(size)
 	}
 	if len(r.unread) < size {
@@ -363,9 +381,7 @@ func (r *recordReader) take(size int) ([]byte, error) {
 		}
 		return nil, r.err
 	}
-	data := r.unread[:size:size]
-	r.unread = r.unread[size:]
-	return data, nil
+	return r.claim(size), nil
 }
 
 // fill reuses unclaimed space and bounds consecutive empty reads as bufio.Reader does.

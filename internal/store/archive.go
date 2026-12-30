@@ -943,11 +943,21 @@ func (r *ArchiveReader) readWindow(files []archiveFileInfo, from, to time.Time) 
 	} else {
 		out = slices.Concat(parts...)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+	orderPackets(out)
 	if corrupt > 0 {
 		return out, &CorruptLinesError{Lines: corrupt}
 	}
 	return out, nil
+}
+
+// orderPackets preserves source order for ties and avoids sorting chronological captures again.
+func orderPackets(out []Packet) {
+	for i := 1; i < len(out); i++ {
+		if out[i].Time.Before(out[i-1].Time) {
+			sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+			return
+		}
+	}
 }
 
 // endsBefore trusts an advancing upper bound only within one writer or a legacy pair.

@@ -264,9 +264,10 @@
       "internal/store/archive_directory_unix_test.go",
       "go test -race ./internal/store -run '^Test(WriterDirectoryType|WriterParentFields|ActiveArchiveReplacement|StableRetentionOpens|IndexLiveLoad)$'",
       "make benchmark-retention-workspace",
-      "sync_mutation_linux_test.go"
+      "sync_mutation_linux_test.go",
+      "go test -race ./internal/store -run '^Test(RecordReadBoundaries|RecordDelivery|WindowOrder|IndexLiveLoad)$'"
     ],
-    "notes": "One 32-worker race suite passed. Isolate frame delivery, ordering and error handling on the same retention code. Verify the ten consecutive full runs after any changes."
+    "notes": "Binary delivery and order passed 84 isolated comparisons, ten focused races and six faults. Run four of the full suite missed the live index deadline at 10.810 s. Compare metadata allocation and ring insertion."
   },
   {
     "id": "installer-verification",

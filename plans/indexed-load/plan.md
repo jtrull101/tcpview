@@ -955,8 +955,8 @@ The original basename tests passed with a fault that ignored a zero byte at the 
 
 The indexed race trace at `5d6a015` included 1.14 seconds inside positional reads. The CPU profile charged 250 ms to reading fields from record buffers and 270 ms to stable sorting across the concurrent store suite. Test the common case of complete records in the current block and chronological results. Keep the 64 KiB buffer, one capacity-limited frame at a time and stable order for out-of-order inputs.
 
-- [ ] Compare moving error classification to failed reads and separating block refill from ordinary reads.
-- [ ] Measure the cost of identifying a chronological window before sorting it, both separately and with the reader changes.
+- [x] Compare moving error classification to failed reads and separating block refill from ordinary reads.
+- [x] Measure the cost of identifying a chronological window before sorting it, both separately and with the reader changes.
 - [ ] Keep only demonstrated improvements with the same test limits. Repeat validation on any retained change.
 
 | Coverage | Scenario |
@@ -969,3 +969,68 @@ The indexed race trace at `5d6a015` included 1.14 seconds inside positional read
 | Chaos | Split and fail a read, restore a damaged segment and recover the correct order. |
 | Load | Six ordinary and race comparisons across the 65,536-frame live case, the codec and rotated rewind. |
 | Mutation | Detect lost or repeated bytes, unstable sorting and errors mistaken for a clean end. |
+
+### Isolated delivery measurements at `77cf184`
+
+All seven private builds used the same Linux name checks, 64 KiB block limit and test inputs. The complete build combines error classification only on failure, a separate refill when the current block cannot satisfy a read and a forward scan that sorts only on a clock reversal. A separate experiment borrowed complete bodies inside the caller. Rewind with unsorted timestamps still requires a stable sort. Each ordinary and instrumented build ran six trials in varying order inside a 4 GiB scope without swap.
+
+| Measurement | Original | Errors | Refill | Body | Ordering | Errors and refill | All three |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Live ms | 123.86 | 131.81 | 141.29 | 118.41 | 105.30 | 112.91 | 109.15 |
+| Live race ms | 675.62 | 781.47 | 649.40 | 671.22 | 737.96 | 658.93 | 620.08 |
+| Live CPU ms | 251.50 | 263.50 | 248.50 | 250.50 | 243.50 | 243.50 | 239.00 |
+| Live race CPU ms | 1047.00 | 1157.50 | 1070.50 | 1058.50 | 1119.00 | 1033.00 | 998.00 |
+| Read CPU ms | 345.50 | 331.00 | 335.50 | 319.50 | 304.50 | 303.00 | 295.00 |
+| Read race CPU ms | 688.50 | 753.00 | 833.00 | 893.00 | 846.50 | 744.00 | 689.50 |
+| Rotated CPU ms | 920.00 | 957.50 | 945.50 | 950.50 | 966.00 | 936.00 | 881.00 |
+| Rotated race CPU ms | 4615.50 | 4501.50 | 4607.50 | 4624.50 | 4699.50 | 4539.50 | 4448.50 |
+
+Each live trial wrote and reread 65,536 1 KiB frames during rotation. CPU time is user plus system time for the whole test process. Reader measurements used 180 batches per workload in ordinary builds and 105 in race builds. Rotated rewind read 50,000 frames per operation, four times each for tied and advancing clocks. All correctness checks and all 84 live trials passed. These are isolated workloads on the occupied host. The ordinary baseline alone ranged from 102 to 169 ms.
+
+The combined build reduced the median live time and total CPU time in both modes. Median elapsed time under race detection fell from 101.66 to 82.03 ms for tied clocks and from 96.26 to 73.69 ms for advancing clocks. The race CPU median for the separate binary reader increased by 1 ms, from 688.5 to 689.5 ms. The ordering change by itself did worse for the instrumented live workload. Keep the combined path for concurrent testing. Drop the duplicate body delivery experiment.
+
+Existing recovery and tie tests still passed after treating a wrapped read failure as clean EOF, returning bare EOF when a body was missing and skipping a window whose first pair was out of order. Add focused checks for every boundary and confirm each fault produces the expected failure before changing the production code.
+
+- [x] Require the underlying read error or a precise corrupt record count, then reopen the complete record.
+- [x] Verify stable order after first, last and interior clock reversals with ties.
+- [ ] Exercise the selected reader under real contention and the bounded mutation gate.
+
+The three new probes failed against the original tests, then each reached its intended assertion on the original implementation. A missing test helper import prevented the first build and was corrected before the comparison. Ten focused 32-worker race runs of the selected build passed. The live case took between 1.07 and 2.60 seconds per run alongside the selected archive tests. Each of six mutations independently produced the required assertion under the 4 GiB guard.
+
+| Full 32-worker race suite | Live index s | Rewind p95 ms | Threads used by other processes | Peak GiB | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 7.906 | 14.27 | 9.64 | 5.77 | Passed |
+| 2 | 9.692 | 6.30 | 8.01 | 5.46 | Passed |
+| 3 | 9.762 | 37.22 | 8.04 | 5.63 | Passed |
+| 4 | 10.810 | 7.46 | 8.69 | 5.69 | Failed live index |
+
+The series stopped at the first failure. There was no swap usage. A single diagnostic run with tracing recorded 9.403 s for the live index, 38.34 ms for rewind p95 and 1.19 s of waits for garbage collection on index goroutines. Those waits can overlap. Across the store suite, checking live file handles accounted for part of 55 MiB in file stat allocations. Checking directory paths allocated another 21.5 MiB in the process. The 100,000 individual archive writes used 6.78 CPU seconds during the run. These measurements cannot isolate a single cause of the missed deadline.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive | Passed complete, empty, partial and deferred reads. Ascending windows, ties and each position of the first reversal passed. |
+| Integration, stress | Passed live binary rotation, independent cold reopen, interrupted snapshots and the repeated focused race workloads. |
+| Negative, chaos | Passed wrapped and short reads at each boundary, damaged records, injected I/O failures and restoration with the shared fault builder. |
+| Load | All 84 isolated trials passed. Incomplete under full contention after run four failed. |
+| Mutation | All six new faults were detected. The complete change gate remains open. |
+
+The bounded one-minute binary fuzz tests passed 4,268,540 clock inputs and 4,284,005 summary inputs.
+
+### Metadata allocations and full ring replacement
+
+Keep the error and order changes under test. Measure two additional costs in the same store test process as the missed index deadline. Check the identity of an active segment with a fresh file descriptor stat, and the watched parent with a fresh path stat. Never cache sizes. Keep directory access checks, current file detection, link refusal, watch invalidation and the original diagnostic for a closed file. Measure replacing the oldest full ring slot directly while preserving the caller's eviction storage, age pruning and chronological output.
+
+- [ ] Compare each variant against the retained reader on the same synthetic inputs with and without instrumentation.
+- [ ] Confirm ownership, interruption, invalidation, capacity, age and ordering boundaries on real files and in-memory packets.
+- [ ] Keep only demonstrated improvements and recheck them against the unchanged full workload.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Verify the exact identity fields and oldest slot at capacity one, after wrap and during age expiry. |
+| Integration | Exercise a fresh writer, directory notifications, real size changes, replacements and active rotation. |
+| Positive | Correctly ordered evictions, private names and file handles that still match. |
+| Negative | Reject detached, closed, replaced and inaccessible files with the expected cause. |
+| Stress | Concurrent ring snapshots, 100,000 writes, many files and saturated queues. |
+| Chaos | Interrupt the lookup, swap a watched directory or segment, restore and resume. |
+| Load | Six alternating trials of the full ring and writer checks, then uncached 32-worker suites. |
+| Mutation | Remove identity checks, fail the interruption or skip an eviction. Preserve full coverage and efficacy. |
