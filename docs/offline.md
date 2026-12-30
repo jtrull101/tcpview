@@ -6,6 +6,8 @@ Open one regular, uncompressed PCAP or PCAPNG file per invocation. Repeated `-re
 tcpview -read trace.pcapng
 ```
 
+Use a 64-bit build for offline captures. The release targets are Linux and macOS on amd64 and arm64, and Windows on amd64. The original wire length can reach 4,294,967,295 bytes even when the captured prefix is short. A 32-bit build cannot represent that full range and can reject valid packets.
+
 File mode bypasses live interfaces, remote connections, configuration and automatic archives. tcpview accepts up to 16 MiB of captured data per frame, including alignment padding. PCAPNG blocks normally have the same limit. To reopen a maximum-size export, a Simple Packet Block can include 16 additional bytes of framing. An Enhanced Packet Block without options can include 32. If a classic PCAP timestamp fraction reaches a full second, tcpview reports the record number and stops before showing a partial capture. Memory use grows with the frame count.
 
 tcpview opens the source read-only and checks the file identity, size and modification time before indexing and again at the end. If a check fails, reopen the capture after the writer has finished.

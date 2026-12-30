@@ -447,9 +447,11 @@
       "make benchmark-offline-index",
       "go test -race ./internal/capture -run '^TestOfflineIndex(Reservation|Growth|GrowthRecovery)$'",
       "go test -race ./internal/capture -run '^TestOffline(SectionLabels|WholeSeconds|InitialBlock)$'",
-      "make benchmark-offline-sections"
+      "make benchmark-offline-sections",
+      "make docs",
+      "go test -race ./internal/capture ./internal/export -run '^Test(OfflineSimpleLengths|ExportEnhancedRecovery)$'"
     ],
-    "notes": "All 40 focused clock loads passed. Repeated-section allocation fell from 22.66 to 15.07 MB and all seven mutations were caught. Full concurrent runs, branch mutation, HDD and native checks remain."
+    "notes": "Wire-length recovery passed on Linux amd64. ARM64 passed 430 checks under emulation. Documented 32-bit limits. Full concurrency, mutation, HDD and native CI remain."
   },
   {
     "id": "offline-dashboard",

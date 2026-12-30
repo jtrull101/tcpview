@@ -1346,3 +1346,16 @@ Kept the first three improvements. The pointer variant slightly slowed the large
 | Mutation | Passed three focused edits and the explicit suite. All seven generated faults in this change were caught. No changed line was skipped. |
 
 Bounded PCAPNG fuzzing passed 2,904 cases. The docs build and `make check` passed at 98.1% aggregate coverage.
+
+## Confirm wire lengths across release architectures
+
+- [x] Compare the five targets in `.github/workflows/release.yml` with the packet model and the PCAPNG length tests.
+- [x] Cross-build the Linux ARM64 program and execute the matching offline, export, storage, terminal and command fixtures under emulation.
+- [x] Check an additional Linux x86 build against maximum wire lengths. Record failures without weakening the boundary cases.
+- [x] Document the supported range and verify the guide.
+
+The working tree for `91ef214` used Go 1.27.5 and a target libpcap build. The ARM64 test programs passed 430 checks under emulation. Of these, 30 were command checks, 303 capture, 62 store, eight export and 27 UI. The staged ARM64 and x86 programs each passed all 86 command cases plus the native-home and XDG configuration tests. These checks do not qualify live capture on native ARM hardware.
+
+The 32-bit Linux executable built. The export tests failed to compile at `int(largest)` in `TestExportEnhancedRecovery`. Both byte orders in `TestOfflineSimpleLengths` rejected a valid one-byte capture with an original length of 4,294,967,295. Neither the model's signed `int` nor gopacket's `CaptureInfo.Length` can represent this value on 32-bit hosts. The five release targets use 64-bit integers. Preserve the checks and make the release boundary explicit.
+
+On native Linux amd64 the 32-worker race run passed `TestOfflineSimpleLengths` and `TestExportEnhancedRecovery`, including both PCAPNG byte orders and recovery after an oversized length. `make docs` passed. Native ARM64, Windows and macOS remain separate checks.
