@@ -383,8 +383,8 @@ func checkTerminalArchive(t *testing.T, writer *store.Archive, opts store.Archiv
 		minimum = int64(workloadFrames) * frameBytes
 	}
 	size, err := writer.TotalBytes()
-	if err != nil || size != diskBytes || size > limit || size < minimum {
-		t.Fatalf("archive reports %d bytes, disk has %d: %v", size, diskBytes, err)
+	if issue := archiveSizeError(size, diskBytes, minimum, limit, err); issue != nil {
+		t.Fatal(issue)
 	}
 	t.Logf("retained %d bytes in %d %s segments", size, len(segments), extension)
 }

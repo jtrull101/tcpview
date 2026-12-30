@@ -241,6 +241,8 @@ The export test must finish 100 consecutive PCAPNG files, including a sync on ea
 
 All three capture trials must sustain at least 100,000 frames/s through shutdown and final sync, lose no frames and keep p95 response under 100 ms for both opening the recent snapshot and returning to live view. Every sampled history read must find the requested record, every frame must match on replay and the shared trial must finish every competing sync on time. Preserve the full output from one invocation.
 
+The retention check compares the writer’s byte count with the sum of the segment sizes. A disagreement indicates an accounting or file change. If the counts agree, the report gives the allowed range when the total is too small or too large. Full captures require at least 6,144,000,000 or 30,720,000,000 bytes for the payloads alone. Check queue losses and the first missing sequence on replay even when both counts agree.
+
 Before the separate export step was added, one `make -j8 performance-hdd-check` run with the `40e3003` writer on a WDC WD6003FZBX and ext4 passed all three captures. Each used 1 KiB high-entropy UDP payloads, private Linux loopback, a 140 × 40 terminal, buffered binary HDD mode and a 4 GiB memory limit without swap.
 
 | Workload | Frames/s through sync | Snapshot p95 | Live p95 | Live disk reads | Final sync |

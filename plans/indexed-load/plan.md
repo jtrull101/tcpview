@@ -866,3 +866,27 @@ At `7bf34f4`, each of the five builds passed the focused race tests, including b
 | Race | Temporary | 626.273 | 5.123 | 2.368 | 4.801 | 155.304 | 37.560 |
 
 No variant improved the live median in both modes. Keep the current implementation. Unit, integration, positive, negative, stress, recovery and isolated load comparisons passed. Mutation is inapplicable to the discarded code. The concurrent deadline remains open.
+
+## Bound repeated binary metadata work during full race runs
+
+On `5d6a015` the 32-worker series stopped on its first run. 3,457 results passed, and only the live index missed its ten-second budget. It took 11.508 s while rewind reached 3.70 ms p95. The suite used 5.72 CPU threads on average. Other processes used 9.16. Peak recorded memory was 6.16 GiB with no swap.
+
+A complete run with CPU, allocation and execution tracing reproduced the live index miss at 10.231 s. Rewind p95 was 38.04 ms. The trace attributed 1.14 seconds to indexed data reads in the OS and 0.80 seconds to garbage collection assists. The allocation profile sampled 86.10 MiB for the indexed queries, including 64 MiB of frame data. The store process sampled 1,674 MiB overall, including 210 MiB inside the Linux retention lookup callback. The reader must still validate each field, timestamp, checksum and frame against the frozen archive.
+
+- [ ] Compare bounded reuse of byte-identical binary metadata against the existing label and clock reuse. Include varying flows, summaries, timestamps, payload bytes and lengths and malformed input. Keep all wire bytes and the exact historical result.
+- [ ] Compare the reader and writer separately and together. Include the real 65,536-frame workload and the 50,000-frame rotated range. Consider the ordinary and race costs of changing fields and any retained memory.
+- [ ] Investigate directory-entry checks without trusting cached sizes, symlinks or identity in place of fresh metadata.
+- [ ] Verify every retained change against independent references, concurrent loads, bounded fault testing and a new ten-run series. Keep all workload sizes and deadlines.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare a reused codec with a fresh one on exact, different and empty fields. |
+| Integration | Write real segments and verify multiple concurrent queries and a cold reopen. |
+| Positive | Include literal and reconstructed summaries, zones, timestamps and changing payloads. |
+| Negative | Reject corrupt records, truncated fields, stale identities, invalid sizes and invalid metadata. |
+| Stress | Change one field at a time, alternate unrelated flows, exceed any reuse bound and refill the input storage. |
+| Chaos | Interrupt a read, damage a record and recover after the next complete input. |
+| Load | Compare ordinary and race builds with 65,536 writes and reads and complete rotated windows. |
+| Mutation | Inject stale fields, trusted partial matches and lost error checks. Account for all changed locations. |
+
+The next uncached race suite also exceeded ten seconds for all four byte-order and block-type combinations in the separate PCAPNG whole-second test. Measure the cost of 30,000 section changes and restore both budgets without reducing concurrency or assertions.

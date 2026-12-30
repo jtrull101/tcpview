@@ -474,3 +474,59 @@ Both experiments kept complete anchor records and validated the reconstructed bo
 | Mutation | All four temporary source edits to reconstruction, group and rotation alignment and the size limit caused their required failures under the 4 GiB no-swap guard. |
 
 Discard both encodings. A damaged anchor would affect other records and earlier readers could not open the new layout. Even with no overhead, this run's total disk bandwidth was below the 102.4 MB/s needed for payloads alone. No format, checksum, queue or deadline changed in the product.
+
+### HDD verification before the next live-index experiments
+
+All results below use `5d6a015`, the Linux rotational ext4 workspace, a private loopback namespace and temporary synthetic data. The 4 GiB capture scopes had no swap. No build or mutation job was started during the timed workloads. Host contention and disk placement varied.
+
+`make -j8 performance-hdd-check` stopped at the first capture. The remaining commands ran independently. The 100 individually synced exports of 1,000 frames passed in 2.02 s. The ordered target remains failed.
+
+| Test | Six million | Thirty million | Thirty million plus competing syncs |
+| --- | ---: | ---: | ---: |
+| Received | 6,000,000 | 30,000,000 | 30,000,000 |
+| Acknowledged | 5,497,719 | 28,010,995 | 23,571,699 |
+| Lost when queue filled | 502,281 | 1,989,005 | 6,428,301 |
+| Longest consecutive losses | 259,159 | 335,956 | 401,105 |
+| Through final sync, frames/s | 78,765 | 94,450 | 76,679 |
+| Final sync, s | 7.891 | 7.704 | 7.340 |
+| All disk writes through sync, MB/s | 92.09 | 108.88 | 102.53 |
+| Disk reads missed | 25 / 158 | 158 / 798 | 418 / 798 |
+| Incomplete snapshots | 29 / 285 | 124 / 1,428 | 399 / 1,428 |
+| Live rewind completion p95, ms | 4.64 | 6.53 | 6.61 |
+| Sequence due at the first replay gap | 5,077,419 | 5,597,135 | 2,154,739 |
+| Bytes retained | 6,294,276,859 | 32,069,476,637 | 26,986,973,748 |
+
+The final samples showed zero kernel and interface drops and no archive write errors. Each queue reached 125,128 frames. Incomplete snapshots provide no qualifying UI p95. On the shared drive 201 syncs finished by the end of input and 234 of 400 by the deadline. The in-flight operation did not count. The competing file reached 3,942,645,760 of 6,710,886,400 bytes. The drive wrote less than the 124.77 MB/s minimum for payloads and the competing file alone. These whole-device counters include other work and do not establish a hardware speed limit.
+
+The separate six-million-frame capture with concurrent exports preserved every record. The replay matched all 6,000,000 frames in 51 binary segments totaling 6,869,332,113 bytes. All 20 exports contained their expected 528,744 frames in total. Feedback took 16.91 ms p95, recent snapshots 34.56 ms and returns to live 16.36 ms. All 79 live rewinds completed with a p95 of 2.63 ms. Whole-drive writes were 121.46 MB/s. Input and interactions took 57.311 seconds. Shutdown took 4.239 seconds, including 3.331 seconds for the final sync. The 61.550-second result missed the deadline by 1.550 seconds at 97,481 frames/s. No drop, write failure or pending frame remained. All test directories were removed at exit.
+
+## Distinguish missing retained data from inconsistent totals
+
+The shared run reported 26,986,973,748 bytes from the archive and the same number from the directory, followed by a nil error. Both totals were below the required 30,720,000,000 bytes. The message hid the cause of failure.
+
+- [x] Reproduce that diagnostic with a small deterministic test. Check lower and upper limits separately from disagreements and I/O failures.
+- [x] Keep both existing size calculations, equality, the inclusive bounds and failure behavior. Include the measured value and required range when a limit fails.
+- [x] Exercise both archive formats, a real rotation and directory errors. Verify the six targeted mutations and the guide.
+- [ ] Pass the repository checks and the named HDD workloads.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Independent minimum, maximum, mismatched totals and lookup error. |
+| Integration | Check actual rotated binary and JSONL files against the writer and the directory listing. |
+| Positive | Accept both exact endpoints and valid sizes in between. |
+| Negative | Identify one byte below or above the allowed range and the actual shared trial values. |
+| Stress | Check large totals and all 30 million expected frame payloads without narrowing the counts. |
+| Chaos | Inject a size query failure, preserve its cause and resolve it on the restored input. |
+| Load | Run the real size check with the existing capture and export tests. Keep disk acceptance independent of diagnostic coverage. |
+| Mutation | Replace the bounds, make them exclusive, discard a size discrepancy or an underlying error. |
+
+The original check failed four message assertions and lost the wrapped permission error for both binary and JSONL files. The corrected check passed all exact-boundary, large-value and mismatch cases. Real eight-segment fixtures tested an injected lookup error and restoration in both formats. Ten focused 32-worker race runs, the performance-tagged suite and six independent mutations under the 4 GiB guard passed. The change affects test diagnostics only.
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive, negative, stress | Passed the bounds, disagreement and large total cases. |
+| Integration, chaos | Passed the rotation, failure and restored lookup checks. |
+| Mutation | Passed all six targeted faults. The full comparison remains open. |
+| Load | Failed retention on the solo and shared 30-million-frame captures. The capture with exports missed the rate target. |
+
+The strict guide build passed. The uncached 32-worker `make check` at `5d6a015` with these test changes stopped in the race suite. The live index took 11.692 seconds and the four 30,000-section PCAPNG runs took 10.069 to 10.687 seconds. Each limit remains ten seconds. The HDD diagnostic had no effect on those paths.
