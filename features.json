@@ -943,9 +943,10 @@
       "internal/capture/live_decode_test.go",
       "make lint-platforms",
       "go test -race ./internal/store -run '^TestRetentionBasenames$'",
-      "make architecture"
+      "make architecture",
+      "make benchmark-detail"
     ],
-    "notes": "Linux retention allocated 87% fewer bytes on 273 files. Ten focused race runs, platform lint and 17 mutations passed. Require ten full race suites, lossless HDD runs and native CI."
+    "notes": "Detail rendering now uses one allocation per page. Both million-frame live trials and cold PCAP and PCAPNG detail passed. All 18 mutations were caught. Full concurrent runs, sustained HDD and native qualification remain."
   },
   {
     "id": "windows-archive-scan",

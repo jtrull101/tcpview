@@ -195,6 +195,10 @@ benchmark-archive-blocks: ## Compare plain and compressed archive blocks with nu
 benchmark-archive-partial: ## Compare independent archive flushes at 1, 32 and 64 frames
 	go test -count=1 ./internal/store -run "^TestArchiveEncoderBlockInputs$$" -bench "^BenchmarkArchivePartialBlocks$$" -benchmem
 
+.PHONY: benchmark-detail
+benchmark-detail: ## Measure hex rendering across complete pages and partial rows
+	go test -count=1 ./internal/ui -run '^TestHexDumpRows$$' -bench '^BenchmarkDetailDump$$' -benchmem
+
 .PHONY: benchmark-rewind
 benchmark-rewind: ## Measure model updates during capture with a fixed 50,000-row rewind window
 	go test -count=1 ./internal/ui -run "^$$" -bench "^BenchmarkRewind(Refresh|Navigation)$$" -benchmem

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jtrull101/tcpview/internal/store"
@@ -68,9 +69,10 @@ func (m Model) detailWindow() detailWindow {
 	if height <= 0 {
 		height = initialDetailHeight
 	}
-	rows := max(1, height-1)
 	lines := len(header) + (len(m.selected.Raw)+dumpWidth-1)/dumpWidth
-	last := max(0, lines-rows)
+	// Bound the page before converting its rows to byte offsets.
+	rows := min(lines, max(1, height-1))
+	last := lines - rows
 	return detailWindow{header: header, top: min(last, m.detailTop), rows: rows, last: last}
 }
 
@@ -119,28 +121,48 @@ func (m Model) viewDetail() string {
 	return b.String()
 }
 
-// hexDump renders data as a classic 16-bytes-per-line offset + hex +
-// ASCII dump, e.g.:
+// hexDumpSize counts fixed columns, padding, a newline and one ASCII byte per input byte.
+func hexDumpSize(n int) int {
+	const columns = len("00000000  ") + dumpWidth*len("00 ") + len("  ||\n")
+	rows := (n + dumpWidth - 1) / dumpWidth
+	return rows*columns + n
+}
+
+// hexDump renders visible packet bytes with absolute offsets and an ASCII column.
 //
 //	00000000  45 00 00 3c 1c 46 40 00  40 06 b1 e6 c0 a8 00 01  |E..<.F@.@.......|
 func hexDump(data []byte, base int) string {
+	const (
+		digits     = "0123456789abcdef"
+		padding    = "00000000"
+		nibbleBits = 4
+		lowNibble  = 0xf
+	)
 	var b strings.Builder
+	b.Grow(hexDumpSize(len(data)))
+	var addr [len(padding)]byte
 	for chunk := range slices.Chunk(data, dumpWidth) {
-		fmt.Fprintf(&b, "%08x  ", base)
+		offset := strconv.AppendInt(addr[:0], int64(base), len(digits))
+		b.WriteString(padding[min(len(offset), len(padding)):])
+		b.Write(offset)
+		b.WriteString("  ")
 		base += dumpWidth
 		for i := range dumpWidth {
 			if i < len(chunk) {
-				fmt.Fprintf(&b, "%02x ", chunk[i])
+				c := chunk[i]
+				b.WriteByte(digits[c>>nibbleBits])
+				b.WriteByte(digits[c&lowNibble])
+				b.WriteByte(' ')
 			} else {
 				b.WriteString("   ")
 			}
-			if i == 7 {
+			if i == dumpWidth/2-1 {
 				b.WriteString(" ")
 			}
 		}
 		b.WriteString(" |")
 		for _, c := range chunk {
-			if c >= 32 && c < 127 {
+			if c >= ' ' && c <= '~' {
 				b.WriteByte(c)
 			} else {
 				b.WriteByte('.')

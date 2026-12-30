@@ -12,6 +12,9 @@ func TestMetadataMutations(t *testing.T) {
 	const retained = "internal/ui/retained_test.go"
 	const browser = "internal/ui/offline.go"
 	const detail = "internal/ui/offline_detail.go"
+	const dump = "internal/ui/detail.go"
+	const dumpRows = "TestHexDumpRows"
+	const dumpMismatch = "dump mismatch at offset"
 	const navigation = "TestOfflineUntimed"
 	const offline = "internal/capture/offline.go"
 	const views = "internal/capture/summary.go"
@@ -182,9 +185,14 @@ func TestMetadataMutations(t *testing.T) {
 		{"forget frame peak", "internal/capture/pipeline.go", "max(p.progress.PeakPending, p.progress.Pending)", "p.progress.Pending", "TestPendingPeaks", "unexpected peaks"},
 		{"forget payload peak", "internal/capture/pipeline.go", "max(p.progress.PeakPayloadBytes, p.progress.PendingPayloadBytes)", "p.progress.PendingPayloadBytes", "TestPendingPeaks", "unexpected peaks"},
 		{"spurious eviction", "internal/capture/pipeline.go", "scratch[:0]", "scratch[:1]", "TestPendingWrap", "window"},
-		{"missing time shown as midnight", "internal/ui/detail.go", "if !p.HasTime()", "if p.HasTime()", navigation, "row "},
+		{"unbounded detail height", dump, "min(lines, max(1, height-1))", "max(1, height-1)", "TestDetailHeight", "slice bounds out of range"},
+		{"decimal detail offset", dump, "int64(base), len(digits)", "int64(base), 10", dumpRows, dumpMismatch},
+		{"incorrect dump alphabet", dump, "0123456789abcdef", "0123456789abcdee", dumpRows, dumpMismatch},
+		{"missing dump padding", dump, `b.WriteString("   ")`, `b.WriteString("  ")`, dumpRows, dumpMismatch},
+		{"omit printable boundary", dump, "c <= '~'", "c < '~'", dumpRows, dumpMismatch},
+		{"missing time shown as midnight", dump, "if !p.HasTime()", "if p.HasTime()", navigation, "row "},
 		{"untimed table row", "internal/ui/model.go", `packetTime(p, "15:04:05.000")`, `p.Time.Format("15:04:05.000")`, navigation, "row "},
-		{"untimed detail", "internal/ui/detail.go", `packetTime(p, "2006-01-02 15:04:05.000000")`, `p.Time.Format("2006-01-02 15:04:05.000000")`, navigation, "row "},
+		{"untimed detail", dump, `packetTime(p, "2006-01-02 15:04:05.000000")`, `p.Time.Format("2006-01-02 15:04:05.000000")`, navigation, "row "},
 		{"seek through missing times", browser, "if !present", "if present", navigation, "moved to"},
 		{"missing seek anchor", browser, "if !timed", "if timed", navigation, "moved to"},
 		{"lost seek fallback", browser, "fallbackStart = i", "", navigation, "moved to"},

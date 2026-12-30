@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"encoding/hex"
+	"fmt"
+	"math"
 	"math/rand"
 	"net/netip"
 	"strings"
@@ -36,6 +39,70 @@ func TestRenderDetail_IncludesAllFields(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("renderDetail() = %q, missing %q", out, want)
 		}
+	}
+}
+
+// TestHexDumpRows compares complete and partial rows with the standard library at absolute page offsets.
+func TestHexDumpRows(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		base int
+	}{
+		{"first page", 0},
+		{"second page", 0x1d0},
+		{"offset carry", 0xfffff0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var data [256]byte
+			for i := range data {
+				data[i] = byte(i)
+			}
+			for size := 0; size <= len(data); size++ {
+				var want strings.Builder
+				offset := tc.base
+				for line := range strings.Lines(hex.Dump(data[:size])) {
+					const prefix = len("00000000")
+					fmt.Fprintf(&want, "%08x%s", offset, line[prefix:])
+					offset += 16
+				}
+				if estimate := hexDumpSize(size); estimate != want.Len() {
+					t.Fatalf("dump size %d for %d bytes, want %d", estimate, size, want.Len())
+				}
+				if got := hexDump(data[:size], tc.base); got != want.String() {
+					t.Fatalf("dump mismatch at offset %x, size %d: got %q, want %q", tc.base, size, got, want.String())
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkDetailDump measures the bytes rendered in a 40-line terminal and a full datagram.
+func BenchmarkDetailDump(b *testing.B) {
+	const (
+		pageSize = 39 * 16
+		maxFrame = 16 << 20
+	)
+	for _, tc := range []struct {
+		name       string
+		size, base int
+	}{
+		{"page", pageSize, 0x1d0},
+		{"last", pageSize - 1, maxFrame - pageSize},
+		{"datagram", 65535, 0},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			data := make([]byte, tc.size)
+			for i := range data {
+				data[i] = byte(i & 0xff)
+			}
+			b.SetBytes(int64(tc.size))
+			b.ReportAllocs()
+			for b.Loop() {
+				hexDump(data, tc.base)
+			}
+		})
 	}
 }
 
@@ -226,6 +293,31 @@ func TestDetailWindow(t *testing.T) {
 	flowPress(&m, "q", "enter")
 	if !strings.Contains(m.View(), "tcpview - packet detail") {
 		t.Fatal("previous scroll carried over")
+	}
+}
+
+// TestDetailHeight bounds the last byte on screens taller than the entire packet.
+func TestDetailHeight(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		height int
+	}{
+		{"largest terminal", math.MaxUint16},
+		{"largest integer", math.MaxInt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", newFakeSource())
+			m.state = viewDetail
+			m.selected = detailPacket()
+			m.height = initialDetailHeight
+			want := m.View()
+			resized, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: tc.height})
+			if got := resized.View(); got != want {
+				t.Fatalf("tall terminal changed detail: got %q, want %q", got, want)
+			}
+		})
 	}
 }
 

@@ -3533,3 +3533,46 @@ All twelve name cases passed together with descriptor failure, disappearing file
 The [three-run scan comparison](../../docs/performance.md#linux-directory-scan-experiment) showed lower allocated bytes for all three sizes. The median time fell by 28% on 273 files and rose by 3% on 1,024. Snapshot readers still check file identities.
 
 Strict documentation and the complete `make check` passed at 98.1% aggregate coverage. Linux and Windows lint passed, as did the Darwin storage, filter and export checks. Cross-compilation does not exercise native locks. The six focused retention and sync mutations passed. Against `189b4f8`, all explicit suites passed and the generated checks killed all eight new storage sites and nine UI sites with no skipped changed lines in the 4 GiB no-swap scopes.
+
+## Render packet detail within the navigation deadline
+
+At `378e4fd`, a 32-worker full race run exceeded the existing ten-second load budget. The 100 navigation cycles on a 16 MiB packet took 12.87 s. A separate race profile attributed 630 of 660 ms of CPU samples to hex formatting and 550 ms to `fmt.Fprintf`. Each visible byte currently goes through that formatter.
+
+- [x] Compare the current renderer with the standard hex dump over every partial row, the whole byte alphabet and nonzero offsets. Measure ordinary and race builds.
+- [x] Reduce work per visible byte, preserving offsets, printable characters, alignment, the final newline and the existing view limits.
+- [x] Check extreme terminal heights before multiplying row counts by the line width. Compare complete views after resizing.
+- [x] Check page navigation during a resize, the selected packet after returning, real PCAP and PCAPNG detail, bounded mutation and the complete race suite with the original deadlines.
+- [ ] Verify ten consecutive higher-concurrency suites and the full HDD result.
+
+| Coverage | Scenario |
+| --- | --- |
+| Unit | Compare the text and the exact output length to the standard library. |
+| Integration | Read selected frames from real PCAP and PCAPNG files and exercise the terminal. |
+| Positive | Check padded offsets, printable characters, halves of a full row and nonzero pages. |
+| Negative | Check missing bytes, control characters, high bytes and a partial final row. |
+| Stress | Navigate the maximum offline frame through 100 cycles and check first and last pages. |
+| Chaos | Shrink the terminal to one line, grow it beyond the frame and restore it without losing the selection. |
+| Load | Measure a 40-line terminal and a full datagram. Keep the ten-second navigation deadline and the 100 ms p95 response target. |
+| Mutation | Change a hex digit, a row boundary, an offset or the ASCII range and require the tests to fail. |
+
+Before the fix, `TestDetailHeight` reproduced a slice bound of −192 at the maximum integer height. The model now limits page rows to the content before calculating byte offsets. The normal terminal-height case and a return to a one-line view exercise the same code. The formatter reserves exactly the emitted size and writes digits directly.
+
+On this Linux amd64 host with Go 1.27.5, `make benchmark-detail` compared `d717caa` with the new implementation. The extra race samples used the same benchmark with a 250 ms measurement interval. These are individual local samples, separate from the end-to-end deadlines.
+
+| Input | Ordinary before | Ordinary after | Race before | Race after | Ordinary allocations before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 624 bytes, second page | 70.94 µs | 6.87 µs | 1.240 ms | 0.095 ms | 51 / 1 |
+| 623 bytes, last page | 88.64 µs | 7.19 µs | 1.287 ms | 0.099 ms | 51 / 1 |
+| 65,535 bytes | 8.34 ms | 0.70 ms | 134.59 ms | 13.65 ms | 4,109 / 1 |
+
+| Coverage | Result |
+| --- | --- |
+| Unit, positive and negative | All 771 size and offset cases matched `encoding/hex.Dump` with adjusted absolute offsets. Every predicted size matched. |
+| Stress and chaos | Ten 32-worker race runs passed, including the one-line resize and recovery. Each 100-cycle navigation of a 16 MiB packet took 0.09–0.11 s including setup. |
+| Integration | The compiled terminal passed 14 cases on read-only mounts and the same 14 on writable mounts. These include browsing and truncation for PCAP and six PCAPNG variants. |
+| Load | Two live Linux loopback trials of one million frames on the rotational workspace each had zero queue and final libpcap drops. JSONL reached 104,342/s with 17.51 ms detail p95. Binary reached 104,303/s with 17.16 ms. The retained suffixes reopened. Full-retention checks remain independent. |
+| Mutation | The five explicit faults in height, address, alphabet, padding and printable characters all failed their intended assertions. |
+
+`make performance-offline-hdd` passed on the rotational Linux workspace. For three million frames and 20 distant selections per file after cache eviction advice, detail p95 was 9.66 ms for PCAPNG and 44.22 ms for PCAP. During a deliberately delayed read, movement, queued input and cancellation stayed below 17.32 ms p95.
+
+`make docs` and the uncached 32-worker `make check` passed with 98.1% aggregate coverage. The 4 GiB no-swap mutation stages passed both explicit suites. All 18 generated mutations since `d717caa` were killed. A separate diff check verified that the other 1,779 sites were outside the changed lines.
