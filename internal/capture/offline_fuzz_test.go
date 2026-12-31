@@ -3,12 +3,15 @@ package capture
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/gopacket/gopacket/layers"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // FuzzOfflineRoundTrip generates valid PCAP records independently of the reader and writer.
@@ -28,10 +31,12 @@ func FuzzOfflineRoundTrip(f *testing.F) {
 			order = binary.BigEndian
 		}
 		magic, unit := uint32(microMagic), time.Microsecond
+		fractionLimit := uint32(time.Second / time.Microsecond)
 		if nano {
 			magic, unit = nanoMagic, time.Nanosecond
+			fractionLimit = uint32(time.Second / time.Nanosecond)
 		}
-		fraction %= uint32(time.Second / unit)
+		fraction %= fractionLimit
 		captured := uint32(max(size, 1))
 		wire := captured + uint32(omitted)
 		data := order.AppendUint32(nil, magic)
@@ -77,7 +82,7 @@ func FuzzOfflinePCAPNG(f *testing.F) {
 				data = appendOfflineSection(data, order, minor, ticks, wire, body)
 				bigEndian = !bigEndian
 			}
-			checkOfflineRoundTrip(t, ".pcapng", data, bodies, time.UnixMicro(int64(ticks)), captured, wire)
+			checkOfflineRoundTrip(t, ".pcapng", data, bodies, time.Unix(int64(seconds), int64(fraction%uint32(micros))*int64(time.Microsecond)), captured, wire)
 		}
 	})
 }
@@ -106,16 +111,16 @@ func appendOfflineSection(data []byte, order binary.AppendByteOrder, minor uint1
 	data = order.AppendUint32(data, interfaceBytes)
 	data = order.AppendUint16(data, uint16(layers.LinkTypeEthernet))
 	data = order.AppendUint16(data, 0)
-	data = order.AppendUint32(data, uint32(len(body)))
+	data = order.AppendUint32(data, testsupport.Uint32(len(body)))
 	data = order.AppendUint32(data, interfaceBytes)
 	padding := -len(body) & (alignment - 1)
-	length := uint32(packetOverhead + len(body) + padding)
+	length := testsupport.Uint32(packetOverhead + len(body) + padding)
 	data = order.AppendUint32(data, enhancedPacket)
 	data = order.AppendUint32(data, length)
 	data = order.AppendUint32(data, 0)
 	data = order.AppendUint32(data, uint32(ticks>>32))
-	data = order.AppendUint32(data, uint32(ticks))
-	data = order.AppendUint32(data, uint32(len(body)))
+	data = order.AppendUint32(data, uint32(ticks&math.MaxUint32))
+	data = order.AppendUint32(data, testsupport.Uint32(len(body)))
 	data = order.AppendUint32(data, wire)
 	data = append(data, body...)
 	data = append(data, make([]byte, padding)...)

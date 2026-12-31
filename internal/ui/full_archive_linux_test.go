@@ -131,7 +131,7 @@ func (d recordDigest) add(p store.Packet) error { return d.encoder.Encode(p) }
 // verifyFullUDP requires every sequence from zero, including the prefix a rolling archive can evict.
 func (pattern udpPattern) verifyFullUDP(reader *store.ArchiveReader, start, end time.Time, total int, expected []byte) (int, error) {
 	replayed := newRecordDigest()
-	count, err := pattern.scanRetainedUDP(reader, start, end, uint64(total), replayed.add)
+	count, err := pattern.scanRetainedUDP(reader, start, end, testsupport.Count(total), replayed.add)
 	if err == nil && count != total {
 		return count, fmt.Errorf("incomplete history: %d of %d", count, total)
 	}

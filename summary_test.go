@@ -15,6 +15,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -450,7 +451,7 @@ func TestSummaryTrailingMetadata(t *testing.T) {
 			}
 			if tc.kind == enhanced || tc.kind == legacy {
 				const baseSize, flags, optionSize = 36, 2, 8
-				size := uint32(baseSize + optionSize*len(tc.flagWidths))
+				size := testsupport.Uint32(baseSize + optionSize*len(tc.flagWidths))
 				// A zero interface word also encodes interface zero and zero drops in a legacy block.
 				for _, word := range []uint32{tc.kind, size, 0, 0, 1, 4, 4, 0xabababab} {
 					data = tc.order.AppendUint32(data, word)

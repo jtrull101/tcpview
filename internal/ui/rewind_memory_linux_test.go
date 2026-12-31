@@ -11,6 +11,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -61,7 +62,7 @@ func TestRewindMemory(t *testing.T) {
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
 			stats := m.pipeline.Progress()
-			if stats.Received != uint64(pending+1) || stats.Pending != 0 || stats.PendingPayloadBytes != 0 || stats.Loss() != nil {
+			if stats.Received != testsupport.Count(pending+1) || stats.Pending != 0 || stats.PendingPayloadBytes != 0 || stats.Loss() != nil {
 				t.Fatalf("live queue failed to recover: %+v", stats)
 			}
 			t.Logf("drained %d live packets, peak %d frames and %d payload bytes", stats.Received, stats.PeakPending, stats.PeakPayloadBytes)
@@ -70,7 +71,7 @@ func TestRewindMemory(t *testing.T) {
 				t.Fatalf("original export failed: %v", m.err)
 			}
 			m.Shutdown()
-			want := uint64((older+1)*rewindExportCount + pending + 1)
+			want := testsupport.Count((older+1)*rewindExportCount + pending + 1)
 			if n := m.archive.Acknowledged(); m.ShutdownError() != nil || n != want {
 				t.Fatalf("acknowledged %d of %d frames: %v", n, want, m.ShutdownError())
 			}

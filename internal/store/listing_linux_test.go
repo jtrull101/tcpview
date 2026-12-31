@@ -201,7 +201,7 @@ func TestRetentionListingFaults(t *testing.T) {
 						if err := l.events.Close(); err != nil {
 							t.Fatal(err)
 						}
-					} else if _, err := unix.InotifyRmWatch(fd, uint32(wd)); err != nil {
+					} else if _, err := unix.InotifyRmWatch(fd, testsupport.Uint32(wd)); err != nil {
 						t.Fatal(err)
 					}
 					if err := os.WriteFile(path, nil, 0600); err != nil {

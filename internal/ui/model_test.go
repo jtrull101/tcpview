@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
 	"testing"
@@ -42,16 +43,41 @@ func (f *fakeSource) Close() error {
 
 var _ capture.Source = (*fakeSource)(nil)
 
+// samplePacket cycles through 16-bit source ports during sustained model tests.
 func samplePacket(n int) store.Packet {
+	const firstPort = 1000
 	return store.Packet{
 		Time:    time.Now(),
 		Iface:   "eth0",
 		SrcIP:   netip.MustParseAddr("10.0.0.1"),
 		DstIP:   netip.MustParseAddr("10.0.0.2"),
-		SrcPort: uint16(1000 + n),
+		SrcPort: testsupport.Uint16((firstPort + n) & math.MaxUint16),
 		DstPort: 443,
 		Proto:   store.ProtoTCP,
 		Length:  60,
+	}
+}
+
+// TestSamplePacketPort checks the source port before and after each 16-bit rollover.
+func TestSamplePacketPort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		index int
+		want  uint16
+	}{
+		{"first", 0, 1000},
+		{"last", 64535, math.MaxUint16},
+		{"wrap", 64536, 0},
+		{"next", 64537, 1},
+		{"repeat", 65536, 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := samplePacket(tc.index).SrcPort; got != tc.want {
+				t.Fatalf("unexpected sample port %d at %d, want %d", got, tc.index, tc.want)
+			}
+		})
 	}
 }
 

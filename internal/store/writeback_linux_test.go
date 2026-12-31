@@ -154,7 +154,7 @@ func TestHDDPressureAfterFlush(t *testing.T) {
 			if failed, err := a.WriteQueued([]Packet{small}, fixedPending(tc.limit-1)); err != nil || failed != 0 {
 				t.Fatal(failed, err)
 			}
-			if requests != 1 || a.submitted != stripe || a.Acknowledged() != uint64(tc.stripes+2) {
+			if requests != 1 || a.submitted != stripe || a.Acknowledged() != testsupport.Count(tc.stripes+2) {
 				t.Fatalf("recovery: %d requests, %d submitted, %d acknowledged", requests, a.submitted, a.Acknowledged())
 			}
 		})
@@ -197,7 +197,7 @@ func TestHDDRecovery(t *testing.T) {
 					t.Fatal(failed, err, a.submitted)
 				}
 			}
-			previous := uint64(tc.seed)
+			previous := testsupport.Count(tc.seed)
 			eligible := fixedPending(tc.limit - 1)
 			writeArchiveFile(t, a.opts.Dir, time.Unix(0, 0), strings.Repeat(" ", stripe))
 			original := a.request

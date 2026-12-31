@@ -471,7 +471,7 @@
       "internal/capture/offline_fingerprint_test.go",
       "internal/capture/offline_sparse_test.go"
     ],
-    "notes": "A 16 MiB packet saved 8.5 MiB. Read-only browsing, ten focused rollover runs, 258,358 fuzz cases, make check and all four generated mutants from fca911a passed. Full branch and native CI remain open."
+    "notes": "Read-only checks passed previously. A four-format race stress run exceeded 100 ms p95 in dense filters and flow selection on 60f88b5. Profile and next checks are in the plan."
   },
   {
     "id": "offline-dashboard",
@@ -618,9 +618,12 @@
       "mutation_overlay_linux_test.go",
       "internal/testsupport/samples_test.go",
       "internal/ui/rewind_test.go",
-      "metadata_mutation_test.go"
+      "metadata_mutation_test.go",
+      "internal/testsupport/width_test.go",
+      "internal/store/encoder_test.go",
+      "internal/ui/model_test.go"
     ],
-    "notes": "All ten targeted generator, diagnostic and round-trip faults detected. Ten focused race runs passed. Finish checked fixture conversions and remove the lint exemption after the file and command tests."
+    "notes": "Checked fixture widths and 12 focused fault probes passed. The tagged scan still finds 156 test file and command issues without the current exemption. Full mutation and native checks remain pending."
   },
   {
     "id": "quality-roadmap",

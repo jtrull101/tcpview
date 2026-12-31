@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -254,7 +255,7 @@ func TestTerminalCaptureExit(t *testing.T) {
 				delayed := interrupted && tc.readFirst
 				controller, done := captureExitFixture(t, terminalResult{m, programErr}, delayed)
 				result := finishCaptureTerminal(controller, done)
-				if result.model.pipeline != m.pipeline || !result.model.closed || result.model.source != nil || m.archive.Acknowledged() != uint64(tc.frames) {
+				if result.model.pipeline != m.pipeline || !result.model.closed || result.model.source != nil || m.archive.Acknowledged() != testsupport.Count(tc.frames) {
 					t.Fatalf("before replay closed %v, archived %d of %d: %v", result.model.closed, m.archive.Acknowledged(), tc.frames, result.err)
 				}
 				if errors.Is(result.err, context.DeadlineExceeded) != interrupted || errors.Is(result.err, fault) != interrupted || errors.Is(result.err, os.ErrDeadlineExceeded) != delayed || !interrupted && result.err != nil {
@@ -425,7 +426,7 @@ func TestTerminalAbandoned(t *testing.T) {
 				default:
 					t.Fatal("terminal cleanup left the capture source open")
 				}
-				if got := m.archive.Acknowledged(); got != uint64(tc.frames) {
+				if got := m.archive.Acknowledged(); got != testsupport.Count(tc.frames) {
 					t.Fatalf("archived %d of %d frames", got, tc.frames)
 				}
 			})

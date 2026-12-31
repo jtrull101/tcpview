@@ -626,7 +626,7 @@ The subsequent uncached 32-worker `make check` and strict guide build passed wit
 The current lint configuration exempts every test from gosec. A tagged trial without that rule at the earlier checkpoint found 240 issues in 65 files. Audit the current branch before changing the policy. Keep every original test case, concurrency setting, platform and workload.
 
 - [x] Inject representative findings in both platform policy fixtures and confirm that the existing configuration misses them.
-- [ ] Replace unchecked fixture sampling and narrowing conversions. Preserve protocol byte order, signed offsets, deliberately invalid frames and all workload sizes.
+- [x] Replace unchecked fixture sampling and narrowing conversions. Preserve protocol byte order, signed offsets, deliberately invalid frames and all workload sizes.
 - [x] Verify full generated exports and archives, clean EOF, exact bounded writes and error reporting for failed archive evictions. Reproduce the missing assertions with source overlays first.
 - [ ] Constrain fixture files to their test directories. Preserve owner modes and reject unintended replacement. Exercise real permission failures where supported and portable failure paths on every system.
 - [ ] Use explicit commands with literal arguments and test-owned program files. Check the tagged and platform builds and remove the test exemption.
@@ -655,3 +655,9 @@ The new assertions compare each generated frame after reopening, the full sorted
 | Chaos | Passed injected read failures, permission denial, invalid payloads and recovery with the next frame. |
 | Load | Ten focused race runs passed with 32 workers. Full workloads remain pending. |
 | Mutation | All seven previously missed edits and three generator faults now failed at the intended assertions under 4 GiB without swap. Full comparison remains pending. |
+
+### Checked fixture widths
+
+The conversion tests first accepted negative values at each width. With bounds enforced, the tagged race checks passed for both limits, sign changes, signed clock offsets and all 4,096 high and low pairs. Two additional fault probes previously escaped the checks. Removing the middle nibble and holding the sample source port constant now fail the intended assertions. The guarded run caught both edits.
+
+A disposable copy without the test exemption reported 156 findings across fixture files and process execution, down from 239. No G115 or unchecked fixture read remained in that scan. The [concurrent offline response check](../offline-browser/plan.md#concurrent-clock-regression-check) remains open.

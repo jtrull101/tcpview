@@ -21,6 +21,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/export"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestOfflineResponse times a key through View after the file has been indexed.
@@ -123,7 +124,7 @@ func writeClassicHistory(t *testing.T, path string, frames []store.Packet) {
 	const bufferSize = 256 << 10
 	out := bufio.NewWriterSize(file, bufferSize)
 	writer := pcapgo.NewWriterNanos(out)
-	if err := writer.WriteFileHeader(uint32(len(frames[0].Raw)), layers.LinkTypeEthernet); err != nil {
+	if err := writer.WriteFileHeader(testsupport.Uint32(len(frames[0].Raw)), layers.LinkTypeEthernet); err != nil {
 		t.Fatal(err)
 	}
 	for _, frame := range frames {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"net/netip"
 	"reflect"
 	"testing"
@@ -218,7 +219,12 @@ func TestArchiveEncoderPayload(t *testing.T) {
 	var groups []byte
 	for high := range combinations {
 		low := combinations - 1 - high
-		groups = append(groups, byte(high>>4), byte(high<<4|low>>8), byte(low))
+		// The middle byte combines the low nibble of high and the top nibble of low.
+		groups = append(groups, byte(high>>4), testsupport.Uint8((high&0xf)<<4|low>>8), testsupport.Uint8(low&math.MaxUint8))
+		pair := groups[len(groups)-3:]
+		if int(pair[0])<<4|int(pair[1])>>4 != high || int(pair[1]&0xf)<<8|int(pair[2]) != low {
+			t.Fatalf("wrong fixture halves for %d and %d: %x", high, low, pair)
+		}
 	}
 	for _, tc := range []struct {
 		name string

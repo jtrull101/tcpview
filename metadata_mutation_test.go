@@ -42,6 +42,8 @@ func TestMetadataMutations(t *testing.T) {
 	const payloads = "TestStallPayloads"
 	const artifact = "cli_fixture_test.go"
 	for _, tc := range []sourceMutation{
+		{"lost encoder nibble", "internal/store/encoder_test.go", "testsupport.Uint8((high&0xf)<<4|low>>8)", "testsupport.Uint8((high&0xf)<<4)", "TestArchiveEncoderPayload", "wrong fixture halves"},
+		{"lost sample port", "internal/ui/model_test.go", "testsupport.Uint16((firstPort + n) & math.MaxUint16)", "testsupport.Uint16(firstPort & math.MaxUint16)", "TestSamplePacketPort", "unexpected sample port"},
 		{"constant fixture seed", "internal/testsupport/samples.go", "[32]byte{seed}", "[32]byte{}", "TestSamples", "wrong stream for seed"},
 		{"partial sample input", "internal/testsupport/samples.go", "io.ReadFull(s.input, data)", "s.input.Read(data)", "TestSampleRecovery", "draw failure"},
 		{"reversed sample port", "internal/testsupport/samples.go", "binary.BigEndian.Uint16(data[:])", "binary.LittleEndian.Uint16(data[:])", "TestSamplePorts", "port 13330, want 4660"},

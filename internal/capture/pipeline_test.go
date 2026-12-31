@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -90,7 +91,7 @@ func TestPipelineBackpressure(t *testing.T) {
 			if tc.fail {
 				failed = 1
 			}
-			if stats.Received != uint64(total) || stats.Dropped != uint64(tc.overflow) || stats.Failed != uint64(failed) || stats.PeakPending != accepted || stats.Pending != 0 || errors.Is(stats.LastError, fault) != tc.fail {
+			if stats.Received != testsupport.Count(total) || stats.Dropped != testsupport.Count(tc.overflow) || stats.Failed != testsupport.Count(failed) || stats.PeakPending != accepted || stats.Pending != 0 || errors.Is(stats.LastError, fault) != tc.fail {
 				t.Fatalf("progress %+v", stats)
 			}
 			if tc.overflow > 0 {

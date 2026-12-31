@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -78,10 +79,10 @@ func TestStorageStallBudget(t *testing.T) {
 			p.Run(input)
 			after := p.Progress()
 			accepted := frames - tc.dropped
-			if before.PendingPayloadBytes != accepted*allocation || before.PeakPayloadBytes != accepted*allocation || before.PeakPending != accepted || after.longestDropRun != uint64(tc.dropped) || after.payloadDrops != tc.payloadDrops || after.PendingPayloadBytes != 0 {
+			if before.PendingPayloadBytes != accepted*allocation || before.PeakPayloadBytes != accepted*allocation || before.PeakPending != accepted || after.longestDropRun != testsupport.Count(tc.dropped) || after.payloadDrops != tc.payloadDrops || after.PendingPayloadBytes != 0 {
 				t.Fatalf("stalled %+v drained %+v remaining bytes %d", before, after, after.PendingPayloadBytes)
 			}
-			if before.Pending != accepted || after.Pending != 0 || after.Dropped != uint64(tc.dropped) || after.Failed != 0 || (after.Loss() != nil) != (tc.dropped != 0) || written != accepted {
+			if before.Pending != accepted || after.Pending != 0 || after.Dropped != testsupport.Count(tc.dropped) || after.Failed != 0 || (after.Loss() != nil) != (tc.dropped != 0) || written != accepted {
 				t.Fatalf("stalled %+v drained %+v written %d", before, after, written)
 			}
 		})
@@ -172,7 +173,7 @@ func TestStorageStallRecovery(t *testing.T) {
 				},
 			}}, During: []func(*testing.T){func(t *testing.T) {
 				stats := p.Progress()
-				if stats.longestDropRun != uint64(tc.dropped) || stats.Pending != accepted || stats.Dropped != uint64(tc.dropped) || stats.payloadDrops != 0 {
+				if stats.longestDropRun != testsupport.Count(tc.dropped) || stats.Pending != accepted || stats.Dropped != testsupport.Count(tc.dropped) || stats.payloadDrops != 0 {
 					t.Fatalf("blocked %+v", stats)
 				}
 				at := frame(recovered).Time
@@ -181,7 +182,7 @@ func TestStorageStallRecovery(t *testing.T) {
 				}
 			}}, After: []func(*testing.T){func(t *testing.T) {
 				stats := p.Progress()
-				if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != uint64(tc.dropped) || written != accepted+1 || archive.Acknowledged() != uint64(accepted+1) {
+				if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != testsupport.Count(tc.dropped) || written != accepted+1 || archive.Acknowledged() != testsupport.Count(accepted+1) {
 					t.Fatalf("drained %+v written %d acknowledged %d", stats, written, archive.Acknowledged())
 				}
 				at := frame(recovered).Time
@@ -248,7 +249,7 @@ func TestStorageStallBurst(t *testing.T) {
 					if written == accepted {
 						want = arrivals
 					}
-					if !pkt.Time.Equal(stamp(want)) || len(pkt.Raw) != frameBytes || cap(pkt.Raw) != frameBytes || pkt.Raw[0] != byte(want%markerRange) {
+					if !pkt.Time.Equal(stamp(want)) || len(pkt.Raw) != frameBytes || cap(pkt.Raw) != frameBytes || pkt.Raw[0] != testsupport.Uint8(want%markerRange) {
 						t.Errorf("record %d out of order at %v", want, pkt.Time)
 						break
 					}
@@ -281,7 +282,7 @@ func TestStorageStallBurst(t *testing.T) {
 			}},
 				During: []func(*testing.T){func(t *testing.T) {
 					stats := p.Progress()
-					if stats.Pending != accepted || stats.PendingPayloadBytes != accepted*frameBytes || stats.PeakPayloadBytes != accepted*frameBytes || stats.Dropped != uint64(tc.drops) || stats.longestDropRun != uint64(tc.drops) || stats.payloadDrops != 0 {
+					if stats.Pending != accepted || stats.PendingPayloadBytes != accepted*frameBytes || stats.PeakPayloadBytes != accepted*frameBytes || stats.Dropped != testsupport.Count(tc.drops) || stats.longestDropRun != testsupport.Count(tc.drops) || stats.payloadDrops != 0 {
 						t.Fatalf("burst accounting %+v", stats)
 					}
 					at := stamp(arrivals - lookback)
@@ -296,7 +297,7 @@ func TestStorageStallBurst(t *testing.T) {
 				}},
 				After: []func(*testing.T){func(t *testing.T) {
 					stats := p.Progress()
-					if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != uint64(tc.drops) || stats.PendingPayloadBytes != 0 || written != accepted+1 {
+					if stats.Pending != 0 || stats.Failed != 0 || stats.Dropped != testsupport.Count(tc.drops) || stats.PendingPayloadBytes != 0 || written != accepted+1 {
 						t.Fatalf("drained %+v written %d", stats, written)
 					}
 					for i := range markerRange {

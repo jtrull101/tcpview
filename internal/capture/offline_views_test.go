@@ -9,6 +9,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // repeatedViews changes the transport port without merging timestamps in the packet records.
@@ -19,7 +20,7 @@ func repeatedViews(distinct int) Offline {
 	for i := range records {
 		records[i].packet = store.Packet{
 			Time: time.Unix(1, int64(i)), Proto: store.ProtoUDP,
-			SrcIP: src, DstIP: dst, SrcPort: uint16(i % distinct),
+			SrcIP: src, DstIP: dst, SrcPort: testsupport.Uint16(i % distinct),
 		}
 	}
 	return Offline{blocks: []recordBlock{completeBlock(records)}}
@@ -46,7 +47,7 @@ func TestOfflineViewStorage(t *testing.T) {
 				t.Errorf("stored %d views, want %d", got, tc.entries)
 			}
 			for i := range file.Len() {
-				if file.View(i).SrcPort() != uint16(i%tc.distinct) || !file.Metadata(i).Time.Equal(time.Unix(1, int64(i))) {
+				if file.View(i).SrcPort() != testsupport.Uint16(i%tc.distinct) || !file.Metadata(i).Time.Equal(time.Unix(1, int64(i))) {
 					t.Fatalf("wrong view or original timestamp at row %d", i)
 				}
 			}
@@ -109,7 +110,7 @@ func TestOfflineMatchVisits(t *testing.T) {
 			count = classes + 1
 		}
 		// A class reused in the next block must not inherit the previous block's result.
-		port := uint16((i%recordsPerBlock + i/recordsPerBlock) % count)
+		port := testsupport.Uint16((i%recordsPerBlock + i/recordsPerBlock) % count)
 		file.appendRecord(record{packet: store.Packet{SrcPort: port, Length: count + int(port), Time: time.Unix(0, int64(i))}})
 	}
 	for _, tc := range []struct {

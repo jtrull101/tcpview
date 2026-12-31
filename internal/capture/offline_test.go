@@ -127,7 +127,7 @@ func TestOfflineSections(t *testing.T) {
 		binary.AppendByteOrder
 	}{binary.BigEndian, binary.LittleEndian} {
 		block := func(kind uint32, fields ...uint32) {
-			size := uint32(len(fields))*4 + 12
+			size := testsupport.Uint32(len(fields)*4 + 12)
 			data = order.AppendUint32(data, kind)
 			data = order.AppendUint32(data, size)
 			for _, field := range fields {
@@ -1277,11 +1277,21 @@ func TestClockInstant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := clockInstant(0, 0, tc.nanos)
-			if (err != nil) != tc.invalid || (!tc.invalid && (got.Unix() != 0 || got.Nanosecond() != int(tc.nanos))) {
+			if (err != nil) != tc.invalid || (!tc.invalid && (got.Unix() != 0 || testsupport.Count(got.Nanosecond()) != tc.nanos)) {
 				t.Fatalf("fraction %d returned %v, %v", tc.nanos, got, err)
 			}
 		})
 	}
+}
+
+// clockOffsetBits encodes the signed PCAPNG offset independently of the reader's sign handling.
+func clockOffsetBits(t *testing.T, seconds int64) uint64 {
+	t.Helper()
+	var field [8]byte
+	if _, err := binary.Encode(field[:], binary.BigEndian, seconds); err != nil {
+		t.Fatal(err)
+	}
+	return binary.BigEndian.Uint64(field[:])
 }
 
 // TestOfflineClockRange checks both sides of the time.Time comparison limit.
@@ -1294,8 +1304,8 @@ func TestOfflineClockRange(t *testing.T) {
 		offset  uint64
 		invalid bool
 	}{
-		{"last ordered second", uint64(last), false},
-		{"first wrapped second", uint64(last + 1), true},
+		{"last ordered second", clockOffsetBits(t, last), false},
+		{"first wrapped second", clockOffsetBits(t, last+1), true},
 		{"maximum signed offset", math.MaxInt64, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1346,7 +1356,7 @@ func TestOfflineClockReference(t *testing.T) {
 						var sum big.Int
 						sum.Add(&sec, big.NewInt(offset))
 						wantErr := !sum.IsInt64() || sum.Int64() > last
-						got, err := b.packetTime(pcapgo.NgInterface{TimestampResolution: clock, TimestampOffset: uint64(offset)}, time.Time{})
+						got, err := b.packetTime(pcapgo.NgInterface{TimestampResolution: clock, TimestampOffset: clockOffsetBits(t, offset)}, time.Time{})
 						if (err != nil) != wantErr || (!wantErr && (got.Unix() != sum.Int64() || int64(got.Nanosecond()) != ns.Int64())) {
 							t.Fatalf("%d^%d ticks=%d offset=%d got %d s and %d ns, err=%v want %s s and %s ns, invalid=%v", tc.base, exp, ticks, offset, got.Unix(), got.Nanosecond(), err, sum.String(), ns.String(), wantErr)
 						}
@@ -2023,7 +2033,7 @@ func TestOfflineIndexGrowthRecovery(t *testing.T) {
 	indices := []int{0, recordsPerBlock - 1, recordsPerBlock, count - 1}
 	for _, i := range indices {
 		packet, err := file.Packet(i)
-		if err != nil || !bytes.Equal(packet.Raw, binary.LittleEndian.AppendUint32(nil, uint32(i))) {
+		if err != nil || !bytes.Equal(packet.Raw, binary.LittleEndian.AppendUint32(nil, testsupport.Uint32(i))) {
 			t.Fatalf("record %d: %x %v", i, packet.Raw, err)
 		}
 	}

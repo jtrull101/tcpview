@@ -15,6 +15,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -519,7 +520,7 @@ func TestArchiveHelpStall(t *testing.T) {
 					m, _ = update(t, m, tickMsg(time.Now()))
 					view := m.View()
 					want := fmt.Sprintf("%s), writes failed %d, longest drop run %d frames", tc.want, failed, tc.overflow)
-					if m.progress.Pending != pending || m.progress.Dropped != uint64(tc.overflow) || !strings.Contains(view, want) || strings.Contains(view, "private storage detail") {
+					if m.progress.Pending != pending || m.progress.Dropped != testsupport.Count(tc.overflow) || !strings.Contains(view, want) || strings.Contains(view, "private storage detail") {
 						t.Fatalf("expected %q at pending %d, progress %+v, help %s", want, pending, m.progress, view)
 					}
 				}

@@ -402,7 +402,7 @@ func TestSyncTiming(t *testing.T) {
 			if err := progress.syncTraffic(t.Context(), f, events, []byte{1}); err != nil {
 				t.Fatal(err)
 			}
-			if time.Duration(progress.writeNanos.Load()) != time.Duration(tc.count)*writeTime || time.Duration(progress.syncNanos.Load()) != time.Duration(tc.count)*syncTime || progress.completed.Load() != uint64(tc.count) {
+			if time.Duration(progress.writeNanos.Load()) != time.Duration(tc.count)*writeTime || time.Duration(progress.syncNanos.Load()) != time.Duration(tc.count)*syncTime || progress.completed.Load() != testsupport.Count(tc.count) {
 				t.Fatalf("wrong timing totals: writes %d syncs %d completed %d", progress.writeNanos.Load(), progress.syncNanos.Load(), progress.completed.Load())
 			}
 		})

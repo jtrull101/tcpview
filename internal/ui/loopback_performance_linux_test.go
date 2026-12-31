@@ -303,7 +303,7 @@ func (m *measuredLoopback) verify(ctx context.Context, port int, sent <-chan err
 			}
 			payload := p.Raw[len(p.Raw)-frameBytes:]
 			seq := binary.BigEndian.Uint64(payload[frameBytes-sequenceBytes:])
-			if seq != uint64(i) {
+			if seq != testsupport.Count(i) {
 				kernel, device, available := m.CaptureDrops()
 				return fmt.Errorf("expected sequence %d got %d, kernel %d device %d available %t", i, seq, kernel, device, available)
 			}

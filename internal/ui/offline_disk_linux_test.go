@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // TestOfflineDiskDetail exercises distant packet reads after PCAPNG indexing.
@@ -41,7 +42,7 @@ func measureDiskDetail(t *testing.T, name string, write func(*testing.T, string,
 		generate := tcpFrames(t, true)
 		for i := range trials {
 			pos := (i * step % trials) * (len(frames) - 1) / (trials - 1)
-			raw, err := generate(uint64(pos))
+			raw, err := generate(testsupport.Count(pos))
 			if err != nil {
 				t.Fatal(err)
 			}

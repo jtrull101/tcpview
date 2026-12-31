@@ -9,6 +9,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -26,7 +27,7 @@ func stalledDatagram(i int) store.Packet {
 	frame.Proto = store.ProtoUDP
 	frame.Length = stallHeaderBytes + frameBytes
 	frame.Raw = make([]byte, frame.Length, stallAllocation)
-	entropyUDP.fill((*[frameBytes]byte)(frame.Raw[stallHeaderBytes:]), uint64(i))
+	entropyUDP.fill((*[frameBytes]byte)(frame.Raw[stallHeaderBytes:]), testsupport.Count(i))
 	frame.Summary = frame.String()
 	return frame
 }

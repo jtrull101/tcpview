@@ -1692,3 +1692,10 @@ The one-minute fuzz targets passed 1,077 PCAPNG inputs, 3,554 round trips and 25
 The guide and uncached 32-worker `make check` passed with 98.1% aggregate statement coverage. The fuzz targets exercised 1,077 PCAPNG cases, 3,554 round trips and 253,727 large packets. The full source driver reached its 600-second deadline with 146 queued probes and two running. The [quality audit](../quality-audit/plan.md) tracks cleanup and verification. Full mutation coverage remains incomplete.
 
 After the driver cleanup fix, the Linux comparison from `fca911a` passed. All four generated mutations in the new allocation logic were killed. Every skipped line was outside the diff. The 444 hand-written Linux probes also passed, including the six sparse and rollover faults.
+
+### Concurrent clock regression check
+
+- [x] Reproduce slow dense filtering and flow selection with all four three-million-frame formats running together under the Linux race detector.
+- [ ] Measure how much work can be shared across matching views while preserving filtered order, timestamps, byte counts and pending exports. Recheck this stress case and the standard separate 4 GiB workloads.
+
+The fixture test run first exceeded the 100 ms p95 budget in all four formats. The same failure occurred on unmodified `60f88b5` with 32 workers. The worst combined-filter p95 was 153.52 ms and flow selection reached 181.92 ms. The CPU profile attributed 33.76 seconds to offset scans, including 15.69 seconds adding individual matches. This additional concurrent check used a 28 GiB no-swap limit. It does not establish performance in the individual 4 GiB tests.

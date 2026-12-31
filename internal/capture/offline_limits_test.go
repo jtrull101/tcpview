@@ -30,7 +30,7 @@ func limitSection(order binary.AppendByteOrder, kind, snap uint32, extra bool) [
 	)
 	var data []byte
 	block := func(blockType uint32, words ...uint32) {
-		size := uint32(len(words))*4 + 12
+		size := testsupport.Uint32(len(words)*4 + 12)
 		data = order.AppendUint32(data, blockType)
 		data = order.AppendUint32(data, size)
 		for _, word := range words {
@@ -339,7 +339,7 @@ func TestOfflineInterfaceRecovery(t *testing.T) {
 		return func() {
 			tail := limitSection(binary.BigEndian, simpleBlock, 4, extra)
 			const lengthOffset, headerSize = 16, 28
-			binary.BigEndian.PutUint64(tail[lengthOffset:], uint64(len(tail)-headerSize))
+			binary.BigEndian.PutUint64(tail[lengthOffset:], testsupport.Count(len(tail)-headerSize))
 			if truncate {
 				tail = tail[:headerSize]
 			}
@@ -473,7 +473,7 @@ func TestOfflineOptionAlignment(t *testing.T) {
 			block = append(block, 1, 0, 2, 0, 'o', 'k', 0, 0)
 			block = order.AppendUint16(block, 0)
 			block = order.AppendUint16(block, tc.endLength)
-			block = order.AppendUint32(block, uint32(len(block)+trailerSize))
+			block = order.AppendUint32(block, testsupport.Uint32(len(block)+trailerSize))
 			b := ngBlocks{block: block, order: order}
 			err := b.validatePacketOptions()
 			if (err == nil) != tc.valid || err != nil && !strings.Contains(err.Error(), "invalid pcapng option terminator") {
@@ -503,7 +503,7 @@ func TestOfflineMetadataOptions(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "metadata.pcapng")
 				prefix := limitSection(order, enhancedBlock, 4, false)
 				block := bytes.Clone(prefix[tc.offset : tc.offset+tc.size-trailerSize])
-				size := uint32(tc.size + optionSize)
+				size := testsupport.Uint32(tc.size + optionSize)
 				order.PutUint32(block[4:], size)
 				write := func(code, length uint16) func() {
 					return func() {
@@ -632,7 +632,7 @@ func checkMetadataRecovery(t *testing.T, name, diagnostic string, corrupt, repai
 // opaqueBlock wraps synthetic marker bytes in a PCAPNG Decryption Secrets Block.
 func opaqueBlock(order binary.AppendByteOrder, body []byte) []byte {
 	const kind, framing = 10, 12
-	size := uint32(framing + len(body))
+	size := testsupport.Uint32(framing + len(body))
 	block := order.AppendUint32(nil, kind)
 	block = order.AppendUint32(block, size)
 	block = append(block, body...)
@@ -671,7 +671,7 @@ func TestOfflineSecretsFraming(t *testing.T) {
 				blocks = append(blocks, opaqueBlock(order, body)...)
 			}
 			blocks = bytes.Repeat(blocks, repeats)
-			order.PutUint64(section[sectionLength:], uint64(len(section)-header+len(blocks)))
+			order.PutUint64(section[sectionLength:], testsupport.Count(len(section)-header+len(blocks)))
 			input := bytes.Join([][]byte{section[:header], blocks, section[header:]}, nil)
 			stream := ngBlocks{input: bufio.NewReader(bytes.NewReader(input))}
 			got, err := io.ReadAll(&stream)
@@ -748,7 +748,7 @@ func TestOfflineCustomBlocks(t *testing.T) {
 				section := limitSection(order, enhancedBlock, 4, false)
 				block := func(code uint32, body ...uint32) []byte {
 					const framing, word = 12, 4
-					size := uint32(framing + word*len(body))
+					size := testsupport.Uint32(framing + word*len(body))
 					data := order.AppendUint32(nil, code)
 					data = order.AppendUint32(data, size)
 					for _, field := range body {
@@ -830,7 +830,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 						block = order.AppendUint16(block, 1)
 						block = append(block, 9, 0, 0, 0)
 					}
-					size := uint32(len(block) - secondInterface + trailerSize)
+					size := testsupport.Uint32(len(block) - secondInterface + trailerSize)
 					order.PutUint32(block[secondInterface+4:], size)
 					block = order.AppendUint32(block, size)
 					return append(block, data[trailer+trailerSize:]...)
@@ -893,7 +893,7 @@ func TestOfflineWholeSeconds(t *testing.T) {
 					}
 				}
 				zero := time.Time{}
-				write(append(withOffset(9, 0, 8, uint64(zero.Unix())), original...))()
+				write(append(withOffset(9, 0, 8, clockOffsetBits(t, zero.Unix())), original...))()
 				fileAtZero, err := OpenOffline(path)
 				if err != nil {
 					t.Fatal(err)
@@ -1036,7 +1036,7 @@ func TestOfflineSectionLength(t *testing.T) {
 		binary.AppendByteOrder
 	}{binary.LittleEndian, binary.BigEndian} {
 		section := limitSection(order, enhancedBlock, 4, false)
-		exact := uint64(len(section) - headerSize)
+		exact := testsupport.Count(len(section) - headerSize)
 		const unknown = ^uint64(0)
 		for _, tc := range []struct {
 			name         string
@@ -1254,7 +1254,7 @@ func TestOfflinePartialBlock(t *testing.T) {
 // statisticsFixture constructs one option with independent declared and available lengths.
 func statisticsFixture(order binary.AppendByteOrder, code, length uint16, space int) []byte {
 	const stats, fixed, optionHeader, iface = 5, 24, 4, 1
-	size := uint32(fixed + optionHeader + space)
+	size := testsupport.Uint32(fixed + optionHeader + space)
 	block := order.AppendUint32(nil, stats)
 	block = order.AppendUint32(block, size)
 	block = order.AppendUint32(block, iface)
@@ -1359,13 +1359,15 @@ func TestOfflineNames(t *testing.T) {
 				return append(b, make([]byte, paddedSize(len(value))-len(value))...)
 			}
 			block := func(body []byte) []byte {
-				size := uint32(len(body) + 12)
+				size := testsupport.Uint32(len(body) + 12)
 				b := order.AppendUint32(nil, 4)
 				b = order.AppendUint32(b, size)
 				return order.AppendUint32(append(b, body...), size)
 			}
 			end := field(0, 0, nil)
-			record := func(code uint16, value []byte) []byte { return append(field(code, uint16(len(value)), value), end...) }
+			record := func(code uint16, value []byte) []byte {
+				return append(field(code, testsupport.Uint16(len(value)), value), end...)
+			}
 			option := func(code uint16, length uint16, size int) []byte {
 				return bytes.Join([][]byte{end, field(code, length, make([]byte, size))}, nil)
 			}
@@ -1530,7 +1532,7 @@ func TestOfflineLegacyOptions(t *testing.T) {
 		packet := func(options []byte) []byte {
 			data := limitSection(order, legacyBlock, 4, false)
 			block := append(data[len(data)-packetSize:len(data)-trailerSize], options...)
-			size := uint32(len(block) + trailerSize)
+			size := testsupport.Uint32(len(block) + trailerSize)
 			order.PutUint32(block[sizeOffset:], size)
 			return order.AppendUint32(block, size)
 		}
@@ -1614,7 +1616,7 @@ func TestOfflineEnhancedOptions(t *testing.T) {
 					return func() {
 						const originalSize = 36
 						data := limitSection(order, enhancedBlock, 4, false)
-						size := uint32(originalSize + 4 + paddedSize(int(length)))
+						size := testsupport.Uint32(originalSize + 4 + paddedSize(int(length)))
 						order.PutUint32(data[len(data)-originalSize+4:], size)
 						data = order.AppendUint16(data[:len(data)-trailerSize], tc.code)
 						data = order.AppendUint16(data, length)
@@ -1748,7 +1750,7 @@ func TestOfflineEnhancedMultiplicity(t *testing.T) {
 					}
 					block = append(block, value...)
 				}
-				size := uint32(len(block) + trailerSize)
+				size := testsupport.Uint32(len(block) + trailerSize)
 				order.PutUint32(block[4:], size)
 				return order.AppendUint32(block, size)
 			}
@@ -1828,7 +1830,7 @@ func TestOfflineStatisticsMultiplicity(t *testing.T) {
 					add(extension, 0)
 				}
 				add(last, value)
-				size := uint32(len(data) + trailerSize)
+				size := testsupport.Uint32(len(data) + trailerSize)
 				order.PutUint32(data[header:], size)
 				return order.AppendUint32(data, size)
 			}
@@ -1935,7 +1937,7 @@ func TestOfflineInterfaceOptions(t *testing.T) {
 			const sectionSize, interfaceSize, sizeOffset = 28, 20, 4
 			appendInterface := func(data, options []byte) []byte {
 				block := bytes.Clone(prefix[sectionSize : sectionSize+interfaceSize-trailerSize])
-				size := uint32(interfaceSize + len(options))
+				size := testsupport.Uint32(interfaceSize + len(options))
 				order.PutUint32(block[sizeOffset:], size)
 				data = append(data, block...)
 				data = append(data, options...)
@@ -2022,7 +2024,7 @@ func TestOfflineOptionMultiplicity(t *testing.T) {
 							header = order.AppendUint32(header, 0)
 							header = order.AppendUint32(header, 0) // Mandatory end record before DNS options.
 						}
-						size := uint32(len(header) + len(options) + trailerSize)
+						size := testsupport.Uint32(len(header) + len(options) + trailerSize)
 						order.PutUint32(header[sizeOffset:], size)
 						block := order.AppendUint32(append(header, options...), size)
 						if tc.kind == nameBlock {

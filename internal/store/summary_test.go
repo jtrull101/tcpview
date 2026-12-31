@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // These values are part of the v1 file format, independent of the writer's constants.
@@ -54,12 +56,12 @@ func TestHDDSummaryFormat(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			body := append([]byte(fields), byte(len(tc.text)))
+			body := append([]byte(fields), testsupport.Uint8(len(tc.text)))
 			body = append(body, tc.text...)
 			body = append(body, portsLinkLength...)
 			body = append(body, tc.flags)
 			body = append(body, payload...)
-			want := binary.LittleEndian.AppendUint32(nil, uint32(len(body)))
+			want := binary.LittleEndian.AppendUint32(nil, testsupport.Uint32(len(body)))
 			want = binary.LittleEndian.AppendUint32(want, crc32.Checksum(body, crc32.MakeTable(crc32.Castagnoli)))
 			want = append(want, "TCPVIEW\x01"...)
 			want = append(want, body...)

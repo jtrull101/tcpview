@@ -347,7 +347,7 @@ func checkRetainedTCP(t *testing.T, writer *store.Archive, reader *store.Archive
 	}
 	first := workloadFrames - len(packets)
 	for i, p := range packets {
-		raw, err := source(uint64(first + i))
+		raw, err := source(testsupport.Count(first + i))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -531,7 +531,7 @@ func measureRewindPreview(t *testing.T, profile capture.QueueProfile, capacity i
 			}
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
-			if stats := pipeline.Progress(); stats.Dropped != 0 || stats.Pending != 0 || stats.Failed != 0 || archive.Acknowledged() != uint64(queued) {
+			if stats := pipeline.Progress(); stats.Dropped != 0 || stats.Pending != 0 || stats.Failed != 0 || archive.Acknowledged() != testsupport.Count(queued) {
 				t.Fatalf("unexpected drain: %+v, acknowledged %d", stats, archive.Acknowledged())
 			}
 		}},

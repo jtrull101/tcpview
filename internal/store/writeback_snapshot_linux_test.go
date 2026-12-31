@@ -92,7 +92,7 @@ func checkStalledSnapshot(t *testing.T, dir string, count int) {
 			checkPrefix(t)
 		}},
 		After: []func(*testing.T){func(t *testing.T) {
-			if result != nil || a.Acknowledged() != uint64(count+1) {
+			if result != nil || a.Acknowledged() != testsupport.Count(count+1) {
 				t.Fatal(result, a.Acknowledged())
 			}
 			if reader.PendingSnapshot(pending) != nil {
