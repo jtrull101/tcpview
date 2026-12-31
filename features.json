@@ -167,7 +167,7 @@
       "make REQUIRE_ROTATIONAL=true performance-hdd-export",
       "internal/ui/archive_size_test.go"
     ],
-    "notes": "At f7621c3 both captures lost frames to the full queue. The 100 synced exports passed. Resume with HDD throughput diagnosis, then repeat the ordered run, replay and live exports."
+    "notes": "At 44c92fb all six million frames arrived. Queue drops reached 4,573,966. The drive wrote 67.51 MB/s across all jobs against 102.4 MB/s for payloads alone. Full combined verification remains open."
   },
   {
     "id": "headless-summary",

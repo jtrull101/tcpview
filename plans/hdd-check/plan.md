@@ -549,3 +549,9 @@ The prior trials set the comparison. Report kernel and archive drops separately.
 | 30,000,000 | 4,019,751 | 87,763/s | 108.47 MB/s | 305 of 1,428 |
 
 Both runs received every frame and reported zero write errors. The queue filled in both runs. Neither supplied a valid snapshot p95. The short run reported zero sampled kernel and device drops and failed replay. The solo run completed final sync before the Windows handoff stopped replay. The separate 100 synced exports passed in 8.86 seconds. Shared capture and the 20 live exports remain pending.
+
+### Busy Linux drive at `44c92fb`
+
+The ordered check stopped on its first capture. All six million inputs arrived with zero sampled kernel or device drops. The full queue rejected 4,573,966 frames. No write call reported failure. Whole-device writes averaged 67.51 MB/s through sync including other jobs. Even the high-entropy payloads alone require 102.4 MB/s. The test acknowledged 1,426,034 at 13,587/s through shutdown. Final sync took 27.57 s. Reopening first found a gap at sequence 132,339. Incomplete snapshots (249 of 285) preclude a valid UI p95. No later workload counts as a pass from this run.
+
+Go's post-test cache maintenance delayed the report. The test itself took 107.64 seconds. The reported rate excludes the later cleanup.
