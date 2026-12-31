@@ -2,6 +2,7 @@ package capture
 
 import (
 	"testing"
+	"time"
 
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
@@ -12,6 +13,9 @@ import (
 // host's tcpdump output) ultimately takes. Malformed/truncated/garbage
 // frames must never panic; Decode falling back to ProtoOther is correct.
 func FuzzDecode(f *testing.F) {
+	f.Add(tcpWithPayload(f, []byte("body")))
+	f.Add(liveDatagram(f))
+	f.Add(liveTunnel(f))
 	f.Add([]byte{})
 	f.Add([]byte{0x00})
 	f.Add(make([]byte, 14)) // bare Ethernet header, no payload
@@ -24,6 +28,11 @@ func FuzzDecode(f *testing.F) {
 				t.Fatalf("Decode panicked on %d-byte input %x: %v", len(data), data, rec)
 			}
 		}()
-		_, _ = Decode(raw, "eth0")
+		if _, err := Decode(raw, "eth0"); err != nil {
+			t.Fatal(err)
+		}
+		lazy := gopacket.NewPacket(data, layers.LayerTypeEthernet, gopacket.DecodeOptions{Lazy: true, NoCopy: true})
+		lazy.Metadata().Timestamp = time.Unix(1700000000, 100)
+		checkLiveFields(t, newLiveDecoder(layers.LinkTypeEthernet), lazy, layers.LinkTypeEthernet)
 	})
 }

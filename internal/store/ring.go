@@ -24,15 +24,13 @@ type Ring struct {
 	maxAge time.Duration
 }
 
-// NewRing creates a Ring holding at most maxLen packets (minimum 1). If
-// maxAge is nonzero, packets older than maxAge relative to the most recently
-// added packet are evicted even if the ring isn't full.
+// NewRing reserves space on first insertion for at most maxLen packets (minimum 1).
+// A nonzero maxAge also evicts packets older than that relative to the newest insertion.
 func NewRing(maxLen int, maxAge time.Duration) *Ring {
 	if maxLen <= 0 {
 		maxLen = 1
 	}
 	return &Ring{
-		buf:    make([]Packet, maxLen),
 		cap:    maxLen,
 		maxAge: maxAge,
 	}
@@ -42,27 +40,38 @@ func NewRing(maxLen int, maxAge time.Duration) *Ring {
 // maxAge is exceeded, and returns whatever was evicted (oldest first, may be
 // empty, may be more than one when maxAge prunes a backlog).
 func (r *Ring) Add(p Packet) []Packet {
+	return r.AppendEvictions(p, nil)
+}
+
+// AppendEvictions inserts p and appends evictions to dst oldest first.
+// The ring never retains dst. Age pruning can exceed its capacity.
+func (r *Ring) AppendEvictions(p Packet, dst []Packet) []Packet {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	var evicted []Packet
-
-	if r.count == r.cap {
-		evicted = append(evicted, r.evictOldestLocked())
+	// An interface switch may retire the ring before the source opens.
+	if r.buf == nil {
+		r.buf = make([]Packet, r.cap)
 	}
-
-	idx := (r.start + r.count) % r.cap
-	r.buf[idx] = p
-	r.count++
+	if r.count == r.cap {
+		// Reuse the outgoing slot before age pruning. Overwriting it releases the old payload.
+		dst = append(dst, r.buf[r.start])
+		r.buf[r.start] = p
+		r.start = (r.start + 1) % r.cap
+	} else {
+		idx := (r.start + r.count) % r.cap
+		r.buf[idx] = p
+		r.count++
+	}
 
 	if r.maxAge > 0 {
 		cutoff := p.Time.Add(-r.maxAge)
 		for r.count > 0 && r.buf[r.start].Time.Before(cutoff) {
-			evicted = append(evicted, r.evictOldestLocked())
+			dst = append(dst, r.evictOldestLocked())
 		}
 	}
 
-	return evicted
+	return dst
 }
 
 // evictOldestLocked removes and returns the oldest packet. Caller must hold r.mu.
@@ -89,22 +98,43 @@ func (r *Ring) Cap() int {
 // Snapshot returns a copy of all currently held packets, oldest first. Safe
 // to use concurrently with Add; it never observes a torn/partial state.
 func (r *Ring) Snapshot() []Packet {
+	return r.SnapshotInto([]Packet{})
+}
+
+// SnapshotInto overwrites a caller-owned slice only when its length matches the ring.
+// Passing nil requests new storage. Frame payloads remain immutable and shared.
+func (r *Ring) SnapshotInto(out []Packet) []Packet {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := make([]Packet, r.count)
-	for i := 0; i < r.count; i++ {
-		out[i] = r.buf[(r.start+i)%r.cap]
+	if len(out) != r.count {
+		out = make([]Packet, r.count)
 	}
+	// The result length bounds the first span even when the ring isn't full.
+	n := copy(out, r.buf[r.start:])
+	copy(out[n:], r.buf)
 	return out
 }
 
 // Range returns held packets with Time in [from, to], oldest first.
 func (r *Ring) Range(from, to time.Time) []Packet {
-	all := r.Snapshot()
-	out := make([]Packet, 0, len(all))
-	for _, p := range all {
-		if !p.Time.Before(from) && !p.Time.After(to) {
-			out = append(out, p)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	// Rewind usually targets older packets. Count in place so a miss copies nothing.
+	window := packetWindow{from: from, to: to}
+	count := 0
+	for i := range r.count {
+		if window.contains(r.buf[(r.start+i)%r.cap].Time) {
+			count++
+		}
+	}
+	out := make([]Packet, 0, count)
+	if count == 0 {
+		return out
+	}
+	for i := range r.count {
+		frame := &r.buf[(r.start+i)%r.cap]
+		if window.contains(frame.Time) {
+			out = append(out, *frame)
 		}
 	}
 	return out

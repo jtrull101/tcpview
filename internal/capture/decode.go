@@ -23,6 +23,11 @@ import (
 // abort a live capture. It only errors on a nil packet, which indicates a
 // caller bug rather than a wire anomaly.
 func Decode(raw gopacket.Packet, iface string) (store.Packet, error) {
+	return decodePacket(raw, iface, nil)
+}
+
+// decodePacket builds an independent packet from a live stream or a general packet decoder.
+func decodePacket(raw gopacket.Packet, iface string, decoder *liveDecoder) (store.Packet, error) {
 	if raw == nil {
 		return store.Packet{}, fmt.Errorf("capture: decode: nil packet")
 	}
@@ -46,6 +51,15 @@ func Decode(raw gopacket.Packet, iface string) (store.Packet, error) {
 		Raw:    raw.Data(),
 	}
 
+	if !decoder.endpoints(&p) {
+		decodeLayers(raw, &p)
+	}
+	p.Summary = p.String()
+	return p, nil
+}
+
+// decodeLayers fills protocol and endpoint fields shared by live and indexed frames.
+func decodeLayers(raw gopacket.Packet, p *store.Packet) {
 	if net := raw.NetworkLayer(); net != nil {
 		src, dst := net.NetworkFlow().Endpoints()
 		if addr, ok := netip.AddrFromSlice(src.Raw()); ok {
@@ -78,7 +92,4 @@ func Decode(raw gopacket.Packet, iface string) (store.Packet, error) {
 	case raw.Layer(layers.LayerTypeARP) != nil:
 		p.Proto = store.ProtoARP
 	}
-
-	p.Summary = p.String()
-	return p, nil
 }

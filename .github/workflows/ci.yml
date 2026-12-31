@@ -9,18 +9,37 @@ on:
 permissions:
   contents: read
 
+# Recording and resolving millions of temporary archive paths for the Go
+# test result cache costs more than running the tests. Keep the build cache.
+env:
+  GOFLAGS: -count=1
+
 jobs:
+  docs:
+    name: Check user guide
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+      - run: make docs
+
   test:
     name: build, lint, test
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.5"
+          go-version: "1.27.5"
 
       - name: Install libpcap
         run: sudo apt-get update && sudo apt-get install -y libpcap-dev
@@ -47,13 +66,33 @@ jobs:
           # release old enough to reject this module's go.mod "go"
           # directive outright ("Go language version used to build
           # golangci-lint is lower than the targeted Go version").
-          version: v2.12.2
+          version: v2.15.0
 
       - name: Security scans (govulncheck, gitleaks)
         run: make security
 
-      - name: Test (race + coverage)
-        run: go test ./... -race -covermode=atomic -coverprofile=coverage.out
+      - name: Mutation tests on changed code
+        env:
+          MUTATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: make mutation
+
+      - name: Repository checks including architecture, race and coverage
+        run: make check
+
+      - name: Browse read-only captures in a terminal
+        run: make test-offline-terminal
+
+      - name: Verify read-only summary results
+        run: make test-summary
+
+      - name: Verify TCP retention under load
+        run: make performance-retention
+
+      - name: Verify archive stall recovery under the race detector
+        run: make performance-stall
+
+      - name: Verify offline PCAP and PCAPNG response
+        run: make performance-offline
 
       - name: Coverage gate (aggregate >= 90%, per-package floors)
         run: |
@@ -77,20 +116,7 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
       - name: Fuzz smoke tests
-        # -fuzzminimizetime=0 disables input minimization. On a cold fuzz
-        # cache each target finds new inputs within seconds, stops fuzzing
-        # to minimize them (up to 60s each), and the 10s deadline lands
-        # mid-minimization - Go's fuzzer then intermittently reports
-        # "context deadline exceeded" as a failure. A crashing input is
-        # still saved and still fails the job, just unminimized.
-        run: |
-          set -e
-          go test ./internal/filter/... -run=^$ -fuzz=FuzzParseExpression -fuzztime=10s -fuzzminimizetime=0
-          go test ./internal/filter/... -run=^$ -fuzz=FuzzFilterMatches -fuzztime=10s -fuzzminimizetime=0
-          go test ./internal/capture/... -run=^$ -fuzz=FuzzDecode -fuzztime=10s -fuzzminimizetime=0
-          go test ./internal/store/... -run=^$ -fuzz=FuzzReadArchiveFile -fuzztime=10s -fuzzminimizetime=0
-          go test ./internal/remote/... -run=^$ -fuzz=FuzzParseTcpdumpList -fuzztime=10s -fuzzminimizetime=0
-          go test . -run=^$ -fuzz=FuzzParseCapEff -fuzztime=10s -fuzzminimizetime=0
+        run: make fuzz
 
   test-macos:
     # The release builds darwin binaries too; without this, a Mac-only
@@ -104,13 +130,28 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.5"
+          go-version: "1.27.5"
 
       - name: Install libpcap
-        run: brew install libpcap
+        run: |
+          brew install libpcap
+          prefix=$(brew --prefix libpcap)
+          echo "CGO_CFLAGS=-I$prefix/include" >> "$GITHUB_ENV"
+          # gopacket also calls Apple's pcap_set_want_pktap, absent from upstream libpcap.
+          sdk=$(xcrun --show-sdk-path)
+          echo "CGO_LDFLAGS=-L$prefix/lib -lpcap $sdk/usr/lib/libpcap.tbd" >> "$GITHUB_ENV"
 
       - name: Test (race)
         run: go test ./... -race
+
+      - name: Verify read-only summary results
+        run: make test-summary
+
+      - name: Verify TCP retention under load
+        run: make performance-retention
+
+      - name: Verify offline PCAP and PCAPNG response
+        run: make performance-offline
 
   test-windows:
     # Release builds a Windows binary too. GitHub's Windows runners can't
@@ -126,7 +167,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.5"
+          go-version: "1.27.5"
 
       - name: Build
         env:
@@ -141,6 +182,24 @@ jobs:
           CGO_ENABLED: "0"
         run: go test ./...
 
+      - name: Verify read-only summary results
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: sh scripts/summary.sh
+
+      - name: Verify fixed and high-entropy TCP retention under load
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: sh scripts/retention.sh
+
+      - name: Verify offline PCAP and PCAPNG response
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: sh scripts/offline-response.sh
+
   static-build:
     # Exercises the release's Linux build path (static libpcap, see
     # .github/libpcap/build.sh) on every change, not just at release time.
@@ -153,21 +212,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.5"
+          go-version: "1.27.5"
 
-      - name: Build static libpcap
+      - name: Build and test with static libpcap
         run: |
           sudo apt-get update && sudo apt-get install -y flex bison
-          .github/libpcap/build.sh "$RUNNER_TEMP/libpcap"
-
-      - name: Build and check linkage
-        env:
-          CGO_ENABLED: "1"
-        run: |
-          export CGO_CFLAGS="-I$RUNNER_TEMP/libpcap/include" CGO_LDFLAGS="-L$RUNNER_TEMP/libpcap/lib"
-          go build -o tcpview .
-          ldd tcpview
-          if ldd tcpview | grep -q libpcap; then
-            echo "tcpview still links libpcap dynamically"; exit 1
-          fi
-          go test ./...
+          make test-static

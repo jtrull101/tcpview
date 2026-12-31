@@ -5,21 +5,102 @@ linters:
   enable:
     # SAST: Go security checks (hardcoded credentials, unsafe exec, weak crypto, file permissions, ...).
     - gosec
+    - depguard
+    - forbidigo
   settings:
-    errcheck:
-      exclude-functions:
-        - fmt.Fprintf
-        - fmt.Fprintln
-        - fmt.Fprint
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^time\.Sleep$'
+          msg: 'Wait for a completion signal or control the clock explicitly.'
+    depguard:
+      rules:
+        # Production edges only. Integration tests connect layers using real files and decoders.
+        # Store adapters remain strict. Each may use one platform package.
+        store:
+          list-mode: strict
+          files:
+            - "**/internal/store/*.go"
+            - "!$test"
+            - "!**/internal/store/listing_linux.go"
+            - "!**/internal/store/segment_windows.go"
+          allow:
+            - "$gostd"
+        retention_linux:
+          list-mode: strict
+          files: ["**/internal/store/listing_linux.go"]
+          allow:
+            - "$gostd"
+            - "golang.org/x/sys/unix$"
+        locking_windows:
+          list-mode: strict
+          files: ["**/internal/store/segment_windows.go"]
+          allow:
+            - "$gostd"
+            - "golang.org/x/sys/windows$"
+        filter:
+          list-mode: strict
+          files: ["**/internal/filter/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/store$"
+        capture:
+          list-mode: strict
+          files: ["**/internal/capture/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/gopacket/gopacket$"
+            - "github.com/gopacket/gopacket/layers$"
+            - "github.com/gopacket/gopacket/pcapgo$"
+            - "github.com/gopacket/gopacket/pcap$"
+        export:
+          list-mode: strict
+          files: ["**/internal/export/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/gopacket/gopacket$"
+            - "github.com/gopacket/gopacket/layers$"
+            - "github.com/gopacket/gopacket/pcapgo$"
+            # Exclusive publication uses the OS adapters enforced by TestPackagePlacement.
+            - "golang.org/x/sys/unix$"
+            - "golang.org/x/sys/windows$"
+        remote:
+          list-mode: strict
+          files: ["**/internal/remote/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/capture$"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/gopacket/gopacket$"
+            - "github.com/gopacket/gopacket/pcapgo$"
+        ui:
+          list-mode: strict
+          files: ["**/internal/ui/*.go", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/jtrull101/tcpview/internal/capture$"
+            - "github.com/jtrull101/tcpview/internal/export$"
+            - "github.com/jtrull101/tcpview/internal/filter$"
+            - "github.com/jtrull101/tcpview/internal/store$"
+            - "github.com/charmbracelet/bubbles/key$"
+            - "github.com/charmbracelet/bubbles/table$"
+            - "github.com/charmbracelet/bubbles/textinput$"
+            - "github.com/charmbracelet/bubbles/viewport$"
+            - "github.com/charmbracelet/bubbletea$"
+        testsupport:
+          list-mode: strict
+          files: ["**/internal/testsupport/*.go", "!$test"]
+          allow:
+            - "$gostd"
+        chaos:
+          list-mode: strict
+          files: ["**/internal/testsupport/chaos/*.go", "!$test"]
+          allow:
+            - "$gostd"
   exclusions:
     rules:
-      # Deferred Close() on a test double/fixture in test files is a very
-      # common, intentionally-ignored error in this codebase's test suite
-      # (fakes whose Close() can never meaningfully fail) - checking it
-      # everywhere would be pure noise, not a real finding.
-      - path: _test\.go
-        linters:
-          - errcheck
       # Tests build fixtures in t.TempDir(), so loose file modes (G301/G302/G306) and chmod games are fine;
       # their RNGs are seeded on purpose for reproducibility (G404); and they re-exec the test binary and
       # shell scripts as fake remotes (G204, G304). None of it touches untrusted input.

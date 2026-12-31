@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // fakeSource is a minimal capture.Source double so the UI's message-driven
@@ -41,16 +43,41 @@ func (f *fakeSource) Close() error {
 
 var _ capture.Source = (*fakeSource)(nil)
 
+// samplePacket cycles through 16-bit source ports during sustained model tests.
 func samplePacket(n int) store.Packet {
+	const firstPort = 1000
 	return store.Packet{
 		Time:    time.Now(),
 		Iface:   "eth0",
 		SrcIP:   netip.MustParseAddr("10.0.0.1"),
 		DstIP:   netip.MustParseAddr("10.0.0.2"),
-		SrcPort: uint16(1000 + n),
+		SrcPort: testsupport.Uint16((firstPort + n) & math.MaxUint16),
 		DstPort: 443,
 		Proto:   store.ProtoTCP,
 		Length:  60,
+	}
+}
+
+// TestSamplePacketPort checks the source port before and after each 16-bit rollover.
+func TestSamplePacketPort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		index int
+		want  uint16
+	}{
+		{"first", 0, 1000},
+		{"last", 64535, math.MaxUint16},
+		{"wrap", 64536, 0},
+		{"next", 64537, 1},
+		{"repeat", 65536, 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := samplePacket(tc.index).SrcPort; got != tc.want {
+				t.Fatalf("unexpected sample port %d at %d, want %d", got, tc.index, tc.want)
+			}
+		})
 	}
 }
 
@@ -272,7 +299,7 @@ func TestEndpoint_ZeroPortOmitted(t *testing.T) {
 func TestWaitForPacket_ClosedChannelYieldsPacketsClosedMsg(t *testing.T) {
 	t.Parallel()
 	fs := newFakeSource()
-	fs.Close()
+	testsupport.Cleanup(t, fs.Close)
 	msg := unwrapFromSource(t, waitForPacket(fs)(), fs)
 	if _, ok := msg.(packetsClosedMsg); !ok {
 		t.Fatalf("waitForPacket on closed source = %T, want packetsClosedMsg", msg)
@@ -282,7 +309,7 @@ func TestWaitForPacket_ClosedChannelYieldsPacketsClosedMsg(t *testing.T) {
 func TestWaitForSourceErr_ClosedChannelYieldsNil(t *testing.T) {
 	t.Parallel()
 	fs := newFakeSource()
-	fs.Close()
+	testsupport.Cleanup(t, fs.Close)
 	if msg := waitForSourceErr(fs)(); msg != nil {
 		t.Fatalf("waitForSourceErr on closed source = %v, want nil", msg)
 	}
@@ -500,7 +527,9 @@ func TestEndpoint_IPv6WithPortIsBracketed(t *testing.T) {
 	for in, want := range cases {
 		addr, port, _ := strings.Cut(in, "|")
 		var p uint16
-		fmt.Sscan(port, &p)
+		if _, err := fmt.Sscan(port, &p); err != nil {
+			t.Fatalf("invalid test port %q: %v", port, err)
+		}
 		if got := endpoint(netip.MustParseAddr(addr), p); got != want {
 			t.Errorf("endpoint(%s, %d) = %q, want %q", addr, p, got, want)
 		}
@@ -594,5 +623,48 @@ func TestPickerNameWidth_CappedForPathologicalNames(t *testing.T) {
 	}
 	if w := pickerNameWidth(nil); w != 0 {
 		t.Fatalf("pickerNameWidth(nil) = %d, want 0", w)
+	}
+}
+
+// valueSource implements capture.Source with a non-comparable field, as a callback-based adapter can.
+type valueSource struct {
+	*fakeSource
+	onStop func()
+}
+
+// TestValueSourceIdentity accepts only the current channel pair, including after a source switch.
+func TestValueSourceIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                                  string
+		changePackets, changeErrors, detached bool
+	}{
+		{"current", false, false, false}, {"old packets", true, false, false}, {"old errors", false, true, false}, {"detached", false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			current := valueSource{fakeSource: newFakeSource(), onStop: func() {}}
+			original := *current.fakeSource
+			tagged := valueSource{fakeSource: &original, onStop: current.onStop}
+			if tc.changePackets {
+				tagged.packets = make(chan store.Packet)
+			}
+			if tc.changeErrors {
+				tagged.errs = make(chan error)
+			}
+			m := NewModelWithSource("test", current)
+			if tc.detached {
+				m.source = nil
+			}
+			m, cmd := update(t, m, fromSourceMsg{source: tagged, msg: packetMsg(samplePacket(1))})
+			active := !tc.changePackets && !tc.changeErrors && !tc.detached
+			if (cmd != nil) != active || (m.ring.Len() == 1) != active {
+				t.Fatal("wrong source accepted or current source ignored")
+			}
+			m, cmd = update(t, m, fromSourceMsg{source: tagged, msg: sourceErrMsg{err: fmt.Errorf("source failure")}})
+			if (cmd != nil) != active || (m.err != nil) != active {
+				t.Fatal("wrong source error routing")
+			}
+		})
 	}
 }

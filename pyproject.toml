@@ -1,0 +1,11 @@
+[project]
+name = "tcpview-docs"
+version = "0.1.0"
+requires-python = "==3.13.18"
+dependencies = [
+    "zensical==0.1.6",
+]
+
+[tool.uv]
+package = false
+exclude-newer = "2026-12-12T05:00:00Z"

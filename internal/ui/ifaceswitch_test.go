@@ -12,6 +12,7 @@ import (
 	"github.com/jtrull101/tcpview/internal/capture"
 	"github.com/jtrull101/tcpview/internal/filter"
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // recordingOpener hands out a fresh fakeSource per open call and remembers
@@ -147,7 +148,7 @@ func TestIfaceSwitch_StartsFreshViewAndArchivesOldRing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	t.Cleanup(func() { a.Close() })
+	t.Cleanup(func() { testsupport.Cleanup(t, a.Close) })
 	m.EnableArchive(a, store.NewArchiveReader(dir))
 
 	start := time.Now()
@@ -157,8 +158,8 @@ func TestIfaceSwitch_StartsFreshViewAndArchivesOldRing(t *testing.T) {
 	m, _ = update(t, m, tickMsg(time.Now()))
 
 	m = press(t, m, "tab")
-	if m.ring.Len() != 0 || len(m.displayed) != 0 {
-		t.Fatalf("after switch ring=%d displayed=%d, want a fresh empty view", m.ring.Len(), len(m.displayed))
+	if m.ring.Len() != 0 || m.displayed.count() != 0 {
+		t.Fatalf("after switch ring=%d displayed=%d, want a fresh empty view", m.ring.Len(), m.displayed.count())
 	}
 	got, err := store.NewArchiveReader(dir).Range(start.Add(-time.Second), time.Now().Add(time.Second))
 	if err != nil {

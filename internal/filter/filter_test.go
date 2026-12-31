@@ -1,13 +1,13 @@
 package filter
 
 import (
-	"math/rand"
 	"net/netip"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 func samplePacket() store.Packet {
@@ -225,54 +225,54 @@ func TestFilter_Stress_ExhaustiveDimensionCombinations(t *testing.T) {
 
 func TestFilter_Chaos_RandomPacketsAndFiltersNeverPanic(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(7))
+	rng := testsupport.NewSamples(7)
 	protos := []store.Proto{"", store.ProtoTCP, store.ProtoUDP, store.ProtoICMP, store.ProtoARP, store.ProtoOther}
 
 	randAddr := func() netip.Addr {
-		switch rng.Intn(3) {
+		switch rng.Index(3) {
 		case 0:
 			return netip.Addr{} // zero/invalid - e.g. ARP
 		case 1:
 			b := make([]byte, 4)
-			rng.Read(b)
+			rng.Fill(b)
 			a, _ := netip.AddrFromSlice(b)
 			return a
 		default:
 			b := make([]byte, 16)
-			rng.Read(b)
+			rng.Fill(b)
 			a, _ := netip.AddrFromSlice(b)
 			return a
 		}
 	}
 	randPrefix := func() netip.Prefix {
-		if rng.Intn(2) == 0 {
+		if rng.Index(2) == 0 {
 			return netip.Prefix{} // "any"
 		}
 		addr := randAddr()
 		if !addr.IsValid() {
 			return netip.Prefix{}
 		}
-		bits := rng.Intn(addr.BitLen() + 1)
+		bits := rng.Index(addr.BitLen() + 1)
 		return netip.PrefixFrom(addr, bits)
 	}
 
 	for i := 0; i < 2000; i++ {
 		p := store.Packet{
 			Time:    time.Now(),
-			Iface:   []string{"", "eth0", "wlan0"}[rng.Intn(3)],
+			Iface:   []string{"", "eth0", "wlan0"}[rng.Index(3)],
 			SrcIP:   randAddr(),
 			DstIP:   randAddr(),
-			SrcPort: uint16(rng.Intn(70000)),
-			DstPort: uint16(rng.Intn(70000)),
-			Proto:   protos[rng.Intn(len(protos))],
+			SrcPort: rng.Port(),
+			DstPort: rng.Port(),
+			Proto:   protos[rng.Index(len(protos))],
 		}
 		f := Filter{
-			Iface:   []string{"", "eth0", "wlan0"}[rng.Intn(3)],
+			Iface:   []string{"", "eth0", "wlan0"}[rng.Index(3)],
 			SrcIP:   randPrefix(),
 			DstIP:   randPrefix(),
-			SrcPort: uint16(rng.Intn(70000)),
-			DstPort: uint16(rng.Intn(70000)),
-			Proto:   protos[rng.Intn(len(protos))],
+			SrcPort: rng.Port(),
+			DstPort: rng.Port(),
+			Proto:   protos[rng.Index(len(protos))],
 		}
 
 		func() {
@@ -309,5 +309,36 @@ func TestFilter_Chaos_ConcurrentMatches(t *testing.T) {
 	close(failures)
 	for range failures {
 		t.Fatal("unexpected non-match under concurrent use")
+	}
+}
+
+// TestOfflineView checks every borrowed field independently, including missing packet addresses.
+func TestOfflineView(t *testing.T) {
+	t.Parallel()
+	p := samplePacket()
+	for _, tc := range []struct {
+		name  string
+		query Filter
+		want  bool
+	}{
+		{"all", Filter{}, true},
+		{"all fields", Filter{Iface: p.Iface, SrcIP: mustPrefix(t, "10.0.0.0/8"), DstIP: mustPrefix(t, "192.168.1.0/24"), SrcPort: p.SrcPort, DstPort: p.DstPort, Proto: p.Proto}, true},
+		{"interface", Filter{Iface: "other"}, false},
+		{"source", Filter{SrcIP: mustPrefix(t, "192.168.1.0/24")}, false},
+		{"destination", Filter{DstIP: mustPrefix(t, "10.0.0.0/8")}, false},
+		{"source port", Filter{SrcPort: p.DstPort}, false},
+		{"destination port", Filter{DstPort: p.SrcPort}, false},
+		{"protocol", Filter{Proto: store.ProtoUDP}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.query.MatchesView(p.View()); got != tc.want {
+				t.Fatalf("match %t want %t", got, tc.want)
+			}
+			var empty store.Packet
+			if got := tc.query.MatchesView(empty.View()); got != tc.query.IsZero() {
+				t.Fatalf("empty packet match %t", got)
+			}
+		})
 	}
 }

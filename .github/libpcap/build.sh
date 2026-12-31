@@ -36,8 +36,9 @@ echo "$sha256  $tarball" | sha256sum -c -
 tar xzf "$tarball" -C "$work"
 cd "$work/libpcap-$version"
 patch -p1 < "$here/CVE-2026-0799.patch"
-./configure --prefix="$prefix" --disable-shared --enable-static \
+./configure --enable-option-checking=fatal --prefix="$prefix" --disable-shared \
   --disable-usb --disable-netmap --disable-bluetooth --disable-dbus \
   --disable-rdma --disable-remote --without-libnl --without-dpdk
 make -j"$(nproc)"
 make install
+test -s "$prefix/lib/libpcap.a"

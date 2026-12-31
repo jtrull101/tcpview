@@ -3,14 +3,21 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"math/rand"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 func archivePacket(t time.Time, summary string) Packet {
@@ -33,7 +40,7 @@ func TestArchive_CreatesPrivateDirAndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 	if err := a.Write(archivePacket(time.Now().UTC(), "x")); err != nil {
 		t.Fatalf("Write error: %v", err)
 	}
@@ -67,7 +74,7 @@ func TestArchive_WriteAndReadBackRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now().UTC()
 	want := []Packet{
@@ -108,30 +115,49 @@ func TestArchive_WriteAndReadBackRoundTrip(t *testing.T) {
 	}
 }
 
+// TestArchive_RotatesOnFileAge checks expiry at the exact clock and size boundaries.
 func TestArchive_RotatesOnFileAge(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileAge: 10 * time.Millisecond, MaxFileBytes: 1 << 30, MaxTotalBytes: 1 << 30})
-	if err != nil {
-		t.Fatalf("NewArchive error: %v", err)
-	}
-	defer a.Close()
-
-	base := time.Now()
-	if err := a.Write(archivePacket(base, "a")); err != nil {
-		t.Fatalf("Write error: %v", err)
-	}
-	time.Sleep(20 * time.Millisecond)
-	if err := a.Write(archivePacket(base.Add(time.Second), "b")); err != nil {
-		t.Fatalf("Write error: %v", err)
-	}
-
-	files, err := listArchiveFiles(dir)
-	if err != nil {
-		t.Fatalf("listArchiveFiles error: %v", err)
-	}
-	if len(files) != 2 {
-		t.Fatalf("len(files) = %d, want 2 (one rotation due to age)", len(files))
+	const age = 10 * time.Millisecond
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		spare   int64
+		want    int
+	}{
+		{"one nanosecond early", age - time.Nanosecond, 1, 1},
+		{"exact age", age, 1, 2},
+		{"one nanosecond late", age + time.Nanosecond, 1, 2},
+		{"exact size", 0, 0, 2},
+		{"one byte over", 0, -1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileAge: age, MaxFileBytes: 1 << 30, MaxTotalBytes: 1 << 30})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testsupport.Cleanup(t, a.Close)
+				base := time.Now()
+				if err := a.Write(archivePacket(base, "a")); err != nil {
+					t.Fatal(err)
+				}
+				if a.curOpenedAt.IsZero() {
+					t.Fatal("missing first segment open time")
+				}
+				a.curOpenedAt = a.curOpenedAt.Add(-tc.elapsed)
+				a.opts.MaxFileBytes = a.curBytes + tc.spare
+				if err := a.Write(archivePacket(base.Add(time.Second), "b")); err != nil {
+					t.Fatal(err)
+				}
+				files, err := listArchiveFiles(dir)
+				if err != nil || len(files) != tc.want {
+					t.Fatalf("rotation produced %d segments, want %d: %v", len(files), tc.want, err)
+				}
+			})
+		})
 	}
 }
 
@@ -177,7 +203,7 @@ func TestArchive_Stress_SmallCapNeverOvershootsBeyondOneFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	payload := make([]byte, 500)
@@ -209,7 +235,7 @@ func TestArchive_RotatesOnFileSize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	for i := 0; i < 20; i++ {
@@ -269,7 +295,7 @@ func TestArchive_RotateFailureSurfacesFromWrite(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil { // r-x, no write
 		t.Fatalf("Chmod error: %v", err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
 
 	if err := a.Write(archivePacket(time.Now(), "a")); err == nil {
 		t.Fatal("Write into a read-only archive dir returned no error")
@@ -425,7 +451,7 @@ func TestArchive_TotalBytes_PropagatesListError(t *testing.T) {
 	if err := os.Chmod(dir, 0o000); err != nil {
 		t.Fatalf("Chmod error: %v", err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
 
 	if _, err := a.TotalBytes(); err == nil {
 		t.Fatal("TotalBytes on an unreadable dir returned no error")
@@ -444,7 +470,7 @@ func TestArchiveReader_Range_PropagatesListError(t *testing.T) {
 	if err := os.Chmod(dir, 0o000); err != nil {
 		t.Fatalf("Chmod error: %v", err)
 	}
-	defer os.Chmod(dir, 0o700)
+	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
 
 	r := NewArchiveReader(dir)
 	if _, err := r.Range(time.Time{}, time.Now()); err == nil {
@@ -454,6 +480,19 @@ func TestArchiveReader_Range_PropagatesListError(t *testing.T) {
 
 // --- load ---
 
+// writeLoadPrefix checks segment reuse before bulk writes and puts two records just outside the query.
+func writeLoadPrefix(t *testing.T, a *Archive, from time.Time) {
+	t.Helper()
+	p := archivePacket(from.Add(-time.Second), "outside window")
+	if failed, err := a.WriteBatch([]Packet{p, p}); err != nil || failed != 0 {
+		t.Fatalf("load prefix failed %d: %v", failed, err)
+	}
+	if files, err := listArchiveFiles(a.opts.Dir); err != nil || len(files) != 1 {
+		t.Fatalf("two small frames produced %d segments: %v", len(files), err)
+	}
+}
+
+// TestArchive_Load_ManyWritesStayFunctional verifies the full selection after sustained appends.
 func TestArchive_Load_ManyWritesStayFunctional(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -461,9 +500,10 @@ func TestArchive_Load_ManyWritesStayFunctional(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
+	writeLoadPrefix(t, a, base.Add(-time.Minute))
 	const n = 20_000
 	for i := 0; i < n; i++ {
 		p := archivePacket(base.Add(time.Duration(i)*time.Microsecond), "x")
@@ -495,7 +535,7 @@ func TestArchive_Stress_TotalSizeCapNeverExceeded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	payload := make([]byte, 200)
@@ -528,7 +568,7 @@ func TestArchive_Stress_CurrentFileNeverDeletedMidWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	for i := 0; i < 50; i++ {
@@ -555,7 +595,7 @@ func TestArchive_Chaos_ConcurrentWriters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
 	base := time.Now()
 	const writers = 8
@@ -626,18 +666,22 @@ func TestArchive_Chaos_RandomPacketsRoundTripWithoutPanicking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
-	defer a.Close()
+	defer testsupport.Cleanup(t, a.Close)
 
-	rng := rand.New(rand.NewSource(13))
-	base := time.Now()
-	for i := 0; i < 300; i++ {
-		p := archivePacket(base.Add(time.Duration(rng.Intn(1_000_000))*time.Microsecond), "r")
-		if rng.Intn(5) == 0 {
+	rng := testsupport.NewSamples(13)
+	base := time.Unix(100, 0).UTC()
+	const records = 300
+	want := make([]Packet, records)
+	for i := range want {
+		p := archivePacket(base.Add(time.Duration(rng.Index(1_000_000))*time.Microsecond), fmt.Sprintf("generated-%d", i))
+		if rng.Index(5) == 0 {
 			p.Raw = nil // no raw bytes available, e.g. a synthetic/live-only packet
 		}
-		if rng.Intn(5) == 0 {
+		if rng.Index(5) == 0 {
 			p.SrcIP = p.SrcIP.WithZone("") // exercise an addr with no zone explicitly
 		}
+		want[i] = p
+		want[i].Raw = slices.Clone(p.Raw)
 		func() {
 			defer func() {
 				if rec := recover(); rec != nil {
@@ -648,6 +692,19 @@ func TestArchive_Chaos_RandomPacketsRoundTripWithoutPanicking(t *testing.T) {
 				t.Fatalf("Write error at i=%d: %v", i, err)
 			}
 		}()
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortStableFunc(want, func(a, b Packet) int { return a.Time.Compare(b.Time) })
+	got, err := NewArchiveReader(dir).Range(base, base.Add(time.Second))
+	if err != nil || len(got) != len(want) {
+		t.Fatalf("wrong generated record count: got %d of %d: %v", len(got), len(want), err)
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Fatalf("wrong generated record %d: got %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }
 
@@ -737,8 +794,10 @@ func TestArchiveReader_Load_QueryCostIndependentOfArchiveAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchive error: %v", err)
 	}
+	defer testsupport.Cleanup(t, a.Close)
 	raw := make([]byte, 200)
 	base := time.Now().Add(-time.Hour)
+	writeLoadPrefix(t, a, base)
 	const n = 100000
 	for i := 0; i < n; i++ {
 		p := archivePacket(base.Add(time.Duration(i)*time.Millisecond), "p")
@@ -797,5 +856,569 @@ func TestArchiveReader_Chaos_FileEvictedMidQuery(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Errorf("Range failed while a file was evicted: %v", err)
+	}
+}
+
+// TestSessionRetention keeps unrelated corruption outside rewind while counting it toward the directory cap.
+func TestSessionRetention(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	session := NewArchiveSession()
+	const capBytes = 4096
+	writeArchiveFile(t, dir, start, "broken legacy entry")
+	if files, err := session.Reader(dir).listCommitted(); err != nil || len(files) != 0 {
+		t.Fatalf("unrelated segment selected for session metadata: %d %v", len(files), err)
+	}
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1, MaxTotalBytes: capBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for i := range 50 {
+		at := start.Add(time.Duration(i+1) * time.Second)
+		if err := a.Write(archivePacket(at, "current")); err != nil {
+			t.Fatal(err)
+		}
+		got, err := session.Reader(dir).Range(start, at)
+		if err != nil || len(got) == 0 || !got[len(got)-1].Time.Equal(at) {
+			t.Fatalf("step %d read %d frames: %v", i, len(got), err)
+		}
+		size, err := a.TotalBytes()
+		if err != nil || size > capBytes {
+			t.Fatalf("size %d: %v", size, err)
+		}
+	}
+	files, err := listArchiveFiles(dir)
+	if err != nil || len(files) >= 50 {
+		t.Fatalf("retained %d files: %v", len(files), err)
+	}
+	for _, f := range files {
+		if _, ok := parseArchiveFileStart(f.name); !ok {
+			t.Fatalf("unparseable segment %s", f.name)
+		}
+	}
+}
+
+// TestActiveSessionRetention verifies a competing writer cannot unlink another session's open file.
+func TestActiveSessionRetention(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	first := NewArchiveSession()
+	open := func(session ArchiveSession) *Archive {
+		a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1 << 20, MaxTotalBytes: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := a.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return a
+	}
+	a, b := open(first), open(NewArchiveSession())
+	for i, w := range []*Archive{a, b, a} {
+		if err := w.Write(archivePacket(start.Add(time.Duration(i)*time.Second), "active")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := first.Reader(dir).Range(start, start.Add(time.Minute))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("active session returned %d of 2: %v", len(got), err)
+	}
+}
+
+// TestDirectoryRangeOverlappingSessions covers a second session starting inside a longer segment.
+func TestDirectoryRangeOverlappingSessions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	for _, offsets := range [][]int{{0, 100}, {10}} {
+		a, err := NewArchive(ArchiveOptions{Dir: dir, Session: NewArchiveSession()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, offset := range offsets {
+			if err := a.Write(archivePacket(start.Add(time.Duration(offset)*time.Second), "frame")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := NewArchiveReader(dir).Range(start.Add(90*time.Second), start.Add(100*time.Second))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("overlap returned %d of 1: %v", len(got), err)
+	}
+}
+
+// TestLaggingDirectorySize simulates Windows returning stale size metadata for the open segment.
+func TestLaggingDirectorySize(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	start := time.Unix(1700000000, 0)
+	writeArchiveFile(t, dir, start, "x")
+	if err := a.Write(archivePacket(start.Add(time.Second), "current")); err != nil {
+		t.Fatal(err)
+	}
+	const logicalSize = 4096
+	a.curBytes = logicalSize
+	total, err := a.TotalBytes()
+	if err != nil || total != logicalSize+int64(len("x\n")) {
+		t.Fatalf("logical total %d: %v", total, err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	total, err = a.TotalBytes()
+	if err != nil || total >= logicalSize {
+		t.Fatalf("closed size %d: %v", total, err)
+	}
+}
+
+// TestArchiveReadBoundary checks a deferred historical read does not absorb later appends.
+func TestArchiveReadBoundary(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	base := time.Unix(1700000000, 0)
+	if err := a.Write(archivePacket(base, "before")); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewArchiveReader(dir)
+	read := reader.Snapshot()
+	if err := a.Write(archivePacket(base.Add(time.Second), "after")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := read(base, base.Add(time.Minute))
+	if err != nil || len(got) != 1 || got[0].Summary != "before" {
+		t.Fatalf("historical read crossed snapshot boundary: %d frames, %v", len(got), err)
+	}
+}
+
+// readArchiveFile reads a whole fixture without an earlier directory snapshot.
+func readArchiveFile(path string) ([]Packet, int, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return readSegment(path, info.Size())
+}
+
+// TestArchiveBatch verifies that rotation and invalid records cannot hide adjacent valid frames.
+func TestArchiveBatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		segment int64
+	}{
+		{"one segment", 1 << 20}, {"rotate every packet", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileBytes: tc.segment})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, a.Close)
+			start := time.Unix(1700000000, 0)
+			bad := archivePacket(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), "bad")
+			packets := []Packet{archivePacket(start, "first"), bad, bad, archivePacket(start.Add(time.Second), "last")}
+			if failed, err := a.WriteBatch(packets); failed != 2 || err == nil {
+				t.Fatalf("failed=%d err=%v", failed, err)
+			}
+			if got := a.Acknowledged(); got != 2 {
+				t.Fatalf("partial batch acknowledged %d records", got)
+			}
+			got, err := NewArchiveReader(dir).Range(start, start.Add(time.Second))
+			if err != nil || len(got) != 2 || got[0].Summary != "first" || got[1].Summary != "last" {
+				t.Fatalf("records %v err %v", got, err)
+			}
+		})
+	}
+}
+
+// flushAction injects a fault after the writer has verified both handles.
+type flushAction func([]byte) (int, error)
+
+// Write runs the fixture's action on the actual buffered flush.
+func (action flushAction) Write(data []byte) (int, error) { return action(data) }
+
+// TestBatchStorageFaults distinguishes preflight failures from flush, rotation and retention errors.
+func TestBatchStorageFaults(t *testing.T) {
+	t.Parallel()
+	closeFile := func(t *testing.T, a *Archive) error {
+		t.Helper()
+		if err := a.cur.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Stat on a closed Windows handle can return a native error distinct from Close.
+		var stat *os.PathError
+		if _, err := a.cur.Stat(); !errors.As(err, &stat) || stat.Path != a.cur.Name() {
+			t.Fatalf("closed segment stat: %v", err)
+		}
+		return stat.Err
+	}
+	type progress struct {
+		advanced, buffered, released bool
+	}
+	for _, tc := range []struct {
+		name     string
+		inject   func(*testing.T, *Archive) error
+		state    progress
+		closeErr error
+	}{
+		{"closed before append", closeFile, progress{}, os.ErrClosed},
+		{"closed before rotation", func(t *testing.T, a *Archive) error {
+			a.curBytes = a.opts.MaxFileBytes
+			return closeFile(t, a)
+		}, progress{}, os.ErrClosed},
+		{"directory replaced before batch", func(_ *testing.T, a *Archive) error {
+			a.opts.Dir = a.cur.Name()
+			return nil
+		}, progress{}, nil},
+		{"flush", func(_ *testing.T, a *Archive) error {
+			a.curBuf.Reset(failedSegment{})
+			return io.ErrShortWrite
+		}, progress{advanced: true, buffered: true}, io.ErrShortWrite},
+		{"rotation close", func(t *testing.T, a *Archive) error {
+			a.curBytes = a.opts.MaxFileBytes
+			a.curBuf.Reset(flushAction(func(data []byte) (int, error) {
+				return len(data), a.cur.Close()
+			}))
+			// The marker triggers the close immediately before rotation releases the handle.
+			if err := a.curBuf.WriteByte('\n'); err != nil {
+				t.Fatal(err)
+			}
+			return os.ErrClosed
+		}, progress{released: true}, nil},
+		{"directory scan", func(_ *testing.T, a *Archive) error {
+			a.curBuf.Reset(flushAction(func(data []byte) (int, error) {
+				n, err := a.cur.Write(data)
+				a.opts.Dir = a.cur.Name()
+				return n, err
+			}))
+			return nil
+		}, progress{advanced: true}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testsupport.Cleanup(t, a.Close)
+			p := archivePacket(time.Unix(1700000000, 0), "frame")
+			if err := a.Write(p); err != nil {
+				t.Fatal(err)
+			}
+			var writeErr error
+			run := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{
+					Inject: func() { writeErr = tc.inject(t, a) },
+					Remediate: func() {
+						a.opts.Dir = dir
+						if err := a.Close(); !errors.Is(err, tc.closeErr) {
+							t.Fatalf("close returned %v, want %v", err, tc.closeErr)
+						}
+					},
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					before := a.curBytes
+					if n, err := a.WriteBatch([]Packet{p}); n != 1 || err == nil || writeErr != nil && !errors.Is(err, writeErr) {
+						t.Fatalf("failed %d err %v, want one failure with %v", n, err, writeErr)
+					}
+					got := progress{advanced: a.curBytes != before, buffered: a.curBuf.Buffered() != 0, released: a.cur == nil}
+					if got != tc.state {
+						t.Fatalf("failed batch reached %+v, want %+v", got, tc.state)
+					}
+					if got := a.Acknowledged(); got != 1 {
+						t.Fatalf("uncertain batch changed acknowledged count to %d", got)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					next := archivePacket(p.Time.Add(time.Second), "recovered")
+					if err := a.Write(next); err != nil {
+						t.Fatal(err)
+					}
+					if err := a.Close(); err != nil {
+						t.Fatal(err)
+					}
+					got, err := NewArchiveReader(dir).Range(next.Time, next.Time)
+					if err != nil || len(got) != 1 || got[0].Summary != next.Summary || a.Acknowledged() != 2 {
+						t.Fatalf("recovery got %d rows, %d acknowledged: %v", len(got), a.Acknowledged(), err)
+					}
+				}},
+			}.Build()
+			run(t)
+		})
+	}
+}
+
+// TestArchiveDirectoryType distinguishes a regular file from missing or empty history.
+func TestArchiveDirectoryType(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "regular-file")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listArchiveFiles(path); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("expected invalid archive directory, got %v", err)
+	}
+}
+
+// TestSessionSnapshotEviction forces retention between file selection and decoding.
+func TestSessionSnapshotEviction(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	session := NewArchiveSession()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1, MaxTotalBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, a.Close)
+	start := time.Unix(1700000000, 0)
+	end := start.Add(time.Second)
+	if err := a.Write(archivePacket(start, "old")); err != nil {
+		t.Fatal(err)
+	}
+	read := session.Reader(dir).Snapshot()
+	all := NewArchiveReader(dir).Snapshot()
+	if err := a.Write(archivePacket(end, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := read(start, end); !errors.Is(err, os.ErrNotExist) || records != nil {
+		t.Errorf("session returned %v, %v after eviction", records, err)
+	}
+	if records, err := all(start, end); err != nil || len(records) != 0 {
+		t.Errorf("directory snapshot returned %v, %v", records, err)
+	}
+	if records, err := session.Reader(dir).Range(start, end); err != nil || len(records) != 1 || records[0].Summary != "new" {
+		t.Errorf("fresh read returned %v, %v", records, err)
+	}
+}
+
+// TestMetadataArchiveRotation checks disk bytes, round trips, and ownership across rotated batches.
+func TestMetadataArchiveRotation(t *testing.T) {
+	t.Parallel()
+	const count = 10000
+	const segmentBytes = 64 << 10
+	const deadline = 15 * time.Second
+	const private = "private fixture content"
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, MetadataOnly: true, MaxFileBytes: segmentBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, a.Close)
+	start := time.Unix(1700000000, 0)
+	packets := make([]Packet, count)
+	for i := range packets {
+		packets[i] = archivePacket(start.Add(time.Duration(i)*time.Microsecond), private)
+	}
+	packets[0].Raw = make([]byte, 1<<20)
+	before := time.Now()
+	if failed, err := a.WriteBatch(packets); err != nil || failed != 0 {
+		t.Fatalf("%d failed: %v", failed, err)
+	}
+	if time.Since(before) > deadline {
+		t.Fatal("metadata batch exceeded deadline")
+	}
+	files, err := listArchiveFiles(dir)
+	if err != nil || len(files) < 2 {
+		t.Fatalf("expected rotation, got %d files: %v", len(files), err)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file.path)
+		if err != nil || strings.Contains(string(data), private) || strings.Contains(string(data), `"Raw":"`) {
+			t.Fatalf("archive contains sensitive data or is unreadable: %v", err)
+		}
+	}
+	got, err := NewArchiveReader(dir).Range(start, start.Add(time.Second))
+	if err != nil || len(got) != count {
+		t.Fatalf("got %d packets: %v", len(got), err)
+	}
+	for i, p := range got {
+		original := packets[i]
+		if !p.MetadataOnly || p.Raw != nil || p.Summary != "" || p.Length != original.Length || p.SrcIP != original.SrcIP || !p.Time.Equal(original.Time) || original.MetadataOnly || len(original.Raw) == 0 || original.Summary != private {
+			t.Fatalf("redaction or ownership failed at %d", i)
+		}
+	}
+}
+
+// TestArchivedTimestampTies checks source order within each timestamp after packet clock jitter.
+func TestArchivedTimestampTies(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	archive, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pairs = 32
+	start := time.Unix(1700000000, 0)
+	end := start.Add(time.Millisecond)
+	batch := make([]Packet, 2*pairs)
+	for i := range batch {
+		batch[i] = Packet{Time: []time.Time{start, end}[i%2], Length: i}
+	}
+	if _, err := archive.WriteBatch(batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewArchiveReader(dir).Range(start, end)
+	if err != nil || len(got) != len(batch) {
+		t.Fatalf("read %d: %v", len(got), err)
+	}
+	for i, p := range got {
+		if want := 2*(i%pairs) + i/pairs; p.Length != want {
+			t.Fatalf("position %d got frame %d want %d", i, p.Length, want)
+		}
+	}
+}
+
+// TestSessionSnapshotReplacement rejects a new segment even when its size matches.
+func TestSessionSnapshotReplacement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"jsonl", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			session := NewArchiveSession()
+			at := time.Unix(1700000000, 0)
+			write := func(summary string) string {
+				a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, Binary: tc.binary})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testsupport.Cleanup(t, a.Close)
+				if err := a.Write(archivePacket(at, summary)); err != nil {
+					t.Fatal(err)
+				}
+				return a.curPath
+			}
+			path := write("old")
+			read := session.Reader(dir).Snapshot()
+			saved := filepath.Join(dir, "saved")
+			move := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move(path, saved)
+			if replacement := write("new"); replacement != path {
+				move(replacement, path)
+			}
+			if got, err := read(at, at); err == nil || got != nil {
+				t.Fatalf("substituted segment returned %v, %v", got, err)
+			}
+			move(path, filepath.Join(dir, "other"))
+			move(saved, path)
+			if got, err := read(at, at); err != nil || len(got) != 1 || got[0].Summary != "old" {
+				t.Fatalf("restored segment returned %v, %v", got, err)
+			}
+		})
+	}
+}
+
+// TestArchiveNonAdvancingRotation preserves overlapping records after a clock rollback.
+func TestArchiveNonAdvancingRotation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		delta time.Duration
+	}{{"same", 0}, {"rollback", -time.Second}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			base := time.Unix(1700000000, 0).UTC()
+			at := base.Add(time.Minute)
+			for i, start := range []time.Time{base, base.Add(tc.delta)} {
+				name := archivePrefix + start.Format(archiveTimeLayout) + rotationSeparator + []string{"00000000000000000001", "00000000000000000002"}[i] + archiveSuffix
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(packetLine(t, at, "overlap")+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := NewArchiveReader(dir).Range(at, at)
+			if err != nil || len(got) != 2 {
+				t.Fatalf("expected two overlapping records, got %d: %v", len(got), err)
+			}
+		})
+	}
+}
+
+// TestHistorySnapshot keeps the count and frozen length together when a later append precedes decoding.
+func TestHistorySnapshot(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		binary bool
+	}{{"JSONL", false}, {"binary", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, Binary: tc.binary})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := a.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			reader := a.HistoricalReader()
+			at := time.Unix(42, 0)
+			first := archivePacket(at, "first")
+			if err := a.Write(first); err != nil {
+				t.Fatal(err)
+			}
+			frozen, count := reader.SnapshotWithCount()
+			if err := a.Write(archivePacket(at, "second")); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := frozen(at, at)
+			if err != nil || count != 1 || len(rows) != 1 || rows[0].Summary != first.Summary {
+				t.Fatalf("frozen count %d rows %v error %v", count, rows, err)
+			}
+			current, count := reader.SnapshotWithCount()
+			rows, err = current(at, at)
+			if err != nil || count != 2 || len(rows) != 2 {
+				t.Fatalf("current count %d rows %v error %v", count, rows, err)
+			}
+			if _, count := NewArchiveReader(dir).SnapshotWithCount(); count != 0 {
+				t.Fatalf("detached count %d", count)
+			}
+		})
 	}
 }

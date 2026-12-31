@@ -26,22 +26,27 @@ type Filter struct {
 
 // Matches reports whether p satisfies every active constraint in f.
 func (f Filter) Matches(p store.Packet) bool {
-	if f.Iface != "" && f.Iface != p.Iface {
+	return f.MatchesView(p.View())
+}
+
+// MatchesView checks the same constraints directly against borrowed packet fields.
+func (f Filter) MatchesView(p store.PacketView) bool {
+	if f.Iface != "" && f.Iface != p.Iface() {
 		return false
 	}
-	if f.SrcIP.IsValid() && !f.SrcIP.Contains(p.SrcIP) {
+	if f.SrcIP.IsValid() && !f.SrcIP.Contains(p.SrcIP()) {
 		return false
 	}
-	if f.DstIP.IsValid() && !f.DstIP.Contains(p.DstIP) {
+	if f.DstIP.IsValid() && !f.DstIP.Contains(p.DstIP()) {
 		return false
 	}
-	if f.SrcPort != 0 && f.SrcPort != p.SrcPort {
+	if f.SrcPort != 0 && f.SrcPort != p.SrcPort() {
 		return false
 	}
-	if f.DstPort != 0 && f.DstPort != p.DstPort {
+	if f.DstPort != 0 && f.DstPort != p.DstPort() {
 		return false
 	}
-	if f.Proto != "" && f.Proto != p.Proto {
+	if f.Proto != "" && f.Proto != p.Proto() {
 		return false
 	}
 	return true

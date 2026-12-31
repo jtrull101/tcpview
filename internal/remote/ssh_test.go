@@ -1,8 +1,10 @@
 package remote
 
 import (
+	"bytes"
+	"encoding/binary"
+	"errors"
 	"io"
-	"math/rand"
 	"net"
 	"os"
 	"os/exec"
@@ -14,6 +16,9 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
+
+	"github.com/jtrull101/tcpview/internal/testsupport"
+	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
 // buildPcapFile writes n synthetic TCP packets to a pcap file on disk and
@@ -26,7 +31,7 @@ func buildPcapFile(t *testing.T, n int) string {
 	if err != nil {
 		t.Fatalf("create pcap file: %v", err)
 	}
-	defer f.Close()
+	defer testsupport.Cleanup(t, f.Close)
 
 	w := pcapgo.NewWriter(f)
 	if err := w.WriteFileHeader(65536, layers.LinkTypeEthernet); err != nil {
@@ -63,15 +68,13 @@ func catFactory(path string) func() *exec.Cmd {
 	return func() *exec.Cmd { return helperCmd("cat", path) }
 }
 
+// failFactory avoids reloading the instrumented test binary on every rapid
+// reconnect. Keep the portable subprocess for hosts without POSIX false.
 func failFactory() func() *exec.Cmd {
+	if path, err := exec.LookPath("false"); err == nil {
+		return func() *exec.Cmd { return exec.Command(path) }
+	}
 	return func() *exec.Cmd { return helperCmd("fail") }
-}
-
-// sleepyFactory simulates a remote session that writes nothing further and
-// never exits on its own - the only way to end it is to kill the process,
-// exactly like a stalled/hung SSH connection.
-func sleepyFactory() func() *exec.Cmd {
-	return func() *exec.Cmd { return helperCmd("hang") }
 }
 
 func collectPackets(t *testing.T, s *SSH, want int, timeout time.Duration) int {
@@ -92,19 +95,23 @@ func collectPackets(t *testing.T, s *SSH, want int, timeout time.Duration) int {
 	return got
 }
 
-func drainErrors(s *SSH, stop <-chan struct{}) {
-	go func() {
-		for {
-			select {
-			case _, ok := <-s.Errors():
-				if !ok {
-					return
-				}
-			case <-stop:
-				return
+// awaitFailures requires each reconnect to report an actual command failure.
+func awaitFailures(t *testing.T, s *SSH, count int) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for i := range count {
+		select {
+		case err, ok := <-s.Errors():
+			if !ok || err == nil {
+				t.Fatalf("stream ended after %d of %d failures", i, count)
 			}
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("expected empty command output on attempt %d, got %v", i+1, err)
+			}
+		case <-deadline:
+			t.Fatalf("received %d of %d failures before deadline", i, count)
 		}
-	}()
+	}
 }
 
 // --- positive ---
@@ -116,7 +123,7 @@ func TestSSH_DecodesPacketsFromFakeRemoteCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	n := collectPackets(t, s, 5, 5*time.Second)
 	if n != 5 {
@@ -130,7 +137,7 @@ func TestSSH_RecordsRemoteLinkType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 	select {
 	case p := <-s.Packets():
 		if !p.HasLinkType || p.LinkType != uint16(layers.LinkTypeEthernet) {
@@ -165,8 +172,8 @@ func TestSSH_OptionLikeHostIsRejected(t *testing.T) {
 	for _, tc := range optionLikeHosts {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			// A nonexistent ssh binary keeps a regression from launching anything real.
-			s, err := New(Options{Host: tc.host, Iface: "eth0", SSHBinary: "tcpview-test-no-such-ssh"})
+			// A local failing command keeps a regression from contacting a host.
+			s, err := New(Options{Host: tc.host, Iface: "eth0", cmdFactory: failFactory()})
 			if err == nil {
 				_ = s.Close()
 				t.Fatalf("New() accepted host %q, which ssh would parse as an option", tc.host)
@@ -204,7 +211,7 @@ func TestSSH_CommandFailureIncludesRemoteStderr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	select {
 	case e, ok := <-s.Errors():
@@ -228,16 +235,10 @@ func TestSSH_CommandFailureReportsErrorAndRetries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
-	select {
-	case _, ok := <-s.Errors():
-		if !ok {
-			t.Fatal("Errors() channel closed before reporting a failure")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for a reported error from a failing command")
-	}
+	const initialAndRetry = 2
+	awaitFailures(t, s, initialAndRetry)
 }
 
 // --- load ---
@@ -250,7 +251,7 @@ func TestSSH_Load_ManyPacketsStreamed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	got := collectPackets(t, s, n, 30*time.Second)
 	if got != n {
@@ -270,46 +271,80 @@ func TestSSH_Stress_RapidReconnectDoesNotHang(t *testing.T) {
 		t.Fatalf("New() error: %v", err)
 	}
 
-	stop := make(chan struct{})
-	drainErrors(s, stop)
-	time.Sleep(200 * time.Millisecond) // let many rapid fail/backoff cycles happen
-
-	closeDone := make(chan struct{})
-	go func() {
-		s.Close()
-		close(closeDone)
-	}()
-	select {
-	case <-closeDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close() did not return after rapid reconnect churn - possible hang/leak")
-	}
-	close(stop)
+	const reconnectFailures = 20
+	defer closeWithin(t, s, 5*time.Second)
+	awaitFailures(t, s, reconnectFailures)
 }
 
-// --- chaos ---
+// closeWithin bounds shutdown independently of command startup.
+func closeWithin(t *testing.T, s *SSH, budget time.Duration) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- s.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(budget):
+		t.Fatal("SSH shutdown exceeded its deadline")
+	}
+}
 
+// TestSSH_Chaos_CloseDuringBlockedReadUnsticksPromptly interrupts a live stream awaiting its next packet.
 func TestSSH_Chaos_CloseDuringBlockedReadUnsticksPromptly(t *testing.T) {
 	t.Parallel()
-	s, err := New(Options{Host: "fake-host", Iface: "eth0", cmdFactory: sleepyFactory()})
+	path := buildPcapFile(t, 1)
+	reader, writer, err := os.Pipe()
 	if err != nil {
-		t.Fatalf("New() error: %v", err)
+		t.Fatal(err)
 	}
-
-	// Give runOnce a moment to actually be blocked inside pcapgo.NewReader /
-	// ReadPacketData against the sleeping process's stdout.
-	time.Sleep(100 * time.Millisecond)
-
-	closeDone := make(chan struct{})
-	go func() {
-		s.Close()
-		close(closeDone)
-	}()
-	select {
-	case <-closeDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Close() did not return while a read was blocked on a stalled remote command")
-	}
+	defer testsupport.Cleanup(t, reader.Close)
+	defer testsupport.Cleanup(t, writer.Close)
+	var stream *SSH
+	run := chaos.Builder{
+		Name: "remote stops producing packets without exiting",
+		Faults: []chaos.Fault{{
+			Inject: func() {
+				opts := Options{Host: "fake-host", Iface: "eth0", cmdFactory: func() *exec.Cmd {
+					cmd := helperCmd("stream", path)
+					cmd.Stdin = reader
+					return cmd
+				}}
+				stream, err = New(opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+			Remediate: func() {
+				if stream != nil {
+					closeWithin(t, stream, 10*time.Second)
+				}
+			},
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			if collectPackets(t, stream, 1, 5*time.Second) != 1 {
+				t.Fatal("stream closed before the first packet")
+			}
+			if active, gaps := stream.StreamStatus(); !active || gaps != 0 {
+				t.Fatalf("before shutdown: active=%t gaps=%d", active, gaps)
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			if active, gaps := stream.StreamStatus(); active || gaps != 0 {
+				t.Fatalf("after shutdown: active=%t gaps=%d", active, gaps)
+			}
+			select {
+			case _, open := <-stream.Packets():
+				if open {
+					t.Fatal("unexpected packet after shutdown")
+				}
+			default:
+				t.Fatal("packet channel remained open after shutdown")
+			}
+		}},
+	}.Build()
+	run(t)
 }
 
 func TestSSH_Chaos_ReconnectsAfterMidStreamDrop(t *testing.T) {
@@ -344,7 +379,7 @@ func TestSSH_Chaos_ReconnectsAfterMidStreamDrop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
 	}
-	defer s.Close()
+	defer testsupport.Cleanup(t, s.Close)
 
 	// The first (truncated) session won't yield all 10 packets by itself,
 	// but after it ends the loop should reconnect and the second (full)
@@ -435,19 +470,176 @@ func TestWithStderr_EmptyStderrLeavesErrorUnchanged(t *testing.T) {
 
 func TestWithStderr_ChaosRandomBytesNeverPanic(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(11))
+	rng := testsupport.NewSamples(11)
 	for i := 0; i < 200; i++ {
-		b := &boundedBuffer{maxLen: 1 + rng.Intn(50)}
-		data := make([]byte, rng.Intn(200))
-		rng.Read(data)
+		b := &boundedBuffer{maxLen: 1 + rng.Index(50)}
+		data := make([]byte, rng.Index(200))
+		rng.Fill(data)
 		func() {
 			defer func() {
 				if rec := recover(); rec != nil {
 					t.Fatalf("panicked at i=%d: %v", i, rec)
 				}
 			}()
-			_, _ = b.Write(data)
-			_ = withStderr(io.EOF, b)
+			n, err := b.Write(data)
+			want := data[:min(len(data), b.maxLen)]
+			if err != nil || n != len(data) || !bytes.Equal(b.buf.Bytes(), want) {
+				t.Fatalf("wrong bounded write at %d: accepted %d of %d, kept %d of %d: %v", i, n, len(data), b.buf.Len(), len(want), err)
+			}
+			report := withStderr(io.EOF, b)
+			message := io.EOF.Error()
+			if detail := strings.TrimSpace(string(want)); detail != "" {
+				message += " (remote stderr: " + detail + ")"
+			}
+			if !errors.Is(report, io.EOF) || report.Error() != message {
+				t.Fatalf("wrong bounded diagnostic at %d: %v", i, report)
+			}
 		}()
+	}
+}
+
+// TestStreamGaps separates interrupted streams from failed retries and deliberate shutdown.
+func TestStreamGaps(t *testing.T) {
+	t.Parallel()
+	path := buildPcapFile(t, 1)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, reader.Close)
+	defer testsupport.Cleanup(t, writer.Close)
+	attempts := 0
+	factory := func() *exec.Cmd {
+		attempts++
+		switch attempts {
+		case 1:
+			return helperCmd("cat", path)
+		case 2:
+			return helperCmd("fail")
+		default:
+			cmd := helperCmd("stream", path)
+			cmd.Stdin = reader
+			return cmd
+		}
+	}
+	s, err := New(Options{Host: "test", Iface: "eth0", Backoff: time.Millisecond, cmdFactory: factory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testsupport.Cleanup(t, s.Close)
+	if got := collectPackets(t, s, 2, 10*time.Second); got != 2 {
+		t.Fatalf("got %d packets", got)
+	}
+	if active, gaps := s.StreamStatus(); !active || gaps != 1 {
+		t.Fatalf("recovery: active=%t gaps=%d", active, gaps)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if active, gaps := s.StreamStatus(); active || gaps != 1 {
+		t.Fatalf("shutdown: active=%t gaps=%d", active, gaps)
+	}
+}
+
+// TestMalformedStreamRecovery reaps a sender that keeps stdout open after an invalid PCAP record.
+func TestMalformedStreamRecovery(t *testing.T) {
+	t.Parallel()
+	const (
+		// The pinned PCAP reader accepts legacy files up to 256 KiB even with a smaller snapshot.
+		readerFloor    = 256 << 10
+		headerBytes    = 16
+		capturedOffset = 8
+		originalOffset = 12
+		packetDeadline = 10 * time.Second
+		errorDeadline  = 5 * time.Second
+	)
+	for _, tc := range []struct {
+		name               string
+		captured, original uint32
+		reason             string
+	}{
+		{"above snapshot", readerFloor + 1, readerFloor + 1, "capture length exceeds snap length"},
+		{"above original", 2, 1, "capture length exceeds original packet length"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			good := buildPcapFile(t, 1)
+			data, err := os.ReadFile(good)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var header [headerBytes]byte
+			binary.LittleEndian.PutUint32(header[capturedOffset:], tc.captured)
+			binary.LittleEndian.PutUint32(header[originalOffset:], tc.original)
+			broken := filepath.Join(t.TempDir(), "malformed.pcap")
+			if err := os.WriteFile(broken, append(data, header[:]...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				testsupport.Cleanup(t, reader.Close)
+				testsupport.Cleanup(t, writer.Close)
+			})
+			bad := helperCmd("stream", broken)
+			bad.Stdin = reader
+			restart := make(chan struct{})
+			first := true
+			factory := func() *exec.Cmd {
+				if first {
+					first = false
+					return bad
+				}
+				<-restart
+				cmd := helperCmd("stream", good)
+				cmd.Stdin = reader
+				return cmd
+			}
+			var s *SSH
+			run := chaos.Builder{
+				Name: tc.name,
+				Faults: []chaos.Fault{{
+					Inject: func() {
+						s, err = New(Options{Host: "test", Iface: "eth0", Backoff: time.Millisecond, cmdFactory: factory})
+						if err != nil {
+							t.Fatal(err)
+						}
+						t.Cleanup(func() { closeWithin(t, s, packetDeadline) })
+					},
+					Remediate: func() { close(restart) },
+				}},
+				During: []func(*testing.T){func(t *testing.T) {
+					if collectPackets(t, s, 1, packetDeadline) != 1 {
+						t.Fatal("missing packet before malformed record")
+					}
+					select {
+					case err := <-s.Errors():
+						if err == nil || !strings.Contains(err.Error(), "read packet: "+tc.reason) {
+							t.Fatalf("lost packet read error: %v", err)
+						}
+					case <-time.After(errorDeadline):
+						t.Fatal("stalled on malformed stream with sender still open")
+					}
+					if active, gaps := s.StreamStatus(); active || gaps != 1 || bad.ProcessState == nil {
+						t.Fatalf("broken stream active=%t gaps=%d reaped=%t", active, gaps, bad.ProcessState != nil)
+					}
+				}},
+				After: []func(*testing.T){func(t *testing.T) {
+					if collectPackets(t, s, 1, packetDeadline) != 1 {
+						t.Fatal("missing packet after restart")
+					}
+					if active, gaps := s.StreamStatus(); !active || gaps != 1 {
+						t.Fatalf("restart active=%t gaps=%d", active, gaps)
+					}
+					closeWithin(t, s, packetDeadline)
+					if active, gaps := s.StreamStatus(); active || gaps != 1 {
+						t.Fatalf("shutdown active=%t gaps=%d", active, gaps)
+					}
+				}},
+			}
+			run.Build()(t)
+		})
 	}
 }

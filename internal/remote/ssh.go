@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/pcapgo"
@@ -53,11 +54,12 @@ func (b *boundedBuffer) String() string {
 	return strings.TrimSpace(b.buf.String())
 }
 
+const defaultTcpdump = "tcpdump"
+
 // Options configures an SSH-based remote capture source.
 type Options struct {
 	Host        string        // e.g. "user@host", passed straight to the ssh binary
 	Iface       string        // remote interface name to capture on
-	SSHBinary   string        // default "ssh"
 	TcpdumpPath string        // remote tcpdump command, default "tcpdump"; may carry a prefix, e.g. "sudo -n tcpdump"
 	Backoff     time.Duration // initial reconnect backoff, default 1s
 	MaxBackoff  time.Duration // reconnect backoff cap, default 30s
@@ -70,25 +72,57 @@ type Options struct {
 	cmdFactory func() *exec.Cmd
 }
 
-// validateHost rejects an empty host, and one starting with "-": ssh would
-// read that as an option rather than a destination (-oProxyCommand=... runs
-// an arbitrary local command).
-func validateHost(host string) error {
-	if host == "" {
-		return fmt.Errorf("remote: host required")
-	}
-	if strings.HasPrefix(host, "-") {
-		return fmt.Errorf("remote: host %q must not start with '-' (ssh would read it as an option)", host)
-	}
-	return nil
+// sshOperation distinguishes a one-shot listing from a reconnectable capture.
+type sshOperation uint8
+
+const (
+	listDevices sshOperation = iota
+	streamPackets
+)
+
+// preparedOptions preserves the checked options and argument list across new child processes.
+type preparedOptions struct {
+	Options
+	args []string
 }
 
-func (o Options) withDefaults() Options {
-	if o.SSHBinary == "" {
-		o.SSHBinary = "ssh"
+// prepare validates the destination and freezes the exact remote arguments before any client starts.
+func (o Options) prepare(operation sshOperation) (preparedOptions, error) {
+	o = o.withDefaults()
+	host := strings.TrimSpace(o.Host)
+	if host == "" {
+		return preparedOptions{}, fmt.Errorf("remote: host required")
 	}
+	if strings.IndexFunc(o.Host, unicode.IsControl) >= 0 {
+		return preparedOptions{}, fmt.Errorf("remote: host contains a control character")
+	}
+	if strings.HasPrefix(host, "-") {
+		return preparedOptions{}, fmt.Errorf("remote: host %q must not start with '-' (ssh would read it as an option)", host)
+	}
+	command := strings.TrimSpace(o.TcpdumpPath)
+	if command == "" || strings.HasPrefix(command, "-") || strings.ContainsRune(command, 0) {
+		return preparedOptions{}, fmt.Errorf("remote: tcpdump command must start with a program name and contain no NUL bytes")
+	}
+	switch operation {
+	case listDevices:
+		return preparedOptions{Options: o, args: o.listArgs()}, nil
+	case streamPackets:
+		if o.Iface == "" {
+			return preparedOptions{}, fmt.Errorf("remote: interface required")
+		}
+		if strings.ContainsRune(o.Iface, 0) {
+			return preparedOptions{}, fmt.Errorf("remote: interface contains a NUL byte")
+		}
+		return preparedOptions{Options: o, args: o.captureArgs()}, nil
+	default:
+		return preparedOptions{}, fmt.Errorf("remote: unknown SSH operation")
+	}
+}
+
+// withDefaults supplies the remote program and reconnect limits for one source.
+func (o Options) withDefaults() Options {
 	if o.TcpdumpPath == "" {
-		o.TcpdumpPath = "tcpdump"
+		o.TcpdumpPath = defaultTcpdump
 	}
 	if o.Backoff <= 0 {
 		o.Backoff = time.Second
@@ -100,8 +134,8 @@ func (o Options) withDefaults() Options {
 }
 
 // captureScript runs on the remote host under sh, with the interface as
-// $1 and the tcpdump command as $2 (deliberately unquoted when run, so a
-// prefix like "sudo -n tcpdump" splits into words).
+// $1 and the tcpdump command as $2. Disable pathname expansion before
+// splitting the prefix into words, so only its arguments reach exec.
 //
 // It excludes this SSH session's own connection from the capture: the
 // pcap stream flows back over that connection, so on the interface SSH
@@ -111,17 +145,18 @@ func (o Options) withDefaults() Options {
 // the remote side sees them (so NAT and jump hosts are already
 // accounted for); if it's somehow unset, capture runs unfiltered rather
 // than failing.
-const captureScript = `set -- "$1" "$2" $SSH_CONNECTION; ` +
+const captureScript = `set -f; set -- "$1" "$2" $SSH_CONNECTION; ` +
 	`if [ -n "$4" ]; then exec $2 -i "$1" -U -w - "not (host $3 and port $4)"; ` +
 	`else exec $2 -i "$1" -U -w -; fi`
 
-func (o Options) buildCmd() *exec.Cmd {
+// buildCmd gives each attempt a fresh client and its own copy of the validated arguments.
+func (o preparedOptions) buildCmd() *exec.Cmd {
 	if o.cmdFactory != nil {
 		return o.cmdFactory()
 	}
-	// G204: argv list with no shell; Host is validated by validateHost so it cannot be read as an ssh option,
-	// and SSHBinary is the user's own configured ssh.
-	return exec.Command(o.SSHBinary, o.captureArgs()...) //nolint:gosec
+	cmd := exec.Command("ssh")
+	cmd.Args = append(cmd.Args, o.args...)
+	return cmd
 }
 
 // captureArgs is the ssh argument list for a capture: the host, then the
@@ -144,12 +179,15 @@ func shellQuote(s string) string {
 // and reconnects with exponential backoff if the session ends (dropped
 // connection, remote tcpdump exiting, etc) until Close is called.
 type SSH struct {
-	opts      Options
+	opts      preparedOptions
 	packets   chan store.Packet
 	errs      chan error
 	done      chan struct{}
 	closeOnce sync.Once
 	wg        sync.WaitGroup
+	statusMu  sync.Mutex
+	streaming bool
+	gaps      uint64
 }
 
 var _ capture.Source = (*SSH)(nil)
@@ -157,16 +195,13 @@ var _ capture.Source = (*SSH)(nil)
 // New starts capturing from opts.Host/opts.Iface in the background. Callers
 // must call Close when done.
 func New(opts Options) (*SSH, error) {
-	if err := validateHost(opts.Host); err != nil {
+	command, err := opts.prepare(streamPackets)
+	if err != nil {
 		return nil, err
 	}
-	if opts.Iface == "" {
-		return nil, fmt.Errorf("remote: interface required")
-	}
-	opts = opts.withDefaults()
 
 	s := &SSH{
-		opts:    opts,
+		opts:    command,
 		packets: make(chan store.Packet, 1024),
 		errs:    make(chan error, 64),
 		done:    make(chan struct{}),
@@ -176,6 +211,7 @@ func New(opts Options) (*SSH, error) {
 	return s, nil
 }
 
+// runLoop reconnects until shutdown and closes both output streams on exit.
 func (s *SSH) runLoop() {
 	defer s.wg.Done()
 	defer close(s.packets)
@@ -256,7 +292,22 @@ func (s *SSH) runOnce() error {
 		return withStderr(fmt.Errorf("pcap header: %w", err), stderr)
 	}
 
+	s.statusMu.Lock()
+	s.streaming = true
+	s.statusMu.Unlock()
 	readErr := s.pump(r)
+	s.statusMu.Lock()
+	s.streaming = false
+	select {
+	case <-s.done:
+	default:
+		s.gaps++
+	}
+	s.statusMu.Unlock()
+	if readErr != nil {
+		// A malformed record can stop the reader while the SSH child is still sending.
+		_ = cmd.Process.Kill()
+	}
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return withStderr(readErr, stderr)
@@ -312,6 +363,13 @@ func (s *SSH) pump(r *pcapgo.Reader) error {
 			return nil
 		}
 	}
+}
+
+// StreamStatus snapshots the current session and interruptions across all retries.
+func (s *SSH) StreamStatus() (bool, uint64) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	return s.streaming, s.gaps
 }
 
 func (s *SSH) Packets() <-chan store.Packet { return s.packets }

@@ -239,3 +239,23 @@ func TestFilterBar_Chaos_RandomKeysWhileEditingNeverPanic(t *testing.T) {
 		}
 	}
 }
+
+// TestLiveFilterHints keeps the live quit key available only outside filter editing.
+func TestLiveFilterHints(t *testing.T) {
+	t.Parallel()
+	for _, expression := range []string{"", "proto=tcp"} {
+		t.Run("filter="+expression, func(t *testing.T) {
+			t.Parallel()
+			m := NewModelWithSource("eth0", newFakeSource())
+			edit, _ := update(t, m, keyMsg("/"))
+			edit.filterBar.input.SetValue(expression)
+			if view := edit.View(); strings.Contains(view, "q quit") || !strings.Contains(view, "esc cancel") {
+				t.Fatal("editing hid the cancel hint or advertised quit")
+			}
+			applied, _ := update(t, edit, keyMsg("enter"))
+			if view := applied.View(); strings.Count(view, "q quit") != 1 || !strings.Contains(view, expression) || !strings.Contains(view, "/") {
+				t.Fatal("live filter or quit hint missing")
+			}
+		})
+	}
+}

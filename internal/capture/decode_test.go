@@ -1,7 +1,6 @@
 package capture
 
 import (
-	"math/rand"
 	"net"
 	"net/netip"
 	"sync"
@@ -12,6 +11,7 @@ import (
 	"github.com/gopacket/gopacket/layers"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 var (
@@ -19,7 +19,8 @@ var (
 	macB = net.HardwareAddr{0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb}
 )
 
-func serialize(t *testing.T, layerList ...gopacket.SerializableLayer) []byte {
+// serialize builds a complete frame with correct wire lengths and checksums.
+func serialize(t testing.TB, layerList ...gopacket.SerializableLayer) []byte {
 	t.Helper()
 	buf := gopacket.NewSerializeBuffer()
 	opts := gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}
@@ -217,14 +218,21 @@ func TestDecode_TruncatedPacketFallsBackGracefully(t *testing.T) {
 	_ = p
 }
 
+// serializeTCPBytes builds the short TCP fixture used by the live source tests.
 func serializeTCPBytes(t *testing.T) []byte {
+	t.Helper()
+	return tcpWithPayload(t, []byte("hello world"))
+}
+
+// tcpWithPayload builds one Ethernet frame for a test or live benchmark.
+func tcpWithPayload(t testing.TB, payload []byte) []byte {
 	t.Helper()
 	eth := &layers.Ethernet{SrcMAC: macA, DstMAC: macB, EthernetType: layers.EthernetTypeIPv4}
 	ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP,
 		SrcIP: net.ParseIP("10.0.0.1").To4(), DstIP: net.ParseIP("10.0.0.2").To4()}
 	tcp := &layers.TCP{SrcPort: 1234, DstPort: 443, SYN: true}
 	_ = tcp.SetNetworkLayerForChecksum(ip)
-	return serialize(t, eth, ip, tcp, gopacket.Payload([]byte("hello world")))
+	return serialize(t, eth, ip, tcp, gopacket.Payload(payload))
 }
 
 // --- load ---
@@ -269,11 +277,11 @@ func TestDecode_Stress_LargePayload(t *testing.T) {
 
 func TestDecode_Chaos_RandomBytesNeverPanics(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(42))
+	rng := testsupport.NewSamples(42)
 	for i := 0; i < 500; i++ {
-		size := rng.Intn(300)
+		size := rng.Index(300)
 		data := make([]byte, size)
-		rng.Read(data)
+		rng.Fill(data)
 
 		func() {
 			defer func() {
