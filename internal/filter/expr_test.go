@@ -1,12 +1,12 @@
 package filter
 
 import (
-	"math/rand"
 	"net/netip"
 	"strconv"
 	"testing"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 // --- positive ---
@@ -143,13 +143,13 @@ func TestParseExpression_Stress_ManyTermsSameKeyLastWins(t *testing.T) {
 
 func TestParseExpression_Chaos_RandomStringsNeverPanic(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(99))
+	rng := testsupport.NewSamples(99)
 	charset := "abcdefghij=/.: 0123456789\t\n"
 	for i := 0; i < 2000; i++ {
-		n := rng.Intn(60)
+		n := rng.Index(60)
 		b := make([]byte, n)
 		for j := range b {
-			b[j] = charset[rng.Intn(len(charset))]
+			b[j] = charset[rng.Index(len(charset))]
 		}
 		func() {
 			defer func() {

@@ -625,9 +625,9 @@ The subsequent uncached 32-worker `make check` and strict guide build passed wit
 
 The current lint configuration exempts every test from gosec. A tagged trial without that rule at the earlier checkpoint found 240 issues in 65 files. Audit the current branch before changing the policy. Keep every original test case, concurrency setting, platform and workload.
 
-- [ ] Inject representative findings in both platform policy fixtures and confirm that the existing configuration misses them.
+- [x] Inject representative findings in both platform policy fixtures and confirm that the existing configuration misses them.
 - [ ] Replace unchecked fixture sampling and narrowing conversions. Preserve protocol byte order, signed offsets, deliberately invalid frames and all workload sizes.
-- [ ] Verify full generated exports and archives, clean EOF, exact bounded writes and error reporting for failed archive evictions. Reproduce the missing assertions with source overlays first.
+- [x] Verify full generated exports and archives, clean EOF, exact bounded writes and error reporting for failed archive evictions. Reproduce the missing assertions with source overlays first.
 - [ ] Constrain fixture files to their test directories. Preserve owner modes and reject unintended replacement. Exercise real permission failures where supported and portable failure paths on every system.
 - [ ] Use explicit commands with literal arguments and test-owned program files. Check the tagged and platform builds and remove the test exemption.
 - [ ] Enforce fixture scanning in the architecture test. Run all checks, targeted fault injections, the full bounded mutation comparison and ten elevated race suites.
@@ -642,3 +642,16 @@ The current lint configuration exempts every test from gosec. A tagged trial wit
 | Chaos | Inject short reads, archive directory failure, a lost helper and cleanup errors. Check recovery and error reporting. |
 | Load | Preserve the decode, match, archive, export and UI workload budgets. Measure repeated generated draws. |
 | Mutation | Require every targeted fault to fail for the intended reason. Check 100% efficacy and changed-line coverage on the remote base. |
+
+At `44c92fb` a new scan with the Linux workload tags reported 239 findings in 66 test files. Both platform fixtures missed G101 and G306 with the test exemption present. Seven fault injections escaped the original tests, including dropped generated frames, substituted archive records, an empty diagnostic write, two truncated exports and two missing reports after an archive write failure. Recheck the exact faults after strengthening the assertions.
+
+The new assertions compare each generated frame after reopening, the full sorted archive including raw bytes, the diagnostic prefix and retained error, clean EOF and the exact time of a lost eviction. The same model acknowledges the following healthy eviction. Every platform now exercises an invalid metadata payload. Unprivileged Unix tests also remove and restore write access to the directory.
+
+| Coverage | Initial result |
+| --- | --- |
+| Unit and positive | Passed deterministic streams, split reads, full-range ports and bounded draws. |
+| Integration | Passed real PCAPNG and rotating JSONL rereads and restoration of archive directory permissions on Linux. |
+| Negative and stress | Passed invalid bounds, 4,096 draws per stream, short reads, reordered timestamps and full-ring eviction. |
+| Chaos | Passed injected read failures, permission denial, invalid payloads and recovery with the next frame. |
+| Load | Ten focused race runs passed with 32 workers. Full workloads remain pending. |
+| Mutation | All seven previously missed edits and three generator faults now failed at the intended assertions under 4 GiB without swap. Full comparison remains pending. |

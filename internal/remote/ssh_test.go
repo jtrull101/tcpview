@@ -1,10 +1,10 @@
 package remote
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
-	"math/rand"
 	"net"
 	"os"
 	"os/exec"
@@ -470,19 +470,30 @@ func TestWithStderr_EmptyStderrLeavesErrorUnchanged(t *testing.T) {
 
 func TestWithStderr_ChaosRandomBytesNeverPanic(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(11))
+	rng := testsupport.NewSamples(11)
 	for i := 0; i < 200; i++ {
-		b := &boundedBuffer{maxLen: 1 + rng.Intn(50)}
-		data := make([]byte, rng.Intn(200))
-		rng.Read(data)
+		b := &boundedBuffer{maxLen: 1 + rng.Index(50)}
+		data := make([]byte, rng.Index(200))
+		rng.Fill(data)
 		func() {
 			defer func() {
 				if rec := recover(); rec != nil {
 					t.Fatalf("panicked at i=%d: %v", i, rec)
 				}
 			}()
-			_, _ = b.Write(data)
-			_ = withStderr(io.EOF, b)
+			n, err := b.Write(data)
+			want := data[:min(len(data), b.maxLen)]
+			if err != nil || n != len(data) || !bytes.Equal(b.buf.Bytes(), want) {
+				t.Fatalf("wrong bounded write at %d: accepted %d of %d, kept %d of %d: %v", i, n, len(data), b.buf.Len(), len(want), err)
+			}
+			report := withStderr(io.EOF, b)
+			message := io.EOF.Error()
+			if detail := strings.TrimSpace(string(want)); detail != "" {
+				message += " (remote stderr: " + detail + ")"
+			}
+			if !errors.Is(report, io.EOF) || report.Error() != message {
+				t.Fatalf("wrong bounded diagnostic at %d: %v", i, report)
+			}
 		}()
 	}
 }

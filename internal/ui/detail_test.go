@@ -4,7 +4,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"math/rand"
 	"net/netip"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 	"github.com/jtrull101/tcpview/internal/testsupport/chaos"
 )
 
@@ -207,10 +207,10 @@ func TestHexDump_Stress_OddLengthsNeverMisalign(t *testing.T) {
 
 func TestHexDump_Chaos_RandomSizesNeverPanic(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(5))
+	rng := testsupport.NewSamples(5)
 	for i := 0; i < 200; i++ {
-		data := make([]byte, rng.Intn(300))
-		rng.Read(data)
+		data := make([]byte, rng.Index(300))
+		rng.Fill(data)
 		func() {
 			defer func() {
 				if rec := recover(); rec != nil {

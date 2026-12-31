@@ -3,11 +3,13 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -666,16 +668,20 @@ func TestArchive_Chaos_RandomPacketsRoundTripWithoutPanicking(t *testing.T) {
 	}
 	defer testsupport.Cleanup(t, a.Close)
 
-	rng := rand.New(rand.NewSource(13))
-	base := time.Now()
-	for i := 0; i < 300; i++ {
-		p := archivePacket(base.Add(time.Duration(rng.Intn(1_000_000))*time.Microsecond), "r")
-		if rng.Intn(5) == 0 {
+	rng := testsupport.NewSamples(13)
+	base := time.Unix(100, 0).UTC()
+	const records = 300
+	want := make([]Packet, records)
+	for i := range want {
+		p := archivePacket(base.Add(time.Duration(rng.Index(1_000_000))*time.Microsecond), fmt.Sprintf("generated-%d", i))
+		if rng.Index(5) == 0 {
 			p.Raw = nil // no raw bytes available, e.g. a synthetic/live-only packet
 		}
-		if rng.Intn(5) == 0 {
+		if rng.Index(5) == 0 {
 			p.SrcIP = p.SrcIP.WithZone("") // exercise an addr with no zone explicitly
 		}
+		want[i] = p
+		want[i].Raw = slices.Clone(p.Raw)
 		func() {
 			defer func() {
 				if rec := recover(); rec != nil {
@@ -686,6 +692,19 @@ func TestArchive_Chaos_RandomPacketsRoundTripWithoutPanicking(t *testing.T) {
 				t.Fatalf("Write error at i=%d: %v", i, err)
 			}
 		}()
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortStableFunc(want, func(a, b Packet) int { return a.Time.Compare(b.Time) })
+	got, err := NewArchiveReader(dir).Range(base, base.Add(time.Second))
+	if err != nil || len(got) != len(want) {
+		t.Fatalf("wrong generated record count: got %d of %d: %v", len(got), len(want), err)
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Fatalf("wrong generated record %d: got %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }
 

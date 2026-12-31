@@ -42,6 +42,16 @@ func TestMetadataMutations(t *testing.T) {
 	const payloads = "TestStallPayloads"
 	const artifact = "cli_fixture_test.go"
 	for _, tc := range []sourceMutation{
+		{"constant fixture seed", "internal/testsupport/samples.go", "[32]byte{seed}", "[32]byte{}", "TestSamples", "wrong stream for seed"},
+		{"partial sample input", "internal/testsupport/samples.go", "io.ReadFull(s.input, data)", "s.input.Read(data)", "TestSampleRecovery", "draw failure"},
+		{"reversed sample port", "internal/testsupport/samples.go", "binary.BigEndian.Uint16(data[:])", "binary.LittleEndian.Uint16(data[:])", "TestSamplePorts", "port 13330, want 4660"},
+		{"drop seeded frames", "internal/export/pcapng_test.go", "pkts[i] = p", "if i < len(pkts)/2 { pkts[i] = p }", "TestWritePcapNG_Chaos_RandomPacketsRoundTripWithoutPanicking", "wrong generated export"},
+		{"substitute archived frame", "internal/store/archive_test.go", "if err := a.Write(p); err != nil {\n\t\t\t\tt.Fatalf(\"Write error at i=%d: %v\", i, err)", "if err := a.Write(archivePacket(p.Time, \"wrong\")); err != nil {\n\t\t\t\tt.Fatalf(\"Write error at i=%d: %v\", i, err)", "TestArchive_Chaos_RandomPacketsRoundTripWithoutPanicking", "wrong generated record"},
+		{"lose bounded diagnostic", "internal/remote/ssh_test.go", "b.Write(data)", "b.Write(nil)", "TestWithStderr_ChaosRandomBytesNeverPanic", "wrong bounded write"},
+		{"corrupt ordinary export EOF", "internal/export/pcapng_test.go", "data, _, err := r.ReadPacketData()", "data, _, err := r.ReadPacketData()\n\t\tif err == io.EOF { err = io.ErrUnexpectedEOF }", "TestWritePcapNG_RoundTrip", "export read: unexpected EOF"},
+		{"corrupt mixed export EOF", "internal/export/pcapng_test.go", "data, ci, err := r.ReadPacketData()", "data, ci, err := r.ReadPacketData()\n\t\tif err == io.EOF { err = io.ErrUnexpectedEOF }", "TestWritePcapNG_EachFrameKeepsItsOwnLinkType", "export read: unexpected EOF"},
+		{"missing archive write report", "internal/ui/model.go", "m.archiveGaps.Record(e.Time)\n\t\t\t\t\tm.err = err", "m.archiveGaps.Record(e.Time)", "TestModel_ArchiveWriteErrorIsSurfacedNotFatal", "missing archive error"},
+		{"missing archive write gap", "internal/ui/model.go", "m.archiveGaps.Record(e.Time)\n\t\t\t\t\tm.err = err", "m.err = err", "TestModel_ArchiveWriteErrorIsSurfacedNotFatal", "missing eviction gap"},
 		{"repeat CLI build", "summary_test.go", "nativeCLI.resolve(t.Context(), *summaryExecutable)", "newCLIArtifact(compileCLI).resolve(t.Context(), *summaryExecutable)", "TestSummaryCLIArtifact", "test process rebuilt its executable"},
 		{"publish failed CLI", artifact, "if err = compile(ctx, output); err == nil {", "if err = compile(ctx, output); true {", "TestCLIArtifactRecovery", "unexpected build result"},
 		{"retain CLI work", artifact, "return os.RemoveAll(dir)", "return nil", "TestCLIArtifactRecovery", "retained private build directory"},

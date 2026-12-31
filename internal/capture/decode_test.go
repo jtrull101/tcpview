@@ -1,7 +1,6 @@
 package capture
 
 import (
-	"math/rand"
 	"net"
 	"net/netip"
 	"sync"
@@ -12,6 +11,7 @@ import (
 	"github.com/gopacket/gopacket/layers"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 var (
@@ -277,11 +277,11 @@ func TestDecode_Stress_LargePayload(t *testing.T) {
 
 func TestDecode_Chaos_RandomBytesNeverPanics(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(42))
+	rng := testsupport.NewSamples(42)
 	for i := 0; i < 500; i++ {
-		size := rng.Intn(300)
+		size := rng.Index(300)
 		data := make([]byte, size)
-		rng.Read(data)
+		rng.Fill(data)
 
 		func() {
 			defer func() {

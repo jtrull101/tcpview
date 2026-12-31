@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -54,8 +53,11 @@ func readBackPcapNG(t *testing.T, path string) [][]byte {
 	var out [][]byte
 	for {
 		data, _, err := r.ReadPacketData()
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			t.Fatalf("export read: %v", err)
 		}
 		cp := make([]byte, len(data))
 		copy(cp, data)
@@ -224,18 +226,22 @@ func TestWritePcapNG_Stress_LargeRawPayload(t *testing.T) {
 func TestWritePcapNG_Chaos_RandomPacketsRoundTripWithoutPanicking(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "chaos.pcapng")
-	rng := rand.New(rand.NewSource(21))
+	rng := testsupport.NewSamples(21)
 	base := time.Now()
 
 	pkts := make([]store.Packet, 200)
+	var want [][]byte
 	for i := range pkts {
 		p := exportPacket(base.Add(time.Duration(i)*time.Millisecond), "")
-		size := rng.Intn(1500)
+		size := rng.Index(1500)
 		p.Raw = make([]byte, size)
-		rng.Read(p.Raw)
+		rng.Fill(p.Raw)
 		p.Length = size
-		if rng.Intn(4) == 0 {
+		if rng.Index(4) == 0 {
 			p.Raw = nil // mix in some unexportable packets
+		}
+		if len(p.Raw) != 0 {
+			want = append(want, bytes.Clone(p.Raw))
 		}
 		pkts[i] = p
 	}
@@ -246,8 +252,18 @@ func TestWritePcapNG_Chaos_RandomPacketsRoundTripWithoutPanicking(t *testing.T) 
 				t.Fatalf("WritePcapNG panicked: %v", rec)
 			}
 		}()
-		if _, err := WritePcapNG(path, pkts); err != nil {
+		result, err := WritePcapNG(path, pkts)
+		if err != nil {
 			t.Fatalf("WritePcapNG error: %v", err)
+		}
+		got := readBackPcapNG(t, path)
+		if result.Packets != len(want) || len(got) != len(want) {
+			t.Fatalf("wrong generated export: reported %d, reopened %d, want %d", result.Packets, len(got), len(want))
+		}
+		for i := range want {
+			if !bytes.Equal(got[i], want[i]) {
+				t.Fatalf("wrong generated export at packet %d", i)
+			}
 		}
 	}()
 }
@@ -279,8 +295,11 @@ func readBackFrames(t *testing.T, path string) []frame {
 	var out []frame
 	for {
 		data, ci, err := r.ReadPacketData()
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			t.Fatalf("export read: %v", err)
 		}
 		intf, err := r.Interface(ci.InterfaceIndex)
 		if err != nil {

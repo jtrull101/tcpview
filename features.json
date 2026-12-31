@@ -576,7 +576,7 @@
   {
     "id": "quality-audit",
     "title": "Audit combined mutation coverage and build the user guide",
-    "status": "blocked",
+    "status": "in_progress",
     "plan": "plans/quality-audit/plan.md",
     "tests": [
       "go test -race . -run TestWorkspaceOffline",
@@ -615,9 +615,12 @@
       "go test -race -count=10 . -run '^Test(CLIArtifact.*|SummaryCLIArtifact|WorkspaceTrialEvidence|ReleaseSummaryBinary)$'",
       "mutation_probe_test.go",
       "source_mutation_test.go",
-      "mutation_overlay_linux_test.go"
+      "mutation_overlay_linux_test.go",
+      "internal/testsupport/samples_test.go",
+      "internal/ui/rewind_test.go",
+      "metadata_mutation_test.go"
     ],
-    "notes": "All 444 Linux source faults passed in 466.094 s. Four generated mutants killed from fca911a, no changed lines skipped. Run the staged fixture and lint policy checks, full branch comparison and native CI."
+    "notes": "All ten targeted generator, diagnostic and round-trip faults detected. Ten focused race runs passed. Finish checked fixture conversions and remove the lint exemption after the file and command tests."
   },
   {
     "id": "quality-roadmap",

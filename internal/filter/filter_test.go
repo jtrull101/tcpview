@@ -1,13 +1,13 @@
 package filter
 
 import (
-	"math/rand"
 	"net/netip"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jtrull101/tcpview/internal/store"
+	"github.com/jtrull101/tcpview/internal/testsupport"
 )
 
 func samplePacket() store.Packet {
@@ -225,54 +225,54 @@ func TestFilter_Stress_ExhaustiveDimensionCombinations(t *testing.T) {
 
 func TestFilter_Chaos_RandomPacketsAndFiltersNeverPanic(t *testing.T) {
 	t.Parallel()
-	rng := rand.New(rand.NewSource(7))
+	rng := testsupport.NewSamples(7)
 	protos := []store.Proto{"", store.ProtoTCP, store.ProtoUDP, store.ProtoICMP, store.ProtoARP, store.ProtoOther}
 
 	randAddr := func() netip.Addr {
-		switch rng.Intn(3) {
+		switch rng.Index(3) {
 		case 0:
 			return netip.Addr{} // zero/invalid - e.g. ARP
 		case 1:
 			b := make([]byte, 4)
-			rng.Read(b)
+			rng.Fill(b)
 			a, _ := netip.AddrFromSlice(b)
 			return a
 		default:
 			b := make([]byte, 16)
-			rng.Read(b)
+			rng.Fill(b)
 			a, _ := netip.AddrFromSlice(b)
 			return a
 		}
 	}
 	randPrefix := func() netip.Prefix {
-		if rng.Intn(2) == 0 {
+		if rng.Index(2) == 0 {
 			return netip.Prefix{} // "any"
 		}
 		addr := randAddr()
 		if !addr.IsValid() {
 			return netip.Prefix{}
 		}
-		bits := rng.Intn(addr.BitLen() + 1)
+		bits := rng.Index(addr.BitLen() + 1)
 		return netip.PrefixFrom(addr, bits)
 	}
 
 	for i := 0; i < 2000; i++ {
 		p := store.Packet{
 			Time:    time.Now(),
-			Iface:   []string{"", "eth0", "wlan0"}[rng.Intn(3)],
+			Iface:   []string{"", "eth0", "wlan0"}[rng.Index(3)],
 			SrcIP:   randAddr(),
 			DstIP:   randAddr(),
-			SrcPort: uint16(rng.Intn(70000)),
-			DstPort: uint16(rng.Intn(70000)),
-			Proto:   protos[rng.Intn(len(protos))],
+			SrcPort: rng.Port(),
+			DstPort: rng.Port(),
+			Proto:   protos[rng.Index(len(protos))],
 		}
 		f := Filter{
-			Iface:   []string{"", "eth0", "wlan0"}[rng.Intn(3)],
+			Iface:   []string{"", "eth0", "wlan0"}[rng.Index(3)],
 			SrcIP:   randPrefix(),
 			DstIP:   randPrefix(),
-			SrcPort: uint16(rng.Intn(70000)),
-			DstPort: uint16(rng.Intn(70000)),
-			Proto:   protos[rng.Intn(len(protos))],
+			SrcPort: rng.Port(),
+			DstPort: rng.Port(),
+			Proto:   protos[rng.Index(len(protos))],
 		}
 
 		func() {

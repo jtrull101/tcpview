@@ -140,40 +140,86 @@ func TestModel_RewindWithNoArchiveStillUsesRing(t *testing.T) {
 	}
 }
 
+// TestModel_ArchiveWriteErrorIsSurfacedNotFatal checks loss reporting and the next healthy eviction.
 func TestModel_ArchiveWriteErrorIsSurfacedNotFatal(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("running as root - permission denial doesn't apply")
+	t.Run("invalid metadata", func(t *testing.T) {
+		t.Parallel()
+		verifyEvictionFailure(t, os.ErrInvalid)
+	})
+	// Only a non-root Unix process can rely on removal of directory write access.
+	if os.Geteuid() > 0 {
+		t.Run("directory permission", func(t *testing.T) {
+			t.Parallel()
+			verifyEvictionFailure(t, os.ErrPermission)
+		})
 	}
-	fs := newFakeSource()
-	m := NewModelWithSource("eth0", fs)
+}
 
-	dir := t.TempDir()
-	a, err := store.NewArchive(store.ArchiveOptions{Dir: dir})
+// verifyEvictionFailure drives the same model through a failed archive write and a successful retry with a different frame.
+func verifyEvictionFailure(t *testing.T, want error) {
+	t.Helper()
+	m, dir := newArchivedModel(t)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		t.Fatalf("NewArchive error: %v", err)
+		t.Fatal(err)
 	}
-	m.EnableArchive(a, store.NewArchiveReader(dir))
-
-	// Remove write permission on the archive dir so every Write fails,
-	// then push enough packets through to evict at least one into it.
-	// Update must surface the error on m.err rather than panicking.
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatalf("Chmod error: %v", err)
+	defer testsupport.Cleanup(t, root.Close)
+	start := time.Unix(1, 0).UTC()
+	first := samplePacket(0)
+	first.Time = start
+	push := func(i int) {
+		t.Helper()
+		p := samplePacket(i)
+		p.Time = start.Add(time.Duration(i) * time.Second)
+		if i == 0 {
+			p = first
+		}
+		next, _ := m.Update(packetMsg(p))
+		m = next.(Model)
 	}
-	defer testsupport.Cleanup(t, func() error { return os.Chmod(dir, 0o700) })
-
-	for i := 0; i < ringCapacity+1; i++ {
-		func() {
-			defer func() {
-				if rec := recover(); rec != nil {
-					t.Fatalf("Update panicked on an archive write failure at i=%d: %v", i, rec)
+	run := chaos.Builder{
+		Name: "restore archive eviction",
+		Faults: []chaos.Fault{{
+			Inject: func() {
+				if want == os.ErrInvalid {
+					first.MetadataOnly, first.Raw = true, []byte("unexpected")
+				} else if err := root.Chmod(".", 0500); err != nil {
+					t.Fatal(err)
 				}
-			}()
-			mUpdated, _ := m.Update(packetMsg(samplePacket(i)))
-			m = mUpdated.(Model)
-		}()
-	}
+			},
+			Remediate: func() {
+				if want == os.ErrPermission {
+					if err := root.Chmod(".", 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+		}},
+		During: []func(*testing.T){func(t *testing.T) {
+			for i := range ringCapacity + 1 {
+				push(i)
+			}
+			if !errors.Is(m.err, want) || m.archive.Acknowledged() != 0 {
+				t.Fatalf("missing archive error: got %v, want %v, writes %d", m.err, want, m.archive.Acknowledged())
+			}
+			if !m.archiveGaps.Overlaps(start, start) {
+				t.Fatal("missing eviction gap")
+			}
+		}},
+		After: []func(*testing.T){func(t *testing.T) {
+			push(ringCapacity + 1)
+			next := start.Add(time.Second)
+			got, err := m.archiveReader.Range(start, next)
+			if err != nil || len(got) != 1 || !got[0].Time.Equal(next) || m.archive.Acknowledged() != 1 {
+				t.Fatalf("archive did not recover after failure: got %v, %v", got, err)
+			}
+			if !m.archiveGaps.Overlaps(start, start) || m.archiveGaps.Overlaps(next, next) {
+				t.Fatal("wrong eviction gap after recovery")
+			}
+		}},
+	}.Build()
+	run(t)
 }
 
 // --- chaos ---
