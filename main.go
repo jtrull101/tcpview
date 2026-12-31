@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -22,8 +23,10 @@ import (
 // testable without a TTY (tea.NewProgram.Run needs a real terminal and
 // would hang or misbehave under `go test`).
 var runTeaProgram = func(m tea.Model) error {
-	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
-	return err
+	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	// Startup failures can return a nil model.
+	model, _ := final.(ui.Model)
+	return errors.Join(err, model.ShutdownError())
 }
 
 // checkCapturePrivilegesFn is a seam over checkCapturePrivileges (see
@@ -97,8 +100,8 @@ func run(args []string, stderr *os.File) int {
 		explicit,
 		cfg,
 	)
-	if !ac.disabled && ac.capGiB <= 0 {
-		fmt.Fprintln(stderr, "tcpview: archive cap (-archive-cap-gib, or archive_cap_gib in the config file) must be positive, or use -no-archive to disable it")
+	if !ac.disabled && !ac.validCap() {
+		fmt.Fprintln(stderr, "tcpview: archive cap (-archive-cap-gib, or archive_cap_gib in the config file) must be at least 1 byte and less than 8 EiB, or use -no-archive to disable it")
 		return 2
 	}
 
@@ -116,6 +119,15 @@ type archiveConfig struct {
 	capGiB   float64
 }
 
+const bytesPerGiB = 1 << 30
+
+// validCap rejects nonfinite values and caps that truncate to zero or overflow signed byte counts.
+func (ac archiveConfig) validCap() bool {
+	const byteLimit = 1 << 63
+	bytes := ac.capGiB * bytesPerGiB
+	return bytes >= 1 && bytes < byteLimit
+}
+
 func defaultArchiveDir() string {
 	if cache, err := os.UserCacheDir(); err == nil {
 		return filepath.Join(cache, "tcpview", "archive")
@@ -130,14 +142,16 @@ func setupArchive(ac archiveConfig) (*store.Archive, *store.ArchiveReader, error
 	if ac.disabled {
 		return nil, nil, nil
 	}
+	session := store.NewArchiveSession()
 	a, err := newArchiveFn(store.ArchiveOptions{
+		Session:       session,
 		Dir:           ac.dir,
-		MaxTotalBytes: int64(ac.capGiB * (1 << 30)),
+		MaxTotalBytes: int64(ac.capGiB * bytesPerGiB),
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return a, store.NewArchiveReader(ac.dir), nil
+	return a, session.Reader(ac.dir), nil
 }
 
 // runRemote captures on opts.Host; opts.Iface, if set, is the interface

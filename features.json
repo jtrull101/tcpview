@@ -1,0 +1,197 @@
+[
+  {
+    "id": "archive-cap-validation",
+    "title": "Reject unrepresentable archive sizes",
+    "status": "done",
+    "plan": "plans/archive-cap-validation/plan.md",
+    "tests": [
+      "main_test.go",
+      "config_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Reject invalid caps before opening local or remote capture."
+  },
+  {
+    "id": "archive-shutdown",
+    "title": "Retain buffered packets on keyboard exit",
+    "status": "done",
+    "plan": "plans/archive-shutdown/plan.md",
+    "tests": [
+      "internal/ui/rewind_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Keyboard exit drains queued frames and shares the initial read with the UI."
+  },
+  {
+    "id": "capture-lifecycle",
+    "title": "Protect pending opens and active capture history",
+    "status": "done",
+    "plan": "plans/capture-lifecycle/plan.md",
+    "tests": [
+      "internal/ui/pipeline_test.go",
+      "internal/store/archive_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Go 1.27.5 local checks passed, 54 changed-code mutants killed. Active writer locks verified on Linux."
+  },
+  {
+    "id": "capture-pipeline",
+    "title": "Separate live ingestion and archive writing, report capture health",
+    "status": "done",
+    "plan": "plans/capture-pipeline/plan.md",
+    "tests": [
+      "internal/capture/pipeline_test.go",
+      "internal/ui/pipeline_test.go",
+      "make benchmark",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local race, overflow, fault, benchmark and mutation checks passed. Kernel drops and real link throughput remain unmeasured."
+  },
+  {
+    "id": "export-integrity",
+    "title": "Protect packet exports and gate incomplete rewind reads",
+    "status": "done",
+    "plan": "plans/export-integrity/plan.md",
+    "tests": [
+      "internal/export/pcapng_test.go",
+      "internal/ui/rewind_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Linux checks passed, 6 of 6 changed-code mutants killed. Hosted CI and Windows ACLs unverified."
+  },
+  {
+    "id": "installer-verification",
+    "title": "Require an exact release checksum before installing",
+    "status": "done",
+    "plan": "plans/installer-verification/plan.md",
+    "tests": [
+      "installer_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Seven synthetic release cases and four shell mutations passed on Linux. Releases without SHA256SUMS are rejected."
+  },
+  {
+    "id": "loopback-capture",
+    "title": "Verify Linux live capture counters on isolated loopback",
+    "status": "done",
+    "plan": "plans/loopback-capture/plan.md",
+    "tests": [
+      "make test-loopback",
+      "make check"
+    ],
+    "notes": "Private network namespace and synthetic UDP only."
+  },
+  {
+    "id": "performance-evidence",
+    "title": "Measure capture and interaction under archive load",
+    "status": "done",
+    "plan": "plans/performance-evidence/plan.md",
+    "tests": [
+      "make benchmark",
+      "make performance",
+      "make performance-rate",
+      "make performance-stall",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Approved 50,000 queued frames and 64 MiB pending raw buffer capacity. Verify the final build."
+  },
+  {
+    "id": "quality-roadmap",
+    "title": "Verify capture reliability and improve diagnostic workflows",
+    "status": "planned",
+    "plan": "plans/quality-roadmap/plan.md",
+    "tests": [
+      "make check",
+      "make mutation",
+      "End-to-end capture and recovery benchmarks"
+    ],
+    "notes": "Split each milestone into independently tested changes before implementation."
+  },
+  {
+    "id": "remote-gaps",
+    "title": "Show SSH stream interruptions and recovery",
+    "status": "done",
+    "plan": "plans/remote-gaps/plan.md",
+    "tests": [
+      "internal/remote/ssh_test.go",
+      "internal/ui/pipeline_test.go",
+      "make test-ssh-replay",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Session boundaries do not estimate lost packets."
+  },
+  {
+    "id": "remote-list-boundary",
+    "title": "Keep truncated names out of remote discovery",
+    "status": "done",
+    "plan": "plans/remote-list-boundary/plan.md",
+    "tests": [
+      "internal/remote/interfaces_test.go",
+      "make test-discovery",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Preserve complete interfaces within the output cap."
+  },
+  {
+    "id": "remote-list-deadline",
+    "title": "Bound SSH interface discovery time",
+    "status": "done",
+    "plan": "plans/remote-list-deadline/plan.md",
+    "tests": [
+      "internal/remote/interfaces_test.go",
+      "make test-discovery",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Only discovery has a deadline."
+  },
+  {
+    "id": "session-isolation",
+    "title": "Scope archive rewind to the current capture session",
+    "status": "done",
+    "plan": "plans/session-isolation/plan.md",
+    "tests": [
+      "main_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Shared cap protects active segments. Rewind uses session-specific byte boundaries."
+  },
+  {
+    "id": "source-drops",
+    "title": "Show libpcap kernel and interface drop counters",
+    "status": "done",
+    "plan": "plans/source-drops/plan.md",
+    "tests": [
+      "internal/capture/drops_unix_test.go",
+      "internal/capture/interfaces_test.go",
+      "internal/capture/live_source_test.go",
+      "internal/ui/pipeline_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local follow-up to PR 27. Offline libpcap and synthetic counters tested. Live NIC unverified. Remote loss unavailable."
+  },
+  {
+    "id": "windows-archive-scan",
+    "title": "Distinguish invalid archive directories and Windows SSH lookup errors",
+    "status": "done",
+    "plan": "plans/windows-archive-scan/plan.md",
+    "tests": [
+      "internal/store/archive_test.go",
+      "internal/remote/interfaces_test.go",
+      "make check",
+      "make mutation"
+    ],
+    "notes": "Local checks and mutation passed. Hosted platform results are tracked on PR 27."
+  }
+]

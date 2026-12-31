@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -797,5 +798,279 @@ func TestArchiveReader_Chaos_FileEvictedMidQuery(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Errorf("Range failed while a file was evicted: %v", err)
+	}
+}
+
+// TestSessionRetention keeps unrelated corruption outside rewind while counting it toward the directory cap.
+func TestSessionRetention(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	session := NewArchiveSession()
+	const capBytes = 4096
+	writeArchiveFile(t, dir, start, "broken legacy entry")
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1, MaxTotalBytes: capBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for i := range 50 {
+		at := start.Add(time.Duration(i+1) * time.Second)
+		if err := a.Write(archivePacket(at, "current")); err != nil {
+			t.Fatal(err)
+		}
+		got, err := session.Reader(dir).Range(start, at)
+		if err != nil || len(got) == 0 || !got[len(got)-1].Time.Equal(at) {
+			t.Fatalf("step %d read %d frames: %v", i, len(got), err)
+		}
+		size, err := a.TotalBytes()
+		if err != nil || size > capBytes {
+			t.Fatalf("size %d: %v", size, err)
+		}
+	}
+	files, err := listArchiveFiles(dir)
+	if err != nil || len(files) >= 50 {
+		t.Fatalf("retained %d files: %v", len(files), err)
+	}
+	for _, f := range files {
+		if _, ok := parseArchiveFileStart(f.name); !ok {
+			t.Fatalf("unparseable segment %s", f.name)
+		}
+	}
+}
+
+// TestActiveSessionRetention verifies a competing writer cannot unlink another session's open file.
+func TestActiveSessionRetention(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	first := NewArchiveSession()
+	open := func(session ArchiveSession) *Archive {
+		a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1 << 20, MaxTotalBytes: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := a.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return a
+	}
+	a, b := open(first), open(NewArchiveSession())
+	for i, w := range []*Archive{a, b, a} {
+		if err := w.Write(archivePacket(start.Add(time.Duration(i)*time.Second), "active")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := first.Reader(dir).Range(start, start.Add(time.Minute))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("active session returned %d of 2: %v", len(got), err)
+	}
+}
+
+// TestDirectoryRangeOverlappingSessions covers a second session starting inside a longer segment.
+func TestDirectoryRangeOverlappingSessions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Unix(1700000000, 0)
+	for _, offsets := range [][]int{{0, 100}, {10}} {
+		a, err := NewArchive(ArchiveOptions{Dir: dir, Session: NewArchiveSession()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, offset := range offsets {
+			if err := a.Write(archivePacket(start.Add(time.Duration(offset)*time.Second), "frame")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := NewArchiveReader(dir).Range(start.Add(90*time.Second), start.Add(100*time.Second))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("overlap returned %d of 1: %v", len(got), err)
+	}
+}
+
+// TestLaggingDirectorySize simulates Windows returning stale size metadata for the open segment.
+func TestLaggingDirectorySize(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	start := time.Unix(1700000000, 0)
+	writeArchiveFile(t, dir, start, "x")
+	if err := a.Write(archivePacket(start.Add(time.Second), "current")); err != nil {
+		t.Fatal(err)
+	}
+	const logicalSize = 4096
+	a.curBytes = logicalSize
+	total, err := a.TotalBytes()
+	if err != nil || total != logicalSize+int64(len("x\n")) {
+		t.Fatalf("logical total %d: %v", total, err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	total, err = a.TotalBytes()
+	if err != nil || total >= logicalSize {
+		t.Fatalf("closed size %d: %v", total, err)
+	}
+}
+
+// TestArchiveReadBoundary checks a deferred historical read does not absorb later appends.
+func TestArchiveReadBoundary(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a, err := NewArchive(ArchiveOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	base := time.Unix(1700000000, 0)
+	if err := a.Write(archivePacket(base, "before")); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewArchiveReader(dir)
+	read := reader.Snapshot()
+	if err := a.Write(archivePacket(base.Add(time.Second), "after")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := read(base, base.Add(time.Minute))
+	if err != nil || len(got) != 1 || got[0].Summary != "before" {
+		t.Fatalf("historical read crossed snapshot boundary: %d frames, %v", len(got), err)
+	}
+}
+
+// readArchiveFile reads a whole fixture without an earlier directory snapshot.
+func readArchiveFile(path string) ([]Packet, int, error) { return readSegment(path, math.MaxInt64) }
+
+// TestArchiveBatch verifies that rotation and invalid records cannot hide adjacent valid frames.
+func TestArchiveBatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		segment int64
+	}{
+		{"one segment", 1 << 20}, {"rotate every packet", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, err := NewArchive(ArchiveOptions{Dir: dir, MaxFileBytes: tc.segment})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			start := time.Unix(1700000000, 0)
+			bad := archivePacket(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), "bad")
+			packets := []Packet{archivePacket(start, "first"), bad, bad, archivePacket(start.Add(time.Second), "last")}
+			if failed, err := a.WriteBatch(packets); failed != 2 || err == nil {
+				t.Fatalf("failed=%d err=%v", failed, err)
+			}
+			got, err := NewArchiveReader(dir).Range(start, start.Add(time.Second))
+			if err != nil || len(got) != 2 || got[0].Summary != "first" || got[1].Summary != "last" {
+				t.Fatalf("records %v err %v", got, err)
+			}
+		})
+	}
+}
+
+// TestBatchStorageFaults checks that a flush, rotation or directory failure prevents acknowledgment.
+func TestBatchStorageFaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		inject func(*testing.T, *Archive)
+	}{
+		{"flush", func(t *testing.T, a *Archive) {
+			if err := a.cur.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"rotation close", func(t *testing.T, a *Archive) {
+			a.curBytes = a.opts.MaxFileBytes
+			if err := a.cur.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"directory scan", func(t *testing.T, a *Archive) { a.opts.Dir = a.cur.Name() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, err := NewArchive(ArchiveOptions{Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			p := archivePacket(time.Unix(1700000000, 0), "frame")
+			if err := a.Write(p); err != nil {
+				t.Fatal(err)
+			}
+			tc.inject(t, a)
+			if n, err := a.WriteBatch([]Packet{p}); n != 1 || err == nil {
+				t.Fatalf("failed %d err %v", n, err)
+			}
+		})
+	}
+}
+
+// TestArchiveDirectoryType distinguishes a regular file from missing or empty history.
+func TestArchiveDirectoryType(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "regular-file")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listArchiveFiles(path); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("expected invalid archive directory, got %v", err)
+	}
+}
+
+// TestSessionSnapshotEviction forces retention between file selection and decoding.
+func TestSessionSnapshotEviction(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	session := NewArchiveSession()
+	a, err := NewArchive(ArchiveOptions{Dir: dir, Session: session, MaxFileBytes: 1, MaxTotalBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	start := time.Unix(1700000000, 0)
+	end := start.Add(time.Second)
+	if err := a.Write(archivePacket(start, "old")); err != nil {
+		t.Fatal(err)
+	}
+	read := session.Reader(dir).Snapshot()
+	all := NewArchiveReader(dir).Snapshot()
+	if err := a.Write(archivePacket(end, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := read(start, end); !errors.Is(err, os.ErrNotExist) || records != nil {
+		t.Errorf("session returned %v, %v after eviction", records, err)
+	}
+	if records, err := all(start, end); err != nil || len(records) != 0 {
+		t.Errorf("directory snapshot returned %v, %v", records, err)
+	}
+	if records, err := session.Reader(dir).Range(start, end); err != nil || len(records) != 1 || records[0].Summary != "new" {
+		t.Errorf("fresh read returned %v, %v", records, err)
 	}
 }

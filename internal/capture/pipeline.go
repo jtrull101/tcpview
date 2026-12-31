@@ -1,0 +1,150 @@
+package capture
+
+import (
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/jtrull101/tcpview/internal/store"
+)
+
+// ArchiveQueueCapacity provides up to 500 ms of buffering at 100,000 frames/s.
+const ArchiveQueueCapacity = 50_000
+
+// pendingPayloadLimit includes in-flight batches as well as queued frame buffers.
+const pendingPayloadLimit = 64 << 20
+
+// Progress distinguishes input from archive loss. Received excludes the initial UI handoff.
+type Progress struct {
+	Received, Dropped, Failed uint64
+	Pending                   int
+	LastError                 error
+}
+
+// Pipeline consumes one source after the initial frame and owns its archive queue.
+type Pipeline struct {
+	once         sync.Once
+	inputDone    chan struct{}
+	ring         *store.Ring
+	write        func([]store.Packet) (uint64, error)
+	mu           sync.Mutex
+	progress     Progress
+	queue        chan store.Packet
+	pending      []store.Packet
+	pendingBytes int
+	commit       sync.Mutex
+}
+
+// NewPipeline associates a ring with an optional archive writer for one capture.
+func NewPipeline(ring *store.Ring, write func([]store.Packet) (uint64, error)) *Pipeline {
+	capacity := ArchiveQueueCapacity
+	if write == nil {
+		capacity = 0
+	}
+	return &Pipeline{inputDone: make(chan struct{}), ring: ring, write: write, queue: make(chan store.Packet, capacity)}
+}
+
+// Run drains one source exactly once, including outstanding writes before returning.
+func (p *Pipeline) Run(packets <-chan store.Packet) {
+	p.once.Do(func() {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			const maxBatch = 128
+			batch := make([]store.Packet, maxBatch)
+			for frame := range p.queue {
+				batch[0] = frame
+				// Drain only frames already queued. A quiet stream never waits for a full batch.
+				n := 1 + min(len(p.queue), maxBatch-1)
+				tail := batch[1:n]
+				for i := range tail {
+					tail[i] = <-p.queue
+				}
+				p.persist(batch[:n])
+				clear(batch[:n])
+			}
+		}()
+		for frame := range packets {
+			p.accept(frame)
+		}
+		close(p.queue)
+		close(p.inputDone)
+		<-done
+	})
+}
+
+// accept never waits on disk. Rejected evictions leave the newest live view intact.
+func (p *Pipeline) accept(frame store.Packet) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.progress.Received++
+	evicted := p.ring.Add(frame)
+	if p.write == nil {
+		return
+	}
+	for _, old := range evicted {
+		if cap(old.Raw) > pendingPayloadLimit-p.pendingBytes {
+			p.progress.Dropped++
+			continue
+		}
+		select {
+		case p.queue <- old:
+			p.pending = append(p.pending, old)
+			p.pendingBytes += cap(old.Raw)
+		default:
+			p.progress.Dropped++
+		}
+	}
+}
+
+// persist advances the pending boundary only after the write result is known.
+func (p *Pipeline) persist(batch []store.Packet) {
+	p.commit.Lock()
+	defer p.commit.Unlock()
+	failed, err := p.write(batch)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, frame := range batch {
+		p.pendingBytes -= cap(frame.Raw)
+	}
+	clear(p.pending[:len(batch)])
+	p.pending = p.pending[len(batch):]
+	if err != nil {
+		p.progress.Failed += failed
+		p.progress.LastError = err
+	}
+}
+
+// Progress returns a consistent snapshot without waiting on the archive writer.
+func (p *Pipeline) Progress() Progress {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stats := p.progress
+	stats.Pending = len(p.pending)
+	return stats
+}
+
+// Loss reports missing archive frames after a drain, preserving the latest storage error.
+func (s Progress) Loss() error {
+	if s.Dropped == 0 && s.Failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("archive queue dropped %d, writes failed %d: %v", s.Dropped, s.Failed, s.LastError)
+}
+
+// Window snapshots live and pending frames at the disk boundary to avoid gaps or duplicates.
+func (p *Pipeline) Window(reader *store.ArchiveReader, from, to time.Time) ([]store.Packet, error) {
+	p.commit.Lock()
+	p.mu.Lock()
+	recent := p.ring.Range(from, to)
+	for _, frame := range p.pending {
+		if !frame.Time.Before(from) && !frame.Time.After(to) {
+			recent = append(recent, frame)
+		}
+	}
+	p.mu.Unlock()
+	read := reader.Snapshot()
+	p.commit.Unlock()
+	archived, err := read(from, to)
+	return append(archived, recent...), err
+}

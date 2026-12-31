@@ -25,3 +25,15 @@ type Source interface {
 	// safe and returns the first error, if any.
 	Close() error
 }
+
+// DropReporter provides optional local capture counters. Unknown is distinct from zero.
+type DropReporter interface {
+	// CaptureDrops returns cumulative kernel and interface drops if available.
+	CaptureDrops() (kernel, device int, available bool)
+}
+
+// StreamReporter distinguishes interruptions in a remote stream from packet loss.
+type StreamReporter interface {
+	// StreamStatus reports whether a pcap stream is open and how many have been interrupted.
+	StreamStatus() (streaming bool, gaps uint64)
+}

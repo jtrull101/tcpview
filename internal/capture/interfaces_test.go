@@ -3,9 +3,12 @@ package capture
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/gopacket/gopacket/pcap"
 )
 
 // listOrSkip calls the real ListInterfaces, skipping only where libpcap
@@ -65,17 +68,43 @@ func TestListInterfaces_NeverReturnsNilAddressesSlice(t *testing.T) {
 
 // --- chaos ---
 
+// TestListInterfaces_RepeatedCallsAreStable checks live enumerations against their own input.
+// Container adapters can come and go between reads of the host's interface table.
 func TestListInterfaces_RepeatedCallsAreStable(t *testing.T) {
 	t.Parallel()
-	first := listOrSkip(t)
-	for i := 0; i < 20; i++ {
-		again, err := ListInterfaces()
+	listOrSkip(t)
+	for i := range 20 {
+		var snapshot []pcap.Interface
+		first, err := listInterfaces(func() ([]pcap.Interface, error) {
+			devices, findErr := pcap.FindAllDevs()
+			snapshot = devices
+			return devices, findErr
+		})
 		if err != nil {
-			t.Fatalf("ListInterfaces() error on repeat %d: %v", i, err)
+			t.Fatalf("enumeration %d: %v", i, err)
 		}
-		if len(again) != len(first) {
-			t.Fatalf("interface count changed between calls: %d vs %d", len(first), len(again))
+		if len(first) != len(snapshot) {
+			t.Fatalf("enumeration %d returned %d of %d devices", i, len(first), len(snapshot))
 		}
+		for j, device := range snapshot {
+			if first[j].Name != device.Name || first[j].Description != device.Description {
+				t.Fatalf("enumeration %d changed device %d", i, j)
+			}
+		}
+		again, err := listInterfaces(func() ([]pcap.Interface, error) { return snapshot, nil })
+		if err != nil || !reflect.DeepEqual(first, again) {
+			t.Fatalf("enumeration %d changed on replay: %v", i, err)
+		}
+	}
+}
+
+// TestListInterfacesFailure ensures enumeration errors cannot look like an empty capture host.
+func TestListInterfacesFailure(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("capture driver unavailable")
+	devices, err := listInterfaces(func() ([]pcap.Interface, error) { return nil, failure })
+	if devices != nil || !errors.Is(err, failure) {
+		t.Fatalf("devices=%v err=%v", devices, err)
 	}
 }
 

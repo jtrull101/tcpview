@@ -150,6 +150,9 @@ type SSH struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	wg        sync.WaitGroup
+	statusMu  sync.Mutex
+	streaming bool
+	gaps      uint64
 }
 
 var _ capture.Source = (*SSH)(nil)
@@ -256,7 +259,18 @@ func (s *SSH) runOnce() error {
 		return withStderr(fmt.Errorf("pcap header: %w", err), stderr)
 	}
 
+	s.statusMu.Lock()
+	s.streaming = true
+	s.statusMu.Unlock()
 	readErr := s.pump(r)
+	s.statusMu.Lock()
+	s.streaming = false
+	select {
+	case <-s.done:
+	default:
+		s.gaps++
+	}
+	s.statusMu.Unlock()
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return withStderr(readErr, stderr)
@@ -312,6 +326,13 @@ func (s *SSH) pump(r *pcapgo.Reader) error {
 			return nil
 		}
 	}
+}
+
+// StreamStatus snapshots the current session and interruptions across all retries.
+func (s *SSH) StreamStatus() (bool, uint64) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	return s.streaming, s.gaps
 }
 
 func (s *SSH) Packets() <-chan store.Packet { return s.packets }

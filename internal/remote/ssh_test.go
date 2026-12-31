@@ -451,3 +451,46 @@ func TestWithStderr_ChaosRandomBytesNeverPanic(t *testing.T) {
 		}()
 	}
 }
+
+// TestStreamGaps separates interrupted streams from failed retries and deliberate shutdown.
+func TestStreamGaps(t *testing.T) {
+	t.Parallel()
+	path := buildPcapFile(t, 1)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	attempts := 0
+	factory := func() *exec.Cmd {
+		attempts++
+		switch attempts {
+		case 1:
+			return helperCmd("cat", path)
+		case 2:
+			return helperCmd("fail")
+		default:
+			cmd := helperCmd("stream", path)
+			cmd.Stdin = reader
+			return cmd
+		}
+	}
+	s, err := New(Options{Host: "test", Iface: "eth0", Backoff: time.Millisecond, cmdFactory: factory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := collectPackets(t, s, 2, 10*time.Second); got != 2 {
+		t.Fatalf("got %d packets", got)
+	}
+	if active, gaps := s.StreamStatus(); !active || gaps != 1 {
+		t.Fatalf("recovery: active=%t gaps=%d", active, gaps)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if active, gaps := s.StreamStatus(); active || gaps != 1 {
+		t.Fatalf("shutdown: active=%t gaps=%d", active, gaps)
+	}
+}

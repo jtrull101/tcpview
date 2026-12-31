@@ -1,11 +1,13 @@
 package export
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -391,5 +393,55 @@ func TestWritePcapNG_Stress_ManyDistinctInterfaces(t *testing.T) {
 		if fr.iface != pkts[i].Iface || uint16(fr.linkType) != pkts[i].LinkType {
 			t.Fatalf("frame %d tagged %s/%v, want %s/%v", i, fr.iface, fr.linkType, pkts[i].Iface, layers.LinkType(pkts[i].LinkType))
 		}
+	}
+}
+
+// TestExportPrivateCreation checks both file permissions and preservation of an existing capture.
+func TestExportPrivateCreation(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "capture.pcapng")
+	if _, err := WritePcapNG(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("permissions %o, want 0600", info.Mode().Perm())
+	}
+	if _, err := WritePcapNG(path, []store.Packet{exportPacket(time.Now(), "new")}); !errors.Is(err, os.ErrExist) {
+		t.Errorf("collision error %v, want file exists", err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || after.Size() != info.Size() {
+		t.Fatal("existing capture changed")
+	}
+}
+
+// TestExportLoad checks throughput and packet counts across consecutive full live views.
+func TestExportLoad(t *testing.T) {
+	t.Parallel()
+	const (
+		views  = 100
+		frames = 1000
+		budget = 10 * time.Second
+	)
+	dir := t.TempDir()
+	packets := make([]store.Packet, frames)
+	base := time.Unix(1000, 0)
+	for i := range packets {
+		packets[i] = exportPacket(base.Add(time.Duration(i)*time.Millisecond), "synthetic frame")
+	}
+	start := time.Now()
+	for i := range views {
+		path := filepath.Join(dir, fmt.Sprintf("%d.pcapng", i))
+		result, err := WritePcapNG(path, packets)
+		if err != nil || result.Packets != frames {
+			t.Fatalf("view %d exported %d packets: %v", i, result.Packets, err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > budget {
+		t.Fatalf("%d frames took %v, budget %v", views*frames, elapsed, budget)
 	}
 }

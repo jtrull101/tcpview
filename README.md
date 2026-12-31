@@ -98,7 +98,7 @@ curl -sSL https://raw.githubusercontent.com/jtrull101/tcpview/main/install.sh | 
 sudo tcpview
 ```
 
-Detects your OS/arch, downloads the matching asset from the [latest release](https://github.com/jtrull101/tcpview/releases), and installs it to `/usr/local/bin/tcpview`, using `sudo` for that one copy if the directory isn't writable. `/usr/local/bin` is on `sudo`'s `secure_path`, which is why plain `sudo tcpview` works afterwards; a directory like `~/.local/bin` isn't, so `sudo` wouldn't find it there. Override with `INSTALL_DIR=/somewhere` (the script then tells you to run it by full path if `sudo` won't find it); pin a version with `VERSION=v0.1.0`. Both go before `sh` in the pipe, e.g. `curl ... | INSTALL_DIR=$HOME/.local/bin sh`. Prebuilt binaries cover linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, and windows/amd64 (see [Windows](#windows) below; the script is for Linux and macOS). The script checks the download against the release's `SHA256SUMS` and refuses to install on a mismatch.
+Detects your OS/arch, downloads the matching asset from the [latest release](https://github.com/jtrull101/tcpview/releases), and installs it to `/usr/local/bin/tcpview`, using `sudo` for that one copy if the directory isn't writable. `/usr/local/bin` is on `sudo`'s `secure_path`, which is why plain `sudo tcpview` works afterwards; a directory like `~/.local/bin` isn't, so `sudo` wouldn't find it there. Override with `INSTALL_DIR=/somewhere` (the script then tells you to run it by full path if `sudo` won't find it); pin a version with `VERSION=v0.1.0`. Both go before `sh` in the pipe, e.g. `curl ... | INSTALL_DIR=$HOME/.local/bin sh`. Prebuilt binaries cover linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, and windows/amd64 (see [Windows](#windows) below; the script is for Linux and macOS). The installer requires a successful `SHA256SUMS` download and exactly one matching checksum for the selected asset. Releases without a checksum file cannot be installed with this script.
 
 The Linux binaries link libpcap statically (a minimal build, see `.github/libpcap/build.sh`), so they run on any glibc distro regardless of which libpcap soname it ships. They leave out libpcap's Bluetooth, D-Bus, USB and RDMA capture backends, so those pseudo-interfaces don't appear in the picker; build from source (below) if you need them.
 
@@ -162,7 +162,7 @@ tcpview
 ./tcpview -remote user@host -remote-iface eth0 # start straight on eth0
 ```
 
-Without `-remote-iface`, tcpview runs `tcpdump -D` on the remote host over SSH and shows the same interface picker as local capture, listing the *remote* host's interfaces. Either way, `i` (pick from the list) and `tab` / `shift+tab` (step to the neighbour) then switch the remote capture between those interfaces live. If listing fails (e.g. an old or restricted `tcpdump`), `-remote-iface` still works, just without switching; the live view says why.
+Without `-remote-iface`, tcpview runs `tcpdump -D` on the remote host over SSH and shows the same interface picker as local capture, listing the *remote* host's interfaces. If discovery stalls, tcpview stops the SSH client after 30 seconds and discards partial output. Live captures have no such deadline. For listings over 1 MiB, the picker keeps only complete entries within that limit. Either way, `i` (pick from the list) and `tab` / `shift+tab` (step to the neighbour) then switch the remote capture between those interfaces live. If listing fails (e.g. an old or restricted `tcpdump`), `-remote-iface` still works, just without switching; the live view says why.
 
 Every remote interface (and every switch) is its own `ssh` session, so key-based auth is strongly recommended over password prompts. An SSH `ControlMaster`/`ControlPersist` config for the host makes switching near-instant by reusing one connection.
 
@@ -186,16 +186,28 @@ The capture never includes its own SSH connection: tcpview asks the remote `tcpd
 | `esc` | cancel filter editing / leave the interface list without switching |
 | `←` / `→` | rewind backward / forward in time |
 | `L` | jump back to live |
-| `e` | export the currently shown (post-filter) packets to a pcapng file |
+| `e` | export filtered packets to a new pcapng file once history loads successfully |
 | `?` | toggle the full keybinding help screen |
 | `q` | quit (editing a filter? just types a literal `q` instead; viewing detail/help? goes back) |
-| `ctrl+c` | quit immediately, from anywhere |
+| `ctrl+c` | quit from anywhere after saving buffered packets when archiving is enabled |
+
+### Capture health
+
+After the first frame, a background consumer updates the live ring while a separate worker archives evictions. The status line counts decoded packets received from the selected source and errors delivered by that source. These counters reset on interface switch. For local interfaces, tcpview also shows the kernel and interface drop counts reported by libpcap. The packet reader refreshes those values after a read or timeout when the UI requests a sample. Their meaning and availability depend on the capture driver. Remote capture and failed samples show **source drops unavailable**. A zero from the driver cannot establish lossless capture.
+
+For SSH capture, **connecting** means tcpview is waiting for its first pcap header. **Reconnecting** means a previously established stream ended. Each interruption adds one **stream gap**, including clean EOF. Failed retries leave the count unchanged. The count remains visible after capture resumes. It cannot tell you how many packets were missed.
+
+With archiving enabled, **pending** includes an in-flight batch of up to 128 frames and up to 50,000 queued frames. Together these are limited to 64 MiB of raw frame buffer capacity, excluding metadata and the live ring. **Dropped** counts evictions rejected at either limit. **Failed** counts frames affected by write errors. A failed batch flush or retention check marks the entire batch as uncertain. Either count means rewind may have gaps. Live capture continues. Switching or quitting waits for queued writes and reports losses.
 
 ### Rewind archive flags
 
+Each run has a unique capture ID. Rewind covers interfaces visited in the current run only. The disk cap is shared. Retention skips open segments, so simultaneous captures can temporarily exceed the cap until segments close and another write triggers cleanup. Use separate archive directories for concurrent captures that need independent retention.
+
+With archiving enabled, quitting with `q` or `Ctrl+C` saves buffered packets, including raw frames hidden by display filters. A failed shutdown write returns a nonzero exit status. Use `-no-archive` to keep capture history in memory only.
+
 ```
 -archive-dir string        directory for the on-disk rewind archive (default: a per-user cache dir)
--archive-cap-gib float     max total disk space, in GiB, the archive may use (default 1)
+-archive-cap-gib float     archive limit in GiB, at least 1 byte and below 8 EiB (default 1)
 -no-archive                disable the on-disk archive entirely (rewind then limited to what's still in memory)
 ```
 
@@ -216,6 +228,14 @@ Flags above can also live in an optional JSON config file, checked by default at
 Precedence: an explicitly-passed CLI flag always wins over the config file, which always wins over the built-in default.
 
 ## Development
+
+Run `make benchmark` for synthetic ring acceptance latency and archive throughput with 1 KiB frames in batches of 50,000. The archive measurement includes draining the writer. Both measurements exclude live capture, decoding, SSH and terminal rendering.
+
+Use `make performance-rate` to run a million synthetic Ethernet frames through TCP decoding, the live ring and the rotating archive. Each TCP payload is 1 KiB. The source offers 105,000 frames/s to leave headroom for a 100,000 frames/s target including drain. The test checks for zero queue drops and write errors, and p95 below 100 ms from scheduled key input through model rendering. This excludes terminal painting and NIC capture.
+
+Use `make performance-stall` to simulate 321 ms of queued input without waiting on the clock. Use `make performance` to compare writer-paced archive throughput with an unrestricted burst. Both workloads run concurrently. They use temporary directories on the workspace filesystem. The sampled Go heap includes both workloads. Use `make profile-performance` for the CPU profile of the decoded workload.
+
+On Linux, `make test-loopback` verifies kernel drop reporting in a disposable user and network namespace. It requires `unshare`, `ip`, and support for unprivileged user namespaces. Only the private loopback interface receives test traffic.
 
 See `CLAUDE.md` for the testing policy (every package needs positive/negative/load/stress/chaos tests, >90% aggregate coverage, plus a per-package floor) and architecture notes (why the archive isn't literal pcap format, why remote capture shells out to the remote's own `tcpdump` instead of needing an agent, etc).
 

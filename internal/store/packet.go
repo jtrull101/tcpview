@@ -29,10 +29,8 @@ const (
 //
 // Raw holds the original link-layer frame bytes, when the capture source
 // provided them (both capture.Decode and remote's SSH source populate it).
-// It's carried along purely so the on-disk archive (archive.go) can write
-// real, standard pcap files that other tools can open - nothing in this
-// package's own logic depends on it being present, so a Packet built
-// without Raw (e.g. in most tests) is still perfectly valid.
+// The JSON-lines archive retains these bytes for inspection and pcapng
+// export. Packets without raw bytes still support display and filtering.
 type Packet struct {
 	Time    time.Time
 	Iface   string

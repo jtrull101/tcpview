@@ -108,3 +108,47 @@ clean: ## Remove build/test/coverage artifacts
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+GREMLINS_VERSION := v0.9.2
+MUTATION_BASE ?= origin/main
+
+.PHONY: mutation
+mutation: ## Require full mutant coverage and efficacy on changes since MUTATION_BASE
+	go test -race . -run "^TestInstallerMutations$$"
+	GOTOOLCHAIN=go1.27.5 go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION) unleash \
+		--diff "$(MUTATION_BASE)" --threshold-efficacy 100 --threshold-mcover 100 \
+		--fail-on timed-out,errored,flaky --output-diff-statuses l --workers 2 ./...
+
+.PHONY: benchmark
+benchmark: ## Measure synthetic acceptance latency and drained archive throughput
+	go test -v -count=1 ./internal/capture -run '^TestPipelineLoad$$' -bench '^BenchmarkPipeline' -benchmem
+
+.PHONY: test-discovery
+test-discovery: ## Test discovery against installed tcpdump and a stalled loopback SSH handshake
+	go test -race -count=1 -tags=integration ./internal/remote -run '^(TestLocalTcpdumpDiscovery|TestSSHDiscoveryDeadline)$$'
+
+.PHONY: test-ssh-replay
+test-ssh-replay: ## Replay a fixture through private OpenSSH sessions and tcpdump on Unix
+	TMPDIR="$(CURDIR)/internal" go test -race -count=1 -tags=integration ./internal/remote -run '^TestAuthenticatedReplay$$'
+
+.PHONY: performance
+performance: ## Measure UI, heap and archive under steady and burst load on the workspace filesystem
+	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestArchivePerformance$$'
+
+.PHONY: profile-performance
+profile-performance: ## Profile TCP decoding and the archive at the target input rate
+	@dir=$$(mktemp -d) || exit 1; \
+    TMPDIR="$(CURDIR)/internal" go test -v -tags=performance -cpuprofile="$$dir/cpu" -o "$$dir/ui.test" ./internal/ui -run '^TestTargetRate$$'; result=$$?; \
+    go tool pprof -top -cum -nodecount=30 "$$dir/ui.test" "$$dir/cpu" && exit "$$result"
+
+.PHONY: performance-rate
+performance-rate: ## Exercise TCP decode, UI and archive at 100,000 1 KiB payloads per second on the workspace filesystem
+	TMPDIR="$(CURDIR)/internal" go test -tags=performance -count=1 -v ./internal/ui -run '^TestTargetRate$$'
+
+.PHONY: performance-stall
+performance-stall: ## Verify a 321 ms archive stall at the offered rate without wall-clock delays
+	go test -race -tags=performance -count=1 ./internal/capture -run '^TestStorageStallBudget$$'
+
+.PHONY: test-loopback
+test-loopback: ## Verify real libpcap counters with synthetic traffic in a private Linux network namespace
+	go test -v -count=1 -race -tags=loopback -exec 'sh "$(CURDIR)/scripts/loopback-test.sh"' ./internal/capture -run '^TestIsolatedLoopback$$'
